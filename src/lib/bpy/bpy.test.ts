@@ -957,13 +957,13 @@ mirror = cube.modifiers.new("M", "MIRROR")
 mirror.use_axis[1] = True
 bevel = cube.modifiers.new("Bv", "BEVEL")
 try:
-    bevel.profile = 0.3
+    bevel.vmesh_method = "CUTOFF"
 except NotImplementedError as e:
     err = str(e)
 bpy.context.view_layer.objects.active = cube
 bpy.ops.object.modifier_apply(modifier="B")
 result = [before, len(cube.data.vertices), [x.name for x in cube.modifiers], m.solver, list(mirror.use_axis), err[:39]]`);
-    expect(r).toEqual([14, 14, ['M', 'Bv'], 'EXACT', [true, true, false], 'BevelModifier.profile other than 0.5 is']);
+    expect(r).toEqual([14, 14, ['M', 'Bv'], 'EXACT', [true, true, false], 'BevelModifier.vmesh_method other than "']);
   });
 
   test('a Boolean leaves a face with a hole in two parts around it', () => {
@@ -2322,7 +2322,7 @@ ball = add('Ball', bpy.data.meshes.new('Ball'))
 ball.vertex_groups.new(name='Top')
 hold.target = ball
 result = [
-    error(lambda: box.constraints.new('FLOOR')),
+    error(lambda: box.constraints.new('ARMATURE')),
     error(lambda: box.constraints.new('IK')),
     error(lambda: setattr(hold, 'subtarget', 'Top')),
     error(lambda: setattr(ik, 'ik_type', 'DISTANCE')),
@@ -2331,7 +2331,7 @@ result = [
 shin.constraints.remove(ik)
 result += [error(lambda: ik.influence), len(shin.constraints)]`);
     expect(r).toEqual([
-      expect.stringMatching(/^NotImplementedError: Constraint 'FLOOR' is not supported .*COPY_LOCATION/),
+      expect.stringMatching(/^NotImplementedError: Constraint 'ARMATURE' is not supported .*COPY_LOCATION/),
       expect.stringMatching(/^NotImplementedError: An 'IK' constraint on an object .*pose\.bones/),
       expect.stringMatching(/^NotImplementedError: .*vertex group.*Add an empty/),
       expect.stringMatching(/^NotImplementedError: .*ik_type/),
@@ -2474,5 +2474,38 @@ def export(name):
         return str(e) + str(os.path.exists('/tmp/' + name))
 result = '; '.join(map(str, [export('a.glb'), export('a.glb'), export('b.glb')]))`);
     expect(refused).toMatch(/^True; True; Error: Cannot write "\/tmp\/b\.glb": b\.glb 0 MB, with 0 MB written before; the files one command line writes may hold 0 MB together\. Nothing was written\. Make the scene lighter: .*False$/);
+  });
+
+
+  test('what objects show beside themselves is in the main file, and no object of its own when it opens again', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+kit = bpy.data.collections.new("Kit")
+scene.collection.children.link(kit)
+cube = bpy.data.objects.new("Brick", bpy.data.meshes.new("Brick"))
+cube.data.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+kit.objects.link(cube)
+kit.instance_offset = (0, 0, 1)
+for i in range(3):
+    obj = bpy.data.objects.new(f"Shows{i}", None)
+    obj.instance_type = "COLLECTION"
+    obj.instance_collection = kit
+    obj.location.x = i * 2
+    scene.collection.objects.link(obj)
+bpy.context.view_layer.layer_collection.children["Kit"].exclude = True
+try:
+    cube.instance_collection = kit
+except RuntimeError as e:
+    refused = "is in it" in str(e)
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/kit.glb")
+bpy.ops.wm.open_mainfile(filepath="/tmp/kit.glb")
+kept = [sorted(o.name for o in bpy.data.objects), [tuple(o.location) for o in bpy.data.objects if o.instance_collection], bpy.data.collections["Kit"].instance_offset[:],
+    bpy.context.view_layer.layer_collection.children["Kit"].exclude, bpy.data.objects["Brick"].visible_get(), bpy.data.collections["Kit"].users]
+bpy.ops.export_scene.gltf(filepath="/tmp/shows.glb")
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.gltf(filepath="/tmp/shows.glb")
+result = [refused, *kept, len([o for o in bpy.data.objects if o.type == "MESH"]), len(bpy.data.meshes)]`);
+    expect(r).toEqual([true, ['Brick', 'Shows0', 'Shows1', 'Shows2'], [[0, 0, 0], [2, 0, 0], [4, 0, 0]], [0, 0, 1], true, false, 4, 4, 1]);
   });
 });

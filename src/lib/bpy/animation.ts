@@ -5,7 +5,7 @@ import { CONSTRAINT_RNA, type Constraint } from './constraints';
 import { at, f32 } from './math';
 import { playing, slotOfStrip, stripAt, tracksOf } from './nla';
 import type { Placed } from './placed';
-import { Armature, BpyError, Mesh, Obj, unsupported, type Action, type ActionSlot, type Animated, type Blend, type FCurve, type Interpolation, type Key } from './scene';
+import { Armature, BpyError, Curve, Mesh, Obj, unsupported, type Action, type ActionSlot, type Animated, type Blend, type FCurve, type Interpolation, type Key } from './scene';
 import { blenderHas } from './rna';
 import type { ShapeKey } from './shapes';
 
@@ -25,6 +25,9 @@ const PLACE: Record<string, Keyed<Placed> | undefined> = {
 const KEYED: Record<string, Keyed<Obj> | undefined> = {
   ...PLACE,
   delta_location: { get: (o) => o.deltaLocation, set: (o, i, v) => (o.deltaLocation[i] = v) },
+  delta_rotation_euler: { get: (o) => o.deltaRotationEuler, set: (o, i, v) => (o.deltaRotationEuler[i] = v) },
+  delta_rotation_quaternion: { get: (o) => o.deltaRotationQuaternion, set: (o, i, v) => (o.deltaRotationQuaternion[i] = v) },
+  delta_scale: { get: (o) => o.deltaScale, set: (o, i, v) => (o.deltaScale[i] = v) },
   hide_viewport: { get: (o) => [Number(o.hideViewport)], set: (o, _i, v) => (o.hideViewport = v >= 0.5) },
   hide_render: { get: (o) => [Number(o.hideRender)], set: (o, _i, v) => (o.hideRender = v >= 0.5) }
 };
@@ -65,6 +68,13 @@ function heldBy(c: Constraint | undefined, prop: string): Held | undefined {
   const kind = CONSTRAINT_RNA[c.type]?.[prop]?.t ?? '';
   return ['bool', 'int', 'float'].includes(kind) ? { get: () => [Number(c.settings.get(prop))], set: (_i, v) => void c.settings.set(prop, kind === 'bool' ? v >= 0.5 : kind === 'int' ? Math.round(v) : v) } : undefined;
 }
+const CURVE: Record<string, Keyed<Curve> | undefined> = { eval_time: { get: (o) => [o.evalTime ?? 0], set: (o, _i, v) => (o.evalTime = v) } };
+
+/** What kind of thing a slot moves */
+export type Moved = 'object' | 'shapes' | 'curve';
+export const movedBy = (o: Animated): Moved => (o instanceof Mesh ? 'shapes' : o instanceof Curve ? 'curve' : 'object');
+export const slotMoves = ({ shapes, curve }: ActionSlot): Moved => (shapes ? 'shapes' : curve ? 'curve' : 'object');
+
 /** What a path names: nothing where there is not such a bone or shape key */
 function held(o: Animated, path: string): Held | undefined {
   const of = <T>(x: T, prop: Keyed<T> | undefined): Held | undefined => prop && { get: () => prop.get(x), set: (i, v) => prop.set(x, i, v) };
@@ -74,6 +84,7 @@ function held(o: Animated, path: string): Held | undefined {
     return key && of(key, SHAPE[prop]);
   }
   if (shape !== undefined) return undefined;
+  if (o instanceof Curve) return of(o, CURVE[prop]);
   const b = bone !== undefined && o.data instanceof Armature ? o.data.bones.find((x) => x.name === bone) : undefined;
   if (bone !== undefined && !b) return undefined;
   const on = onConstraint(prop);
@@ -81,18 +92,19 @@ function held(o: Animated, path: string): Held | undefined {
   return !b ? of(o, KEYED[prop]) : of(poseOf(o.pose, b.id), PLACE[prop]);
 }
 
-/** Fails for a path that names nothing that takes keys, on an object or, with shapes, on the shape keys of a mesh. A property may be named beside the bone or key whose it is (within) */
-export function checkPath(path: string, fn: string, shapes: boolean, within?: string): void {
+/** Fails for a path that names nothing that takes keys, on what a slot of this kind moves. A property may be named beside the bone or key whose it is (within) */
+export function checkPath(path: string, fn: string, moved: Moved, within?: string): void {
   const { bone, shape, prop } = partsOf(within === undefined ? path : `${within}.${path}`);
   if (/^(data|shape_keys)\./.test(prop)) throw new BpyError('ValueError', `${fn} path spans ID blocks`);
-  const on = shapes ? undefined : onConstraint(prop);
+  const shapes = moved === 'shapes';
+  const on = moved === 'object' ? onConstraint(prop) : undefined;
   // From a posed bone Blender does not find what its constraints have
   if (on && (within === undefined || !path.startsWith('constraints['))) {
     if (/target$|_space$|^(name|type)$/.test(on.prop)) throw new BpyError('TypeError', `${fn} property "${path}" not animatable`);
     return;
   }
-  const known = shapes ? (shape === undefined ? {} : SHAPE) : bone === undefined ? KEYED : PLACE;
-  const type = shapes ? (shape === undefined ? 'Key' : 'ShapeKey') : bone === undefined ? 'Object' : 'PoseBone';
+  const known = moved === 'curve' ? CURVE : shapes ? (shape === undefined ? {} : SHAPE) : bone === undefined ? KEYED : PLACE;
+  const type = moved === 'curve' ? 'Curve' : shapes ? (shape === undefined ? 'Key' : 'ShapeKey') : bone === undefined ? 'Object' : 'PoseBone';
   if (!known[prop]) {
     const [, base = ''] = /^(\w+)(?:\.\w+|\[\d+\])$/.exec(prop) ?? [];
     if (known[base]) throw new BpyError('ValueError', `${fn} path includes index, must be a separate argument`);
@@ -104,7 +116,7 @@ export function checkPath(path: string, fn: string, shapes: boolean, within?: st
 
 /** What a path names, on the thing itself or on a bone or shape key of it (within): its whole path, its numbers, and which of them index asks for, all when it is -1 */
 export function keyedPath(o: Animated, path: string, index: number, fn: string, within?: string): { path: string; values: number[]; items: number[] } {
-  checkPath(path, fn, o instanceof Mesh, within);
+  checkPath(path, fn, movedBy(o), within);
   const whole = within === undefined ? path : `${within}.${path}`;
   const values = held(o, whole)?.get();
   if (!values) throw new BpyError('TypeError', `${fn} property "${path}" not found`);
@@ -120,7 +132,7 @@ export const curvesOf = (o: Animated): FCurve[] => slotOf(o)?.curves ?? [];
 export const everyCurve = (o: Animated): FCurve[] => [...new Set([...curvesOf(o), ...tracksOf(o).flatMap((t) => t.strips.flatMap((s) => slotOfStrip(s)?.curves ?? []))])];
 
 /** Whether a slot is for things of this kind */
-export const suits = (slot: ActionSlot, o: Animated): boolean => !!slot.shapes === o instanceof Mesh;
+export const suits = (slot: ActionSlot, o: Animated): boolean => slotMoves(slot) === movedBy(o);
 const slotName = (o: Animated): string => (o instanceof Mesh ? o.keyName : o.name);
 
 /** Gives something an action: it runs the slot it ran before, or the one of its name, as in Blender */
@@ -129,10 +141,10 @@ export function assignAction(o: Animated, action: Action | null): void {
   o.animation = { ...o.animation, action, slot: action?.slots.find((s) => s.name === last && suits(s, o))?.handle ?? 0, last };
 }
 
-export function newSlot(action: Action, name: string, shapes = false): ActionSlot {
+export function newSlot(action: Action, name: string, moved: Moved = 'object'): ActionSlot {
   let n = name;
-  for (let i = 1; action.slots.some((s) => s.name === n && !!s.shapes === shapes); i++) n = `${name}.${String(i).padStart(3, '0')}`;
-  const slot: ActionSlot = { handle: Math.max(0, ...action.slots.map((s) => s.handle)) + 1, name: n, ...(shapes && { shapes }), curves: null };
+  for (let i = 1; action.slots.some((s) => s.name === n && slotMoves(s) === moved); i++) n = `${name}.${String(i).padStart(3, '0')}`;
+  const slot: ActionSlot = { handle: Math.max(0, ...action.slots.map((s) => s.handle)) + 1, name: n, ...(moved === 'shapes' && { shapes: true }), ...(moved === 'curve' && { curve: true }), curves: null };
   action.slots.push(slot);
   return slot;
 }
@@ -144,14 +156,14 @@ export function bagOf(action: Action, slot: ActionSlot): FCurve[] {
   return (slot.curves ??= []);
 }
 
-/** The curves the keys go to: the action and its slot are made with the first key. An object and the shape keys of its mesh share one, when no other object has the mesh */
+/** The curves the keys go to: the action and its slot are made with the first key. An object and its data (the shape keys of a mesh, a curve) share one, when no other object has the data */
 export function ensureCurves(blend: Blend, o: Animated): FCurve[] {
-  const mesh = o instanceof Mesh ? o : o.data;
-  const users = blend.objects.filter((x) => x.data === mesh);
-  const other = users.length === 1 && mesh instanceof Mesh ? (o === mesh ? users[0] : mesh) : undefined;
+  const data = o instanceof Obj ? o.data : o;
+  const users = blend.objects.filter((x) => x.data === data);
+  const other = users.length === 1 && (data instanceof Mesh || data instanceof Curve) ? (o === data ? users[0] : data) : undefined;
   const action = o.animation?.action ?? other?.animation?.action ?? blend.newAction(`${o.name}Action`);
   if (o.animation?.action !== action) assignAction(o, action);
-  const slot = slotOf(o) ?? newSlot(action, slotName(o), o instanceof Mesh);
+  const slot = slotOf(o) ?? newSlot(action, slotName(o), movedBy(o));
   o.animation = { ...o.animation, action, slot: slot.handle, last: slot.name };
   return bagOf(action, slot);
 }
@@ -312,7 +324,9 @@ export function keepValues(moved: Animated[]): () => void {
   const kept = animated.flatMap((o) => Object.values(KEYED).map((p) => ({ o, p, v: [...(p?.get(o) ?? [])] })));
   const poses = animated.map((o) => ({ o, pose: structuredClone(o.pose) }));
   const constraints = animated.flatMap((o) => o.constraints).map((c) => ({ c, was: { mute: c.mute, influence: c.influence, settings: new Map(c.settings) } }));
+  const times = moved.filter((o) => o instanceof Curve).map((o) => ({ o, was: o.evalTime }));
   return () => {
+    for (const { o, was } of times) o.evalTime = was;
     for (const { o, p, v } of kept) v.forEach((x, i) => p?.set(o, i, x));
     for (const { o, pose } of poses) o.pose = pose;
     for (const { c, was } of constraints) Object.assign(c, was);

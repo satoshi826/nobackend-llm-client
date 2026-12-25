@@ -546,6 +546,7 @@ class FCurve(bpy_struct):
 class Curve(ID):
     __slots__ = ()
     _colls = ("splines", "materials")
+    _methods = ("copy", "animation_data_create", "animation_data_clear", "keyframe_insert", "keyframe_delete")
 
 
 class MetaBall(ID):
@@ -654,6 +655,11 @@ class ViewLayer(bpy_struct):
     __slots__ = ()
     _colls = ("objects",)
     _methods = ("update",)
+
+
+class LayerCollection(bpy_struct):
+    __slots__ = ()
+    _colls = ("children",)
 
 
 class NodeTree(bpy_struct):
@@ -955,6 +961,7 @@ TYPES = {
     "Collection": Collection,
     "Scene": Scene,
     "ViewLayer": ViewLayer,
+    "LayerCollection": LayerCollection,
     "NodeTree": NodeTree,
     "NodeGroup": NodeGroup,
     "NodeTreeInterface": NodeTreeInterface,
@@ -964,7 +971,7 @@ TYPES = {
     "MeshUVLoopLayer": MeshUVLoopLayer,
     "MeshSkinVertexLayer": MeshSkinVertexLayer,
 }
-for _t in ("Kinematic", "CopyLocation", "CopyRotation", "CopyScale", "CopyTransforms", "LimitLocation", "LimitRotation", "LimitScale", "DampedTrack", "TrackTo", "LockedTrack", "StretchTo", "ChildOf"):
+for _t in ("Kinematic", "CopyLocation", "CopyRotation", "CopyScale", "CopyTransforms", "LimitLocation", "LimitRotation", "LimitScale", "DampedTrack", "TrackTo", "LockedTrack", "StretchTo", "ChildOf", "FollowPath", "LimitDistance", "Floor", "Transform", "MaintainVolume", "ClampTo", "Pivot", "Shrinkwrap", "Action", "SplineIK"):
     TYPES[_t + "Constraint"] = Constraint
 # What has lists of elements: the first one brings in their classes (_bpy_elements.py)
 _WITH_ELEMENTS = ("Mesh", "MeshUVLoopLayer", "ColorAttribute", "ShapeKey")

@@ -10,13 +10,14 @@ import { glb, range, Writer } from './gltf-buffer';
 import { materialJson, namesUvs, Textures, usedColors, type UvMaps } from './gltf-material';
 import { DEFAULT_SKIN, influences, Rig, rigOf, TO_GLTF, type SkinOptions } from './gltf-skin';
 import { arr, numOr, obj, type Json } from './gltfread';
-import { at, decompose, det3, f32, identity, invert, mul, mulQuat, normalize, normalizeQuat, normalMatrix, quatToMat, sub, transformDir, type Mat4, type Quat, type Vec3 } from './math';
+import { at, decompose, det3, f32, identity, invert, mul, mulQuat, normalize, normalizeQuat, normalMatrix, quatToMat, scale, sub, transformDir, translation, type Mat4, type Quat, type Vec3 } from './math';
+import { spots, spotted } from './instances';
 import type { MeshData } from './mesh';
 import { metaMesh } from './metaball';
 import { evaluatedMesh, materialSlots } from './modifiers';
 import { triangulate } from './polyfill';
 import { Rows } from './rows';
-import { Armature, Camera, copyInto, Curve, ID, Light, Material, Mesh, MetaBall, type Blend, type Image, type Obj } from './scene';
+import { Armature, BpyError, Camera, copyInto, Curve, ID, Light, Material, Mesh, MetaBall, Obj, type Blend, type Image } from './scene';
 import { openedAt, type ShapeKey } from './shapes';
 import { atOnce } from './stands';
 import { plain, toBase64 } from './values';
@@ -30,6 +31,8 @@ export interface ExportOptions {
   cameras: boolean;
   lights: boolean;
   extras: boolean;
+  /** Whether the nodes of what objects show beside themselves say so (COPY) */
+  copies: boolean;
   copyright: string;
   materials: 'EXPORT' | 'PLACEHOLDER' | 'NONE';
   /** Metaballs go out as the mesh they show, which Blender's exporter leaves out */
@@ -72,6 +75,7 @@ export const DEFAULT_EXPORT: ExportOptions = {
   cameras: false,
   lights: false,
   extras: false,
+  copies: false,
   copyright: '',
   materials: 'EXPORT',
   images: { format: 'AUTO', quality: 0.75 },
@@ -95,6 +99,9 @@ const SQ = Math.SQRT1_2;
 const CORRECTION: Quat = [SQ, -SQ, 0, 0];
 const STILL: Trs = { translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] };
 
+/** What the main file's nodes say in their extras of an object that another shows: its own node is elsewhere */
+export const COPY = 'bpy_instance';
+
 /** An ID's custom properties as extras: not Blender's own, nor values that are not JSON */
 function addExtras(json: Json, { props }: ID, opt: ExportOptions): void {
   const own = [...props].filter(([k]) => !k.startsWith('_') && k !== 'cycles');
@@ -114,12 +121,25 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   const w = new Writer();
   // A camera or light is left out when cameras or lights are not exported, as Blender's exporter does: its children
   // become roots
+  const inFile = (o: Obj): boolean => !(o.type === 'CAMERA' && !opt.cameras) && !(o.type === 'LIGHT' && !opt.lights);
   const shown = blend.visibleObjects();
   const objects = blend
     .sceneObjects()
     .filter((o) => (!opt.useSelection || blend.viewLayer.selected.has(o)) && (!opt.useVisible || shown.includes(o)))
-    .filter((o) => !(o.type === 'CAMERA' && !opt.cameras) && !(o.type === 'LIGHT' && !opt.lights));
-  const exported = new Set(objects);
+    .filter(inFile);
+  /** Objects that are placed together, with the nodes made of them and of their bones: those of the scene, and then those of each collection an object shows */
+  interface Scope {
+    list: Obj[];
+    has: Set<Obj>;
+    nodes: Map<Obj | Bone, number>;
+  }
+  const scopeOf = (list: Obj[]): Scope => ({ list, has: new Set(list), nodes: new Map() });
+  const main = scopeOf(objects);
+  const scopes = [main];
+  let scope = main;
+  /** With those that are there only in the collections others show */
+  const everything = new Set(objects);
+  for (const o of everything) if (o.instanceType === 'COLLECTION') for (const x of o.instanceCollection?.allObjects() ?? []) everything.add(x);
   const nodes: Json[] = [];
   const meshes: Json[] = [];
   const materials: Json[] = [];
@@ -132,18 +152,20 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   /** The ids of the shape keys a mesh of the file has as morph targets, by its index */
   const morphs = new Map<number, number[]>();
   const axes = opt.yUp ? TO_GLTF : identity();
-  const rigs = new Map(objects.flatMap((o): [Obj, Rig][] => (o.data instanceof Armature ? [[o, new Rig(o, o.data, opt.skin.deforming)]] : [])));
-  const skinned = new Map(opt.skin.on ? objects.flatMap((o): [Obj, Rig][] => [rigOf(o, rigs)].flatMap((rig) => (rig ? [[o, rig]] : []))) : []);
+  const rigs = new Map([...everything].flatMap((o): [Obj, Rig][] => (o.data instanceof Armature ? [[o, new Rig(o, o.data, opt.skin.deforming)]] : [])));
+  const skinned = new Map(opt.skin.on ? [...everything].flatMap((o): [Obj, Rig][] => [rigOf(o, rigs)].flatMap((rig) => (rig ? [[o, rig]] : []))) : []);
   /** Where an object stands, a camera or a light with the turn glTF gives it */
   const worldMatrix = (o: Obj): Mat4 => {
     let m = o.matrixWorld;
+    // An object stands where the point of the collection it shows is
+    if (o.instanceType === 'COLLECTION' && o.instanceCollection) m = mul(m, translation(scale(o.instanceCollection.instanceOffset, -1)));
     if ((o.type === 'CAMERA' && opt.cameras) || (o.type === 'LIGHT' && opt.lights)) m = mul(m, opt.yUp ? quatToMat(CORRECTION) : quatToMat([1, 0, 0, 0]));
     return m;
   };
   /** The nearest exported ancestor: a node's parent in the file */
   const exportedParent = (o: Obj): Obj | null => {
     let p = o.parent;
-    while (p && !exported.has(p)) p = p.parent;
+    while (p && !scope.has.has(p)) p = p.parent;
     return p;
   };
 
@@ -250,7 +272,6 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   const now = blend.scene.frameCurrent + blend.scene.subframe;
   if (animated) animator(blend.animated)(opt.currentFrame ? now : 0);
 
-  const nodeOf = new Map<Obj | Bone, number>();
   /** A node with its place, whose children come before it */
   const addNode = (node: Json, { translation, rotation, scale }: Trs, of: Obj | Bone, children: () => number[]): number => {
     const T = translation.map((x) => near(x, 0));
@@ -261,7 +282,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     if (T.some((x) => x !== 0)) node.translation = T;
     nodes.push(node);
     const index = nodes.length - 1;
-    nodeOf.set(of, index);
+    scope.nodes.set(of, index);
     const kids = children();
     if (kids.length) node.children = kids;
     return index;
@@ -269,44 +290,78 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   const childrenOf = (o: Obj, bone?: Bone): number[] => {
     const rig = rigs.get(o);
     return [
-      ...objects.filter((c) => exportedParent(c) === o && heldBy(c) === bone).sort(byName).map(makeNode),
+      // Those an object spreads over its mesh are there only
+      ...(spreads(o) ? [] : scope.list.filter((c) => exportedParent(c) === o && heldBy(c) === bone).sort(byName).map((c) => makeNode(c))),
       ...(rig?.bones.filter((b) => rig.above(b) === bone) ?? []).map((b) => addNode({ name: b.name }, trs(o, b, worldMatrix, !opt.skin.rest), b, () => childrenOf(o, b)))
     ];
   };
-  const makeNode = (o: Obj): number => {
+  const spreads = (o: Obj): boolean => (o.instanceType === 'VERTS' || o.instanceType === 'FACES') && o.data instanceof Mesh;
+  /** What an object shows beside itself, under its node */
+  const shownBy = (o: Obj): number[] => {
+    const outer = scope;
+    /** The nodes of others in a scope of their own */
+    const within = (list: Obj[], make: () => number[]): number[] => {
+      if (nodes.length > MOST_NODES) throw new BpyError('RuntimeError', `What "${o.name}" and others show makes more than ${MOST_NODES} objects`);
+      scope = scopeOf(list);
+      scopes.push(scope);
+      const made = make();
+      scope = outer;
+      return made;
+    };
+    if (o.instanceType === 'COLLECTION' && o.instanceCollection) {
+      const list = o.instanceCollection.allObjects().filter(inFile);
+      return within(list, () => list.filter((c) => !exportedParent(c)).sort(byName).map((c) => makeNode(c)));
+    }
+    if (!spreads(o) || !(o.data instanceof Mesh)) return [];
+    const below = (of: Obj): Obj[] => outer.list.filter((c) => c.parent === of).flatMap((c) => [c, ...below(c)]);
+    const all = below(o);
+    const own = invert(worldMatrix(o));
+    return spots(o, evaluate(o, o.data, true)).flatMap((spot) => all.flatMap((c) => within([c], () => [makeNode(c, trsOf(mul(own, spotted(worldMatrix(c), spot)), opt.yUp))])));
+  };
+  // What a curve or a metaball makes, a camera or a light, made once for all that show it
+  const made = new Map<Obj, number>();
+  const once = (o: Obj, make: () => number): number => {
+    const index = made.get(o) ?? make();
+    made.set(o, index);
+    return index;
+  };
+  /** place: where it is from the node above, when it is not where the scene has it */
+  const makeNode = (o: Obj, place?: Trs): number => {
     const node: Json = { name: o.name };
-    if (o.data instanceof Mesh) {
+    if (o.data instanceof Mesh && !(spreads(o) && !o.showInstancerForRender)) {
       const mi = mesh(o, o.data);
       if (mi !== undefined) node.mesh = mi;
     }
     // A curve goes out as the mesh it makes, named after the curve, as Blender's exporter does
     if (o.data instanceof Curve || (o.data instanceof MetaBall && opt.metaballs)) {
-      const slots = Array.from({ length: Math.max(o.slotCount, 0) }, (_, i) => o.slotMaterialAt(i));
-      const prims = primitives(o.data instanceof Curve ? curveToMesh(o.data) : metaMesh(o, blend), slots, opt, w, material);
-      if (prims.length) {
-        meshes.push({ name: o.data.name, primitives: prims });
-        node.mesh = meshes.length - 1;
-      }
+      const { data } = o;
+      const mi = once(o, () => {
+        const slots = Array.from({ length: Math.max(o.slotCount, 0) }, (_, i) => o.slotMaterialAt(i));
+        const prims = primitives(data instanceof Curve ? curveToMesh(data) : metaMesh(o, blend), slots, opt, w, material);
+        return prims.length ? meshes.push({ name: data.name, primitives: prims }) - 1 : -1;
+      });
+      if (mi >= 0) node.mesh = mi;
     }
     if (o.data instanceof Camera && opt.cameras) {
-      cameras.push(cameraJson(o.data, blend, opt));
-      node.camera = cameras.length - 1;
+      const { data } = o;
+      node.camera = once(o, () => cameras.push(cameraJson(data, blend, opt)) - 1);
     }
     if (o.data instanceof Light && opt.lights) {
       const l = lightJson(o.data, opt.lighting);
       if (l) {
-        lights.push(l);
-        node.extensions = { KHR_lights_punctual: { light: lights.length - 1 } };
+        node.extensions = { KHR_lights_punctual: { light: once(o, () => lights.push(l) - 1) } };
         used.add('KHR_lights_punctual');
       }
     }
     addExtras(node, o, opt);
-    return addNode(node, skinned.has(o) ? STILL : trs(o), o, () => childrenOf(o));
+    if (opt.copies && scope !== main) node.extras = { ...obj(node.extras), [COPY]: true };
+    return addNode(node, place ?? (skinned.has(o) ? STILL : trs(o)), o, () => [...(place ? [] : childrenOf(o)), ...shownBy(o)]);
   };
-  const roots = atOnce(() => objects.filter((o) => !exportedParent(o)).sort(byName).map(makeNode));
+  const roots = atOnce(() => objects.filter((o) => !exportedParent(o)).sort(byName).map((o) => makeNode(o)));
 
   const skins: Json[] = [];
-  for (const [o, rig] of opt.skin.on ? rigs : []) {
+  for (const { nodes: nodeOf } of opt.skin.on ? scopes : []) for (const [o, rig] of rigs) {
+    if (!nodeOf.has(o)) continue;
     const joints = rig.bones.map((b) => nodeOf.get(b));
     if (rig.still) {
       const [, x, y, z] = CORRECTION;
@@ -327,24 +382,34 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   const moves = (o: Obj): boolean => {
     if (skinned.has(o)) return false;
     for (let x: Obj | null = o; x; x = x.parent) {
-      if (x !== o && exported.has(x) && !skinned.has(x)) return false;
+      if (x !== o && main.has.has(x) && !skinned.has(x)) return false;
       if (x.constraints.some((c) => c.bone === undefined) || everyCurve(x).some((c) => partsOf(c.path).bone === undefined)) return true;
     }
     return false;
   };
   const animations = animated && opt.animation ? animationsJson(blend, opt.animation, [...objects].sort(byName), {
-    node: (o, bone) => nodeOf.get(bone ?? o),
+    node: (o, bone) => main.nodes.get(bone ?? o),
     // Blender's exporter leaves out the turn of a camera or light above an animated node
     trs: moved,
     joints: (o) => rigs.get(o)?.bones ?? [],
     moves,
     weights: (o) => {
       const { data } = o;
-      const ids = morphs.get(numOr(nodes[nodeOf.get(o) ?? -1]?.mesh, -1));
+      const ids = morphs.get(numOr(nodes[main.nodes.get(o) ?? -1]?.mesh, -1));
       return data instanceof Mesh && ids ? () => ids.map((id) => data.data.shapes.find((k) => k.id === id)?.value ?? 0) : undefined;
     },
     store: (v, type) => w.samples(v, type)
   }) : [];
+  // The nodes of those in the collections others show move with them
+  if (scopes.length > 1) {
+    const of = new Map([...main.nodes].map(([o, node]) => [node, o]));
+    const copies = (node: number): number[] => {
+      const o = of.get(node);
+      const above = o instanceof Obj ? exportedParent(o) : null;
+      return o ? scopes.slice(1).flatMap((s) => (!above || s.has.has(above) ? (s.nodes.get(o) ?? []) : [])) : [];
+    };
+    for (const a of animations) a.channels = arr(a.channels).flatMap((c) => [c, ...copies(numOr(obj(obj(c).target).node, -1)).map((node) => ({ ...obj(c), target: { ...obj(obj(c).target), node } }))]);
+  }
   if (animated) animator(blend.animated)(now);
 
   const scene: Json = { name: blend.scene.name, nodes: roots };
@@ -374,6 +439,9 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   if (opt.format === 'GLTF_SEPARATE') return w.accessors.length ? [{ suffix: '', bytes: json }, { suffix: '.bin', bytes: bin }] : [{ suffix: '', bytes: json }];
   return [{ suffix: '', bytes: glb(json, w.accessors.length ? bin : undefined) }];
 }
+
+/** More nodes than any scene has: a few objects that show one another's collections may stand for millions */
+const MOST_NODES = 300_000;
 
 const byName = (a: Obj, b: Obj) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 

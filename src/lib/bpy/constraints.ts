@@ -1,9 +1,12 @@
 // The constraints of objects and of posed bones: each takes where its owner stands, and gives where it is to stand by its
 // target or by its limits. What each makes of them was measured in Blender 5.3 (bpy-diff); IK is in ik.ts, and who
 // stands where is worked out in stands.ts
+import { curveOf, pathOf } from './constraint-path';
 import RNA from './constraint-rna.json';
-import { add, at, axisAngleToQuat, cross, det3, dot, eulerToMat, f32, identity, invert, length, matToEuler, matToQuat, mul, normalize, quatToMat, scale, slerp, sub, type Mat4, type Vec3 } from './math';
+import { add, at, axisAngleToQuat, cross, det3, dot, eulerToMat, f32, identity, invert, length, matToEuler, matToQuat, mul, mulQuat, normalize, quatToMat, scale, slerp, sub, transformDir, transformPoint, type Mat4, type Vec3 } from './math';
+import type { Obj } from './scene';
 import { settingsRna } from './settings';
+import { rotate } from './spline';
 
 /** A constraint of an object, or of a bone it poses: they are worked out in order */
 export interface Constraint {
@@ -30,6 +33,8 @@ export interface Stand {
   space(name: string): Mat4;
   /** The order of its rotation's angles */
   order: string;
+  /** The object a target that is no bone names */
+  obj?: Obj;
   /** A bone at rest from its armature, and its end in the world */
   rest?: Mat4;
   tail?: Vec3;
@@ -52,10 +57,26 @@ function upright(m: Mat4): Mat4 {
 const placed = (turn: Mat4, size: Vec3, p: Vec3): Mat4 => fromColumns(scale(column(turn, 0), size[0]), scale(column(turn, 1), size[1]), scale(column(turn, 2), size[2]), p);
 const moved = (m: Mat4, p: Vec3): Mat4 => placed(m, [1, 1, 1], p);
 
+/** Halfway between a matrix and the other one's transpose */
+const mean = (m: Mat4, other: Mat4): Mat4 => {
+  const x = (k: number): number => (at(m, k) + at(other, (k % 4) * 4 + Math.floor(k / 4))) / 2;
+  return [x(0), x(1), x(2), x(3), x(4), x(5), x(6), x(7), x(8), x(9), x(10), x(11), x(12), x(13), x(14), x(15)];
+};
+/** The rotation nearest to a matrix: its turn without its size or its shear */
+function nearest(m: Mat4): Mat4 {
+  if (det3(m) <= 0) return turnOf(m);
+  let r = moved(m, [0, 0, 0]);
+  for (let i = 0; i < 20; i++) {
+    const back = invert(r);
+    r = mean(r, back);
+  }
+  return r;
+}
+
 /** Part of the way from one matrix to another: the turn, the size and the place each by itself */
 function between(a: Mat4, b: Mat4, t: number): Mat4 {
   if (t >= 1) return b;
-  const [ra, rb] = [turnOf(a), turnOf(b)];
+  const [ra, rb] = [nearest(a), nearest(b)];
   const [sa, sb] = [mul(invert(ra), moved(a, [0, 0, 0])), mul(invert(rb), moved(b, [0, 0, 0]))];
   const turn = quatToMat(slerp(matToQuat(ra), matToQuat(rb), t));
   const [p, q] = [origin(a), origin(b)];
@@ -94,6 +115,8 @@ interface Task {
   c: Constraint;
   m: Mat4;
   target: Mat4;
+  /** What the target is, when there is one */
+  aim: Stand | undefined;
   order: string;
   on: (name: string) => boolean;
   num: (name: string) => number;
@@ -206,12 +229,144 @@ const SOLVE: Partial<Record<string, (t: Task) => Mat4>> = {
     const turn = keep === 'SWING_Y' ? mul(shortest(normalize(column(m, 1)), y), turnOf(m)) : keep === 'PLANE_X' ? axes(1, y, 0, across(x, y)) : axes(1, y, 2, across(z, y));
     return placed(turn, each((i) => at(sizes(m), i) * at(wide, i)), origin(m));
   },
+  TRANSFORM: transformation,
+  CLAMP_TO: clampTo,
+  FOLLOW_PATH: followPath,
+  LIMIT_DISTANCE: limitDistance,
+  FLOOR: floor,
+  PIVOT: pivot,
+  MAINTAIN_VOLUME: maintainVolume,
   CHILD_OF: ({ c, m, target, order, on }) => {
     const p = mul(mul(taken(c, target, order), taken(c, c.inverse ?? identity(), order)), m);
     // What the parent's place does not move stays the owner's own
     return moved(p, each((i) => at(origin(on(`use_location_${AXES[i]}`) ? p : m), i)));
   }
 };
+/** Along a curve: how far is told by the constraint, or by the curve's own time */
+function followPath({ c, m, aim, on, num }: Task): Mat4 {
+  const object = aim?.obj;
+  const curve = object && curveOf(object);
+  const path = object && curve?.usePath ? pathOf(object) : undefined;
+  if (!object || !curve || !path) return m;
+  const t = on('use_fixed_location') ? num('offset_factor') : ((curve.evalTime ?? 0) - num('offset')) / (curve.pathDuration ?? 100);
+  const here = path.at(t);
+  const world = object.matrixWorld;
+  const [i, sign] = axisOf(c.settings.get('forward_axis'));
+  const [j] = axisOf(c.settings.get('up_axis'));
+  const along = on('use_curve_follow') && i !== j ? axes(i, scale(rotate(here.turn, [0, 1, 0]), sign), j, rotate(here.turn, [1, 0, 0])) : identity();
+  // The owner's own place is one in the frame on the curve. Its axes turn with the frame's, each kept at length 1; when
+  // they are sized by the curve's radius, the curve object's size sizes them too
+  const turned = moved(mul(mul(world, along), turnOf(m)), [0, 0, 0]);
+  const radius = on('use_curve_radius');
+  return placed(radius ? turned : turnOf(turned), scale(sizes(m), radius ? here.radius : 1), transformPoint(world, add(here.co, transformDir(along, origin(m)))));
+}
+
+/** Keeps the owner within a distance of the target, outside it, or at it */
+function limitDistance({ c, m, target, num }: Task): Mat4 {
+  const [p, q] = [origin(m), origin(target)];
+  const way = sub(p, q);
+  const [far, limit] = [length(way), num('distance')];
+  const mode = c.settings.get('limit_mode');
+  const moves = mode === 'LIMITDIST_ONSURFACE' || (mode === 'LIMITDIST_OUTSIDE' ? far < limit : far > limit);
+  // A distance of 0 is not told yet: it is taken from where the owner first is
+  return limit && far && moves ? moved(m, add(q, scale(way, limit / far))) : m;
+}
+
+/** A floor at the target, on one side of which the owner stays: across an axis of the world, or of the target */
+function floor({ c, m, target, on, num }: Task): Mat4 {
+  const [i, sign] = axisOf(c.settings.get('floor_location'));
+  // Turned with the target, the offset is told in its axis, size and all
+  const up: Vec3 = on('use_rotation') ? column(target, i) : each((k) => Number(k === i));
+  const normal = normalize(up);
+  const p = origin(m);
+  const [height, level] = [dot(sub(p, origin(target)), normal), num('offset') * length(up)];
+  return (height - level) * sign < 0 ? moved(m, add(p, scale(normal, level - height))) : m;
+}
+
+/** Puts the owner on a curve: as far along it as the owner is between the curve's bounds on one axis */
+function clampTo({ c, m, aim, on }: Task): Mat4 {
+  const object = aim?.obj;
+  const curve = object && curveOf(object);
+  const path = object && curve?.usePath ? pathOf(object) : undefined;
+  if (!object || !path) return m;
+  // The bounds are the curve's own, each place as wide as its radius, whatever stands it elsewhere
+  const low = each((k) => Math.min(...path.stops.map((s) => at(s.co, k) - s.radius)));
+  const size = each((k) => Math.max(...path.stops.map((s) => at(s.co, k) + s.radius)) - at(low, k));
+  const main = 'XYZ'.indexOf(String(c.settings.get('main_axis')).slice(-1));
+  const axis = main >= 0 ? main : size.indexOf(Math.max(...size));
+  const along = at(size, axis) ? (at(origin(m), axis) - at(low, axis)) / at(size, axis) : 0;
+  const t = on('use_cyclic') ? along - Math.floor(along) : Math.max(0, Math.min(1, along));
+  return moved(m, transformPoint(object.matrixWorld, path.at(t).co));
+}
+
+/** Turns the owner about a point: an offset from the target, or without one from its own place or from the origin */
+function pivot({ c, m, target, aim, order, on }: Task): Mat4 {
+  const range = String(c.settings.get('rotation_range'));
+  if (range !== 'ALWAYS_ACTIVE') {
+    const angle = at(matToEuler(turnOf(m), order), 'XYZ'.indexOf(range.slice(-1)));
+    if (range.startsWith('N') ? angle >= 0 : angle <= 0) return m;
+  }
+  const told = c.settings.get('offset');
+  const offset = each((i) => (Array.isArray(told) ? Number(told[i]) : 0));
+  const p = origin(m);
+  const point = aim ? add(origin(target), offset) : on('use_relative_location') ? add(p, offset) : offset;
+  return moved(m, add(point, transformDir(turnOf(m), sub(p, point))));
+}
+
+/** Sizes two axes by what the third leaves of a volume */
+function maintainVolume({ c, m, num }: Task): Mat4 {
+  const free = 'XYZ'.indexOf(String(c.settings.get('free_axis')).slice(-1));
+  const s = sizes(m);
+  const mode = c.settings.get('mode');
+  const taken = mode === 'STRICT' ? s[0] * s[1] * s[2] : mode === 'UNIFORM' ? at(s, free) ** 3 : at(s, free);
+  const k = taken ? Math.sqrt(num('volume') / taken) : 1;
+  return placed(m, each((i) => (i === free ? 1 : k)), origin(m));
+}
+
+/** A target's rotation as the three numbers Transformation reads of it */
+function turnsOf(m: Mat4, mode: string): Vec3 {
+  if (mode !== 'QUATERNION' && !mode.startsWith('SWING_TWIST')) return matToEuler(upright(m), mode);
+  const q = matToQuat(upright(m));
+  const axis = 'XYZ'.indexOf(mode.slice(-1));
+  const angle = (x: number): number => 2 * Math.asin(Math.max(-1, Math.min(1, x)));
+  if (mode === 'QUATERNION') return each((i) => angle(at(q, i + 1)));
+  // Its turn about one axis, and the swing that is left before it
+  const twist = 2 * Math.atan2(at(q, axis + 1), q[0]);
+  const about: Vec3 = each((i) => (i === axis ? 1 : 0));
+  const swing = mulQuat(q, axisAngleToQuat(about, -twist));
+  return each((i) => (i === axis ? twist : angle(at(swing, i + 1))));
+}
+
+/** Maps where the target is, how it is turned or how big, to one of these of the owner */
+function transformation({ c, m, target, aim, order, on, num }: Task): Mat4 {
+  const [from, to] = [String(c.settings.get('map_from')), String(c.settings.get('map_to'))];
+  const chosen = (key: string, auto: string): string => {
+    const v = String(c.settings.get(key));
+    return v === 'AUTO' ? auto : v;
+  };
+  const suffix = (kind: string): string => (kind === 'ROTATION' ? '_rot' : kind === 'SCALE' ? '_scale' : '');
+  const source = from === 'LOCATION' ? origin(target) : from === 'SCALE' ? scale(sizes(target), det3(target) < 0 ? -1 : 1) : turnsOf(target, chosen('from_rotation_mode', aim?.order ?? order));
+  const mapped = each((i) => {
+    const x = AXES[i] ?? 'x';
+    const axis = String(c.settings.get(`map_to_${x}_from`));
+    const j = 'XYZ'.indexOf(axis);
+    const range = (end: string): number => num(`from_${end}_${axis.toLowerCase()}${suffix(from)}`);
+    const [low, high, value] = [range('min'), range('max'), at(source, j)];
+    const held = on('use_motion_extrapolate') ? value : value < low ? low : value > high ? high : value;
+    const share = high === low ? 0 : (held - low) / (high - low);
+    const [least, most] = [num(`to_min_${x}${suffix(to)}`), num(`to_max_${x}${suffix(to)}`)];
+    return least + (most - least) * share;
+  });
+  if (to === 'LOCATION') return moved(m, c.settings.get('mix_mode') === 'ADD' ? add(origin(m), mapped) : mapped);
+  const own = sizes(m);
+  if (to === 'SCALE') return placed(turnOf(m), c.settings.get('mix_mode_scale') === 'MULTIPLY' ? each((i) => at(own, i) * at(mapped, i)) : mapped, origin(m));
+  const o = chosen('to_euler_order', order);
+  const [turn, was] = [eulerToMat(mapped, o), turnOf(m)];
+  const mix = c.settings.get('mix_mode_rot');
+  const mixed = mix === 'ADD' ? eulerToMat(add(matToEuler(was, o), mapped), o) : mix === 'BEFORE' ? mul(turn, was) : mix === 'AFTER' ? mul(was, turn) : turn;
+  return placed(mixed, own, origin(m));
+}
+
 /** What Child Of takes of a parent's place, or of where it counts from */
 function taken({ settings }: Constraint, m: Mat4, order: string): Mat4 {
   const [p, e, s] = [origin(m), matToEuler(turnOf(m), order), sizes(m)];
@@ -227,13 +382,17 @@ const limits = (v: Vec3, on: Task['on'], num: Task['num']): Vec3 =>
 
 /** Those that are worked out here (IK in ik.ts); others are kept as they are in a file */
 export const SOLVED = ['IK', ...Object.keys(SOLVE)];
-const NO_TARGET = new Set(['LIMIT_LOCATION', 'LIMIT_ROTATION', 'LIMIT_SCALE']);
+const NO_TARGET = new Set(['LIMIT_LOCATION', 'LIMIT_ROTATION', 'LIMIT_SCALE', 'PIVOT', 'MAINTAIN_VOLUME']);
 
-/** Keeps what a constraint takes from where its target first is: Stretch To its length, Child Of the place it counts from */
+/** Keeps what a constraint takes from where its target first is: Stretch To its length, Limit Distance its distance, Child Of the place it counts from */
 export function settleConstraint(c: Constraint, owner: Stand, target: Stand): void {
   if (c.type === 'STRETCH_TO' && !c.settings.get('rest_length')) {
     const m = mul(invert(owner.space(c.ownerSpace)), owner.world);
     c.settings.set('rest_length', f32(length(sub(origin(seen(c, owner, target)), origin(m))) / at(sizes(m), 1)));
+  }
+  if (c.type === 'LIMIT_DISTANCE' && !c.settings.get('distance')) {
+    const m = mul(invert(owner.space(c.ownerSpace)), owner.world);
+    c.settings.set('distance', f32(length(sub(origin(seen(c, owner, target)), origin(m)))));
   }
   if (c.type !== 'CHILD_OF' || c.settings.get('set_inverse_pending') !== true) return;
   c.inverse = childInverse(c, owner, target);
@@ -257,6 +416,7 @@ export function constrain(c: Constraint, owner: Stand, target: Stand | undefined
     c,
     m: mul(invert(from), owner.world),
     target: target ? seen(c, owner, target) : identity(),
+    aim: target,
     order: orderOf(c, owner),
     on: (name) => settings.get(name) === true,
     num: (name) => Number(settings.get(name))

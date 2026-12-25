@@ -142,16 +142,27 @@ function byName(list: unknown[]): Map<string, Json> {
   return m;
 }
 
-/** The nodes' names: a bone's after its skin's, since bones of several skins may share one */
+/** The nodes' names: a bone's after its skin's, since bones of several skins may share one; and those of several nodes with where each is */
 function nodeNames(g: Gltf): string[] {
-  const names = arr(g.json.nodes).map((n) => String(rec(n).name));
+  const nodes = arr(g.json.nodes).map(rec);
+  const names = nodes.map((n) => String(n.name));
   for (const s of arr(g.json.skins).map(rec)) for (const j of arr(s.joints)) names[Number(j)] = `${String(s.name)}/${names[Number(j)] ?? ''}`;
-  return names;
+  const above = new Map(nodes.flatMap((n, i) => arr(n.children).map((c): [number, number] => [Number(c), i])));
+  const placed = (i: number): string => {
+    const up = above.get(i);
+    const at = arr(nodes[i]?.translation ?? [0, 0, 0]).map((x) => (Math.round(Number(x) * 100 + 0.27) / 100 + 0).toFixed(2));
+    return `${up === undefined ? '' : `${placed(up)}/`}${names[i] ?? ''}(${at.join()})`;
+  };
+  const count = new Map<string, number>();
+  for (const n of names) count.set(n, (count.get(n) ?? 0) + 1);
+  return names.map((n, i) => ((count.get(n) ?? 0) > 1 ? placed(i) : n));
 }
 /** The meshes' names: with the node's too where several have one, as objects that share a mesh bones move */
 function meshNames(g: Gltf): string[] {
   const names = arr(g.json.meshes).map((m) => String(rec(m).name));
-  return names.map((name, i) => (names.filter((n) => n === name).length > 1 ? `${name}@${String(rec(arr(g.json.nodes).find((n) => rec(n).mesh === i)).name)}` : name));
+  const users = names.map((_, i) => String(rec(arr(g.json.nodes).find((n) => rec(n).mesh === i)).name));
+  // Blender writes the mesh of an object with modifiers once for each time it is shown
+  return names.map((name, i) => (new Set(users.filter((_, k) => names[k] === name)).size > 1 ? `${name}@${users[i] ?? ''}` : name));
 }
 const named = (list: unknown[], names: string[]): Map<string, Json> => new Map(list.map((x, i) => [names[i] ?? '', rec(x)]));
 

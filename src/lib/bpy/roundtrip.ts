@@ -348,7 +348,7 @@ export function saveMain(s: Session, path: string): void {
   // Saving leaves the objects as the script has them
   const drawn = new Map<Image, number>();
   const restore = keepValues(s.blend.animated.filter((o) => everyCurve(o).length));
-  const out = exportGltf(s.blend, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, metaballs: true, cameras: true, lights: true, extras: true, currentFrame: true, skin: { ...DEFAULT_EXPORT.skin, rest: false }, morph: { ...DEFAULT_EXPORT.morph, whole: true } }, `${base}.bin`, (o, me, posed) => {
+  const out = exportGltf(s.blend, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, metaballs: true, cameras: true, lights: true, extras: true, copies: true, currentFrame: true, skin: { ...DEFAULT_EXPORT.skin, rest: false }, morph: { ...DEFAULT_EXPORT.morph, whole: true } }, `${base}.bin`, (o, me, posed) => {
     const data = evaluatedShapes(o, me, posed);
     if (!data) s.messages.push(`Warning: the shape keys of ${o.name} do not move in the saved file: its modifiers make another number of faces from some of them. Apply the modifiers before adding shape keys.`);
     return data ?? evaluatedMesh(o, me, posed);

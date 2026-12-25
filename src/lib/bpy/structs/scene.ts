@@ -6,12 +6,12 @@ import { f32 } from '../math';
 import { RENDER_RNA } from '../render-settings';
 import { titled } from '../rna';
 import { Blend, BpyError, Camera, Collection, ID, ID_TYPES, isIdKind, isObjectData, Obj, unsupported, World, type IdKind, type Light, type LightType, type Scene, type ViewLayer } from '../scene';
-import { argument, ASSIGN, bool, enumOf, fromBase64, int, num, pointer, pyType, sequence, str, vec3 } from '../values';
+import { argument, ASSIGN, bool, enumOf, fromBase64, int, num, pointer, pyType, refOf, sequence, str, vec3 } from '../values';
 import { animated } from './animation';
 import { textureType } from './material';
 import { settingProp } from './modifier';
 import { fillMesh, meshName } from './object';
-import { choice, color, datablock, fixed, flag, float, ids, integer, objects, ofKind, type List, type Place, type Prop, type Props, type Struct } from './struct';
+import { choice, color, datablock, fixed, flag, float, ids, integer, objects, ofKind, vector, type List, type Place, type Prop, type Props, type Struct } from './struct';
 
 /** What bpy.data.<kind>.new gives */
 const newData = (b: Blend, kind: IdKind, a: unknown[]): ID => {
@@ -174,7 +174,7 @@ export const sceneStructs = {
     props: { hide_viewport: { get: (o) => o.hideViewport, set: (o, v, p) => {
           o.hideViewport = bool(v, p.what, p.float);
           p.s.blend.dropHidden();
-        } }, hide_render: flag('hideRender'), all_objects: { get: (o, p) => o.allObjects().map((x) => p.s.id(x)) } },
+        } }, hide_render: flag('hideRender'), instance_offset: vector('instanceOffset'), all_objects: { get: (o, p) => o.allObjects().map((x) => p.s.id(x)) } },
     lists: {
       objects: (o, p) => ids(p, o.objects, { link: (a) => p.s.blend.link(o, argument(a[0], Obj, 'Object', 'CollectionObjects.link()', 'object')), unlink: (a) => p.s.blend.unlink(o, argument(a[0], Obj, 'Object', 'CollectionObjects.unlink()', 'object')) }),
       children: (o, p) =>
@@ -298,10 +298,50 @@ export const sceneStructs = {
   } satisfies Struct<Scene>,
 
   ViewLayer: {
-    props: { name: { get: (o) => o.name }, depsgraph: { get: (_o, p) => p.s.ref(p.s.depsgraph, 'Depsgraph') } },
+    props: {
+      name: { get: (o) => o.name },
+      layer_collection: { get: (_o, p) => p.s.ref(p.s.blend.scene.collection, 'LayerCollection') },
+      active_layer_collection: {
+        get: (_o, p) => p.s.ref(p.s.blend.activeCollection, 'LayerCollection'),
+        set: (_o, v, p) => {
+          if (!(v instanceof Collection) || refOf(p.raw)?.t !== 'LayerCollection') throw new BpyError('TypeError', `${p.what} expected a LayerCollection type, not ${pyType(v)}`);
+          p.s.blend.activeCollection = v;
+        }
+      },
+      depsgraph: { get: (_o, p) => p.s.ref(p.s.depsgraph, 'Depsgraph') }
+    },
     methods: { update: (_o, _a, _kw, p) => p.s.update() },
-    lists: { objects: (_o, p) => ids(p, p.s.blend.sceneObjects()) }
+    lists: { objects: (_o, p) => ids(p, p.s.blend.layerObjects()) }
   } satisfies Struct<ViewLayer>,
+  // A collection as the view layer has it
+  LayerCollection: {
+    props: {
+      name: { get: (o) => o.name },
+      collection: { get: (o, p) => p.s.id(o) },
+      exclude: {
+        get: (o, p) => p.s.blend.viewLayer.excluded.has(o),
+        set: (o, v, p) => {
+          const { blend } = p.s;
+          // The scene's own cannot be left out
+          if (o === blend.scene.collection) return;
+          const { excluded } = blend.viewLayer;
+          const on = bool(v, p.what, p.float);
+          for (const c of o.withAll()) if (on) excluded.add(c);
+            else excluded.delete(c);
+          blend.dropHidden();
+        }
+      },
+      hide_viewport: {
+        get: (o, p) => p.s.blend.viewLayer.hidden.has(o),
+        set: (o, v, p) => {
+          if (bool(v, p.what, p.float)) p.s.blend.viewLayer.hidden.add(o);
+          else p.s.blend.viewLayer.hidden.delete(o);
+          p.s.blend.dropHidden();
+        }
+      }
+    },
+    lists: { children: (o, p) => objects(o.children, (c) => p.s.ref(c, 'LayerCollection'), (c) => c.name, undefined) }
+  } satisfies Struct<Collection>,
 
   Depsgraph: {
     props: { scene: { get: (_o, p) => p.s.id(p.s.blend.scene) }, view_layer: { get: (_o, p) => p.s.ref(p.s.blend.viewLayer, 'ViewLayer') } },

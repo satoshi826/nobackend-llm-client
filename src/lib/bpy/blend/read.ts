@@ -134,7 +134,7 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
     if (r) Object.assign(g, readTree(r, reading, g));
   }
   if (round(b.node_groups, (g) => g.nodes.flatMap((n) => { const shown = n.props.get('node_tree'); return shown instanceof NodeGroup ? [shown] : []; }))) throw new BrokenFile('its groups of nodes hang on one another in a circle');
-  if (round(b.objects, (o) => (o.parent ? [o.parent] : [])) || round(b.collections, (c) => c.children)) throw new BrokenFile('its objects or collections hang on one another in a circle');
+  if (round(b.objects, (o) => (o.parent ? [o.parent] : [])) || round<Collection | Obj>(b.collections, (x) => (x instanceof Collection ? [...x.children, ...x.objects] : x.instanceCollection ? [x.instanceCollection] : []))) throw new BrokenFile('its objects or collections hang on one another in a circle');
   for (const s of b.scenes) {
     const r = of.get(s);
     if (r) readScene(r, s, idOf, objectOf);
@@ -176,6 +176,7 @@ function readCollection(r: Rec, c: Collection, idOf: (r: Rec | undefined) => ID 
   const props = getProps([r], rnaPlaces('Collection'));
   c.hideViewport = props.get('hide_viewport') === true;
   c.hideRender = props.get('hide_render') === true;
+  c.instanceOffset = [r.num('dupli_ofs'), r.num('dupli_ofs', 1), r.num('dupli_ofs', 2)];
 }
 function readScene(r: Rec, s: Scene, idOf: (r: Rec | undefined) => ID | null, objectOf: (r: Rec | undefined) => Obj | null): void {
   const master = r.to('master_collection');
@@ -205,6 +206,16 @@ function readView(r: Rec | undefined, b: Blend, idOf: (r: Rec | undefined) => ID
     if (base.num('flag') & BASE.selected) b.viewLayer.selected.add(o);
     o.hidden = (base.num('flag') & BASE.hidden & ~BASE.shown) !== 0;
   }
+  const layers = (list: Rec[]): void => {
+    for (const l of list) {
+      const c = idOf(l.id('collection'));
+      const props = getProps([l], rnaPlaces('LayerCollection'));
+      if (c instanceof Collection && props.get('exclude') === true) b.viewLayer.excluded.add(c);
+      if (c instanceof Collection && props.get('hide_viewport') === true) b.viewLayer.hidden.add(c);
+      layers(l.list('layer_collections'));
+    }
+  };
+  layers(layer.list('layer_collections'));
   b.viewLayer.active = objectOf(layer.to('basact')?.id('object'));
   const active = idOf(layer.to('active_collection')?.id('collection'));
   if (active instanceof Collection) b.activeCollection = active;

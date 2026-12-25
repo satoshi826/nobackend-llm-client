@@ -3,7 +3,8 @@
 import { boneLength, parentOf, posedMatrix, poseMatrix, restMatrix, type Bone } from './bones';
 import { constrain, settleConstraint, turnOf, type Constraint, type Stand } from './constraints';
 import { reach, type Joint, type Reach, type Turned } from './ik';
-import { at, identity, invert, matToQuat, mul, quatToMat, scale, sub, transformPoint, translation, type Mat4, type Quat, type Vec3 } from './math';
+import { at, cross, identity, invert, matToQuat, mul, normalize, quatToMat, scale, sub, transformPoint, translation, type Mat4, type Quat, type Vec3 } from './math';
+import type { MeshData } from './mesh';
 import type { Armature, Obj } from './scene';
 
 const facing = (m: Mat4): Quat => matToQuat(turnOf(m));
@@ -45,11 +46,26 @@ const constraintsOf = (o: Obj, bone?: number): Constraint[] => (o.constraints.le
 /** What constraints there are to work out: some do nothing */
 const works = (c: Constraint): boolean => !c.mute && c.influence > 0;
 
-/** Where what an object hangs on stands: its parent, or the end of the parent's posed bone */
+/** Where three vertices of a mesh are: their middle, with X along the first two and Z off their plane */
+function atVertices(me: MeshData, of: number[]): Mat4 {
+  const [a = [0, 0, 0], b = [0, 0, 0], c = [0, 0, 0]] = of.map((i) => me.vert(i));
+  const x = normalize(sub(b, a));
+  const z = normalize(cross(sub(b, a), sub(c, a)));
+  const y = cross(z, x);
+  const m = [0, 1, 2].map((k) => (at(a, k) + at(b, k) + at(c, k)) / 3);
+  return [x[0], y[0], z[0], at(m, 0), x[1], y[1], z[1], at(m, 1), x[2], y[2], z[2], at(m, 2), 0, 0, 0, 1];
+}
+/** Where what an object hangs on stands: its parent, the end of the parent's posed bone, or vertices of its mesh */
 export function parentPlace(o: Obj): Mat4 {
   const { parent } = o;
   if (!parent) return identity();
   const world = worldOf(parent);
+  if (o.parentType === 'VERTEX' || o.parentType === 'VERTEX_3') {
+    const me = parent.data && 'data' in parent.data ? parent.data.data : undefined;
+    if (!me || o.parentVertices.some((v) => v >= me.vertCount)) return world;
+    // One gives a place only, three also the turn and the size
+    return o.parentType === 'VERTEX' ? translation(transformPoint(world, me.vert(o.parentVertices[0]))) : mul(world, atVertices(me, o.parentVertices));
+  }
   const armature = o.parentType === 'BONE' ? armatureOf(parent) : undefined;
   if (!armature) return world;
   const bone = armature.bones.find((b) => b.name === o.parentBone);
@@ -78,7 +94,7 @@ function targetOf(c: Constraint, owner: Obj, by = ''): Stand | undefined {
   const name = c.settings.get(`${by}subtarget`);
   if (!isObject(o)) return undefined;
   const armature = armatureOf(o);
-  if (!armature || !name) return armature && o === owner ? undefined : standOf(o, worldOf(o));
+  if (!armature || !name) return armature && o === owner ? undefined : { ...standOf(o, worldOf(o)), obj: o };
   const bone = armature.bones.find((b) => b.name === name);
   return bone && boneStand(o, armature, bone, posedAt(o, armature, bone), () => posedFrom(o, armature, bone));
 }
@@ -254,11 +270,11 @@ function turnedBy(o: Obj, a: Armature, start: Map<Bone, Mat4>, ends: End[]): Map
   }));
 }
 
-/** Keeps what constraints take from where their targets first are (Child Of, Stretch To) */
+/** Keeps what constraints take from where their targets first are (Child Of, Stretch To, Limit Distance) */
 export function settleConstraints(objects: Obj[]): void {
   for (const o of objects) {
     for (const c of o.constraints) {
-      if (c.type !== 'CHILD_OF' && c.type !== 'STRETCH_TO') continue;
+      if (c.type !== 'CHILD_OF' && c.type !== 'STRETCH_TO' && c.type !== 'LIMIT_DISTANCE') continue;
       const target = targetOf(c, o);
       const a = armatureOf(o);
       const bone = a?.bones.find((b) => b.id === c.bone);

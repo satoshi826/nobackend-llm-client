@@ -1,0 +1,63 @@
+// The first spline of a curve object as the constraints go along it, in the curve's own space: places by how far along
+// it they are (0 at its start, 1 at its end), and how it is turned there
+import { add, cross, length, scale, slerp, sub, type Quat, type Vec3 } from './math';
+import type { Curve, Obj } from './scene';
+import { distinct, frames, samples, tangents, vecToQuat } from './spline';
+
+/** A place on the path */
+export interface On {
+  co: Vec3;
+  /** Y along the path, X up */
+  turn: Quat;
+  radius: number;
+}
+export interface Path {
+  cyclic: boolean;
+  /** The places it goes through; a closed one ends where it starts */
+  stops: On[];
+  length: number;
+  /** A closed path goes on round; past an open one's ends the place goes on straight, turned as at the end */
+  at(t: number): On;
+}
+
+const isCurve = (d: Obj['data']): d is Curve => d !== null && 'splines' in d;
+export const curveOf = (o: Obj): Curve | undefined => (isCurve(o.data) ? o.data : undefined);
+
+export function pathOf(o: Obj): Path | undefined {
+  const curve = curveOf(o);
+  const spline = curve?.splines[0];
+  if (!curve || !spline) return undefined;
+  const cyclic = spline.useCyclicU;
+  const { pts: all, first, last } = samples(spline);
+  const pts = distinct(all, cyclic);
+  if (pts.length < 2) return undefined;
+  const flat = curve.dimensions === '2D';
+  // A closed flat curve goes round clockwise, whichever way its points do
+  if (flat && cyclic && pts.reduce((sum, p, i) => sum + cross(pts[i - 1]?.co ?? pts.at(-1)?.co ?? p.co, p.co)[2], 0) > 0) pts.reverse();
+  const dirs = tangents(pts, cyclic, first, last);
+  // A flat curve is not twisted along: it stands the same way up everywhere
+  const turns = flat ? dirs.map(vecToQuat) : frames(dirs, pts, cyclic);
+  const stops = pts.map((p, i): On => ({ co: p.co, turn: turns[i] ?? [1, 0, 0, 0], radius: p.radius }));
+  if (cyclic) stops.push(...stops.slice(0, 1));
+  const from = [0];
+  stops.forEach((s, i) => {
+    const before = stops[i - 1];
+    if (before) from.push((from[i - 1] ?? 0) + length(sub(s.co, before.co)));
+  });
+  const long = from.at(-1) ?? 0;
+  return {
+    cyclic,
+    stops,
+    length: long,
+    at(t) {
+      const far = (cyclic ? t - Math.floor(t) : t) * long;
+      const i = Math.max(0, Math.min(stops.length - 2, from.findLastIndex((x) => x <= far)));
+      const [a, b] = [stops[i], stops[i + 1]];
+      if (!a || !b) throw new RangeError('A path of one point');
+      const [start = 0, end = 0] = [from[i], from[i + 1]];
+      const share = end > start ? (far - start) / (end - start) : 0;
+      const within = Math.max(0, Math.min(1, share));
+      return { co: add(a.co, scale(sub(b.co, a.co), share)), turn: slerp(a.turn, b.turn, within), radius: a.radius + (b.radius - a.radius) * within };
+    }
+  };
+}

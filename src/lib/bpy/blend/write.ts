@@ -117,7 +117,7 @@ function writeLight(w: BlendWriter, l: Light, id: Fields, left: Set<string>): Re
 
 const writeCollection = (w: BlendWriter, c: Collection, fields: Fields): Rec => {
   const rec = w.one('Collection', { ...fields, gobject: w.listed('CollectionObject', c.objects.map((o) => ({ ob: w.of(o) }))), children: w.listed('CollectionChild', c.children.map((x) => ({ collection: w.of(x) }))) });
-  setProps([rec], rnaPlaces('Collection'), [['hide_viewport', c.hideViewport], ['hide_render', c.hideRender]]);
+  setProps([rec], rnaPlaces('Collection'), [['hide_viewport', c.hideViewport], ['hide_render', c.hideRender], ['instance_offset', c.instanceOffset]]);
   return rec;
 };
 
@@ -131,7 +131,13 @@ const several = (hung: unknown): Fields[] => (isFields(hung) && Array.isArray(hu
 function writeScene(w: BlendWriter, b: Blend, s: Scene, id: Fields, layer: bigint): Rec {
   const master = w.of(s.collection);
   w.data([writeCollection(w, s.collection, { id: { name: 'GRScene Collection', flag: EMBEDDED }, owner_id: w.of(s) })], [], master);
-  const tree = (c: Collection): Fields => w.listed('LayerCollection', c.children.map((x) => ({ collection: w.of(x), layer_collections: tree(x) })), c.children.map((x) => layerOf(x)));
+  const current = s === b.scene;
+  const view = current ? b.viewLayer : undefined;
+  const tree = (c: Collection): Fields => w.list(c.children.map((x) => {
+    const rec = w.one('LayerCollection', { collection: w.of(x), layer_collections: tree(x) });
+    setProps([rec], rnaPlaces('LayerCollection'), [['exclude', view?.excluded.has(x)], ['hide_viewport', view?.hidden.has(x)]]);
+    return rec;
+  }), c.children.map((x) => layerOf(x)));
   // A collection may be in several others: the active one is shown where it is met last
   const shown = new Map<Collection, bigint>();
   const layerOf = (c: Collection) => {
@@ -139,11 +145,9 @@ function writeScene(w: BlendWriter, b: Blend, s: Scene, id: Fields, layer: bigin
     shown.set(c, a);
     return a;
   };
-  const objects = s.collection.allObjects();
+  const objects = s === b.scene ? b.layerObjects() : s.collection.allObjects();
   const bases = objects.map(() => w.address());
-  const current = s === b.scene;
   const root = w.data('LayerCollection', { collection: master, layer_collections: tree(s.collection) }, layerOf(s.collection));
-  const view = current ? b.viewLayer : undefined;
   w.data('ViewLayer', {
     name: b.viewLayer.name,
     object_bases: w.listed('Base', objects.map((object) => ({ object: w.of(object), flag: (object.hidden ? BASE.hidden : BASE.shown) | (view?.selected.has(object) ? BASE.selected : 0) })), bases),

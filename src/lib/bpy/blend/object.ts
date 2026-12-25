@@ -10,10 +10,18 @@ import type { BlendWriter } from './writer';
 const TYPES: Record<ObjectType, number> = { EMPTY: 0, MESH: 1, CURVE: 2, FONT: 4, META: 5, LIGHT: 10, CAMERA: 11, ARMATURE: 25 };
 /** What looks along its own -Z with Y up, for the constraints that track */
 const LOOKING: ObjectType[] = ['CAMERA', 'LIGHT'];
-const placeProps = (o: Obj): [string, unknown][] => [
-  ['location', o.location], ['delta_location', o.deltaLocation], ['rotation_euler', o.rotationEuler], ['rotation_quaternion', o.rotationQuaternion], ['rotation_mode', o.rotationMode], ['scale', o.scale],
-  ['hide_viewport', o.hideViewport], ['hide_render', o.hideRender], ['display_type', o.displayType], ['empty_display_type', o.emptyDisplayType], ['empty_display_size', o.emptyDisplaySize], ['color', o.color], ['pass_index', o.passIndex]
+/** What it says of the instances it shows, and its names in Blender */
+const INSTANCES: [keyof Obj, string][] = [
+  ['instanceType', 'instance_type'], ['instanceCollection', 'instance_collection'], ['useInstanceVerticesRotation', 'use_instance_vertices_rotation'], ['useInstanceFacesScale', 'use_instance_faces_scale'],
+  ['instanceFacesScale', 'instance_faces_scale'], ['showInstancerForViewport', 'show_instancer_for_viewport'], ['showInstancerForRender', 'show_instancer_for_render']
 ];
+const placeProps = (o: Obj): [string, unknown][] => [
+  ['location', o.location], ['delta_location', o.deltaLocation], ['delta_rotation_euler', o.deltaRotationEuler], ['delta_rotation_quaternion', o.deltaRotationQuaternion], ['delta_scale', o.deltaScale], ['rotation_euler', o.rotationEuler], ['rotation_quaternion', o.rotationQuaternion], ['rotation_mode', o.rotationMode], ['scale', o.scale],
+  ['hide_viewport', o.hideViewport], ['hide_render', o.hideRender], ['display_type', o.displayType], ['empty_display_type', o.emptyDisplayType], ['empty_display_size', o.emptyDisplaySize], ['color', o.color], ['pass_index', o.passIndex],
+  ...INSTANCES.map(([k, name]): [string, unknown] => [name, o[k]])
+];
+
+const onVertices = (o: Obj): boolean => o.parentType === 'VERTEX' || o.parentType === 'VERTEX_3';
 
 /** left: takes what cannot be written */
 export function writeObject(w: BlendWriter, o: Obj, id: Fields, left: Set<string>): Rec {
@@ -24,8 +32,9 @@ export function writeObject(w: BlendWriter, o: Obj, id: Fields, left: Set<string
     mat: w.pointers(slots.map((i) => (o.slotLink[i] === 'OBJECT' ? w.of(o.slotMaterial[i]) : 0n))), matbits: w.raw(Uint8Array.from(slots, (i) => Number(o.slotLink[i] === 'OBJECT'))), totcol: slots.length, actcol: slots.length ? o.activeMaterialIndex + 1 : 0,
     modifiers: w.list(o.modifiers.flatMap((m, i) => writeModifier(w, m, i + 1, left) ?? [])), constraints: constraintList(w, o.constraints.filter((c) => c.bone === undefined))
   });
-  setProps([rec], rnaPlaces('Object'), placeProps(o));
-  setProps([rec], rnaPlaces('Child'), [['parent_type', o.parentType]]);
+  setProps([rec], rnaPlaces('Object'), placeProps(o), w.of);
+  setProps([rec], rnaPlaces(onVertices(o) ? 'MeshChild' : 'Child'), [['parent_type', o.parentType]]);
+  if (onVertices(o)) rec.set({ par1: o.parentVertices[0], par2: o.parentVertices[1], par3: o.parentVertices[2] });
   if (o.data instanceof Armature) rec.set({ pose: writePose(w, o, o.data, (b) => constraintList(w, o.constraints.filter((c) => c.bone === b.id))) });
   return rec;
 }
@@ -73,9 +82,13 @@ export function readObject(r: Rec, o: Obj, idOf: (r: Rec | undefined) => ID | nu
   const data = idOf(r.id('data'));
   if (isObjectData(data)) o.data = data;
   else if (r.num('type') !== TYPES.EMPTY) left.add(`what the object ${o.name} shows`);
-  const props = getProps([r], rnaPlaces('Object'));
+  const props = getProps([r], rnaPlaces('Object'), (x, field) => idOf(x.id(field)));
+  for (const [k, name] of INSTANCES) if (props.get(name) !== undefined) Reflect.set(o, k, props.get(name));
   o.location = three(r, 'loc');
   o.deltaLocation = three(r, 'dloc');
+  o.deltaRotationEuler = three(r, 'drot');
+  o.deltaRotationQuaternion = [r.num('dquat'), r.num('dquat', 1), r.num('dquat', 2), r.num('dquat', 3)];
+  o.deltaScale = three(r, 'dscale');
   o.rotationEuler = three(r, 'rot');
   o.rotationQuaternion = [r.num('quat'), r.num('quat', 1), r.num('quat', 2), r.num('quat', 3)];
   o.rotationAxisAngle = [r.num('rotAngle'), ...three(r, 'rotAxis')];
@@ -90,7 +103,10 @@ export function readObject(r: Rec, o: Obj, idOf: (r: Rec | undefined) => ID | nu
   o.passIndex = r.num('index');
   const parent = idOf(r.id('parent'));
   o.parent = parent instanceof Obj ? parent : null;
-  o.parentType = getProps([r], rnaPlaces('Child')).get('parent_type') === 'BONE' ? 'BONE' : 'OBJECT';
+  o.parentType = 'OBJECT';
+  const on = idOf(r.id('parent')?.id('data')) instanceof Mesh ? getProps([r], rnaPlaces('MeshChild')).get('parent_type') : getProps([r], rnaPlaces('Child')).get('parent_type');
+  if (on === 'BONE' || on === 'VERTEX' || on === 'VERTEX_3') o.parentType = on;
+  o.parentVertices = [r.num('par1'), r.num('par2'), r.num('par3')];
   o.parentBone = o.parentType === 'BONE' ? r.text('parsubstr') : '';
   o.matrixParentInverse = fromColumns(r.nums('parentinv'));
   o.activeShape = Math.max(0, r.num('shapenr') - 1);

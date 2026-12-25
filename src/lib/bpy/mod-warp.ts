@@ -5,6 +5,7 @@ import { influence } from './influence';
 import { add, at, invert, length, mul, quatToMat, scale, scaling, slerp, sub, transformPoint, translation, decompose, type Mat4, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 import { targetPlace } from './mod-hook';
+import { textureShare } from './mod-texture';
 import type { EvalContext, Settings } from './modifiers';
 import { Obj } from './scene';
 
@@ -30,10 +31,11 @@ export function warp(me: MeshData, s: Settings, _: EvalContext, o: Obj): MeshDat
   const weight = falloffWeight(s, 'Warp');
   const radius = s.num('falloff_radius');
   const groupShare = influence(me.groups, s);
+  const textured = textureShare(me, s, o);
   const out = me.copy();
   for (let v = 0; v < me.vertCount; v++) {
     const p = me.vert(v);
-    const w = s.num('strength') * groupShare(v) * weight(length(sub(p, center)), radius);
+    const w = s.num('strength') * groupShare(v) * weight(length(sub(p, center)), radius) * textured(v);
     if (!w) continue;
     out.setVert(v, inFrom ? transformPoint(a, transformPoint(share(inFrom, w), transformPoint(back, p))) : add(p, scale(sub(transformPoint(move, p), p), w)));
   }

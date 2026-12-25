@@ -422,6 +422,8 @@ export class Session {
         return this.id(b.scene);
       case 'collection':
         return this.id(b.activeCollection);
+      case 'layer_collection':
+        return this.ref(b.activeCollection, 'LayerCollection');
       case 'view_layer':
         return this.ref(b.viewLayer, 'ViewLayer');
       case 'tool_settings':

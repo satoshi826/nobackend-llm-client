@@ -1,5 +1,5 @@
 // npm run bpy-diff: each script of BPY_DIFF_DIR (the cases beside this file by default) run in this bpy and in real Blender, their
-// glTF compared. Prints a line per script and a summary; writes tmp/bpy-diff/report.json
+// glTF compared. Prints a line per script and a summary; writes tmp/bpy-diff/report.json. OURS=<start of a path> keeps our files there
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { compareGltf, parseGltf, SAME_SURFACE } from './compare';
@@ -37,6 +37,7 @@ test('this bpy against Blender 5.3', async () => {
       for (const [path, b] of blender.files) {
         if (path.endsWith('.bin')) continue;
         const o = ours.files.get(path);
+        if (process.env.OURS && o) writeFileSync(`${process.env.OURS}${path.replace(/.*[/]/, "")}`, o);
         if (!o) diffs.push(`${path}: not written by ours`);
         else diffs.push(...compareGltf(parseGltf(b, sidecar(blender.files, path), asCompat), parseGltf(o, sidecar(ours.files, path)), near ? Number(near) : undefined, room).map((d) => `${path.replace(/^.*\//, '')}: ${d}`));
       }

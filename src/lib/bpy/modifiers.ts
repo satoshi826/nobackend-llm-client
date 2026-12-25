@@ -18,6 +18,7 @@ import { hook } from './mod-hook';
 import { warp } from './mod-warp';
 import { wave } from './mod-wave';
 import { laplacianSmooth } from './mod-laplacian';
+import { correctiveSmooth } from './mod-corrective';
 import { array } from './mod-array';
 import { solidify } from './mod-solidify';
 import { boolean } from './mod-boolean';
@@ -98,10 +99,10 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['ARRAY', { fixed: {}, apply: array }],
   ['SOLIDIFY', { fixed: { solidify_mode: 'Use the EXTRUDE mode.', thickness_clamp: 'Leave it 0.', use_thickness_angle_clamp: 'Leave it off.', use_quality_normals: 'Leave it off.', use_rim_only: 'Leave it off.', use_flat_faces: 'Leave it off.', bevel_convex: 'Leave it 0.' }, apply: solidify }],
   ['BOOLEAN', { fixed: { use_self: 'Leave it off.', use_hole_tolerant: 'Leave it off.', debug_options: 'Leave it empty.' }, colors: 'single', apply: boolean }],
-  ['BEVEL', { fixed: { affect: 'Bevel edges.', offset_type: 'Use OFFSET.', profile_type: 'Use SUPERELLIPSE.', profile: 'Leave it 0.5.', mark_seam: 'Leave it off.', mark_sharp: 'Leave it off.', face_strength_mode: 'Leave it FSTR_NONE.', miter_outer: 'Leave it MITER_SHARP.', miter_inner: 'Leave it MITER_SHARP.', vmesh_method: 'Leave it ADJ.' }, colors: 'single', apply: bevelModifier }],
+  ['BEVEL', { fixed: { profile_type: 'Use SUPERELLIPSE.', face_strength_mode: 'Leave it FSTR_NONE.', miter_outer: 'Leave it MITER_SHARP.', miter_inner: 'Leave it MITER_SHARP.', vmesh_method: 'Leave it ADJ.' }, colors: 'single', apply: bevelModifier }],
   ['TRIANGULATE', { fixed: {}, apply: triangulateModifier }],
   ['WELD', { fixed: { mode: 'Use ALL.', loose_edges: 'Leave it off.' }, whole: true, apply: weldModifier }],
-  ['DISPLACE', { fixed: { texture_coords_object: 'Use LOCAL or GLOBAL texture_coords.' }, whole: true, apply: displace }],
+  ['DISPLACE', { fixed: {}, whole: true, apply: displace }],
   ['SIMPLE_DEFORM', { fixed: { origin: 'Place the object at the deform origin.', lock_x: 'Leave it off.', lock_y: 'Leave it off.', lock_z: 'Leave it off.' }, whole: true, apply: simpleDeform }],
   ['SMOOTH', { fixed: {}, whole: true, apply: smooth }],
   ['SUBSURF', { fixed: { use_custom_normals: 'Leave it off.', use_adaptive_subdivision: 'Leave it off.' }, apply: subsurf }],
@@ -125,9 +126,10 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['CURVE', { fixed: {}, whole: true, apply: curveModifier }],
   ['CAST', { fixed: {}, whole: true, apply: cast }],
   ['HOOK', { fixed: {}, whole: true, apply: hook }],
-  ['WARP', { fixed: { texture: 'Leave it None, and fade with falloff_type or a vertex group.' }, whole: true, apply: warp }],
-  ['WAVE', { fixed: { texture: 'Leave it None, and shape the waves with a vertex group.' }, whole: true, apply: wave }],
-  ['LAPLACIANSMOOTH', { fixed: {}, whole: true, apply: laplacianSmooth }]
+  ['WARP', { fixed: {}, whole: true, apply: warp }],
+  ['WAVE', { fixed: {}, whole: true, apply: wave }],
+  ['LAPLACIANSMOOTH', { fixed: {}, whole: true, apply: laplacianSmooth }],
+  ['CORRECTIVE_SMOOTH', { fixed: { rest_source: 'Use ORCO: the rest is the mesh without its modifiers and shape keys.' }, whole: true, apply: correctiveSmooth }]
 ]);
 
 /** Blender's names for a new modifier of a type */

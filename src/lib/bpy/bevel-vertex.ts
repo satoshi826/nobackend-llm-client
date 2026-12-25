@@ -1,0 +1,194 @@
+// The bevel of vertices (affect VERTICES): each gets a point on each of its edges, and in each face beside it a profile
+// from one to the next, round in the vertex itself. Three edges or more leave a hole that a patch fills, as at a corner of
+// an edge bevel; offset_type is OFFSET (the distance along the edge) or PERCENT (of the edge). The shape and normals are
+// Blender's; so are the UVs on the faces, with 1 segment and with 2 on a box. Inside other patches some are up to 0.02 off,
+// as Blender reads them by rules not found
+import { profileLine, roundCorner, turn, type RoundCorner } from './bevel-corner';
+import { bevelUvs, facesInOrder, uvJoined, type UvSource } from './bevel-uv';
+import { add, at, f32v, length, normalize, scale, sub, type Vec3 } from './math';
+import { edgeEnds, edgeKey, MeshData, type EdgeMark } from './mesh';
+import { unsupported } from './scene';
+
+interface Ring {
+  v: number;
+  /** The vertices at the other ends of v's edges, in order around it */
+  ring: number[];
+  /** faces[k] lies between the edges to ring[k] and ring[k + 1]; -1 on an open border */
+  faces: number[];
+  /** The new vertex on each edge */
+  bounds: number[];
+  /** The new vertices from bounds[k] to bounds[k + 1], both included */
+  lines: number[][];
+  round?: RoundCorner;
+}
+
+const unfit = () => unsupported('Bevel of vertices where faces do not make one fan', 'Bevel vertices of surfaces only, without loose or branching edges.');
+
+/** The faces around v in order, from an open border if it has one */
+function ringOf(me: MeshData, v: number, faces: number[], near: number[]): { ring: number[]; faces: number[] } {
+  // By the edge out of v: the face and the edge in
+  const outOf = new Map<number, { f: number; prev: number }>();
+  for (const f of faces) {
+    const vs = me.faceVerts(f);
+    const i = vs.indexOf(v);
+    const next = at(vs, (i + 1) % vs.length);
+    if (outOf.has(next)) throw unfit();
+    outOf.set(next, { f, prev: at(vs, (i + vs.length - 1) % vs.length) });
+  }
+  const prevs = new Set([...outOf.values()].map((x) => x.prev));
+  const first = [...outOf.keys()].find((w) => !prevs.has(w)) ?? near[0];
+  const edges = near.length;
+  const ring: number[] = [];
+  const around: number[] = [];
+  for (let w = first; w !== undefined && ring.length < edges;) {
+    const c = outOf.get(w);
+    ring.push(w);
+    around.push(c?.f ?? -1);
+    w = c && c.prev !== first ? c.prev : undefined;
+  }
+  if (ring.length !== edges) throw unfit();
+  // Around a closed fan Blender starts at the first edge, or at the next where that comes later in edge order than the last
+  const closed = around.every((f) => f >= 0);
+  if (closed && near.indexOf(at(ring, 1)) > near.indexOf(at(ring, ring.length - 1))) {
+    ring.push(...ring.splice(0, 1));
+    around.push(...around.splice(0, 1));
+  }
+  return { ring, faces: around };
+}
+
+export function bevelVertices(me: MeshData, picked: number[], asked: number, n: number, { percent, profile, clamp, material }: { percent: boolean; profile: number; clamp: boolean; material: number }): MeshData {
+  const chosen = new Set(picked);
+  const facesOf = new Map<number, number[]>();
+  for (let f = 0; f < me.faceCount; f++) for (const v of me.faceVerts(f)) facesOf.set(v, [...(facesOf.get(v) ?? []), f]);
+  const others = new Map<number, number[]>();
+  me.edges.forEach((v, i) => {
+    if (chosen.has(v)) others.set(v, [...(others.get(v) ?? []), at(me.edges, i ^ 1)]);
+  });
+  const P = (v: number) => me.vert(v);
+  // Borders that grow from both ends of an edge meet halfway
+  let amount = asked;
+  if (clamp) for (const [v, near] of others) for (const w of near) {
+    const part = chosen.has(w) ? 0.5 : 1;
+    amount = Math.min(amount, part * (percent ? 100 : length(sub(P(w), P(v)))));
+  }
+  const out = new MeshData();
+  const vertOf: number[] = [];
+  for (let v = 0; v < me.vertCount; v++) if (!others.has(v)) {
+    vertOf[v] = out.vertCount;
+    out.addVert(...me.vert(v));
+  }
+  const madeAt = new Map<number, Ring>();
+  const addAt = (r: Ring, p: Vec3) => {
+    madeAt.set(out.vertCount, r);
+    // In 32 bits, as the triangles of a face with points in a line depend on the last bit
+    out.addVert(...f32v(p));
+    return out.vertCount - 1;
+  };
+  const rings = new Map<number, Ring>();
+  for (const [v, near] of [...others].sort(([a], [b]) => a - b)) {
+    const r: Ring = { v, ...ringOf(me, v, facesOf.get(v) ?? [], near), bounds: [], lines: [] };
+    rings.set(v, r);
+    const along = r.ring.map((w) => sub(P(w), P(v)));
+    const bounds = along.map((d) => add(P(v), percent ? scale(d, amount / 100) : scale(normalize(d), amount)));
+    r.bounds = bounds.map((p) => addAt(r, p));
+    // Three edges or more have a patch, whose borders the profiles are
+    const corner = near.length > 2 && n > 1;
+    if (corner && profile !== 0.5) throw unsupported(`Bevel of vertices with profile ${profile} where three or more edges meet`, 'Use 1 segment or profile 0.5.');
+    if (corner) r.round = roundCorner({ v: P(v), edges: [], angles: [], bounds, even: false, middles: bounds.map(() => P(v)) }, n, profile);
+    // With two edges, a second profile only where a second face has its own
+    const count = near.length === 2 && at(r.faces, 1) < 0 ? 1 : near.length;
+    for (let k = 0; k < count; k++) {
+      const back = near.length === 2 && k === 1 ? r.lines[0]?.toReversed() : undefined;
+      const inner = () => (r.round?.border(k) ?? profileLine(turn(bounds, k), P(v), turn(bounds, k + 1), n, profile)).slice(1, -1).map((p) => addAt(r, p));
+      r.lines[k] = back ?? [at(r.bounds, k), ...inner(), at(r.bounds, (k + 1) % near.length)];
+    }
+  }
+
+  const sources: UvSource[][] = [];
+  const face = (vs: number[], src: number, from: UvSource[] = vs.map(() => ({ face: src }))) => {
+    out.addFace(vs, me.sharpFace[src], me.materialIndex[src]);
+    sources[out.faceCount - 1] = from;
+    return out.faceCount - 1;
+  };
+  const efaces = new Map<number, { f: number }[]>();
+  for (let f = 0; f < me.faceCount; f++) {
+    const vs = me.faceVerts(f);
+    vs.forEach((v, i) => {
+      const key = edgeKey(v, at(vs, (i + 1) % vs.length));
+      efaces.set(key, [...(efaces.get(key) ?? []), { f }]);
+    });
+  }
+  const order = me.uvLayers.length ? facesInOrder(me, efaces) : (a: number, b: number) => a - b;
+  const half = Math.floor(n / 2);
+  const patches: number[] = [];
+  for (const r of rings.values()) {
+    const count = r.ring.length;
+    if (count < 3) continue;
+    const sectors = r.ring.map((_, k) => k);
+    // The face a sector reads: the one between its edge and the next
+    const reads = sectors.map((k) => (at(r.faces, k) >= 0 ? at(r.faces, k) : at(r.faces, (k + count - 1) % count)));
+    const best = [...reads].sort(order)[0] ?? 0;
+    const edgeOf = (k: number): [number, number] => [r.v, at(r.ring, k)];
+    // The face before the sector's, where the UV map runs on into it across the sector's edge
+    const runsOn = (k: number): number | undefined => {
+      const [f, g] = [at(reads, k), at(r.faces, (k + count - 1) % count)];
+      return me.uvLayers.length && g >= 0 && f !== g && uvJoined(me, me.activeUv, f, g, edgeOf(k)) ? g : undefined;
+    };
+    // The middle reads the first face, moved onto the edge between it and the sector's face
+    // Where the map runs on all around, though, each sector reads its own face there too
+    const whole = sectors.every((k) => runsOn(k) !== undefined);
+    const middle = (k: number): UvSource => (whole ? { face: at(reads, k) } : { face: best, onto: edgeOf(at(reads, (k + 1) % count) === best ? (k + 1) % count : k) });
+    if (n === 1) {
+      patches.push(face(r.bounds, best, sectors.map((k) => ({ face: whole ? at(reads, k) : best }))));
+      continue;
+    }
+    // The points of each sector: p steps from its bound vertex towards the next one, q towards the one before
+    const made = new Map<number, number>();
+    const point = (k: number, p: number, q: number): number => {
+      if (p > half || (p === half && n % 2 === 0 && q < half)) return point((k + 1) % count, q, n - p);
+      if (q === 0) return at(turn(r.lines, k), p);
+      if (p === 0) return at(turn(r.lines, k + count - 1), n - q);
+      const key = n % 2 === 0 && p === half && q === half ? -1 : (k * n + p) * n + q;
+      const have = made.get(key);
+      if (have !== undefined) return have;
+      const index = addAt(r, r.round?.inside(k, p, q) ?? P(r.v));
+      made.set(key, index);
+      return index;
+    };
+    for (const k of sectors) for (let q = 0; q < half; q++) for (let p = 0; p < n - half; p++) {
+      const corners: [number, number][] = [[p, q], [p + 1, q], [p + 1, q + 1], [p, q + 1]];
+      // A sector reads one face; the points of its middle are moved onto its edge, those of its diagonal half the way
+      const from = corners.map(([x, y], i): UvSource => {
+        const onDiagonal = x === y && x > 0 && (x === half || i % 2 === 0);
+        const across = x === 0 && y > 0;
+        const own = across ? runsOn(k) : undefined;
+        return own === undefined ? { face: at(reads, k), onto: onDiagonal || across ? edgeOf(k) : undefined } : { face: own };
+      });
+      patches.push(face(corners.map(([x, y]) => point(k, x, y)), at(reads, k), from));
+    }
+    if (n % 2) patches.push(face(sectors.map((k) => point(k, half, half)), best, sectors.map(middle)));
+  }
+
+  // The faces of the mesh, each beveled vertex replaced by its profile in the face, from the edge in to the edge out
+  for (let f = 0; f < me.faceCount; f++) {
+    face(me.faceVerts(f).flatMap((v) => {
+      const r = rings.get(v);
+      if (!r) return at(vertOf, v);
+      return (r.lines[r.faces.indexOf(f)] ?? []).toReversed();
+    }), f);
+  }
+  bevelUvs(me, out, sources, madeAt, vertOf, new Map());
+  out.calcEdges();
+  const marks = new Map<number, EdgeMark>();
+  for (const [key, mark] of me.edgeMarks()) {
+    const [a, b] = edgeEnds(key);
+    const end = (v: number, w: number) => {
+      const r = rings.get(v);
+      return r ? at(r.bounds, r.ring.indexOf(w)) : at(vertOf, v);
+    };
+    marks.set(edgeKey(end(a, b), end(b, a)), mark);
+  }
+  out.markEdges(marks);
+  if (material >= 0) for (const f of patches) out.materialIndex[f] = material;
+  return out;
+}

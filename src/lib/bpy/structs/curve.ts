@@ -6,7 +6,11 @@ import { calcHandles } from '../spline';
 import { checkText } from '../text';
 import { ASSIGN, bool, enumOf, int, num, pointer, str, vec4 } from '../values';
 import { materials } from './material';
+import { deleteKeys, insertKeys } from './animation';
 import { choice, datablock, fixed, flag, float, integer, itemOf, ofItem, onlyAs, places, vector, type List, type Place, type Prop, type Struct } from './struct';
+
+/** The last frame Blender counts to */
+const MAXFRAME = 1048574;
 
 /** What a reference to a part of a curve names */
 const spline = (o: Curve, p: Place): Spline | undefined => o.splines[p.i];
@@ -92,6 +96,11 @@ export const curveStructs = {
           o.fillBack = m === 'BACK' || m === 'BOTH' || m === 'HALF';
         }
       },
+      use_path: { get: (o) => o.usePath ?? false, set: (o, v, p) => (o.usePath = bool(v, p.what)) },
+      use_path_follow: { get: (o) => o.usePathFollow ?? false, set: (o, v, p) => (o.usePathFollow = bool(v, p.what)) },
+      path_duration: { get: (o) => o.pathDuration ?? 100, set: (o, v, p) => (o.pathDuration = Math.max(1, Math.min(MAXFRAME, int(v, p.what, p.float)))) },
+      eval_time: { get: (o) => o.evalTime ?? 0, set: (o, v, p) => (o.evalTime = f32(num(v, p.what))) },
+      animation_data: { get: (o, p) => (o.animation ? p.s.ref(o, 'AnimData') : null) },
       twist_mode: onlyAs('twist_mode', 'MINIMUM', "Leave twist_mode at 'MINIMUM'."),
       bevel_mode: {
         get: (o) => o.bevelMode,
@@ -133,6 +142,17 @@ export const curveStructs = {
       shear: ofText(float('shear', -1, 1)),
       follow_curve: ofText(onlyAs('follow_curve', null, 'Make an object for each letter and place them along the curve.')),
       overflow: ofText(onlyAs('overflow', 'NONE', 'Break the lines with \\n and choose the size.'))
+    },
+    methods: {
+      animation_data_create: (o, _a, _kw, p) => {
+        o.animation ??= { action: null, slot: 0 };
+        return p.s.ref(o, 'AnimData');
+      },
+      animation_data_clear: (o) => {
+        o.animation = null;
+      },
+      keyframe_insert: (o, a, kw, p) => insertKeys(p, o, a, kw),
+      keyframe_delete: (o, a, kw, p) => deleteKeys(p, o, a, kw)
     },
     lists: {
       materials: (o, p) => materials(p, o),

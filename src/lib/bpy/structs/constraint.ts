@@ -4,7 +4,7 @@ import { bonePath, constraintPath, renamePaths } from '../animation';
 import { CONSTRAINT_RNA, SOLVED, type Constraint } from '../constraints';
 import { identity, type Mat4 } from '../math';
 import { isBlenderConstraint, titled } from '../rna';
-import { Armature, BpyError, Mesh, numbered, Obj, unsupported } from '../scene';
+import { Armature, BpyError, Curve, Mesh, numbered, Obj, unsupported } from '../scene';
 import { defaultSettings } from '../settings';
 import { ASSIGN, bool, enumOf, int, pyType, str } from '../values';
 import { deleteKeys, insertKeys } from './animation';
@@ -83,6 +83,8 @@ function constraintProps(type: string): Props<Constraint> {
         const [target, name] = k === aim ? [v, o.settings.get(k.replace('target', 'subtarget'))] : [o.settings.get(aim), v];
         if (target instanceof Obj && target.data instanceof Mesh && target.data.data.groups.some((g) => g.name === name)) throw unsupported(`${t}.${k}: a vertex group as the target`, 'Add an empty where the group is and target that.');
         prop.set?.(o, v, p);
+        // As in Blender, a curve to go along is set going
+        if (['FOLLOW_PATH', 'CLAMP_TO', 'SPLINE_IK'].includes(type) && target instanceof Obj && target.data instanceof Curve) target.data.usePath = true;
       }
     };
   }

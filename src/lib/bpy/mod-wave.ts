@@ -4,6 +4,7 @@ import { clock } from './clock';
 import { influence } from './influence';
 import { at, invert, mul, type Vec3 } from './math';
 import type { MeshData } from './mesh';
+import { textureShare } from './mod-texture';
 import type { EvalContext, Settings } from './modifiers';
 import { Obj } from './scene';
 
@@ -29,6 +30,7 @@ export function wave(me: MeshData, s: Settings, _: EvalContext, o: Obj): MeshDat
   const byNormal = s.bool('use_normal') ? [s.bool('use_normal_x'), s.bool('use_normal_y'), s.bool('use_normal_z')] : undefined;
   const normals = byNormal ? me.vertexNormals() : [];
   const share = influence(me.groups, s);
+  const textured = textureShare(me, s, o);
   const out = me.copy();
   for (let v = 0; v < me.vertCount; v++) {
     const p = me.vert(v);
@@ -41,7 +43,7 @@ export function wave(me: MeshData, s: Settings, _: EvalContext, o: Obj): MeshDat
     if (cyclic) from = ((from - width) % (2 * width)) + width;
     if (!(from > -width && from < width)) continue;
     const fade = radius > 0 ? Math.max(0, 1 - Math.abs(distance) / radius) : 1;
-    const up = height * (Math.exp(-((from * narrowness) ** 2)) - foot) * left * fade * share(v);
+    const up = height * (Math.exp(-((from * narrowness) ** 2)) - foot) * left * fade * share(v) * textured(v);
     if (byNormal) {
       const n: Vec3 = normals[v] ?? [0, 0, 0];
       for (let i = 0; i < 3; i++) if (byNormal[i]) p[i] = at(p, i) + at(n, i) * up;

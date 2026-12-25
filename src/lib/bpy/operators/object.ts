@@ -5,14 +5,16 @@ import { moveBone, newBone } from '../bones';
 import { curveToMesh } from '../curve-mesh';
 import { flushSelect } from '../edit';
 import { at, det3, f32, f32v, identity, invert, mul, scaling, transformPoint, translation, type Mat4, type Vec3 } from '../math';
+import { shownBy } from '../instances';
 import { MeshData } from '../mesh';
 import { transformMeta } from '../metaball';
 import { addModifier, applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, newModifier, removeModifiers, SMOOTH_BY_ANGLE } from '../modifiers';
 import { rotationOf } from '../placed';
 import { titled } from '../rna';
-import { Armature, BpyError, Camera, Curve, dataType, EMPTY_TYPES, Light, Mesh, MetaBall, Obj, TextCurve, unsupported } from '../scene';
+import { Armature, BpyError, Camera, copyInto, Curve, dataType, EMPTY_TYPES, Light, Mesh, MetaBall, Obj, TextCurve, unsupported } from '../scene';
 import { addShape, removeShape } from '../shapes';
-import { parentPlace } from '../stands';
+import { parentMatrix, parentPlace } from '../stands';
+import { shownMesh } from '../structs/object';
 import { voxelRemesh } from '../voxel-remesh';
 import { OpArgs } from './args';
 import { convertMeta } from './metaball';
@@ -363,6 +365,47 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     const done = addObject(s, 'Empty', null, a);
     if (s.blend.viewLayer.active) Object.assign(s.blend.viewLayer.active, { emptyDisplayType, emptyDisplaySize });
     return done;
+  },
+  'object.collection_instance_add': (s, a) => {
+    const name = a.str('collection', '') || a.str('name', '');
+    const c = s.blend.collections.find((x) => x.name === name);
+    if (!c) throw new BpyError('TypeError', `Converting py args to operator properties:  enum "${name}" not found in (${s.blend.collections.map((x) => `'${x.name}'`).join(', ')})`);
+    const done = addObject(s, c.name, null, a);
+    if (s.blend.viewLayer.active) Object.assign(s.blend.viewLayer.active, { instanceType: 'COLLECTION', instanceCollection: c });
+    return done;
+  },
+  'object.duplicates_make_real': (s, a) => {
+    const b = s.blend;
+    const onBase = a.bool('use_base_parent', false);
+    const asBefore = a.bool('use_hierarchy', false);
+    for (const o of b.selectedObjects()) {
+      const all = shownBy(o, b.sceneObjects(), (x) => shownMesh(b, x));
+      const made = new Map(all.map((x) => [x, b.newObject(x.of.name, null)]));
+      const world = new Map<Obj, Mat4>();
+      for (const [x, to] of made) {
+        const { of } = x;
+        copyInto(of, to);
+        const above = asBefore ? all.find((y) => y.of === of.parent && y.group === x.group) : undefined;
+        const base = asBefore && x.by ? made.get(x.by) : undefined;
+        const parent = (above && made.get(above)) ?? (onBase ? (base ?? o) : null);
+        Object.assign(to, { parent, instanceType: 'NONE', ...(!above && { parentType: 'OBJECT' }) });
+        world.set(to, x.at);
+        for (const c of b.usersCollection(o)) b.link(c, to);
+        b.viewLayer.selected.add(to);
+      }
+      // Parents first: a place is told from the one it hangs on
+      const put = (to: Obj): void => {
+        const at = world.get(to);
+        if (!at) return;
+        world.delete(to);
+        if (to.parent) put(to.parent);
+        to.matrixBasis = to.parent ? mul(invert(parentMatrix(to)), at) : at;
+      };
+      for (const to of made.values()) put(to);
+      o.instanceType = 'NONE';
+      b.viewLayer.selected.delete(o);
+    }
+    return FINISHED;
   }
 };
 

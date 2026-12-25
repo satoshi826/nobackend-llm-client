@@ -6,10 +6,10 @@ import { add, at, f32, f32v, invert, mul, normalize, scale, transformPoint, type
 import { MeshData, type VertexGroup } from '../mesh';
 import { metaMesh } from '../metaball';
 import { evaluatedMesh, newModifier, removeModifiers } from '../modifiers';
-import { Armature, BpyError, copyInto, Curve, cut, dataType, EMPTY_TYPES, ID_TYPES, isObjectData, isSurfaced, Material, Mesh, MetaBall, numbered, Obj, typeWith, unsupported, type Blend, type Modifier, type Surfaced } from '../scene';
+import { Armature, BpyError, Collection, copyInto, Curve, cut, dataType, EMPTY_TYPES, ID_TYPES, INSTANCE_TYPES, isObjectData, isSurfaced, Material, Mesh, MetaBall, numbered, Obj, typeWith, unsupported, type Blend, type Modifier, type Surfaced } from '../scene';
 import { addShape, removeShape } from '../shapes';
 import { parentPlace, posedAt } from '../stands';
-import { ASSIGN, bool, enumOf, int, mathValue, num, pointer, pyType, refOf, str, vec3 } from '../values';
+import { ASSIGN, bool, enumOf, int, mathValue, num, pointer, pyType, refOf, str, vec3, vec4 } from '../values';
 import { deleteKeys, insertKeys } from './animation';
 import { constraintList } from './constraint';
 import { groupAt, shapeAt } from './mesh';
@@ -80,6 +80,15 @@ function boundsSize(b: Blend, o: Obj): number[] {
 // Which end a corner of bound_box has on each axis
 const BOX = [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0], [1, 0, 0], [1, 0, 1], [1, 1, 1], [1, 1, 0]];
 
+/** All objects a collection shows, and those that the collections shown by them do */
+function placesOf(c: Collection, seen = new Set<Obj>()): Set<Obj> {
+  for (const o of c.allObjects()) if (!seen.has(o)) {
+    seen.add(o);
+    if (o.instanceCollection) placesOf(o.instanceCollection, seen);
+  }
+  return seen;
+}
+
 export const objectStructs = {
   Object: datablock<Obj>((b, name, o) => b.newObject(name, o.data), {
     props: {
@@ -98,6 +107,24 @@ export const objectStructs = {
       },
       ...placed,
       delta_location: vector('deltaLocation'),
+      delta_rotation_euler: { get: (o, p) => p.bound('Euler', o.deltaRotationEuler, o.rotationMode.length === 3 ? o.rotationMode : 'XYZ'), set: (o, v) => (o.deltaRotationEuler = vec3(v, ASSIGN)) },
+      delta_rotation_quaternion: { get: (o, p) => p.bound('Quaternion', o.deltaRotationQuaternion), set: (o, v) => (o.deltaRotationQuaternion = vec4(v, ASSIGN)) },
+      delta_scale: vector('deltaScale'),
+      instance_type: choice('instanceType', INSTANCE_TYPES),
+      instance_collection: {
+        get: (o, p) => p.s.id(o.instanceCollection),
+        set: (o, v, p) => {
+          const c = pointer(v, Collection, 'Collection', p.what);
+          if (c && placesOf(c).has(o)) throw new BpyError('RuntimeError', `Error: Collection '${c.name}' cannot be shown by '${o.name}', which is in it`);
+          o.instanceCollection = c;
+        }
+      },
+      use_instance_vertices_rotation: flag('useInstanceVerticesRotation'),
+      use_instance_faces_scale: flag('useInstanceFacesScale'),
+      instance_faces_scale: float('instanceFacesScale', 0.001, 10000),
+      show_instancer_for_viewport: flag('showInstancerForViewport'),
+      show_instancer_for_render: flag('showInstancerForRender'),
+      is_instancer: { get: (o) => o.instanceType !== 'NONE' },
       bound_box: {
         get: (o, p) => {
           const ends = bounds(p.s.blend, o);
@@ -124,12 +151,13 @@ export const objectStructs = {
       parent_type: {
         get: (o) => o.parentType,
         set: (o, v) => {
-          const kind = enumOf(v, o.parent?.data instanceof Armature ? ['OBJECT', 'ARMATURE', 'BONE'] : ['OBJECT'], ASSIGN);
+          const kind = enumOf(v, o.parent?.data instanceof Armature ? ['OBJECT', 'ARMATURE', 'BONE'] : o.parent?.data instanceof Mesh ? ['OBJECT', 'VERTEX', 'VERTEX_3'] : ['OBJECT'], ASSIGN);
           if (kind === 'ARMATURE') throw unsupported("parent_type = 'ARMATURE'", "Leave it 'OBJECT' and give the mesh an Armature modifier: m = obj.modifiers.new('Armature', 'ARMATURE'); m.object = rig.");
-          o.parentType = kind === 'BONE' ? 'BONE' : 'OBJECT';
+          o.parentType = kind;
         }
       },
       parent_bone: text('parentBone'),
+      parent_vertices: { get: (o, p) => p.bound('Array', o.parentVertices), set: (o, v) => (o.parentVertices = vec3(v, ASSIGN)) },
       pose: { get: (o, p) => (o.data instanceof Armature ? p.s.ref(o, 'Pose') : null) },
       matrix_world: matrixProp((o) => o.matrixWorld, (o, m) => (o.matrixWorld = m)),
       matrix_basis: matrixProp((o) => o.matrixBasis, (o, m) => (o.matrixBasis = m)),

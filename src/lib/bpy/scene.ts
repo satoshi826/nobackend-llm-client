@@ -6,9 +6,9 @@ import { toSrgb } from './colors';
 import { Column } from './columns';
 import type { Bone, PoseBone } from './bones';
 import type { Constraint } from './constraints';
-import { f32, f32v, identity, invert, mul, translation, type Mat4, type Quat, type Vec3 } from './math';
+import { f32, f32v, identity, invert, mul, type Mat4, type Quat, type Vec3 } from './math';
 import { MeshData } from './mesh';
-import { placeAt, placeOf, type Placed } from './placed';
+import { placeAt, placeOf, withDelta, withoutDelta, type Placed } from './placed';
 import NODES from './shader-nodes.json';
 import { parentMatrix, parentPlace, worldOf } from './stands';
 
@@ -124,6 +124,12 @@ export class Curve extends ID {
   fillBack = false;
   splines: Spline[] = [];
   materials: (Material | null)[] = [];
+  /** Whether what follows it goes along it, and how far: eval_time of path_duration. Blender's defaults where not said */
+  usePath?: boolean;
+  usePathFollow?: boolean;
+  pathDuration?: number;
+  evalTime?: number;
+  animation: Animation | null = null;
 
   get fillMode(): FillMode {
     if (this.fillFront && this.fillBack) return this.dimensions === '2D' ? 'BOTH' : 'HALF';
@@ -613,8 +619,14 @@ export class Collection extends ID {
   allObjects(): Obj[] {
     return [...new Set([...this.objects, ...this.children.flatMap((c) => c.allObjects())])];
   }
+  /** Itself, the collections in it, and those in them */
+  withAll(): Collection[] {
+    return [this, ...this.children.flatMap((c) => c.withAll())];
+  }
   hideViewport = false;
   hideRender = false;
+  /** The point of it that stands where an object shows it */
+  instanceOffset: Vec3 = [0, 0, 0];
 }
 
 /** An object's data as Blender's messages name it */
@@ -674,8 +686,9 @@ export interface FCurve {
 export interface ActionSlot {
   handle: number;
   name: string;
-  /** Whether it is for the shape keys of a mesh; else it is for an object */
+  /** Whether it is for the shape keys of a mesh, or for a curve; else it is for an object */
   shapes?: boolean;
+  curve?: boolean;
   /** Its curves in the action's strip (a channelbag); null until there is one */
   curves: FCurve[] | null;
 }
@@ -720,8 +733,10 @@ export interface NlaStrip {
   mute: boolean;
 }
 const stripsOf = ({ tracks = [] }: Animation): NlaStrip[] => tracks.flatMap((t) => t.strips);
-/** What an action moves: an object with the bones it poses, or the shape keys of a mesh */
-export type Animated = Obj | Mesh;
+/** What an action moves: an object with the bones it poses, the shape keys of a mesh, or a curve */
+export type Animated = Obj | Mesh | Curve;
+
+export const INSTANCE_TYPES = ['NONE', 'VERTS', 'FACES', 'COLLECTION'] as const;
 
 export class Obj extends ID implements Placed {
   readonly kind = 'objects';
@@ -731,11 +746,26 @@ export class Obj extends ID implements Placed {
   rotationQuaternion: Quat = [1, 0, 0, 0];
   rotationAxisAngle: [number, number, number, number] = [0, 0, 1, 0];
   scale: Vec3 = [1, 1, 1];
+  /** What comes on top of its place: animation and scripts may use one and leave the other */
   deltaLocation: Vec3 = [0, 0, 0];
+  deltaRotationEuler: Vec3 = [0, 0, 0];
+  deltaRotationQuaternion: Quat = [1, 0, 0, 0];
+  deltaScale: Vec3 = [1, 1, 1];
   parent: Obj | null = null;
-  /** Whether it hangs on a bone of its parent, and the bone's name */
-  parentType: 'OBJECT' | 'BONE' = 'OBJECT';
+  /** What of its parent it hangs on: a bone, by its name, or one or three vertices of its mesh */
+  parentType: 'OBJECT' | 'BONE' | 'VERTEX' | 'VERTEX_3' = 'OBJECT';
   parentBone = '';
+  parentVertices: Vec3 = [0, 0, 0];
+  /** What it shows beside itself: a collection, or its children at each of its vertices or faces */
+  instanceType: (typeof INSTANCE_TYPES)[number] = 'NONE';
+  instanceCollection: Collection | null = null;
+  /** Children at vertices turn with the normals; those at faces take their size, times this */
+  useInstanceVerticesRotation = false;
+  useInstanceFacesScale = false;
+  instanceFacesScale = 1;
+  /** Whether it shows itself too */
+  showInstancerForViewport = true;
+  showInstancerForRender = true;
   mode: 'OBJECT' | 'EDIT' | 'POSE' = 'OBJECT';
   /** How its armature's bones are posed; a bone not here is at rest */
   pose: PoseBone[] = [];
@@ -772,15 +802,16 @@ export class Obj extends ID implements Placed {
 
   /** location, rotation and scale as a matrix (matrix_basis) */
   get matrixBasis(): Mat4 {
-    return mul(translation(this.deltaLocation), placeOf(this));
+    return placeOf(withDelta(this));
   }
   set matrixBasis(m: Mat4) {
-    const [x, y, z] = this.deltaLocation;
-    placeAt(this, mul(translation([-x, -y, -z]), m));
+    placeAt(this, m);
+    withoutDelta(this);
   }
   setParent(parent: Obj | null): void {
     this.parent = parent;
-    if (parent?.data instanceof Armature) return;
+    const { parentType: on } = this;
+    if (parent?.data instanceof Armature ? on === 'OBJECT' || on === 'BONE' : parent?.data instanceof Mesh && on !== 'BONE') return;
     this.parentType = 'OBJECT';
     this.parentBone = '';
   }
@@ -892,6 +923,9 @@ export class ViewLayer {
   name = 'ViewLayer';
   selected = new Set<Obj>();
   active: Obj | null = null;
+  /** The collections it leaves out, and those it hides, each with those in it */
+  excluded = new Set<Collection>();
+  hidden = new Set<Collection>();
 }
 
 /** The whole of a session's data, as bpy.data and bpy.context see it */
@@ -1066,7 +1100,7 @@ export class Blend {
   visibleObjects(): Obj[] {
     const shown = new Set<Obj>();
     const walk = (c: Collection): void => {
-      if (c.hideViewport) return;
+      if (c.hideViewport || this.viewLayer.excluded.has(c) || this.viewLayer.hidden.has(c)) return;
       for (const o of c.objects) if (!o.hidden && !o.hideViewport) shown.add(o);
       c.children.forEach(walk);
     };
@@ -1074,8 +1108,15 @@ export class Blend {
     return this.sceneObjects().filter((o) => shown.has(o));
   }
 
+  /** Those of the scene that are in the view layer: in a collection it does not leave out */
+  layerObjects(): Obj[] {
+    const { excluded } = this.viewLayer;
+    if (!excluded.size) return this.sceneObjects();
+    const there = new Set(this.sceneCollections().flatMap((c) => (excluded.has(c) ? [] : c.objects)));
+    return this.sceneObjects().filter((o) => there.has(o));
+  }
   inViewLayer(o: Obj): boolean {
-    return this.sceneCollections().some((c) => c.objects.includes(o));
+    return this.sceneCollections().some((c) => c.objects.includes(o) && !this.viewLayer.excluded.has(c));
   }
 
   usersCollection(o: Obj): Collection[] {
@@ -1153,13 +1194,15 @@ export class Blend {
       if (this.scene.world === id) this.scene.world = null;
     } else if (id instanceof Collection) {
       for (const c of this.everyCollection()) c.children = c.children.filter((x) => x !== id);
+      for (const o of this.objects) if (o.instanceCollection === id) o.instanceCollection = null;
+      for (const of of [this.viewLayer.excluded, this.viewLayer.hidden]) of.delete(id);
       if (this.activeCollection === id) this.activeCollection = this.scene.collection;
     }
   }
 
   /** What actions may move */
   get animated(): Animated[] {
-    return [...this.objects, ...this.meshes.filter((m) => m.animation && m.data.shapes.length)];
+    return [...this.objects, ...this.meshes.filter((m) => m.animation && m.data.shapes.length), ...this.curves.filter((c) => c.animation)];
   }
   /** Gives the shape keys of a mesh a name that no other mesh's have */
   nameKeys(me: Mesh, name = 'Key'): void {
@@ -1195,7 +1238,7 @@ export class Blend {
     if (id instanceof Action) return this.animated.flatMap(({ animation }) => (animation ? [animation, ...stripsOf(animation)] : [])).filter((x) => x.action === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof World) return this.scene.world === id ? 1 : 0;
     if (id instanceof Texture) return this.objects.flatMap((o) => o.modifiers).filter((m) => m.settings.get('texture') === id).length + (id.useFakeUser ? 1 : 0);
-    if (id instanceof Collection) return this.everyCollection().filter((c) => c.children.includes(id)).length;
+    if (id instanceof Collection) return this.everyCollection().filter((c) => c.children.includes(id)).length + this.objects.filter((o) => o.instanceCollection === id).length;
     return 1;
   }
 }

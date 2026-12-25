@@ -5,11 +5,11 @@ import { carry, kept } from './carry';
 import { heldColors, shownColors } from './colors';
 import { UvLayer } from './columns';
 import { influence, taken } from './influence';
-import { add, at, dot, f32, length, scale, sub, transformPoint, UP, type Vec3 } from './math';
+import { add, at, dot, f32, length, scale, sub, UP, type Vec3 } from './math';
 import { edgeKey, MeshData, type EdgeMark } from './mesh';
 import type { Settings } from './modifiers';
-import { Texture, unsupported, type Obj } from './scene';
-import { textureAt } from './texture';
+import { unsupported, type Obj } from './scene';
+import { textureShare } from './mod-texture';
 import { splitNgon, splitsFromFirst, type QuadMethod } from './triangulate';
 import { nearX, weld } from './weld';
 
@@ -100,17 +100,14 @@ export function displace(me: MeshData, s: Settings, _: unknown, o: Obj): MeshDat
   if (s.str('space') === 'GLOBAL' && s.str('direction') !== 'NORMAL') throw unsupported("DisplaceModifier.space 'GLOBAL'", 'Use LOCAL.');
   const dir = s.str('direction');
   if (dir === 'CUSTOM_NORMAL' || dir === 'RGB_TO_XYZ') throw unsupported(`DisplaceModifier.direction '${dir}'`, 'Use NORMAL, X, Y or Z.');
-  const texture = s.get('texture');
-  const coords = s.str('texture_coords');
-  if (texture instanceof Texture && coords !== 'LOCAL' && coords !== 'GLOBAL') throw unsupported(`DisplaceModifier.texture_coords '${coords}'`, 'Use LOCAL or GLOBAL.');
-  const world = coords === 'GLOBAL' ? o.matrixWorld : undefined;
+  const textured = textureShare(me, s, o);
   const out = me.copy();
   const normals = dir === 'NORMAL' ? me.vertexNormals() : [];
   const axis = 'XYZ'.indexOf(dir);
   const share = influence(me.groups, s);
   for (let v = 0; v < me.vertCount; v++) {
     const p = me.vert(v);
-    const d = ((texture instanceof Texture ? textureAt(texture, world ? transformPoint(world, p) : p) : 1) - s.num('mid_level')) * s.num('strength') * share(v);
+    const d = (textured(v) - s.num('mid_level')) * s.num('strength') * share(v);
     if (axis >= 0) p[axis] = at(p, axis) + d;
     else {
       const n = normals[v] ?? [0, 0, 0];

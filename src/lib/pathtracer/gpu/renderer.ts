@@ -25,7 +25,7 @@ import { CacheWork, chooses, CHOSEN_AT, nextMerge, type CacheChoice, type CacheS
 import { builtFor, Kernels, paramsBlock, type Built } from './kernels.ts';
 import { chooseLight, gatherStart, halfMean, judgedAt, judgedLight, judgedRows, LIGHT_CHOSEN_AT, LIGHT_HALF, LightWork, type LightChoice, type LightSaved } from './light.ts';
 import { Pace, Pool, type Schedule } from './pool.ts';
-import { uploadScene, type GpuScene } from './scene.ts';
+import { moveScene, uploadScene, type GpuScene } from './scene.ts';
 import { LOOK, MEAN, PRESENT, SHOWN, SIZE } from './wgsl/present.ts';
 import { KEPT_HEADER_BYTES, PARAMS, PATH_BYTES, PATH_HEADER_BYTES, RENDER } from './wgsl/storage.ts';
 
@@ -116,9 +116,9 @@ export class Renderer {
   // The cache of light's cells that go on from render to render (RenderOptions.cache 'live'), once there are
   private cells: GPUBuffer | null = null;
 
-  // The scene on the device: the last one given, and whose it is
-  private readonly scenes = new WeakMap<Scene, GpuScene>();
+  // The scene on the device: the last one given, and whose it is (not held here: a page may let go of its scene)
   private held: GpuScene | null = null;
+  private shown: WeakRef<Scene> | null = null;
 
   // The render in progress, until another begins
   private current: Render | null = null;
@@ -162,19 +162,32 @@ export class Renderer {
 
   /** What is on the device of a scene, where it is the one held */
   private uploaded(scene: Scene): GpuScene | undefined {
-    const known = this.scenes.get(scene);
-    return known && known === this.held ? known : undefined;
+    return this.held && this.shown?.deref() === scene ? this.held : undefined;
   }
 
-  /** The scene on the device: made ready and uploaded where it is not the one held, in whose place it then is */
+  /**
+   * The scene on the device: made ready and uploaded where it is not the one held, in whose place it then is. One
+   * that differs from the scene held only by where its things are, its lights or its materials (preparing.ts) is
+   * written over that one.
+   */
   private async upload(scene: Scene): Promise<GpuScene> {
     const known = this.uploaded(scene);
     if (known) return known;
-    const prepared = await makeReady(scene);
+    const shown = this.held ? this.shown?.deref() : undefined;
+    const prepared = await makeReady(scene, this.held && shown ? { scene: shown, tables: this.held.placed } : undefined);
+    if (!('triangles' in prepared)) {
+      if (!this.held) throw new Error('A scene was made ready in part, and the rest is not held');
+      moveScene(this.device, this.held, prepared);
+      // No render of the scene as it was goes on
+      if (this.current) this.release(this.current);
+      this.current = null;
+      this.shown = new WeakRef(scene);
+      return this.held;
+    }
     this.held?.destroy();
     this.held = null;
     this.held = await uploadScene(this.device, prepared);
-    this.scenes.set(scene, this.held);
+    this.shown = new WeakRef(scene);
     return this.held;
   }
 

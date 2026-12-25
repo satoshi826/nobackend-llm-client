@@ -9,7 +9,7 @@ import { EMITTER, LIGHT_WORDS, MATERIAL, MATERIAL_WORDS, PUNCTUAL, TRIANGLE_WORD
 import { chooseLight, halfMean, judgedAt, judgedLight, judgedRows, LIGHT_CHOSEN_AT, LIGHT_HALF } from './gpu/light.ts';
 import { EYE_GROUP, layoutEntries, LIGHT_GROUP, SCENE_GROUP } from './gpu/wgsl/bindings.ts';
 import { aimShares } from './gpu/aims.ts';
-import { ballsAround, CAUSTIC_BALLS, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, prepareScene, readTables, SKY_LAMP_PEAK } from './prepare.ts';
+import { ballsAround, CAUSTIC_BALLS, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, placeScene, prepareScene, readTables, sceneParts, SKY_LAMP_PEAK } from './prepare.ts';
 import { punctualAt, spotShare } from './punctual.ts';
 import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
 import type { Camera, Scene } from './scene.ts';
@@ -342,6 +342,34 @@ describe('taking a scene from three.js', () => {
     const apart = renderCpu(prepareScene(lit(extractScene(root, [1, 1, 1], { instances: true }))), camera, options).pixels;
     expect(mean(merged)).toBeGreaterThan(0);
     expect(mean(merged)).toBeCloseTo(mean(apart), 5);
+  });
+
+  it('reads a scene again with the meshes and textures it had, and makes it ready without them where only a thing has moved', () => {
+    const counted = (values: number[], itemSize: number): ReturnType<typeof attribute> & { version: number } => ({ ...attribute(values, itemSize), version: 0 });
+    const shape = { attributes: { position: counted([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], 3) }, index: counted([0, 1, 2, 0, 2, 3], 1) };
+    const material = { color: { r: 1, g: 1, b: 1 }, map: { image: { width: 1, height: 1, data: new Uint8Array([255, 0, 0, 255]) }, version: 0 } };
+    const along = (x: number): { elements: number[] } => ({ elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1] });
+    const read = (x: number): Scene =>
+      extractScene({ matrixWorld: identity, children: [0, x].map((to) => ({ isMesh: true, geometry: shape, material, matrixWorld: along(to), children: [] })) }, [1, 1, 1], { instances: true });
+    const first = read(2);
+    const second = read(5);
+    expect(second.meshes[0]).toBe(first.meshes[0]);
+    expect(second.textures?.[0]).toBe(first.textures?.[0]);
+    // Placed over the first scene's parts, without its own meshes and pixels: what the whole scene made ready has
+    const whole = prepareScene(second);
+    const light = { ...second, meshes: [], textures: (second.textures ?? []).map((texture) => ({ ...texture, data: new Uint8Array(0) })) };
+    const placed = placeScene(light, sceneParts(first));
+    expect(Array.from(new Uint32Array(placed.tables))).toEqual(Array.from(new Uint32Array(whole.tables)));
+    expect(Array.from(new Uint32Array(placed.nodes))).toEqual(Array.from(new Uint32Array(whole.nodes, 0, placed.nodes.byteLength / 4)));
+    expect(placed.features).toBe(whole.features);
+    // Beside tables as long, with as long a head: the head alone
+    const head = placeScene(light, sceneParts(first), { bytes: whole.tables.byteLength, head: whole.head });
+    expect(head.tables.byteLength).toBe(whole.head);
+    expect(Array.from(new Uint32Array(head.tables))).toEqual(Array.from(new Uint32Array(whole.tables, 0, whole.head / 4)));
+    expect(whole.head).toBeLessThan(whole.tables.byteLength);
+    // Numbers that have changed, as three.js counts it: read anew
+    shape.attributes.position.version = 1;
+    expect(read(5).meshes[0]).not.toBe(first.meshes[0]);
   });
 
   it('makes an unlit material a surface that only emits its colour, its map\'s alpha still cutting it', () => {

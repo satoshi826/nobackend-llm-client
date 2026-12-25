@@ -9,13 +9,27 @@
         font: 15px/1.5 system-ui, sans-serif;
         margin: 12px;
       }
+      #pictures {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 12px 0;
+      }
       canvas {
-        width: 100%;
+        flex: 1 1 320px;
+        min-width: 0;
         max-width: 960px;
         background: #000;
-        display: block;
-        margin: 12px 0;
         touch-action: none;
+      }
+      table {
+        border-collapse: collapse;
+        margin-bottom: 12px;
+      }
+      td {
+        border: 1px solid #ccc;
+        padding: 4px 8px;
+        vertical-align: top;
       }
       select,
       button,
@@ -34,7 +48,8 @@
   </head>
   <body>
     <div id="controls"></div>
-    <canvas id="picture"></canvas>
+    <div id="pictures"><canvas id="picture"></canvas><canvas id="beside"></canvas></div>
+    <table id="table"></table>
     <pre id="report">Starting…</pre>
     <script type="module" src="./page.ts"></script>
   </body>

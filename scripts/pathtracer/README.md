@@ -37,7 +37,8 @@ light; a scene that asks for those is drawn without them.
 
 | Path | What it is |
 |---|---|
-| `webgl2/serve.ts` | Serves `webgl2/index.html`, the page that tries it by hand: a test scene turned by dragging, by WebGL2 or by WebGPU (`?by=webgpu`). `--phone` for a phone on the same network, over plain http (WebGL2 needs no secure page) |
+| `webgl2/serve.ts` | Serves `webgl2/index.html` on this machine, the page that tries it by hand: a scene turned by dragging, WebGL2 beside WebGPU with the same view, and a table of what each takes. `--showcase=folder` offers the showcase scenes beside the test scenes. |
+| `webgl2/build.ts` | Builds that page into a folder of its own and, with `--serve`, serves that folder and nothing else to a phone on the same network. The page says what the phone gives: float targets, the time to build the shaders, a frame's and a sample's time, contexts lost. |
 | `webgl2/check.ts` | In a real browser on this machine's GPU: its picture against the CPU reference's with the same random numbers (`against`), beside the WebGPU renderer's without what this one leaves out (`beside`, for the scenes the CPU reference does not draw), the time a sample takes beside the WebGPU renderer's (`speed`), a live picture that turns and then stands beside the WebGPU one (`settle`), the context lost and given back (`lose`), pictures to look at (`shots`) |
 
 ## The same bits

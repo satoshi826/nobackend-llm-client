@@ -1,6 +1,6 @@
 // The WebGL2 path tracer in a real browser on this machine's GPU, section by section:
 //
-//   node --no-warnings=ExperimentalWarning scripts/pathtracer/webgl2/check.ts [against] [speed] [settle] [lose] [--scene=cornell] [--size=640x360] [--bounces=12]
+//   node --no-warnings=ExperimentalWarning scripts/pathtracer/webgl2/check.ts [against] [speed] [settle] [lose] [--scene=cornell] [--size=640x360] [--bounces=12] [--showcase=folder]
 //
 //   against  its picture against the CPU reference's, with the same random numbers (small pictures of each scene)
 //   beside   its picture beside the WebGPU renderer's without what this one leaves out, with the same random numbers
@@ -22,7 +22,7 @@ const scenes = option('scene', 'cornell,textured,materials,conductor_lit').split
 const [width = 640, height = 360] = option('size', '640x360').split('x').map(Number);
 const port = Number(option('port', '5232'));
 
-const server = await serve(port);
+const server = await serve(port, args.find((a) => a.startsWith('--showcase='))?.slice(11));
 // (the GPU the browser shows pages with, not a software one; WebGPU for the renderer beside)
 const browser = await chromium.launch({ channel: 'chromium', headless: true, args: ['--enable-unsafe-webgpu', '--enable-gpu', '--use-angle=metal', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
@@ -39,6 +39,10 @@ console.log(await page.evaluate(() => {
 }));
 
 try {
+  // (a showcase scene is built by its file first: --showcase=folder)
+  for (const scene of scenes) await page.evaluate(async ([name]) => {
+    await window.webgl2.load(name ?? '');
+  }, [scene]);
   if (wanted('against')) {
     for (const scene of scenes) console.log('against', scene, JSON.stringify(await page.evaluate(([name]) => window.webgl2.against(name ?? '', 48, 64), [scene])));
   }

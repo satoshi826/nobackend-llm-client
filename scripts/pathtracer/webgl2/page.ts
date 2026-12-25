@@ -1,16 +1,31 @@
 // The page that tries the WebGL2 path tracer by hand (index.html; serve.ts serves it): a test scene, turned by
 // dragging, drawn by the WebGL2 renderer or, with "webgpu", by the WebGPU one, with the time a frame takes and the
 // samples the picture has. check.ts drives the same page (window.webgl2) for the numbers.
+import * as THREE from 'three';
 import { renderCpu } from '../../../src/lib/pathtracer/cpu/render.ts';
+import { extractCamera, extractScene } from '../../../src/lib/pathtracer/extract.ts';
 import { live as liveGl, type GlLive } from '../../../src/lib/pathtracer/gl/live.ts';
 import { GlRenderer, type GlLook } from '../../../src/lib/pathtracer/gl/renderer.ts';
 import { missing } from '../../../src/lib/pathtracer/gl/scene.ts';
-import { prepareScene, type PreparedScene } from '../../../src/lib/pathtracer/prepare.ts';
+import { FEATURE_AIMS, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_DISPERSION, prepareScene, type PreparedScene } from '../../../src/lib/pathtracer/prepare.ts';
 import type { Camera, Scene } from '../../../src/lib/pathtracer/scene.ts';
+import { TRIANGLE_WORDS } from '../../../src/lib/pathtracer/layout.ts';
 import { RR_START, SEED } from '../../../src/lib/pathtracer/shot.ts';
 import { testScene } from '../scenes.ts';
 
-const SCENES = ['cornell', 'textured', 'materials', 'conductor_lit'];
+const TEST_SCENES = ['cornell', 'textured', 'materials', 'conductor_lit', 'glass_lit', 'sky_lit', 'lamps_lit', 'fog_room', 'pane_room'];
+
+/** What a showcase scene's file gives (serve.ts --showcase=folder): a three.js scene, its cameras, and what the path tracer needs beside */
+interface Showcase {
+  scene: THREE.Scene;
+  cameras: Record<string, THREE.PerspectiveCamera>;
+  exposure?: number;
+  sunAngle?: number;
+  pathTracer?: { sky?: THREE.Texture; fog?: { density: number }; sunAngle?: number };
+}
+const SHOWCASE = import.meta.glob<{ default: (three: typeof THREE, options: { standIns: boolean }) => Showcase | Promise<Showcase> }>('@showcase/*.js');
+const showcaseOf = (name: string): string | undefined => Object.keys(SHOWCASE).find((path) => path.endsWith(`/${name}.js`));
+const SCENES = [...Object.keys(SHOWCASE).map((path) => path.slice(path.lastIndexOf('/') + 1, -3)), ...TEST_SCENES];
 const SIZES: [number, number][] = [
   [640, 360],
   [960, 540],
@@ -19,8 +34,6 @@ const SIZES: [number, number][] = [
 ];
 /** The most surfaces a path scatters at (?bounces=) */
 const BOUNCES = Number(new URLSearchParams(location.search).get('bounces') ?? 12);
-const LOOK: GlLook = { exposure: 1, neutral: true };
-
 /** The camera turned about its target (radians), and nearer or further (zoom times as far) */
 function turned(camera: Camera, yaw: number, pitch: number, zoom = 1): Camera {
   const [x, y, z] = [camera.position[0] - camera.target[0], camera.position[1] - camera.target[1], camera.position[2] - camera.target[2]];
@@ -55,52 +68,108 @@ interface Made {
   scene: Scene;
   prepared: PreparedScene;
   camera: Camera;
+  look: GlLook;
 }
 const made = new Map<string, Made>();
 function sceneOf(name: string): Made {
   let one = made.get(name);
   if (!one) {
+    if (showcaseOf(name)) throw new Error(`The scene ${name} is not loaded yet`);
     const { scene, camera } = testScene(name);
-    one = { scene, prepared: prepareScene(scene), camera };
+    one = { scene, prepared: prepareScene(scene), camera, look: { exposure: 1, neutral: true } };
     made.set(name, one);
   }
   return one;
 }
 
+const numberOf = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
+
+/** Makes a scene ready: a showcase scene is built by its file, without what stands in for the path tracer's light there */
+async function load(name: string, lens = ''): Promise<Made> {
+  const file = showcaseOf(name);
+  const maker = file ? SHOWCASE[file] : undefined;
+  if (!maker || made.has(name)) return sceneOf(name);
+  const built = await (await maker()).default(THREE, { standIns: false });
+  const { scene } = built;
+  const off: THREE.Object3D[] = [];
+  let sun: THREE.DirectionalLight | undefined;
+  scene.traverse((object) => {
+    if (object.userData.standIn === true) off.push(object);
+    if (object instanceof THREE.DirectionalLight) sun = object;
+    if (!(object instanceof THREE.Mesh)) return;
+    for (const material of [object.material].flat()) {
+      if (!(material instanceof THREE.MeshStandardMaterial)) continue;
+      if (material.lightMap?.userData.standIn === true) material.lightMap = null;
+      if (material.envMap?.userData.standIn === true) material.envMap = null;
+    }
+  });
+  for (const object of off) object.removeFromParent();
+  scene.updateMatrixWorld(true);
+  const beside = built.pathTracer ?? {};
+  if (beside.sky) {
+    scene.environment = beside.sky;
+    if (!(scene.background instanceof THREE.Color)) scene.background = beside.sky;
+  }
+  const degrees = numberOf(sun?.userData.sunAngle);
+  const sunAngle = built.sunAngle ?? beside.sunAngle ?? numberOf(scene.userData.sunAngle) ?? numberOf(sun?.userData.angularDiameter) ?? (degrees === undefined ? undefined : (degrees * Math.PI) / 180);
+  const taken = extractScene(scene, [0, 0, 0], sunAngle === undefined ? {} : { sunAngle });
+  if (beside.fog) taken.fog = { density: beside.fog.density, color: [1, 1, 1] };
+  const through = built.cameras[lens] ?? Object.values(built.cameras)[0];
+  if (!through) throw new Error(`The scene ${name} has no camera`);
+  through.updateMatrixWorld(true);
+  const towards = through.getWorldDirection(new THREE.Vector3());
+  // The lens: three-gpu-pathtracer's bokehSize and focusDistance on the camera, or a point to keep sharp and an f-number
+  const focus: unknown = through.userData.focus;
+  const fstop = numberOf(through.userData.fstop);
+  const sharp = focus instanceof THREE.Vector3 ? focus.clone().sub(through.position).dot(towards) : numberOf(Reflect.get(through, 'focusDistance'));
+  const bokeh = focus instanceof THREE.Vector3 && fstop !== undefined ? through.getFocalLength() / fstop : numberOf(Reflect.get(through, 'bokehSize'));
+  const camera = extractCamera({ matrixWorld: through.matrixWorld, fov: through.fov, ...(sharp !== undefined && bokeh !== undefined ? { bokehSize: bokeh, focusDistance: sharp } : {}) });
+  // The point the camera turns about: the one it keeps sharp, else one three units ahead
+  const far = sharp ?? 3;
+  camera.target = [camera.position[0] + towards.x * far, camera.position[1] + towards.y * far, camera.position[2] + towards.z * far];
+  const one = { scene: taken, prepared: prepareScene(taken), camera, look: { exposure: (built.exposure ?? 1) * (numberOf(through.userData.light) ?? 1), neutral: true } };
+  made.set(name, one);
+  return one;
+}
+
 /** A canvas of that size in place of the page's */
-function canvasOf(width: number, height: number): HTMLCanvasElement {
+function canvasOf(width: number, height: number, id = 'picture'): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
-  canvas.id = 'picture';
+  canvas.id = id;
   [canvas.width, canvas.height] = [width, height];
-  document.querySelector('#picture')?.replaceWith(canvas);
+  document.querySelector(`#${id}`)?.replaceWith(canvas);
   return canvas;
 }
 
 let gl: GlRenderer | undefined;
 
-function drawnByGl(name: string, width: number, height: number, bands = 1): Drawn & { renderer: GlRenderer; live: GlLive } {
+function drawnByGl(name: string, width: number, height: number, bands = 1, id = 'picture'): Drawn & { renderer: GlRenderer; live: GlLive } {
   const { prepared, camera: first } = sceneOf(name);
-  const renderer = GlRenderer.create(canvasOf(width, height));
+  const { look } = sceneOf(name);
+  const canvas = canvasOf(width, height, id);
+  const renderer = GlRenderer.create(canvas);
   gl = renderer;
+  renderer.block = Number(new URLSearchParams(location.search).get('block') ?? 0);
   const built = renderer.build(prepared, first);
-  const live = liveGl(renderer, { width, height, samples: 1, bounces: BOUNCES }, LOOK, { target: 33, steps: [2, 3, 4], bands });
+  const live = liveGl(renderer, { width, height, samples: 1, bounces: BOUNCES }, look, { target: 33, steps: [2, 3, 4], bands });
   const lacks = missing(prepared);
   return {
     renderer,
     live,
     frame: (camera) => live.frame(prepared, camera),
     shown() {
-      renderer.show(LOOK);
-      return pixelsOf(renderer.gl.canvas instanceof HTMLCanvasElement ? renderer.gl.canvas : canvasOf(width, height));
+      renderer.show(look);
+      return pixelsOf(canvas);
     },
-    note: () => `WebGL2: shaders built in ${built.toFixed(0)} ms (this call; the driver may go on in the first frame), ${(renderer.bytes / 2 ** 20).toFixed(1)} MB on the device, moving at 1/${live.state().step} size with ${live.state().each} samples a frame, context lost ${renderer.losses} times${lacks ? `, not drawn yet: features ${lacks.toString(2)}` : ''}`,
+    note: () =>
+      `renders to float targets; shaders built in ${built.toFixed(0)} ms (the device may go on in the first frame); ${(renderer.bytes / 2 ** 20).toFixed(0)} MB on the device; moving at 1/${live.state().step} size, ${live.state().each} samples a frame; context lost ${renderer.losses} times${lacks ? `; drawn without ${[lacks & (FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS | FEATURE_AIMS) ? "the lights' own paths (what glass and mirrors throw)" : '', lacks & FEATURE_DISPERSION ? 'the colours glass bends apart' : ''].filter(Boolean).join(' and ')}` : ''}`,
     close: () => renderer.close()
   };
 }
 
-async function drawnByGpu(name: string, width: number, height: number): Promise<Drawn> {
-  const { scene } = sceneOf(name);
-  const canvas = canvasOf(width, height);
+async function drawnByGpu(name: string, width: number, height: number, id = 'picture'): Promise<Drawn> {
+  const { scene, look } = sceneOf(name);
+  const canvas = canvasOf(width, height, id);
   const { Renderer, live } = await import('../../../src/lib/pathtracer/index.ts');
   const { loadDenoiser } = await import('oidn-webgpu');
   const weights = await import('../../../sandbox/denoiser/rt_hdr_alb_nrm_small.tza?url');
@@ -117,7 +186,7 @@ async function drawnByGpu(name: string, width: number, height: number): Promise<
       last = output.data;
       return output.data;
     },
-    LOOK
+    look
   );
   return {
     async frame(camera) {
@@ -126,10 +195,10 @@ async function drawnByGpu(name: string, width: number, height: number): Promise<
       return samples;
     },
     shown() {
-      if (last) renderer.show(last, width, height, LOOK);
+      if (last) renderer.show(last, width, height, look);
       return pixelsOf(canvas);
     },
-    note: () => 'WebGPU, with Open Image Denoise',
+    note: () => 'with the cache of light, the lights\' own paths and Open Image Denoise',
     close: () => picture.close()
   };
 }
@@ -237,7 +306,7 @@ let ref: Uint8ClampedArray = new Uint8ClampedArray();
 
 /** Makes the picture the others are held against: the WebGL2 renderer's samples' own mean, as the canvas shows it */
 async function reference(name: string, width: number, height: number, samples: number): Promise<void> {
-  const { prepared, camera } = sceneOf(name);
+  const { prepared, camera, look } = sceneOf(name);
   const canvas = canvasOf(width, height);
   const renderer = GlRenderer.create(canvas);
   renderer.begin(prepared, camera, { width, height, maxBounces: BOUNCES, rrStart: RR_START, seed: 7, frame: 99 });
@@ -245,7 +314,7 @@ async function reference(name: string, width: number, height: number, samples: n
     renderer.add(8);
     await renderer.done();
   }
-  renderer.show(LOOK, true);
+  renderer.show(look, true);
   ref = pixelsOf(canvas);
   renderer.close();
 }
@@ -315,7 +384,7 @@ async function picture(name: string, width: number, height: number, standing: nu
   drawn.shown();
 }
 
-const api = { against, beside, speed, reference, settle, lose, picture };
+const api = { load, against, beside, speed, reference, settle, lose, picture };
 declare global {
   interface Window {
     webgl2: typeof api;
@@ -338,10 +407,10 @@ function choice(label: string, options: string[], chosen: string): HTMLSelectEle
 }
 
 async function byHand(): Promise<void> {
-  const scene = choice('Scene', SCENES, query.get('scene') ?? 'cornell');
+  const scene = choice('Scene', SCENES, query.get('scene') ?? SCENES[0] ?? 'cornell');
   const size = choice('Size', SIZES.map(([w, h]) => `${w}x${h}`), query.get('size') ?? '640x360');
-  const by = choice('Renderer', ['webgl2', 'webgpu'], query.get('by') ?? 'webgl2');
-  const bands = choice('Draws a frame', ['1', '4', '16'], query.get('bands') ?? '1');
+  const by = choice('Renderer', ['both', 'webgl2', 'webgpu'], query.get('by') ?? ('gpu' in navigator ? 'both' : 'webgl2'));
+  const bands = choice('Draws a frame (WebGL2)', ['1', '4', '16'], query.get('bands') ?? '1');
   const turning = document.createElement('button');
   turning.textContent = 'Turn';
   const losing = document.createElement('button');
@@ -354,13 +423,23 @@ async function byHand(): Promise<void> {
   }
   const [width, height] = size.value.split('x').map(Number);
   if (!width || !height) throw new Error('No such size');
-  const drawn = by.value === 'webgpu' ? await drawnByGpu(scene.value, width, height) : drawnByGl(scene.value, width, height, Number(bands.value));
-  const canvas = document.querySelector('#picture');
+  if (report) report.textContent = 'Making the scene ready…';
+  await frameShown();
+  const began = performance.now();
+  const { camera, prepared } = await load(scene.value, query.get('camera') ?? '');
+  const ready = performance.now() - began;
+  // Each renderer with its canvas: WebGL2 first, WebGPU beside it. A frame of one is drawn after the other's is
+  // done, so each one's time is its own.
+  const drawns: { name: string; drawn: Drawn; times: number[]; first: number; samples: number; stoodAt: number; each: number[] }[] = [];
+  const add = (name: string, drawn: Drawn): number => drawns.push({ name, drawn, times: [], first: 0, samples: 0, stoodAt: performance.now(), each: [] });
+  if (by.value !== 'webgpu') add('WebGL2', drawnByGl(scene.value, width, height, Number(bands.value), 'picture'));
+  if (by.value !== 'webgl2') add('WebGPU', await drawnByGpu(scene.value, width, height, by.value === 'both' ? 'beside' : 'picture'));
+  if (by.value !== 'both') document.querySelector('#beside')?.remove();
   // The view: turned by dragging, nearer and further by the wheel or two fingers
   let [yaw, pitch, zoom, auto] = [0, 0, 1, false];
   const held = new Map<number, { x: number; y: number }>();
-  canvas?.addEventListener('pointerdown', (event) => {
-    if (event instanceof PointerEvent) held.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  window.addEventListener('pointerdown', (event) => {
+    if (event.target instanceof HTMLCanvasElement) held.set(event.pointerId, { x: event.clientX, y: event.clientY });
   });
   window.addEventListener('pointerup', (event) => held.delete(event.pointerId));
   window.addEventListener('pointercancel', (event) => held.delete(event.pointerId));
@@ -373,30 +452,52 @@ async function byHand(): Promise<void> {
     else [yaw, pitch] = [yaw - (event.clientX - was.x) * 0.008, pitch + (event.clientY - was.y) * 0.008];
     held.set(event.pointerId, { x: event.clientX, y: event.clientY });
   });
-  canvas?.addEventListener('wheel', (event) => {
-    if (!(event instanceof WheelEvent)) return;
-    event.preventDefault();
-    zoom = Math.max(0.2, Math.min(5, zoom * Math.exp(event.deltaY * 0.001)));
-  });
+  window.addEventListener(
+    'wheel',
+    (event) => {
+      if (!(event.target instanceof HTMLCanvasElement)) return;
+      event.preventDefault();
+      zoom = Math.max(0.2, Math.min(5, zoom * Math.exp(event.deltaY * 0.001)));
+    },
+    { passive: false }
+  );
   turning.addEventListener('click', () => (auto = !auto));
   losing.addEventListener('click', () => {
     const extension = gl?.gl.getExtension('WEBGL_lose_context');
     extension?.loseContext();
     setTimeout(() => extension?.restoreContext(), 1000);
   });
-  const { camera } = sceneOf(scene.value);
-  const times: number[] = [];
-  let stoodAt = performance.now();
-  let stoodFor = 0;
+  const table = document.querySelector('#table');
+  const cell = (text: string): HTMLTableCellElement => {
+    const one = document.createElement('td');
+    one.textContent = text;
+    return one;
+  };
   for (;;) {
     if (auto) yaw += 0.01;
-    const began = performance.now();
-    const samples = await drawn.frame(turned(camera, yaw, pitch, zoom));
-    times.push(performance.now() - began);
-    if (times.length > 30) times.shift();
-    if (samples === 0) stoodAt = performance.now();
-    else stoodFor = (performance.now() - stoodAt) / 1000;
-    if (report) report.textContent = `${samples === 0 ? 'moving' : `standing for ${stoodFor.toFixed(1)} s: ${samples} samples`}\na frame: ${median(times).toFixed(1)} ms (${(1000 / Math.max(median(times), 1)).toFixed(0)} a second at most)\n${drawn.note()}\n${navigator.userAgent}`;
+    const through = turned(camera, yaw, pitch, zoom);
+    for (const one of drawns) {
+      const from = performance.now();
+      const samples = await one.drawn.frame(through);
+      const took = performance.now() - from;
+      if (one.first === 0) one.first = took;
+      else one.times.push(took);
+      if (one.times.length > 30) one.times.shift();
+      if (samples === 0) one.stoodAt = performance.now();
+      // (the time a sample of the whole picture takes: from the frames that stand, which add samples to it)
+      else if (samples > one.samples && one.samples > 0) one.each.push(took / (samples - one.samples));
+      if (one.each.length > 30) one.each.shift();
+      one.samples = samples;
+    }
+    const rows = [['', 'now', 'a frame', 'a sample, standing', 'first frame', ''], ...drawns.map((one) => [one.name, one.samples === 0 ? 'moving' : `standing ${((performance.now() - one.stoodAt) / 1000).toFixed(1)} s, ${one.samples} samples`, `${median(one.times).toFixed(1)} ms`, one.each.length > 0 ? `${median(one.each).toFixed(1)} ms` : '', `${(one.first / 1000).toFixed(2)} s`, one.drawn.note()])];
+    table?.replaceChildren(
+      ...rows.map((row) => {
+        const line = document.createElement('tr');
+        line.append(...row.map(cell));
+        return line;
+      })
+    );
+    if (report) report.textContent = `${scene.value}: ${prepared.triangles.length / TRIANGLE_WORDS} triangles, ready in ${(ready / 1000).toFixed(2)} s; at most ${BOUNCES} bounces\n${navigator.userAgent}`;
     await frameShown();
   }
 }

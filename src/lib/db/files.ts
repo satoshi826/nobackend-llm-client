@@ -12,8 +12,9 @@ import type { DataTable } from './data-tables';
 import { allFiles, allFolders, catalogFile, ensureCatalog, folderAt, isTemporary, recordOf, THUMB_MIME, tree, userFs, withTakenPaths, type FileEntry, type FolderEntry, type TextEntry } from './catalog';
 import { nodeOf } from './nodes';
 import { inMemory } from './bytes';
-import { TranslatedError } from '../i18n';
-import { baseName, cleanFileName, cleanFolderName, extOfMime, fitPath, folderOf, freeDir, freePath, isTextMime, pathFits, textMimeFromName, timeName, type PathSpace } from '../paths';
+import { formatNumber, TranslatedError } from '../i18n';
+import { t } from './messages';
+import { baseName, cleanFileName, cleanFolderName, extOfMime, fitPath, folderOf, freeDir, freePath, isTextMime, MAX_FILE_BYTES, pathFits, textMimeFromName, timeName, type PathSpace } from '../paths';
 import { fileStore } from '#file-store';
 import { leaveTrash, trashed } from './trash';
 import type { Content, Contents, Slot, StoreOp } from '../vfs/store';
@@ -23,7 +24,15 @@ import { VfsError, type DirNode, type FileNode, type Node, type NodeId } from '.
 
 /** Upper bound for one file's text */
 export const MAX_FILE_CHARS = 2_000_000;
-export { MAX_FILE_BYTES } from '../paths';
+export { MAX_FILE_BYTES };
+
+/** Refuse a content too large to be opened again where the files are a folder of the user's */
+export function checkSize(path: string, data: string | Blob): void {
+  const size = typeof data === 'string' ? textBytes(data) : data.size;
+  if (size <= MAX_FILE_BYTES) return;
+  const mb = (n: number) => formatNumber(Math.ceil((n / 1024 / 1024) * 10) / 10);
+  throw new TranslatedError(() => t('files.tooLargeToSave', { path, size: mb(size), max: mb(MAX_FILE_BYTES) }));
+}
 
 /** The character a text file of some programs begins with (a byte order mark). It stays in what is kept; a text read here comes without it */
 const MARK = '\ufeff';
@@ -330,6 +339,7 @@ export async function setText(id: string, text: string, by: SavedBy, amend = fal
 /** Save a new file of bytes at the path it names (the caller checked it is free) */
 export async function createBytes(o: NewRecord, data: Blob, temporary = false): Promise<FileEntry> {
   await ensureCatalog();
+  checkSize(o.path, data);
   return write(recordFor(o, data), { current: data, ...(await thumbOf(o.mime, data)) }, temporary);
 }
 
@@ -364,6 +374,7 @@ export async function setContent(id: string, data: string | Blob, mime: string, 
   await ensureCatalog();
   const n = tree.get(id);
   if (n?.kind !== 'file') throw new Error(`No file ${id}`);
+  checkSize(tree.pathOf(id), data);
   const { node, contents } = await withContent(n, typeof data === 'string' ? await asMarked(id, data) : data, mime, by, Date.now(), amend);
   await userFs.commit([{ op: 'put', node, contents }], { held: isTemporary(id) });
   return written(id);
@@ -440,6 +451,7 @@ export async function changeFiles(changes: readonly NodeChange[], o: { by: Saved
     if (c.op === 'remove') removed.push(c.id);
     else if (c.op === 'mkdir') nodes.set(c.id, { id: c.id, parent: c.parent, name: c.name, kind: 'dir', createdAt: now, updatedAt: now, attrs: {} });
     else if (c.op === 'create') {
+      checkSize(c.name, c.data);
       nodes.set(c.id, nodeOf(recordFor({ ...c, path: c.name, by: o.by }, c.data, now), c.parent, c.name));
       contents.set(c.id, { current: c.data, ...(await thumbOf(c.mime, c.data)) });
     } else if (c.op === 'move') {
@@ -449,6 +461,7 @@ export async function changeFiles(changes: readonly NodeChange[], o: { by: Saved
     } else {
       const n = node(c.id);
       if (n.kind !== 'file') throw new VfsError('EISDIR', tree.pathOf(c.id));
+      checkSize(tree.pathOf(c.id), c.data);
       const w = await withContent(n, c.data, c.mime, o.by, now);
       nodes.set(c.id, w.node);
       contents.set(c.id, w.contents);

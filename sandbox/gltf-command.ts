@@ -24,12 +24,15 @@ export function gltfCommand(engine: () => Promise<GltfEngine>): Command {
       }
       const files = {
         read: (path: string) => ctx.fs.read(path),
-        write: async (path: string, data: Uint8Array) => {
-          try {
-            await ctx.fs.write(path, data);
-          } catch (err) {
-            throw new Error(`${path}: ${errno(err) ?? (err instanceof Error ? err.message : String(err))}`);
-          }
+        write: async (files: ReadonlyMap<string, Uint8Array>) => {
+          const problem = await ctx.fs.problemOf(new Map([...files].map(([path, data]) => [path, data.length])));
+          if (problem) throw new Error(`nothing is written: ${problem}`);
+          for (const [path, data] of files)
+            try {
+              await ctx.fs.write(path, data);
+            } catch (err) {
+              throw new Error(`${path}: ${errno(err) ?? (err instanceof Error ? err.message : String(err))}`);
+            }
         }
       };
       return e.gltfTransform(

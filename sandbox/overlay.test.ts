@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { COMMANDS, FsError, makeShell } from '../src/lib/shell';
+import { MAX_FILE_BYTES } from '../src/lib/vfs/names';
 import { OverlayFs } from './overlay';
 import { WRITE_MAX, type ShellEntry } from './shell-protocol';
 
@@ -113,11 +114,33 @@ describe('the sandbox shell filesystem', () => {
     expect(r.err).toBe('cat: gone.md: No such file or directory\n');
     const t = tree({});
     const fs = new OverlayFs(t.entries, ['/tmp'], async () => new Uint8Array());
-    await fs.write('/user/w/big', new Uint8Array(WRITE_MAX - 10));
+    await fs.write('/tmp/big', new Uint8Array(WRITE_MAX - 30));
+    await fs.write('/user/w/big', new Uint8Array(20));
     await expect(fs.write('/user/w/more', new Uint8Array(11))).rejects.toMatchObject({ code: 'ENOSPC' });
-    expect(await fs.fits(new Map([['/user/w/more', 11]]))).toBe(false);
-    expect(await fs.fits(new Map([['/user/w/more', 11], ['/user/w/big', WRITE_MAX - 11]]))).toBe(true);
+    expect(await fs.problemOf(new Map([['/user/w/more', 11]]))).toBe('the files one command line writes may hold 50.0 MB together, and it wrote 0.1 MB: /user/w/more (0.1 MB). Write smaller files, or fewer in one line');
+    expect(await fs.problemOf(new Map([['/user/w/more', 11], ['/user/w/big', 19]]))).toBeUndefined();
     await fs.remove('/user/w/big');
     await fs.write('/user/w/more', new Uint8Array(11));
+  });
+
+  it('refuses a file the app could not open again however it is made, leaving what was there; /tmp may hold one', async () => {
+    const large = MAX_FILE_BYTES + 1;
+    const why = '30.1 MB is more than one file may hold (30.0 MB): make it smaller, or write it as several files';
+    const roomy = makeShell({ commands: COMMANDS, missing: () => undefined, limits: { stdout: 8000, stderr: 2000, buffer: WRITE_MAX } });
+    const after = async (line: string) => {
+      const t = tree({ 'a.md': 'A', 'd/b.md': 'B' });
+      const fs = new OverlayFs(t.entries, ['/tmp'], async (id) => t.contents.get(id) ?? new Uint8Array());
+      await fs.mkdir('/tmp/d');
+      await fs.write('/tmp/d/big', new Uint8Array(large));
+      const r = await roomy.run(line, { fs, cwd: '/user/w', env: { HOME: '/user/w' }, signal: new AbortController().signal });
+      return { err: new TextDecoder().decode(r.stderr), code: r.code, changes: fs.changes(), fs };
+    };
+    for (const line of ['cat /tmp/d/big > a.md', 'cat /tmp/d/big >> a.md', 'cp /tmp/d/big a.md', 'cp /tmp/d/big new.md', 'mv /tmp/d/big a.md', 'mv /tmp/d moved', 'cat /tmp/d/big | tee a.md > /dev/null']) {
+      const r = await after(line);
+      expect([line, r.err.includes(why), r.code === 0, r.changes]).toEqual([line, true, false, []]);
+    }
+    const { fs } = await after('mv /tmp/d/big /tmp/other');
+    expect((await fs.stat('/tmp/other'))?.size).toBe(large);
+    expect(await fs.problemOf(new Map([['/tmp/x', large], ['/user/w/x.glb', large]]))).toBe('one file may hold 30.0 MB, and it wrote /user/w/x.glb (30.1 MB). Make it smaller, or write it as several files');
   });
 });

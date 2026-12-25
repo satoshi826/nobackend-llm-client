@@ -1,5 +1,8 @@
 // Names of files and folders: compared in NFC with case folded (as macOS and Windows compare them, so one name never
-// becomes two on a disk or in a zip), and only names every disk takes.
+// becomes two on a disk or in a zip), and only names every disk takes. And how large a file may be.
+
+/** Upper bound for one file's bytes: none larger comes in, is opened, or is written by a script or a file tool */
+export const MAX_FILE_BYTES = 30 * 1024 * 1024;
 
 /** The form names and paths are compared in */
 export const pathKey = (path: string): string => path.normalize('NFC').toLowerCase();

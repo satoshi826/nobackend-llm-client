@@ -105,13 +105,15 @@ export async function modelFilesOf(f: FileEntry, then?: number): Promise<ModelFi
 /**
  * A .gltf the user changed, written back with the files it names beside it (made where they are not there): each
  * file's new content is a version of its own, or, with `amend`, takes the place of the one the user wrote since
- * `since` (the .gltf's last write). The files it names go first, so a reader of the .gltf finds them there
+ * `since` (the .gltf's last write). The files it names go first, so a reader of the .gltf finds them there; none is written when one is too large
  */
 export async function saveGltf(f: FileEntry, json: string, resources: Record<string, Uint8Array>, amend: boolean, since: number): Promise<FileEntry> {
   await ensureCatalog();
   const dir = folderOf(f.path);
-  for (const [uri, bytes] of Object.entries(resources)) {
-    const blob = new Blob([bytes.slice().buffer], { type: mimeOfResource(uri) });
+  const blobs = Object.entries(resources).map(([uri, bytes]) => ({ uri, bytes, blob: new Blob([bytes.slice().buffer], { type: mimeOfResource(uri) }) }));
+  fdb.checkSize(f.path, json);
+  for (const { uri, blob } of blobs) fdb.checkSize(`${dir}${uri}`, blob);
+  for (const { uri, bytes, blob } of blobs) {
     const at = atPath(`${dir}${uri}`);
     const there = at && catalogFile(at.id);
     if (!at || !there) {

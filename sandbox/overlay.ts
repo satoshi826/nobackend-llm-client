@@ -3,7 +3,7 @@
 // the app's files: at the end, changes() says what the run changed, node by node, for the app to check and make. Names
 // compare as the app's filesystem compares them (case folded), and a new name must be one every disk takes.
 import { FsError, type ShellFs, type ShellStat } from '../src/lib/shell/types';
-import { nameProblem, pathKey } from '../src/lib/vfs/names';
+import { MAX_FILE_BYTES, nameProblem, pathKey } from '../src/lib/vfs/names';
 import { WRITE_MAX, type ShellEntry, type WireChange } from './shell-protocol';
 
 interface Node {
@@ -20,10 +20,17 @@ interface Node {
   of?: string;
   /** A file of the tree whose content the run replaced */
   written?: boolean;
+  /** What a file held that was emptied: a line's > empties it before the command it is for writes */
+  emptied?: Pick<Node, 'data' | 'of' | 'written' | 'stat'>;
 }
 /** A folder: a node with its entries */
 type Dir = Node & { children: Map<string, Node> };
 const isDir = (n: Node): n is Dir => n.children !== undefined;
+
+/** Rounded up: a file just over a limit does not read as one at it */
+const mb = (n: number) => `${(Math.ceil((n / 1024 / 1024) * 10) / 10).toFixed(1)} MB`;
+/** Files a message names at most */
+const NAMED = 10;
 
 const same = (a: Uint8Array | undefined, b: Uint8Array | undefined) => !!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]);
 
@@ -32,6 +39,7 @@ export class OverlayFs implements ShellFs {
   /** Where each node of the tree was: its folder's id and its name */
   private was = new Map<string, { parent: string | null; name: string }>();
   private scratch: Set<Node>;
+  private scratchPaths: string[];
   /** The tree's file contents read in this run, by id */
   private reads = new Map<string, Promise<Uint8Array>>();
   /** The same, once read: a write that leaves a file as it was is no change */
@@ -62,6 +70,7 @@ export class OverlayFs implements ShellFs {
       if (!dir || !isDir(dir)) throw new Error(`no folder for ${e.path}`);
       dir.children.set(pathKey(e.path.slice(i + 1)), this.node(e, e.path.slice(i + 1), dir));
     }
+    this.scratchPaths = scratch.map((p) => pathKey(`${p}/`));
     this.scratch = new Set(scratch.flatMap((p) => this.walk(p) ?? []));
   }
 
@@ -140,11 +149,27 @@ export class OverlayFs implements ShellFs {
     return (n.data = await p);
   }
 
+  /** Whether a file of that size may be at a path: the app opens none larger again. A scratch folder's is not given back */
+  private allowed(path: string, size: number) {
+    return size <= MAX_FILE_BYTES || this.scratchPaths.some((s) => pathKey(path).startsWith(s));
+  }
+
+  private allow(path: string, size: number) {
+    if (!this.allowed(path, size)) throw new FsError('EFBIG', `${mb(size)} is more than one file may hold (${mb(MAX_FILE_BYTES)}): make it smaller, or write it as several files`);
+  }
+
+  /** The size of the largest file of a node that the run made or changed */
+  private largest(n: Node): number {
+    if (n.children) return Math.max(0, ...[...n.children.values()].map((c) => this.largest(c)));
+    return this.was.has(n.id) && !n.written ? 0 : n.stat.size;
+  }
+
   /** Give a file a new content, within WRITE_MAX for all a run makes */
   private setData(n: Node, data: Uint8Array) {
     const owned = this.owned(n);
     if (this.held - owned + data.length > WRITE_MAX) throw new FsError('ENOSPC');
     this.held += data.length - owned;
+    n.emptied = data.length ? undefined : { data: n.data, of: n.of, written: n.written, stat: n.stat };
     n.data = data;
     n.of = undefined;
     if (this.was.has(n.id)) n.written = true;
@@ -170,18 +195,34 @@ export class OverlayFs implements ShellFs {
   async write(path: string, data: Uint8Array, o?: { append?: boolean }) {
     const n = this.walk(path);
     if (n?.children) throw new FsError('EISDIR');
-    if (n) return this.setData(n, o?.append ? concat(await this.content(n), data) : data);
+    if (n) {
+      const all = o?.append ? concat(await this.content(n), data) : data;
+      try {
+        this.allow(path, all.length);
+        this.setData(n, all);
+      } catch (e) {
+        // Refused: what > emptied for it is as it was
+        if (n.emptied && !o?.append) this.held += this.owned(Object.assign(n, n.emptied, { emptied: undefined }));
+        throw e;
+      }
+      return;
+    }
     const { dir, name } = this.place(path);
+    this.allow(path, data.length);
     this.setData(this.add(dir, name, 'file'), data);
   }
 
-  async fits(sizes: ReadonlyMap<string, number>) {
+  async problemOf(sizes: ReadonlyMap<string, number>) {
+    const named = (files: [string, number][]) => files.sort(([, a], [, b]) => b - a).slice(0, NAMED).map(([path, n]) => `${path} (${mb(n)})`).join(', ');
+    const large = [...sizes].filter(([path, n]) => !this.allowed(path, n));
+    if (large.length) return `one file may hold ${mb(MAX_FILE_BYTES)}, and it wrote ${named(large)}. Make it smaller, or write it as several files`;
     let { held } = this;
     for (const [path, size] of sizes) {
       const n = this.walk(path);
       held += size - (n && !n.children ? this.owned(n) : 0);
     }
-    return held <= WRITE_MAX;
+    if (held <= WRITE_MAX) return undefined;
+    return `the files one command line writes may hold ${mb(WRITE_MAX)} together, and it wrote ${mb([...sizes.values()].reduce((a, b) => a + b, 0))}: ${named([...sizes])}. Write smaller files, or fewer in one line`;
   }
 
   async mkdir(path: string) {
@@ -203,6 +244,7 @@ export class OverlayFs implements ShellFs {
     for (let p: Node | null = dir; p; p = p.parent) if (p === n) throw new FsError('EINVAL');
     if (there?.children) throw new FsError('EISDIR');
     if (there && n.children) throw new FsError('ENOTDIR');
+    this.allow(to, this.largest(n));
     if (there) this.detach(there);
     n.parent?.children.delete(pathKey(n.name));
     n.name = name;
@@ -217,6 +259,7 @@ export class OverlayFs implements ShellFs {
     const there = dir.children.get(key);
     if (there === s) return;
     if (there?.children) throw new FsError('EISDIR');
+    this.allow(to, s.stat.size);
     // Over a file that is there: that file gets the content, and keeps its id
     if (there) return this.setData(there, await this.content(s));
     const of = s.of ?? (this.was.has(s.id) && !s.written ? s.id : undefined);

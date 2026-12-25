@@ -14,6 +14,7 @@ export const t = defineMessages(
     'files.folderTaken': 'フォルダに同じ名前のファイルがすでにあるため、移せませんでした（{paths} など {count} 件）。空のフォルダを選んでください。',
     'files.backupTaken': 'フォルダに同じ名前のファイルがすでにあるため、バックアップしませんでした（{paths} など {count} 件）。空のフォルダを選んでください。',
     'files.tooLarge': '{path} は 30 MB を超えるため、アプリでは開けません。',
+    'files.tooLargeToSave': '{path} は {size} MB あり、1 つのファイルの上限（{max} MB）を超えるため、保存できませんでした。小さくするか、複数のファイルに分けてください。',
     'images.noData': '画像のデータが見つかりませんでした。',
   },
   {
@@ -29,6 +30,7 @@ export const t = defineMessages(
       'files.folderTaken': "The folder already has files with the same names ({paths}; {count} in all), so the files weren't moved. Choose an empty folder.",
       'files.backupTaken': "The folder already has files with the same names ({paths}; {count} in all), so nothing was backed up. Choose an empty folder.",
       'files.tooLarge': "{path} is larger than 30 MB, so the app can't open it.",
+      'files.tooLargeToSave': "{path} wasn't saved: it is {size} MB, and one file may hold {max} MB at most. Make it smaller, or split it into several files.",
       'images.noData': 'The image data was not found.',
     },
     zh: {
@@ -43,6 +45,7 @@ export const t = defineMessages(
       'files.folderTaken': '文件夹中已有同名文件（{paths} 等，共 {count} 个），因此未能移动。请选择一个空文件夹。',
       'files.backupTaken': '文件夹中已有同名文件（{paths} 等，共 {count} 个），因此未备份。请选择一个空文件夹。',
       'files.tooLarge': '{path} 超过 30 MB，应用无法打开。',
+      'files.tooLargeToSave': '{path} 有 {size} MB，超过单个文件的上限（{max} MB），因此未能保存。请将其缩小，或拆分为多个文件。',
       'images.noData': '找不到图像数据。',
     }
   }

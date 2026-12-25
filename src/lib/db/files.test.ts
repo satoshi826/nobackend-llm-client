@@ -1,11 +1,11 @@
 // An HTML page's picture is its file's thumbnail only for the version it was taken of: a change of the text in any way
-// leaves it unshown until the page is pictured again.
+// leaves it unshown until the page is pictured again. And a content too large to be opened again is not written.
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from './schema';
 import { resetCatalog } from './catalog';
 import { fake } from '../../test-fakes';
-import { changeFiles, createFile, filesTable, getFile, hasPageThumb, newFile, putFile, readThumb, setPageThumb, setText } from './files';
+import { changeFiles, createBytes, createFile, filesTable, getFile, hasPageThumb, listFiles, MAX_FILE_BYTES, newFile, putFile, readText, readThumb, setContent, setPageThumb, setText } from './files';
 
 /** A canvas that draws nothing and writes its size, so a test sees how large the picture was drawn again */
 vi.stubGlobal(
@@ -78,5 +78,21 @@ describe('a picture of an HTML page', () => {
     expect(await thumbText('p')).toBe('222x480');
     const [row] = await filesTable.exportRows({ includeBinary: true });
     expect(row).not.toHaveProperty('thumbOf');
+  });
+});
+
+describe('a content larger than a file may hold', () => {
+  it('is refused before anything is written, with its size, the limit and what to do', async () => {
+    await page('a', 'Notes/a.html', 'old');
+    const large = fake<Blob>({ size: MAX_FILE_BYTES + 1 });
+    const mime = 'application/octet-stream';
+    const why = /30\.1 MB.*30 MB/;
+    await expect(createBytes({ id: 'b', path: 'Notes/b.bin', mime, origin: { kind: 'made' }, by: 'model' }, large)).rejects.toThrow(why);
+    await expect(setContent('a', large, mime, 'user')).rejects.toThrow(why);
+    const create = (id: string, data: string | Blob) => ({ op: 'create' as const, id, parent: null, name: `${id}.bin`, data, mime, origin: { kind: 'made' as const } });
+    await expect(changeFiles([create('c', 'small'), create('d', large)], { by: 'model', expect: new Map(), temporary: false })).rejects.toThrow(why);
+    await expect(changeFiles([create('c', 'small'), { op: 'write', id: 'a', data: large, mime }], { by: 'model', expect: new Map(), temporary: false })).rejects.toThrow(why);
+    expect((await listFiles()).map((f) => f.path)).toEqual(['Notes/a.html']);
+    expect(await readText('a')).toBe('old');
   });
 });

@@ -6,6 +6,7 @@ import { isErrno, MAX_READ_BYTES, MAX_READ_FILES, parseFromWorker, parseVideoJob
 import { cleanHosts, dropSpares, RUN_TIMEOUT_MS, sandboxJob, stoppedOf, type SandboxReach, type Stopped } from './client';
 import { pyodideFiles } from './python';
 import { sqliteFiles } from './sqlite';
+import { MAX_FILE_BYTES } from '../paths';
 import { assertNever, isOneOf, isRecord, isStrings, listOf, messageOf } from '../parse';
 
 export type { CodeLanguage, CodeScript, Gap, RunningTask, ShellEntry, ShellJob, VideoJob } from '../../../sandbox/shell-protocol';
@@ -297,7 +298,7 @@ function cleanChanges(list: unknown, tree: Tree): ShellChange[] | string {
       default:
         assertNever(c);
     }
-    if ('data' in c && (bytes += c.data.length) > WRITE_MAX) return `more than ${WRITE_MAX} bytes written`;
+    if ('data' in c && (c.data.length > MAX_FILE_BYTES || (bytes += c.data.length) > WRITE_MAX)) return `more than ${MAX_FILE_BYTES} bytes in a file, or ${WRITE_MAX} in all`;
     valid.push(c);
   }
   const paths = new Map<string, string>(tree.root === undefined ? [] : [[tree.root, '/']]);

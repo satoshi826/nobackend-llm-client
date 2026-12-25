@@ -17,7 +17,7 @@ export interface ShellStat {
 }
 
 /** The POSIX error names a ShellFs throws, as `code` on the error */
-export type Errno = 'ENOENT' | 'EEXIST' | 'EISDIR' | 'ENOTDIR' | 'ENOTEMPTY' | 'EROFS' | 'EACCES' | 'ENOSPC' | 'EINVAL' | 'E2BIG';
+export type Errno = 'ENOENT' | 'EEXIST' | 'EISDIR' | 'ENOTDIR' | 'ENOTEMPTY' | 'EROFS' | 'EACCES' | 'ENOSPC' | 'EFBIG' | 'EINVAL' | 'E2BIG';
 
 /** An error a ShellFs throws: any error with a `code` does; commands print it as coreutils do */
 export class FsError extends Error {
@@ -40,8 +40,8 @@ export interface ShellFs {
   read(path: string): Promise<Uint8Array>;
   /** Makes the file or replaces its content (append: adds to it); its folder must be there */
   write(path: string, data: Uint8Array, o?: { append?: boolean }): Promise<void>;
-  /** Whether there is room for files of these sizes at these paths, all together, in place of what is there */
-  fits(sizes: ReadonlyMap<string, number>): Promise<boolean>;
+  /** Why files of these sizes do not go at these paths, all together, in place of what is there; undefined when they do */
+  problemOf(sizes: ReadonlyMap<string, number>): Promise<string | undefined>;
   /** Makes one folder; its parent must be there (EEXIST when something is at the path) */
   mkdir(path: string): Promise<void>;
   /** Renames or moves a file or folder; a file at `to` is replaced, a folder at `to` is EISDIR */

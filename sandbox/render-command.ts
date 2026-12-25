@@ -6,7 +6,7 @@
 // --frames and an & it takes the scene as it is for a video of its animation, which the app makes once the line has
 // ended (the files feature's render task).
 import type { Command, CommandContext } from '../src/lib/shell/types';
-import { errno, resolvePath } from '../src/lib/shell/args';
+import { errno, resolvePath, strerror } from '../src/lib/shell/args';
 import { finiteOf, isOneOf, isRecord } from '../src/lib/parse';
 import { FPS_MAX, FRAMES_MAX, PICTURE_MAX, SAMPLES_MAX, VIDEO_SAMPLES, type Drawn, type DrawnBy, type Shots, type VideoJob } from './shell-protocol';
 
@@ -153,7 +153,7 @@ async function write(ctx: CommandContext, out: string, data: Uint8Array, said: s
   try {
     await ctx.fs.write(out, data);
   } catch (e) {
-    await ctx.stderr.write(`render: ${out}: ${errno(e) ?? String(e)}\n`);
+    await ctx.stderr.write(`render: ${out}: ${errno(e) ? strerror(e) : String(e)}\n`);
     return 1;
   }
   await ctx.stdout.write(`${said}\n`);

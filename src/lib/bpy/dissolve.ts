@@ -11,31 +11,53 @@ function joinAcross(bm: BMesh, e: BMEdge, last: BMFace | undefined): BMFace | un
   return joinFaces(bm, last && faces.includes(last) ? [last, ...faces.filter((f) => f !== last)] : faces);
 }
 
-/** Takes a vertex out of the line or the faces that pass through it on two edges, of which the later stays */
-function straighten(bm: BMesh, v: BMVert): void {
+/** The one face there is with a new face's corners: where there was one, that stays and the new one goes */
+export function sole(bm: BMesh, f: BMFace): BMFace {
+  const other = f.verts[0]?.faces.find((g) => g !== f && g.verts.length === f.verts.length && f.verts.every((v) => v.faces.includes(g)));
+  if (other) bm.killFace(f);
+  return other ?? f;
+}
+
+/** Takes a vertex out of its faces and its two edges, of which the later stays, also in place of another between their ends */
+export function takeOut(bm: BMesh, v: BMVert): void {
   const [gone, stays] = v.edges;
   if (!gone || !stays) return;
   const [a, b] = [gone.other(v), stays.other(v)];
-  const between = bm.edgeBetween(a, b);
-  for (const f of bm.facesOfVert(v)) {
+  const faces = bm.facesOfVert(v);
+  for (const f of faces) {
     const i = f.verts.indexOf(v);
     if (f.verts.length < 4) {
       bm.killFace(f);
       continue;
     }
-    // Without its first corner a face starts from the last
-    const turn = i ? 0 : 1;
-    const verts = f.verts.filter((x) => x !== v);
-    bm.setFaceVerts(f, [...verts.splice(verts.length - turn), ...verts]);
-    for (const uv of f.uv.values()) {
-      uv.splice(i * 2, 2);
-      uv.unshift(...uv.splice(uv.length - turn * 2));
-    }
+    // Without its first corner a face starts from the end of the edge that goes
+    const toLast = i === 0 && f.verts[1] !== a;
+    const cut = <T>(list: T[], width: number): T[] => {
+      list.splice(i * width, width);
+      return toLast ? [...list.splice(-width), ...list] : list;
+    };
+    f.verts = cut(f.verts, 1);
+    for (const [l, uv] of f.uv) f.uv.set(l, cut(uv, 2));
+    f.loopStart = -1;
+    f.custom = undefined;
   }
-  bm.killLooseEdge(gone);
-  if (between) bm.killLooseEdge(stays);
-  else bm.setEdgeVerts(stays, stays.v1 === v ? a : stays.v1, stays.v2 === v ? a : stays.v2);
+  const between = bm.edgeBetween(a, b);
+  for (const e of between ? [between, gone] : [gone]) bm.killLooseEdge(e);
+  bm.setEdgeVerts(stays, stays.v1 === v ? a : stays.v1, stays.v2 === v ? a : stays.v2);
+  v.faces.length = 0;
   bm.killVert(v);
+  for (const f of faces)
+    if (f.alive) {
+      f.normal = bm.calcNormal(f);
+      sole(bm, f);
+    }
+}
+
+/** The same, where the edge that stays is a seam or smooth if either was */
+function straighten(bm: BMesh, v: BMVert): void {
+  const [gone, stays] = v.edges;
+  if (gone && stays) [stays.seam, stays.smooth] = [stays.seam || gone.seam, stays.smooth || gone.smooth];
+  takeOut(bm, v);
 }
 
 /** The vertices left on two edges of the more they had */
@@ -47,6 +69,12 @@ const edgeCounts = (verts: Iterable<BMVert>): Map<BMVert, number> => new Map([..
 /** bmesh.ops.dissolve_edges: the faces on both sides of each become one; withVerts takes out the vertices left on a line */
 export function dissolveEdges(bm: BMesh, edges: BMEdge[], withVerts: boolean): void {
   const before = edgeCounts(edges.flatMap((e) => [e.v1, e.v2]));
+  const cut = new Set(edges);
+  // More than one edge gone from around it, and the two left are the sides of one face there: a corner of that face, which stays
+  for (const v of before.keys()) {
+    const [a, b, ...more] = v.edges.filter((e) => !cut.has(e));
+    if (a && b && !more.length && v.edges.length > 3 && bm.facesOfEdge(a).some((f) => bm.facesOfEdge(b).includes(f))) before.delete(v);
+  }
   let last: BMFace | undefined;
   for (const e of [...edges].sort((a, b) => a.slot - b.slot)) if (e.alive) last = joinAcross(bm, e, last) ?? last;
   if (withVerts) straightened(bm, before);
@@ -75,7 +103,7 @@ export function dissolveFaces(bm: BMesh, faces: BMFace[], withVerts: boolean): B
 export function dissolveVerts(bm: BMesh, verts: BMVert[]): void {
   for (const v of [...verts].sort((a, b) => a.slot - b.slot)) {
     let last: BMFace | undefined;
-    for (const e of v.edges.slice()) if (e.alive) last = joinAcross(bm, e, last) ?? last;
+    if (v.edges.length !== 2) for (const e of v.edges.slice()) if (e.alive) last = joinAcross(bm, e, last) ?? last;
     if (!v.alive) continue;
     if (v.edges.length === 2) straighten(bm, v);
     else if (!v.faces.length) bm.killVert(v);

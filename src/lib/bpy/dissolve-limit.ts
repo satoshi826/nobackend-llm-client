@@ -2,6 +2,7 @@
 // lines taken out, each time the one with the smallest angle first. Which of two equal angles goes first shows in the
 // result, so the angles are worked out in 32 bits, as Blender's are
 import type { BMEdge, BMesh, BMFace, BMVert } from './bmesh';
+import { sole, takeOut } from './dissolve';
 import { Heap } from './heap';
 import { angle32, cross32, dot32, f32, sub32, unit32, type Vec3 } from './math';
 
@@ -184,48 +185,6 @@ function turnAt(bm: BMesh, v: BMVert, delimit: Set<Delimit>): number {
   const [f, g, more] = v.faces;
   if (!f || !g || more || opposed(a, f, g) || [a, b].some((e) => ends(e, [f, g], delimit) || (delimit.has('UV') && uvApart(bm, e, f, g)))) return turn;
   return f32(turn * f32(angle32(f.normal, g.normal) / QUARTER_TURN));
-}
-
-/** The one face there is with a new face's corners: where there was one, that stays and the new one goes */
-function sole(bm: BMesh, f: BMFace): BMFace {
-  const other = f.verts[0]?.faces.find((g) => g !== f && g.verts.length === f.verts.length && f.verts.every((v) => v.faces.includes(g)));
-  if (other) bm.killFace(f);
-  return other ?? f;
-}
-
-/** Takes a vertex out of its faces and its two edges, of which the later stays, also in place of another between their ends */
-function takeOut(bm: BMesh, v: BMVert): void {
-  const [gone, stays] = v.edges;
-  if (!gone || !stays) return;
-  const [a, b] = [gone.other(v), stays.other(v)];
-  const faces = bm.facesOfVert(v);
-  for (const f of faces) {
-    const i = f.verts.indexOf(v);
-    if (f.verts.length < 4) {
-      bm.killFace(f);
-      continue;
-    }
-    // Without its first corner a face starts from the end of the edge that goes
-    const toLast = i === 0 && f.verts[1] !== a;
-    const cut = <T>(list: T[], width: number): T[] => {
-      list.splice(i * width, width);
-      return toLast ? [...list.splice(-width), ...list] : list;
-    };
-    f.verts = cut(f.verts, 1);
-    for (const [l, uv] of f.uv) f.uv.set(l, cut(uv, 2));
-    f.loopStart = -1;
-    f.custom = undefined;
-  }
-  const between = bm.edgeBetween(a, b);
-  for (const e of between ? [between, gone] : [gone]) bm.killLooseEdge(e);
-  bm.setEdgeVerts(stays, stays.v1 === v ? a : stays.v1, stays.v2 === v ? a : stays.v2);
-  v.faces.length = 0;
-  bm.killVert(v);
-  for (const f of faces)
-    if (f.alive) {
-      f.normal = bm.calcNormal(f);
-      sole(bm, f);
-    }
 }
 
 /**

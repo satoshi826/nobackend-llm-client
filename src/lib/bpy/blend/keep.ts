@@ -17,6 +17,8 @@ const OPEN_ARRAYS: Record<string, { key: string; counts: string[] } | undefined>
 /** What the members of a list are told apart by, the first of these they have */
 const NAMES = ['name', 'identifier'];
 const LEADS = ['ob', 'object', 'collection', 'tosock'];
+/** What the node editor has open, one tree in the other: gone with the tree */
+const OPEN_TREE = 'bNodeTreePath';
 /** A member of a list, but also what the list of an ID's properties hangs on */
 const PROPERTY = 'IDProperty';
 const MESH_COUNTS = ['totvert', 'totedge', 'totpoly', 'totloop'];
@@ -137,7 +139,7 @@ class Merge {
     for (const { all } of groups(this.blocks)) {
       for (const b of all) {
         const struct = this.dna.structs[b.struct];
-        const lead = LEADS.find((n) => struct?.fields.get(n)?.pointer);
+        const lead = struct?.name === OPEN_TREE ? 'nodetree' : LEADS.find((n) => struct?.fields.get(n)?.pointer);
         if (!struct?.fields.has('next') || !lead || b.count !== 1) continue;
         const r = new Rec(this.dna, struct, b.data);
         if (!gone.has(r.pointer(lead))) continue;

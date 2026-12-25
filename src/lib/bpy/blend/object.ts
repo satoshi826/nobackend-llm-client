@@ -23,7 +23,7 @@ export function writeObject(w: BlendWriter, o: Obj, id: Fields, left: Set<string
   const [angle, ...axis] = o.rotationAxisAngle;
   const slots = Array.from({ length: o.slotCount }, (_, i) => i);
   const rec = w.one('Object', {
-    id, type: TYPES[o.type], ...(LOOKING.includes(o.type) && { trackflag: 5, upflag: 1 }), ...(o.type === 'EMPTY' && { ima_ofs: [-0.5, -0.5] }), adt: writeAnimation(w, o.animation), data: w.of(o.data), parent: w.of(o.parent), parsubstr: o.parentBone, rotAxis: axis, rotAngle: angle, parentinv: columns(o.matrixParentInverse), shapenr: o.activeShape + (o.data instanceof Mesh && o.data.data.shapes.length ? 1 : 0),
+    id, type: TYPES[o.type], ...(LOOKING.includes(o.type) && { trackflag: 5, upflag: 1 }), ...(o.type === 'EMPTY' && { ima_ofs: [-0.5, -0.5] }), adt: writeAnimation(w, o.animation, 'object'), data: w.of(o.data), parent: w.of(o.parent), parsubstr: o.parentBone, rotAxis: axis, rotAngle: angle, parentinv: columns(o.matrixParentInverse), shapenr: o.activeShape + (o.data instanceof Mesh && o.data.data.shapes.length ? 1 : 0),
     mat: w.pointers(slots.map((i) => (o.slotLink[i] === 'OBJECT' ? w.of(o.slotMaterial[i]) : 0n))), matbits: w.raw(Uint8Array.from(slots, (i) => Number(o.slotLink[i] === 'OBJECT'))), totcol: slots.length, actcol: slots.length ? o.activeMaterialIndex + 1 : 0,
     modifiers: w.list(o.modifiers.flatMap((m, i) => writeModifier(w, m, i + 1, left) ?? [])), constraints: constraintList(w, o.constraints.filter((c) => c.bone === undefined))
   });

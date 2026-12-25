@@ -7,6 +7,9 @@ import { newOne } from './tables';
 
 const structOf = ({ $ }: Fields): string => (typeof $ === 'string' ? $ : '');
 
+/** Whether a field is something that is to hang on the struct (see fill) */
+const hangs = (v: unknown): v is Fields => isFields(v) && '$' in v;
+
 export const listOf = (addresses: bigint[]): Fields => ({ first: addresses[0] ?? 0n, last: addresses.at(-1) ?? 0n });
 
 /**
@@ -61,8 +64,12 @@ export class BlendWriter {
     const struct = this.dna.byName.get(name);
     if (!struct) throw new Error(`No struct ${name}`);
     const data = new Uint8Array(struct.size * all.length);
-    const start = newOne(name);
-    return all.map((fields, i) => this.fill(this.fill(new Rec(this.dna, struct, data, i * struct.size), start, here, holder), fields, here, holder));
+    const start = Object.entries(newOne(name));
+    return all.map((fields, i) => {
+      // What is given in place of what hangs on a new one: that is not made
+      const kept = Object.fromEntries(start.filter(([k]) => !hangs(fields[k])));
+      return this.fill(this.fill(new Rec(this.dna, struct, data, i * struct.size), kept, here, holder), fields, here, holder);
+    });
   }
   /**
    * Fields with what hangs on them, in place of a pointer (dna.json): `{ $: struct, of: [fields] }`, `{ $: struct, list: [fields] }`,
@@ -71,7 +78,7 @@ export class BlendWriter {
   fill(rec: Rec, fields: Fields, here = 0n, holder = 0n): Rec {
     for (const [name, v] of Object.entries(fields)) {
       if (isFields(v) && Array.isArray(v.list)) rec.set({ [name]: this.listed(structOf(v), v.list.filter(isFields)) });
-      else if (isFields(v) && '$' in v) rec.set({ [name]: v.$ === '^' ? holder : typeof v.of === 'string' ? this.raw(v.of) : this.data(structOf(v), Array.isArray(v.of) ? v.of.filter(isFields) : [], this.address(), here) });
+      else if (hangs(v)) rec.set({ [name]: v.$ === '^' ? holder : typeof v.of === 'string' ? this.raw(v.of) : this.data(structOf(v), Array.isArray(v.of) ? v.of.filter(isFields) : [], this.address(), here) });
       else if (isFields(v)) this.fill(rec.inner(name), v, here, holder);
       else if (Array.isArray(v) && v.some(isFields)) v.forEach((x, i) => isFields(x) && this.fill(rec.inner(name, i), x, here, holder));
       else rec.set({ [name]: v });

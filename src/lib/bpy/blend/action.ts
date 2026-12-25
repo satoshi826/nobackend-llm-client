@@ -54,8 +54,8 @@ function cyclesOf(w: BlendWriter, c: Cycles, curve: bigint): Fields {
   return w.listed('FModifier', [{ name: 'Cycles', curve, data: w.data([r]) }]);
 }
 
-/** What something runs: an action by one of its slots, over its NLA tracks */
-export function writeAnimation(w: BlendWriter, a: Animation | null): bigint {
+/** What something runs: an action by one of its slots, over its NLA tracks. of: an object, or the shape keys of a mesh */
+export function writeAnimation(w: BlendWriter, a: Animation | null, of: keyof typeof FOR): bigint {
   if (!a) return 0n;
   const named = (action: Action | null, slot: number) => action?.slots.find((s) => s.handle === slot);
   const strip = (s: NlaStrip): Rec => {
@@ -67,7 +67,7 @@ export function writeAnimation(w: BlendWriter, a: Animation | null): bigint {
   };
   const slot = named(a.action, a.slot);
   return w.data('AnimData', {
-    action: w.of(a.action), slot_handle: a.slot, slot_name: slot ? slotName(slot) : a.last && FOR.object + a.last,
+    action: w.of(a.action), slot_handle: a.slot, slot_name: slot ? slotName(slot) : a.last && FOR[of] + a.last,
     nla_tracks: w.list((a.tracks ?? []).map((t, index) => {
       const r = w.one('NlaTrack', { name: t.name, index, strips: w.list(t.strips.map(strip)) });
       setProps([r], rnaPlaces('NlaTrack'), [['mute', t.mute], ['is_solo', t.solo], ['lock', t.lock]]);

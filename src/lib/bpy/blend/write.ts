@@ -1,5 +1,6 @@
 // bpy.data as a .blend file, as Blender 5.3 writes one: the IDs, and the scene with its collections and view layer. It
 // holds no windows: Blender keeps those it has open
+import { SELECT_MODES, type SelectMode } from '../bmesh';
 import { Camera, Curve, Light, Material, ShaderNode, TextCurve, type Blend, type Collection, type ID, type IdKind, type Mesh, type Scene, type Texture, type World } from '../scene';
 import { writeAction, writeAnimation } from './action';
 import { writeArmature } from './armature';
@@ -9,8 +10,8 @@ import { writeKeys, writeMesh } from './mesh';
 import { EMBEDDED, writeGroup, writeTree } from './nodes';
 import { writeObject } from './object';
 import { writeProps } from './props';
-import type { Fields, Rec } from './rec';
-import { blenderDna, rnaPlaces, setProps, VERSION } from './tables';
+import { isFields, type Fields, type Rec } from './rec';
+import { blenderDna, newOne, rnaPlaces, setProps, VERSION } from './tables';
 import { BlendWriter, listOf, type Known } from './writer';
 
 /** The two letters each kind of ID goes by in a file */
@@ -54,7 +55,7 @@ export function writeBlendFile(b: Blend, known?: Known): { bytes: Uint8Array; le
   put(b.collections, (c, id) => writeCollection(w, c, { id }));
   put(b.objects, (o, id) => writeObject(w, o, id, left));
   put(b.meshes, (m, id) => writeMesh(w, m, id).set(slots(w, m)));
-  for (const m of b.meshes.filter((x) => x.data.shapes.length)) w.id('KE', writeKeys(w, m, { name: `KE${m.keyName}` }, writeAnimation(w, m.animation)), w.keysOf(m));
+  for (const m of b.meshes.filter((x) => x.data.shapes.length)) w.id('KE', writeKeys(w, m, { name: `KE${m.keyName}` }, writeAnimation(w, m.animation, 'shapes')), w.keysOf(m));
   put(b.curves, (c, id) => writeCurve(w, c, id).set(slots(w, c)));
   if (b.curves.some((c) => c instanceof TextCurve)) w.id('VF', writeFont(w), w.font);
   put(b.armatures, (a, id) => writeArmature(w, a, id));
@@ -107,6 +108,13 @@ const writeCollection = (w: BlendWriter, c: Collection, fields: Fields): Rec => 
   return rec;
 };
 
+/** The tools' settings of a new scene, with what edit mode selects */
+function tools(modes: SelectMode[]): Fields {
+  const [start, ...more] = several(newOne('Scene').toolsettings);
+  return { $: 'ToolSettings', of: [{ ...start, selectmode: SELECT_MODES.reduce((n, m, i) => n | (modes.includes(m) ? 1 << i : 0), 0) }, ...more] };
+}
+const several = (hung: unknown): Fields[] => (isFields(hung) && Array.isArray(hung.of) ? hung.of.filter(isFields) : []);
+
 function writeScene(w: BlendWriter, b: Blend, s: Scene, id: Fields, layer: bigint): Rec {
   const master = w.of(s.collection);
   w.data([writeCollection(w, s.collection, { id: { name: 'GRScene Collection', flag: EMBEDDED }, owner_id: w.of(s) })], [], master);
@@ -128,7 +136,7 @@ function writeScene(w: BlendWriter, b: Blend, s: Scene, id: Fields, layer: bigin
     object_bases: w.listed('Base', objects.map((object) => ({ object: w.of(object), flag: (object.hidden ? BASE.hidden : BASE.shown) | (view?.selected.has(object) ? BASE.selected : 0) })), bases),
     basact: view?.active ? (bases[objects.indexOf(view.active)] ?? 0n) : 0n, layer_collections: listOf([root]), active_collection: (current ? shown.get(b.activeCollection) : undefined) ?? root
   }, layer);
-  const rec = w.one('Scene').set({ id, camera: w.of(s.camera), world: w.of(s.world), master_collection: master, view_layers: listOf([layer]), r: { cfra: s.frameCurrent, subframe: s.subframe, engine: s.engine }, cursor: { location: current ? b.cursor : [0, 0, 0] } });
+  const rec = w.one('Scene', { toolsettings: tools(current ? b.selectMode : ['VERT']) }).set({ id, camera: w.of(s.camera), world: w.of(s.world), master_collection: master, view_layers: listOf([layer]), r: { cfra: s.frameCurrent, subframe: s.subframe, engine: s.engine }, cursor: { location: current ? b.cursor : [0, 0, 0] } });
   for (const [type, table] of SCENE) setProps([rec], rnaPlaces(type), propsOf(s, table));
   rec.inner('unit').set({ system: UNIT_SYSTEMS.indexOf(s.unitSystem) });
   return rec;

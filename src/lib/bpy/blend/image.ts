@@ -7,6 +7,11 @@ import { getProps, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';
 
 const FROM_FILE = 1;
+const GENERATED = 4;
+/** What an image without a file is made of: one color, or else a grid to test with */
+const BLANK = 0;
+const WITH_ALPHA = 32;
+const MOST_PIXELS = 2 ** 26;
 const FIRST_TILE = 1001;
 
 export function writeImage(w: BlendWriter, i: Image, id: Fields): Rec {
@@ -35,7 +40,17 @@ export function readPicture(r: Rec, i: Image): boolean {
   i.path = r.text('name');
   i.colorspace = r.inner('colorspace_settings').text('name') === 'sRGB' ? 'sRGB' : 'Non-Color';
   i.alphaMode = props.get('alpha_mode') === 'CHANNEL_PACKED' ? 'CHANNEL_PACKED' : 'STRAIGHT';
-  if (!got) return false;
+  if (!got) return generate(r, i);
   Object.assign(i, { file: got.file, width: got.width, height: got.height, alpha: got.alpha, held: true });
+  return true;
+}
+/** The color an image is filled with that Blender made and holds no pixels of */
+function generate(r: Rec, i: Image): boolean {
+  const tile = r.list('tiles')[0];
+  if (r.num('source') !== GENERATED || tile?.num('gen_type') !== BLANK) return false;
+  const [width, height] = [tile.num('gen_x'), tile.num('gen_y')];
+  if (!(width > 0 && height > 0 && width * height <= MOST_PIXELS)) return false;
+  const color = tile.nums('gen_color').map((x) => Math.round(Math.max(0, Math.min(1, x)) * 255));
+  Object.assign(i, { width, height, alpha: tile.num('gen_depth') === WITH_ALPHA, pixels: new Uint8Array(width * height * 4).map((_, k) => color[k % 4] ?? 0) });
   return true;
 }

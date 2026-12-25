@@ -1,4 +1,5 @@
 // A .blend file as bpy.data: the IDs bpy has kinds for, in the order of their names
+import { SELECT_MODES } from '../bmesh';
 import { f32v } from '../math';
 import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, Image, Light, Material, Mesh, NodeGroup, Obj, Scene, TextCurve, Texture, World, type ID } from '../scene';
 import { readAction, readAnimation } from './action';
@@ -153,6 +154,8 @@ function readScene(r: Rec, s: Scene, idOf: (r: Rec | undefined) => ID | null, ob
 /** What is selected, active and hidden in the scene's first view layer */
 function readView(r: Rec | undefined, b: Blend, idOf: (r: Rec | undefined) => ID | null, objectOf: (r: Rec | undefined) => Obj | null): void {
   const layer = r?.list('view_layers')[0];
+  const modes = r?.to('toolsettings')?.num('selectmode') ?? 0;
+  if (modes) b.selectMode = SELECT_MODES.filter((_, i) => modes & (1 << i));
   b.activeCollection = b.scene.collection;
   if (!r || !layer) return;
   b.viewLayer.name = layer.text('name');

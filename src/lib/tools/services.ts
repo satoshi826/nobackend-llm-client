@@ -9,6 +9,7 @@ export interface ToolService {
   paths: string[];
   /** Usable without a key (with limits) */
   keyOptional: boolean;
+  /** Where to make a key, what is free, and what is sent */
   keyGuide: string;
 }
 
@@ -30,8 +31,5 @@ export const SERVICES = {
     }
   }
 } satisfies Record<string, ToolService>;
-
-/** The service of this id, if there is one */
-export const serviceById = (id: string): ToolService | undefined => Object.values(SERVICES).find((s) => s.id === id);
 
 export const SERVICE_ORDER = ['tavily'] as const;

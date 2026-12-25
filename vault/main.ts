@@ -37,7 +37,10 @@ const isolated: boolean = (() => {
 
 const params = new URLSearchParams(location.search);
 const view = params.get('view') ?? 'transport';
-/** Shown inside a card of the app's settings: rows recessed instead of a card of their own, and no word on where keys are kept */
+/**
+ * Shown inside a card of the app's settings: rows recessed instead of a card of their own, and no word on where keys
+ * are kept (Settings → Privacy and data tells it)
+ */
 const compact = params.get('compact') === '1';
 document.documentElement.classList.toggle('compact', compact);
 // The app passes its language; a vault opened on its own follows the browser
@@ -123,17 +126,16 @@ async function run(btn: HTMLButtonElement, fn: () => Promise<{ ok: boolean; mess
 }
 
 /**
- * A group as in the app's settings (docs/design-system.md, "Settings are grouped lists"): its heading and a note, the
- * rows in one card divided by lines, a footnote
+ * A group as in the app's settings (docs/design-system.md, "Settings"): its heading and a note, the rows in one card
+ * divided by lines
  */
-function group(o: { title?: string; note?: Child; footer?: Child }, ...rows: Child[]): HTMLElement {
+function group(o: { title?: string; note?: Child }, ...rows: Child[]): HTMLElement {
   return h(
     'section',
     { class: 'group' },
     o.title && h('h3', {}, o.title),
     o.note && h('p', { class: 'note' }, o.note),
-    h('div', { class: 'list' }, ...rows),
-    o.footer && h('p', { class: 'note' }, o.footer)
+    h('div', { class: 'list' }, ...rows)
   );
 }
 
@@ -178,7 +180,9 @@ async function renderKey(id: string): Promise<Node[]> {
   if (!PROVIDER_IDS.includes(id)) return [h('p', { class: 'muted' }, t('common.unsupportedProvider'))];
   const [st, last4] = await Promise.all([status(id), lastFour(id)]);
   const name = providerLabel(id);
-  // Where the key is kept; inside the app's settings this is told once for every key, above them
+  const account = accountById(id);
+  // A provider that needs a key is a connection only while it has one
+  const deleteWarning = account?.kind === 'llm' && !account.keyOptional ? t('key.deleteProviderWarning', { name }) : t('key.deleteWarning', { name });
   const where = compact ? null : isolated ? h('span', {}, ...withCode(t('key.isolated'), '{host}', location.host)) : t('key.sameOrigin');
   const rows: Node[] = [];
   if (st.present) {
@@ -204,7 +208,7 @@ async function renderKey(id: string): Promise<Node[]> {
         control: h('div', { class: 'btns' }, toggle, confirming !== 'delete-key' && del),
         below:
           confirming === 'delete-key'
-            ? confirmCard(t('key.deleteWarning', { name }), t('common.delete'), async () => {
+            ? confirmCard(deleteWarning, t('common.delete'), async () => {
                 await remove(id);
                 return { ok: true, message: t('key.deleted') };
               })
@@ -229,29 +233,23 @@ async function renderKey(id: string): Promise<Node[]> {
       )
     })
   );
-  const optional = accountById(id)?.keyOptional && !st.present ? t('key.optional') : null;
-  return [
-    group(
-      { note: where || optional ? h('span', {}, where, where && optional && ' ', optional) : null, footer: t(isolated ? 'key.scopeIsolated' : 'key.scope', { hosts: formatList(allowedHosts(id)) }) },
-      ...rows
-    )
-  ];
+  const optional = account?.keyOptional && !st.present ? t('key.optional') : null;
+  return [group({ note: where || optional ? h('span', {}, where, where && optional && ' ', optional) : null }, ...rows)];
 }
 
 /** Deleting all keys */
 function renderClear(): Node[] {
-  const warning = t('clear.warning');
   const clear = async () => {
     await clearAll();
     return { ok: true, message: t('clear.done') };
   };
   return [
     group(
-      { title: t('clear.title'), note: warning },
+      { title: t('clear.title'), note: t('clear.note') },
       item({
         below:
           confirming === 'clear-all'
-            ? confirmCard(warning, t('clear.title'), clear)
+            ? confirmCard(t('clear.warning'), t('clear.title'), clear)
             : h('div', { class: 'btns' }, deleteButton(t('clear.title'), () => {
                 confirming = 'clear-all';
                 void render();

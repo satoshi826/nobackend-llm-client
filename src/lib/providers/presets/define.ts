@@ -17,8 +17,8 @@ export function builtin(id: string): Endpoint {
 }
 
 /**
- * The preset of a connection. Its tagline and key guide are the texts `<id>.tagline` and `<id>.keyGuide`, its CORS
- * hint names its host; `own` may replace them. Getters in `own` stay getters (texts follow the current language)
+ * The preset of a connection. Its tagline is the text `<id>.tagline`, its CORS hint names its host; `own` may replace
+ * them. Getters in `own` stay getters (texts follow the current language)
  */
 export function definePreset(e: Endpoint, own: Partial<Omit<ProviderPreset, 'id' | 'label' | 'modelsNeedKey'>> & Pick<ProviderPreset, 'params'>): ProviderPreset {
   const id = e.id;
@@ -32,9 +32,6 @@ export function definePreset(e: Endpoint, own: Partial<Omit<ProviderPreset, 'id'
     params: own.params,
     get tagline() {
       return ownText(id, 'tagline');
-    },
-    get keyGuide() {
-      return ownText(id, 'keyGuide');
     },
     get corsHint() {
       return tp('cors.generic', { host });

@@ -9,6 +9,7 @@ import { conversationCoverage } from '../../state/mirror';
 import { getPreset } from '../../lib/providers/registry';
 import { SERVICES } from '../../lib/tools/services';
 import { FETCH_ROUTES } from '../../lib/fetcher/config';
+import { vaultIsolated, VAULT_ORIGIN } from '../../lib/vault/client';
 import { filesFolder, fileUsage } from '../../lib/db/files';
 import { askConfirm } from '../ConfirmDialog';
 import { canPickFolder, restoreFromFolder } from '../data-folder';
@@ -117,6 +118,7 @@ export function PrivacyTab() {
         )}
         {folder && <Row label={t('privacy.folderUsage', { size: formatBytes(folder.bytes), n: formatNumber(folder.count) })} hint={folder.location} />}
         <Row below={<StorageParts />} />
+        <Row label={t('privacy.keys')} hint={vaultIsolated ? t('privacy.keysOwnSite', { host: new URL(VAULT_ORIGIN).host }) : t('privacy.keysSameSite')} />
       </Group>
 
       <Group title={t('privacy.backup')} footer={sentences(s.lastBackupAt ? t('privacy.lastExport', { date: formatDateTime(s.lastBackupAt) }) : t('privacy.notExportedYet'), t('privacy.noKeysInBackup'))}>

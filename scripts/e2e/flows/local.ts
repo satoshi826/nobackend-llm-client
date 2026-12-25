@@ -1,5 +1,5 @@
 // The servers on the user's machine, at the address set at runtime (scripts/mock/local.mjs)
-import { type Flow, openSettings, pickModel, send, settled, vault } from './helpers.ts';
+import { type Flow, openConnection, pickModel, send, settled, vault } from './helpers.ts';
 
 export const local: Flow = {
   name: 'local',
@@ -51,9 +51,8 @@ export const local: Flow = {
     await picker.getByText(/OLLAMA_ORIGINS[^]*Enable CORS/).waitFor();
     await page.keyboard.press('Escape');
     // The right address, set in Settings: its models are listed there
-    await openSettings(page, 'Connections and keys');
+    await openConnection(page, 'Local');
     const settings = page.getByRole('dialog', { name: 'Settings' });
-    // The only connection: open already
     const set = settings.getByRole('textbox', { name: 'Server address' });
     if ((await set.inputValue()) !== `${mock}/local-nocors/v1`) throw new Error(`The address kept: ${await set.inputValue()}`);
     await settings.getByText(/doesn't allow connections from this site \(CORS\)/).waitFor();
@@ -119,7 +118,7 @@ export const local: Flow = {
     // With a key kept in the vault: the vault sends it to the address set. A model with no tools is sent none, and the
     // first chat with it loads it
     await page.getByRole('button', { name: 'New chat' }).first().click();
-    await openSettings(page, 'Connections and keys');
+    await openConnection(page, 'Local');
     const keys = vault(page, 'Key settings');
     await keys.getByRole('textbox').fill('mock-local');
     await keys.getByRole('button', { name: /save/i }).click();
@@ -131,7 +130,7 @@ export const local: Flow = {
     await context('Mock Gemma VL', '8K');
     await page.keyboard.press('Escape');
     // A server with no API of its own, which refuses the tools offered: answered without them
-    await openSettings(page, 'Connections and keys');
+    await openConnection(page, 'Local');
     await connect(`${mock}/local/v1`, 1);
     await page.keyboard.press('Escape');
     await pickModel(page, 'mock-llama:8b');
@@ -152,7 +151,7 @@ export const local: Flow = {
     await answered('mock-llama:8b', 'あり', /0/);
     if (again) throw new Error('Tools were sent again to a server that had refused them');
     // Ollama: the embedding model left out, and the cloud model marked as one whose conversation leaves this machine
-    await openSettings(page, 'Connections and keys');
+    await openConnection(page, 'Local');
     await connect(`${mock}/ollama/v1`, 3);
     await page.keyboard.press('Escape');
     await context('mock-llama:8b', '4K');

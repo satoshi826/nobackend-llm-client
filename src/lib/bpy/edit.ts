@@ -1,7 +1,8 @@
 // Edit mode: the mesh as a BMesh while an operator works on it, and what is selected
 import { BMesh, type BMEdge, type BMFace, type BMVert, type SelectMode } from './bmesh';
-import { add, cross, dot, length, normalize, scale, sub, type Vec3 } from './math';
+import { cross, cross32, dot, f32, normalize, square, sub32, sum32, type Vec3 } from './math';
 import type { MeshData } from './mesh';
+import { unsupported } from './scene';
 import { flushMode, setSelect } from './select';
 import { openedAt, settleShapes } from './shapes';
 
@@ -120,19 +121,79 @@ export function joinFaces(bm: BMesh, faces: BMFace[]): BMFace | undefined {
   return joined;
 }
 
-/** The face over some vertices, taken around their middle; undefined when they have one or lie on a line */
+/** The face over some vertices, taken around their middle from the one farthest from it; undefined for fewer than three */
 export function fillVerts(bm: BMesh, verts: BMVert[]): BMFace | undefined {
-  const middle = scale(verts.reduce<Vec3>((s, v) => add(s, v.co), [0, 0, 0]), 1 / verts.length);
-  const from = verts.map((v) => sub(v.co, middle));
-  const [first = [0, 0, 0]] = from;
-  const normal = from.map((d) => cross(first, d)).reduce<Vec3>((a, b) => (length(b) > length(a) ? b : a), [0, 0, 0]);
-  if (length(normal) < 1e-12 || bm.faceWithVerts(verts)) return undefined;
-  const side = cross(normalize(normal), first);
-  const angle = (v: BMVert) => Math.atan2(dot(sub(v.co, middle), side), dot(sub(v.co, middle), first));
+  if (verts.length < 3) return undefined;
+  const middle = sum32(verts.map((v) => v.co), f32(1 / verts.length));
+  const from = new Map(verts.map((v) => [v, sub32(v.co, middle)]));
+  const longest = (of: Vec3[]) => of.reduce((a, b) => (square(b) > square(a) ? b : a), [0, 0, 0]);
+  const first = longest([...from.values()]);
+  const normal = longest([...from.values()].map((d) => cross32(first, d)));
+  const side = cross(first, normalize(normal));
+  const angle = (v: BMVert) => {
+    const d = from.get(v) ?? first;
+    const a = d === first ? 0 : Math.atan2(dot(d, side), dot(d, first));
+    return a < 0 ? a + 2 * Math.PI : a;
+  };
   const loop = [...verts].sort((a, b) => angle(a) - angle(b));
-  // Against the order of the first two where no face says which way
-  const along = votes(loop) || (verts[1] && angle(verts[1]) > 0 ? 1 : -1);
-  return bm.newFace(along > 0 ? loop.reverse() : loop, false);
+  const run = votes(loop) > 0 ? loop.reverse() : loop;
+  return bm.newFace([...run.slice(-1), ...run.slice(0, -1)], false);
+}
+
+/**
+ * An edge between two vertices; closed loops of edges filled; faces with one outline joined; else one face over all the
+ * vertices. Gives what it made. `mat` and `smooth` are for a face with no other beside it
+ */
+export function contextualCreate(bm: BMesh, of: { verts: BMVert[]; edges: BMEdge[]; faces: BMFace[] }, mat: number, smooth: boolean): (BMEdge | BMFace)[] {
+  const verts = [...new Set([...of.verts, ...of.edges.flatMap((e) => [e.v1, e.v2])])].sort((a, b) => a.slot - b.slot);
+  const open = of.edges.filter((e) => bm.facesOfEdge(e).length < 2);
+  const [a, b] = verts;
+  if (!open.length && verts.length === 2 && a && b) return [bm.newEdge(a, b, false)];
+  const loops = open.length ? closedLoops(bm, open) : undefined;
+  // A loop around faces that have no other vertices is not filled: they become one
+  const around = loops?.some((l) => l.some((v) => v.faces.some((f) => f.verts.every((x) => l.includes(x)))));
+  const joined = !loops || around ? joinFaces(bm, of.faces) : undefined;
+  if (joined) return [joined];
+  const filled = loops && !around;
+  const have = filled ? undefined : bm.faceWithVerts(verts);
+  if (have) return [have];
+  if (filled && loops.flat().length < open.length) throw unsupported('Filling edges of which three meet at a vertex', 'Give the edges of one loop at a time, or make each face with bm.faces.new().');
+  const made: BMFace[] = [];
+  if (filled) {
+    for (const loop of loops) {
+      if (bm.faceWithVerts(loop)) continue;
+      const [first, run] = againstEdges(open, loop);
+      const f = bm.newFace(votes(run) > 0 ? [...run.slice(0, 1), ...run.slice(1).reverse()] : run, false, true);
+      // It looks as the face across its first edge, or as the last of those beside it
+      const next = [...bm.faceEdges(f), first].flatMap((e) => bm.facesOfEdge(e).filter((g) => g !== f)).at(-1);
+      [f.materialIndex, f.smooth] = [next?.materialIndex ?? mat, next?.smooth ?? smooth];
+      made.push(f);
+    }
+  } else {
+    const f = fillVerts(bm, verts);
+    if (!f) return [];
+    const next = bm.faceEdges(f).flatMap((e) => bm.facesOfEdge(e)).find((g) => g !== f);
+    [f.materialIndex, f.smooth] = [mat, next?.smooth ?? smooth];
+    if (!next && open.length) bm.setFaceVerts(f, [...f.verts.slice(0, 1), ...f.verts.slice(1).reverse()]);
+    made.push(f);
+  }
+  for (const f of made) copyUvs(bm, f);
+  return made;
+}
+
+/**
+ * A loop as Blender starts and turns it while no face says which way, with its first edge: from one end of that round to
+ * the other, against the other edge at its first end
+ */
+function againstEdges(edges: BMEdge[], loop: BMVert[]): [BMEdge, BMVert[]] {
+  const on = new Set(loop);
+  const own = edges.filter((e) => on.has(e.v1)).sort((x, y) => x.slot - y.slot);
+  const [first] = own;
+  if (!first) throw new Error('A loop without edges');
+  const k = loop.indexOf(first.v1);
+  const from = [...loop.slice(k), ...loop.slice(0, k)];
+  const run = from[1] === first.v2 ? [...from.slice(0, 1), ...from.slice(1).reverse()] : from;
+  return [first, own.some((e) => e !== first && e.v2 === first.v1) ? run : run.reverse()];
 }
 
 /** Each corner of a new face takes the UVs of the corner at its vertex in the face across the edge it ends */

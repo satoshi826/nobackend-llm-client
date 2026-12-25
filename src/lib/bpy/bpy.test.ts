@@ -195,6 +195,36 @@ result = [normal(0, 0.5), normal(0, -0.5), normal(5, 0.5), normal(-5, 0.5)]`);
     expect(r).toEqual([[-0.89, -0.89], [0.89, 0.89], [0.89, 0.89], [-0.89, -0.89]]);
   });
 
+  test('an edit mode operator that is not there names the bmesh.ops that does the same', () => {
+    expect(() => run('import bpy\nbpy.ops.mesh.normals_make_consistent(inside=False)')).toThrow('bmesh.ops.recalc_face_normals(bm, faces=bm.faces)');
+    expect(() => run('import bpy\nbpy.ops.mesh.separate()')).toThrow('Edit meshes with bmesh instead');
+  });
+
+  test('bmesh.ops that make faces between edges: a bridge, a filled rim, a loop, and a mirrored half', () => {
+    const r = run(`import bpy, bmesh, math
+def ring(bm, n, z, r):
+    v = [bm.verts.new((r * math.cos(6.28318530718 * i / n), r * math.sin(6.28318530718 * i / n), z)) for i in range(n)]
+    return [bm.edges.new((v[i], v[(i + 1) % n])) for i in range(n)]
+def shape(bm):
+    bm.normal_update()
+    return [len(bm.verts), len(bm.faces), sum(len(f.verts) == 3 for f in bm.faces), sum(e.is_boundary for e in bm.edges), sum(e.is_wire for e in bm.edges)]
+bm = bmesh.new()
+low, high = ring(bm, 12, 0, 1), ring(bm, 12, 1, 0.5)
+result = [len(bmesh.ops.bridge_loops(bm, edges=low + high)["faces"])]
+bmesh.ops.contextual_create(bm, geom=low)
+bmesh.ops.grid_fill(bm, edges=high[:3] + high[6:9])
+result += [shape(bm), round(bm.calc_volume(), 3)]
+bm = bmesh.new()
+bmesh.ops.bridge_loops(bm, edges=ring(bm, 12, 0, 1) + ring(bm, 5, 1, 0.5))
+result.append(shape(bm))
+bm = bmesh.new()
+bmesh.ops.create_cube(bm, size=2)
+bmesh.ops.translate(bm, verts=bm.verts, vec=(0.5, 0, 0))
+bmesh.ops.symmetrize(bm, input=bm.verts[:] + bm.edges[:] + bm.faces[:], direction="X", dist=0.001)
+result += [shape(bm), round(bm.calc_volume(), 3), bmesh.ops.smooth_vert(bm, verts=bm.verts, factor=0.5, use_axis_x=True)]`);
+    expect(r).toEqual([12, [28, 22, 0, 0, 0], 1.75, [17, 17, 17, 17, 0], [12, 10, 0, 0, 0], 12, null]);
+  });
+
   test('a cyclic beveled spline is a closed tube, also as a mesh made from the object', () => {
     const r = run(`import bpy
 c = bpy.data.curves.new("Ring", "CURVE")

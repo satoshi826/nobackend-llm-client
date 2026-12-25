@@ -19,9 +19,46 @@ const OBJECT_MODE_ONLY = new Set(['object.select_all', 'object.shade_smooth', 'o
 const LEAVES_CLEAN = new Set(['export_scene.gltf', 'wm.save_mainfile', 'wm.save_as_mainfile', 'wm.open_mainfile']);
 const KNOWN_OP_MODULES = new Set(['object', 'mesh', 'wm', 'export_scene', 'import_scene', 'transform', 'uv', 'curve', 'material', 'scene', 'view3d', 'node', 'render', 'collection', 'outliner', 'world', 'screen', 'ed', 'file', 'sculpt', 'paint', 'anim', 'armature', 'pose', 'image', 'texture', 'geometry', 'cycles', 'constraint', 'nla']);
 
+/** What does the same as an edit mode operator */
+const IN_BMESH: Record<string, string> = {
+  normals_make_consistent: 'recalc_face_normals(bm, faces=bm.faces)',
+  flip_normals: 'reverse_faces(bm, faces=…)',
+  bevel: 'bevel(bm, geom=…, offset=…, segments=…, affect=…)',
+  inset: 'inset_region(bm, faces=…, thickness=…) or inset_individual',
+  bridge_edge_loops: 'bridge_loops(bm, edges=…)',
+  fill: 'contextual_create(bm, geom=…)',
+  fill_grid: 'grid_fill(bm, edges=…)',
+  fill_holes: 'holes_fill(bm, edges=…, sides=…)',
+  dissolve_limited: 'dissolve_limit(bm, angle_limit=…, verts=bm.verts, edges=bm.edges)',
+  dissolve_verts: 'dissolve_verts(bm, verts=…)',
+  dissolve_edges: 'dissolve_edges(bm, edges=…)',
+  dissolve_faces: 'dissolve_faces(bm, faces=…)',
+  quads_convert_to_tris: 'triangulate(bm, faces=bm.faces)',
+  beautify_fill: 'beautify_fill(bm, faces=…, edges=…)',
+  symmetrize: "symmetrize(bm, input=[*bm.verts, *bm.edges, *bm.faces], direction='X')",
+  bisect: 'bisect_plane(bm, geom=…, plane_co=…, plane_no=…)',
+  spin: 'spin(bm, geom=…, angle=…, steps=…, axis=…, cent=…)',
+  merge: 'weld_verts(bm, targetmap={v: into, …}) or remove_doubles(bm, verts=…, dist=…)',
+  vertices_smooth: 'smooth_vert(bm, verts=…, factor=…, use_axis_x=True, use_axis_y=True, use_axis_z=True)',
+  vert_connect_path: 'connect_verts(bm, verts=…)',
+  vert_connect: 'connect_verts(bm, verts=…)',
+  convex_hull: 'convex_hull(bm, input=bm.verts)',
+  poke: 'poke(bm, faces=…)',
+  edge_split: 'split_edges(bm, edges=…)',
+  duplicate: 'duplicate(bm, geom=…)',
+  duplicate_move: 'duplicate(bm, geom=…), then translate',
+  solidify: 'solidify(bm, geom=bm.faces, thickness=…)',
+  loopcut_slide: 'subdivide_edges(bm, edges=…, cuts=…) with the edges the cut runs across'
+};
+
 function opHint(op: string): string {
   if (op.startsWith('object.skin_') || op === 'transform.skin_resize') return 'Set mesh.skin_vertices[0].data[i].radius and .use_root on the vertices.';
-  if (op.startsWith('mesh.')) return 'Edit meshes with bmesh instead (bmesh.new(), bm.from_mesh(obj.data), bmesh.ops, bm.to_mesh(obj.data)).';
+  if (op.startsWith('mesh.')) {
+    const same = IN_BMESH[op.slice('mesh.'.length)];
+    return `Edit meshes with bmesh instead (bmesh.new(), bm.from_mesh(obj.data), ${same ? `bmesh.ops.${same}` : 'bmesh.ops'}, bm.to_mesh(obj.data)).`;
+  }
+  if (op === 'object.duplicate' || op === 'object.duplicate_move') return 'Copy it in data: new = obj.copy(); new.data = obj.data.copy(); bpy.context.collection.objects.link(new).';
+  if (op === 'object.origin_set') return "Move the mesh against the object: obj.data.transform(Matrix.Translation(-p)); obj.location = obj.matrix_world @ p, where p is the new origin in the object's own space (for an object without a parent).";
   if (op.startsWith('constraint.') || op === 'pose.constraints_clear' || op === 'pose.ik_add') return 'Use the constraints of the object or of the posed bone: owner.constraints.new(type), .remove(c), .move(from, to), .copy(c), .clear().';
   if (op === 'nla.bake') return 'Leave the constraints as they are: bpy.ops.export_scene.gltf writes the movement they make into the animation.';
   if (op.startsWith('pose.')) return 'Set the pose on the bones: rig.pose.bones[name].rotation_euler, location and scale.';

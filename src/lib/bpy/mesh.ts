@@ -3,17 +3,11 @@
 import { domainSize, fitted, isOwn, SIZES, type Attribute } from './attributes';
 import type { ColorAttribute } from './colors';
 import { Column, FLAGS, FLOATS, INTS, UvLayer } from './columns';
-import { add, at, cornerWeight, det3, f32, f32v, normalize, normalMatrix, newell, polygonCenter, polygonNormal, scale, sub, transformDir, transformPoint, unit32, type Mat4, type Vec3 } from './math';
+import { add, angle32, at, cornerWeight, det3, dot32, f32, normalize, normalMatrix, newell, polygonCenter, polygonNormal, scale, sub, transformDir, transformPoint, unit32, type Mat4, type Vec3 } from './math';
 import { customNormals, shadedNormals } from './normals';
 import type { Material } from './scene';
 import type { ShapeKey } from './shapes';
 
-const dot32 = (a: Vec3, b: Vec3): number => f32(f32(f32(a[0] * b[0]) + f32(a[1] * b[1])) + f32(a[2] * b[2]));
-/** The angle between two unit vectors, by the length of what is between them */
-const angle32 = (a: Vec3, b: Vec3): number => {
-  const apart = (d: Vec3): number => f32(2 * f32(Math.asin(Math.min(1, f32(f32(Math.sqrt(dot32(d, d))) / 2)))));
-  return dot32(a, b) >= 0 ? apart(f32v(sub(a, b))) : f32(f32(Math.PI) - apart(f32v([a[0] + b[0], a[1] + b[1], a[2] + b[2]])));
-};
 const together = (a: Float32Array, b: Float32Array): Float32Array => {
   const out = new Float32Array(a.length + b.length);
   out.set(a);

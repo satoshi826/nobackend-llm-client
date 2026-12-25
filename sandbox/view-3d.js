@@ -892,14 +892,25 @@ async function orbit(o) {
   let sky = null;
   let backdrop = null;
   const pictureOf = (told) => (told ? skyTexture(told.data, told.width, told.height, true) : null);
+  /** Resolves once the GPU has done all it was given: a frame asked for before that holds the page up until then */
+  const caughtUp = async () => {
+    const gl = renderer.getContext();
+    const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    while (!gl.isContextLost() && gl.getSyncParameter(done, gl.SYNC_STATUS) !== gl.SIGNALED) await new Promise((r) => setTimeout(r, 10));
+    gl.deleteSync(done);
+  };
   /** Its shaders are built while the page goes on answering: on a slow GPU they take seconds */
   let ready = false;
   const build = () => {
     ready = false;
-    void renderer.compileAsync(scene, camera).finally(() => {
-      ready = true;
-      request();
-    });
+    void renderer
+      .compileAsync(scene, camera)
+      .then(caughtUp)
+      .finally(() => {
+        ready = true;
+        request();
+      });
   };
   let shown = false;
   let news = false;
@@ -1096,6 +1107,13 @@ async function orbit(o) {
     if (news) take();
     if (!ready) return;
     measure(now);
+    if (wanted) {
+      picture(wanted);
+      wanted = null;
+      // This frame draws the view again: a slow GPU is spared another
+      cancelAnimationFrame(pending);
+      pending = 0;
+    }
     if (glide) gliding(now);
     if (moves.length && told.play.playing) {
       pose(timeOf(told.play));
@@ -1103,8 +1121,6 @@ async function orbit(o) {
     }
     controls.update();
     turned();
-    if (wanted) picture(wanted);
-    wanted = null;
     render(true);
     last = pending ? now : 0;
     if (shown) return;

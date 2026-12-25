@@ -66,13 +66,14 @@ export function ModelFile({ f }: { f: FileEntry }) {
   // Loaded again when the model changes, seen as the user chose, its tools as they were; its clips may be others
   const version = f.current.at;
   useEffect(() => {
-    let alive = true;
+    const gone = new AbortController();
     let parts: ModelPart[] = [];
     const heard = ({ pictureShown, pressed }: Code) => (said: ViewSaid) => {
-      if (!alive) return;
+      if (gone.signal.aborted) return;
       if (said.type === 'shown') {
         setFacts(said.facts);
-        void pictureShown(f, picture).catch(() => {});
+        // One the user asked for meanwhile goes first: the card's is taken the next time
+        void pictureShown(f, async (size) => (taker.current ? null : picture(size)), gone.signal).catch(() => {});
       } else if (said.type === 'picture') taken(said.picture);
       else if (said.type === 'failed') setFacts('failed');
       else if (said.type === 'compared') setComparedFailed(!said.ok);
@@ -83,16 +84,16 @@ export function ModelFile({ f }: { f: FileEntry }) {
       .then(async (code) => ({ ...(await code.modelView(f, { label: t('model.view'), ground: groundColors() }, viewing, heard(code))), code }))
       .then(
         (x) => {
-          if (!alive) return;
+          if (gone.signal.aborted) return;
           parts = x.parts;
           change({ play: still(x.together ? 'all' : 0), side: undefined, picture: undefined });
           setFacts(null);
           setLoaded(x);
         },
-        () => alive && setFacts('failed')
+        () => !gone.signal.aborted && setFacts('failed')
       );
     return () => {
-      alive = false;
+      gone.abort();
       taken(null);
     };
     // oxlint-disable-next-line react/exhaustive-deps -- the model by its id, path and version

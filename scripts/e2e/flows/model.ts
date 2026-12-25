@@ -387,6 +387,8 @@ export const modelPictures: Flow = {
       await main.getByText(file, { exact: true }).click();
       const frame = layer.frameLocator('iframe[src*="/sandbox/"]');
       await frame.getByRole('img', { name: /^3D model\./ }).waitFor();
+      // Its first frame fades in, and it turns to the side over a moment
+      await until('the view to be shown', () => frame.locator('canvas').evaluate((c) => getComputedStyle(c).opacity === '1'));
       await layer.getByRole('button', { name: 'Front' }).click();
       await page.waitForTimeout(500);
       await seen(`3D view ${file}`, frame.locator('canvas'));

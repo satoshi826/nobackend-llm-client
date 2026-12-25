@@ -7,6 +7,7 @@ import { atPath, catalogFile, ensureCatalog, isTemporary, type FileEntry } from 
 import { newId } from '../../../lib/db/repo';
 import { baseName, folderOf } from '../../../lib/paths';
 import { isRecord } from '../../../lib/parse';
+import { settledIn } from '../../../lib/sandbox/client';
 import { lookAt, orbitPage, parseViewSaid, teller, viewModel, type ModelFiles, type ModelViews, type OrbitLook, type ViewSaid } from '../../../lib/sandbox/view-3d.on-use';
 import type { Viewing } from '../../../lib/scene/view-light';
 import { isModel, type Over, type ViewsAsked } from '../../../lib/sandbox/view-3d-options';
@@ -175,9 +176,11 @@ export async function keepPicture(id: string): Promise<void> {
   if (r.image) await fdb.setPageThumb(id, version, await createImageBitmap(r.image));
 }
 
-/** A model's file as it is shown is given a picture of its view, for its card, if it has none of that version */
-export async function pictureShown(f: FileEntry, take: (size: { width: number; height: number }) => Promise<Blob | null>): Promise<void> {
+/** A model's file that just came into view is given a picture of it, for its card, if it has none of that version */
+export async function pictureShown(f: FileEntry, take: (size: { width: number; height: number }) => Promise<Blob | null>, stop: AbortSignal): Promise<void> {
   if (fdb.hasPageThumb(f)) return;
+  await settledIn(stop);
+  if (stop.aborted) return;
   const picture = await take({ width: 640, height: 480 });
   if (picture) await fdb.setPageThumb(f.id, f.current.at, await createImageBitmap(picture));
 }

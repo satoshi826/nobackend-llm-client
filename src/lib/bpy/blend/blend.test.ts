@@ -134,6 +134,17 @@ describe('saving over a file', () => {
     expect(faults(out, bytes, new Set())).toEqual([]);
   });
 
+  test('puts what is new before the libraries, as what comes after one is taken for a part of it', () => {
+    const file = readBlend(bytes);
+    const struct = file.sdna.structs.findIndex((x) => x.name === 'Library');
+    const linked = writeBlend({ ...file, blocks: [...file.blocks, { code: 'LI', address: 1n, struct, count: 1, data: new Uint8Array(file.sdna.structs[struct]?.size ?? 0) }] });
+    const { blend: b, known } = readBlendFile(linked);
+    b.scene.collection.objects.push(b.newObject('Added', b.newMesh('Added')));
+    const out = writeBlend(saveOver(linked, b, known).file);
+    expect(faults(out, linked, new Set())).toEqual([]);
+    expect(readBlend(out).blocks.at(-1)?.code).toBe('LI');
+  });
+
   test('leaves nothing that leads to a deleted object', () => {
     const { blend: b, known } = readBlendFile(bytes);
     const camera = named(b, 'Camera');

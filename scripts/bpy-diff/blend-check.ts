@@ -56,13 +56,17 @@ export function faults(bytes: Uint8Array, like: Uint8Array, full: Set<string>): 
   const out = new Set<string>();
   const file = readBlend(bytes);
   const { sdna, blocks } = file;
-  const real = readBlend(like).sdna;
+  const { sdna: real, blocks: had } = readBlend(like);
   const fieldsOf = (s: Struct | undefined) => s && [s.name, s.size, ...[...s.fields.values()].map((f) => `${f.type} ${f.text}@${f.offset}`)].join(';');
   if (sdna.structs.length !== real.structs.length) out.add('SDNA: another number of structs');
   real.structs.forEach((s, i) => fieldsOf(s) !== fieldsOf(sdna.structs[i]) && out.add(`SDNA: ${s.name} is not as in Blender's`));
   const end = new TextDecoder().decode(bytes.subarray(-32, -28));
   if (end !== 'ENDB' || bytes.subarray(-28).some(Boolean)) out.add('no ENDB at the end');
   if (blocks[0]?.code !== 'GLOB') out.add('GLOB does not come first');
+
+  const library = blocks.findIndex((b) => b.code === 'LI');
+  const known = new Set(had.map((b) => b.address));
+  for (const b of library < 0 ? [] : blocks.slice(library)) if (b.code !== 'DATA' && !known.has(b.address)) out.add(`${b.code} after a library, which it is then taken for a part of`);
 
   const at = new Map<bigint, Block>();
   const owner = new Map<Block, Block>();

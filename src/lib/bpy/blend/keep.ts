@@ -99,13 +99,16 @@ class Merge {
       else if (a) out[i] = this.merged(all, o, b, a);
     }
     const there = new Set(groups(before.blocks).map((g) => g.head.address));
+    const fresh: Block[][] = [];
     for (const { head } of groups(after.blocks)) {
       if (head.code === 'GLOB' || there.has(head.address)) continue;
       this.take(head.address);
-      out.push([...this.added.values()]);
+      fresh.push([...this.added.values()]);
       this.added = new Map();
     }
-    this.blocks = out.flat();
+    // All that comes after a library is taken for a part of it
+    const library = inOrder.find((g) => g.head.code === 'LI')?.i ?? inOrder.length;
+    this.blocks = out.slice(0, library).concat(fresh, out.slice(library)).flat();
     this.settle(file.blocks);
   }
 

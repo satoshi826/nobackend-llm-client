@@ -10,7 +10,7 @@ import { hardenNormals } from './bevel-harden';
 import { bevelUvs, facesInOrder, uvJoined, type UvSource } from './bevel-uv';
 import { influence } from './influence';
 import { add, angle, at, cross, dot, f32, length, normalize, scale, sub, type Vec3 } from './math';
-import { edgeEnds, edgeKey, MeshData, type VertexGroup } from './mesh';
+import { edgeEnds, edgeKey, MeshData, type EdgeMark } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { unsupported, type Obj } from './scene';
 
@@ -28,10 +28,10 @@ interface Corner {
 }
 
 /** The Bevel modifier: edges whose faces meet at more than the angle limit, those with both ends in a vertex group by half or more, or all */
-export function bevelModifier(me: MeshData, s: Settings, ctx: EvalContext, _o: Obj, groups: VertexGroup[]): MeshData {
+export function bevelModifier(me: MeshData, s: Settings, ctx: EvalContext, _o: Obj, given: MeshData): MeshData {
   const limit = s.str('limit_method');
   if (limit === 'WEIGHT') throw unsupported("BevelModifier.limit_method 'WEIGHT'", 'Use VGROUP, ANGLE or NONE.');
-  const share = influence(limit === 'VGROUP' ? groups : [], s);
+  const share = influence(limit === 'VGROUP' ? given.groups : [], s);
   // In 32 bits, as edges at the limit itself are common: Blender leaves those out
   const most = f32(Math.cos(s.num('angle_limit') + 1e-7));
   const edges: number[] = [];
@@ -425,19 +425,24 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
   // Strips, in edge order. A sharp edge leaves both borders of its strip sharp, and sharp edges that arrive from both
   // sides are joined across it
   const patches = newFaces.length;
-  const sharp = new Set<number>();
-  const sharpBefore = new Set(me.sharpPairs().map(([a, b]) => edgeKey(a, b)));
-  for (const b of bvs.values()) {
-    if (b.beveled.length !== 2 || !b.bounds.every((x) => x.edges.some((w) => sharpBefore.has(edgeKey(b.v, w))))) continue;
+  const marks = new Map<number, EdgeMark>();
+  const marksBefore = me.edgeMarks();
+  for (const b of marksBefore.size ? bvs.values() : []) {
+    if (b.beveled.length > 2) continue;
+    const sharp = b.bounds.every((x) => x.edges.some((w) => marksBefore.get(edgeKey(b.v, w))?.sharp));
+    // The profile a strip ends in is creased as the edge next to it
+    const crease = b.beveled.length === 1 ? (marksBefore.get(edgeKey(b.v, at(b.bounds[0]?.edges ?? [], 0)))?.crease ?? 0) : 0;
+    if (!sharp && !crease) continue;
     const { pts = [] } = b.profiles.get(at(b.beveled, 0)) ?? {};
-    for (let j = 0; j < n; j++) sharp.add(edgeKey(at(pts, j), at(pts, j + 1)));
+    for (let j = 0; j < n; j++) marks.set(edgeKey(at(pts, j), at(pts, j + 1)), { sharp: Number(sharp), crease });
   }
   for (let e = 0; e < me.edges.length / 2; e++) {
     const a = at(me.edges, e * 2);
     const c = at(me.edges, e * 2 + 1);
+    const mark = marksBefore.get(edgeKey(a, c));
     if (!bev.has(edgeKey(a, c))) {
       const end = (v: number, w: number) => bvs.get(v)?.bounds.find((x) => x.edges.includes(w))?.index ?? at(vertOf, v);
-      if (me.sharpEdge[e]) sharp.add(edgeKey(end(a, c), end(c, a)));
+      if (mark) marks.set(edgeKey(end(a, c), end(c, a)), mark);
       continue;
     }
     const fs = efaces.get(edgeKey(a, c)) ?? [];
@@ -451,7 +456,7 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
     // From the bound vertex on f1 to the one on f2 at each end
     const A = pa.faceA === f1 ? pa.pts : [...pa.pts].reverse();
     const C = pc.faceA === f1 ? pc.pts : [...pc.pts].reverse();
-    if (me.sharpEdge[e]) sharp.add(edgeKey(at(A, 0), at(C, 0))).add(edgeKey(at(A, n), at(C, n)));
+    if (mark) marks.set(edgeKey(at(A, 0), at(C, 0)), mark).set(edgeKey(at(A, n), at(C, n)), mark);
     const parts = seam(f1, f2);
     const from = (j: number, face: number): UvSource => {
       if (j !== parts) return { face };
@@ -474,7 +479,7 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
   }
   bevelUvs(me, out, sources, madeAt, vertOf, reads);
   out.calcEdges();
-  out.sharpen([...sharp].map(edgeEnds));
+  out.markEdges(marks);
   if (material >= 0) for (const f of newFaces) out.materialIndex[f] = material;
   return { mesh: out, newFaces, strips: newFaces.slice(patches) };
 }

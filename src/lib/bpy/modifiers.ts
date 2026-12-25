@@ -4,7 +4,7 @@
 // setting it does not support fails when it is set to anything but Blender's default
 import { carry } from './carry';
 import RNA from './modifier-rna.json';
-import { MeshData, type VertexGroup } from './mesh';
+import { MeshData } from './mesh';
 import { doing } from './doing';
 import { det3, invert, mul } from './math';
 import { BpyError, Mesh as MeshID, numbered, unsupported, type Material, type Mesh, type Modifier, type Obj } from './scene';
@@ -44,8 +44,8 @@ export interface ModifierType {
   colors?: 'none' | 'single';
   /** It takes no mesh with vertices in groups */
   groups?: 'none';
-  /** groups: those of the mesh, which one that is not whole has as layers of its corners */
-  apply(me: MeshData, s: Settings, ctx: EvalContext, o: Obj, groups: VertexGroup[]): MeshData;
+  /** given: the mesh as it came. For one that is not whole, me has its groups and attributes as layers of its corners */
+  apply(me: MeshData, s: Settings, ctx: EvalContext, o: Obj, given: MeshData): MeshData;
 }
 
 /** A modifier's settings, read by name */
@@ -84,7 +84,7 @@ export const SMOOTH_BY_ANGLE = 'NODES';
 export const MODIFIERS = new Map<string, ModifierType>([
   ['MIRROR', { fixed: { use_bisect_axis: 'Cut the mesh with bmesh.ops.bisect_plane first.', use_bisect_flip_axis: 'Cut the mesh with bmesh.ops.bisect_plane first.', mirror_object: 'Mirror about the object\'s own origin: place the object there.', use_mirror_u: 'Leave UVs as they are.', use_mirror_v: 'Leave UVs as they are.', use_mirror_udim: 'Leave UVs as they are.', mirror_offset_u: 'Leave UVs as they are.', mirror_offset_v: 'Leave UVs as they are.', offset_u: 'Leave UVs as they are.', offset_v: 'Leave UVs as they are.' }, apply: mirror }],
   ['ARRAY', { fixed: { fit_type: 'Set count instead.', use_object_offset: 'Use constant or relative offsets.', offset_object: 'Use constant or relative offsets.', start_cap: 'Join the cap objects with bpy.ops.object.join after applying.', end_cap: 'Join the cap objects with bpy.ops.object.join after applying.', use_merge_vertices_cap: 'Merge the ends with a Weld modifier.', offset_u: 'Leave UVs as they are.', offset_v: 'Leave UVs as they are.', curve: 'Set count instead.' }, apply: array }],
-  ['SOLIDIFY', { fixed: { solidify_mode: 'Use the EXTRUDE mode.', thickness_clamp: 'Leave it 0.', use_thickness_angle_clamp: 'Leave it off.', use_quality_normals: 'Leave it off.', use_rim_only: 'Leave it off.', use_flat_faces: 'Leave it off.', edge_crease_inner: 'Leave it 0.', edge_crease_outer: 'Leave it 0.', edge_crease_rim: 'Leave it 0.', bevel_convex: 'Leave it 0.' }, apply: solidify }],
+  ['SOLIDIFY', { fixed: { solidify_mode: 'Use the EXTRUDE mode.', thickness_clamp: 'Leave it 0.', use_thickness_angle_clamp: 'Leave it off.', use_quality_normals: 'Leave it off.', use_rim_only: 'Leave it off.', use_flat_faces: 'Leave it off.', bevel_convex: 'Leave it 0.' }, apply: solidify }],
   ['BOOLEAN', { fixed: { use_self: 'Leave it off.', use_hole_tolerant: 'Leave it off.', debug_options: 'Leave it empty.' }, colors: 'single', apply: boolean }],
   ['BEVEL', { fixed: { affect: 'Bevel edges.', offset_type: 'Use OFFSET.', profile_type: 'Use SUPERELLIPSE.', profile: 'Leave it 0.5.', mark_seam: 'Leave it off.', mark_sharp: 'Leave it off.', face_strength_mode: 'Leave it FSTR_NONE.', miter_outer: 'Leave it MITER_SHARP.', miter_inner: 'Leave it MITER_SHARP.', vmesh_method: 'Leave it ADJ.' }, colors: 'single', apply: bevelModifier }],
   ['TRIANGULATE', { fixed: {}, apply: triangulateModifier }],
@@ -157,7 +157,7 @@ function modified(data: MeshData, mod: Modifier, o: Obj, ctx: EvalContext): Mesh
   if (t.groups && data.groups.some((g) => g.w.some((w) => w >= 0))) throw refuse('vertex groups', 'make the groups');
   const { me, restore } = t.whole ? { me: data, restore: (out: MeshData) => out } : carry(data);
   me.slots = data.slots;
-  const out = restore(t.apply(me, new Settings(mod.settings), ctx, o, data.groups));
+  const out = restore(t.apply(me, new Settings(mod.settings), ctx, o, data));
   out.slots ??= data.slots;
   return out;
 }

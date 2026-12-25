@@ -8,11 +8,11 @@ import { faceless, groupLayer } from './carry';
 import { UvLayer } from './columns';
 import { groupNamed, influence } from './influence';
 import { angle, at, dot, scale, sub, UP } from './math';
-import { edgeKey, MeshData, type VertexGroup } from './mesh';
+import { edgeKey, MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { unsupported, type Obj } from './scene';
 
-export function solidify(me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, groups: VertexGroup[]): MeshData {
+export function solidify(me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, { groups }: MeshData): MeshData {
   const n = me.vertCount;
   const t = s.num('thickness');
   const ofs = s.num('offset');
@@ -70,8 +70,17 @@ export function solidify(me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, 
   }
   out.edges = [...me.edges, ...me.edges.map((v) => v + n)];
   out.sharpEdge = [...me.sharpEdge, ...me.sharpEdge];
+  out.crease = [...me.crease, ...me.crease];
   const rimVerts = new Set(boundary.flatMap((x) => [x.a, x.b]));
-  if (rim) for (let v = 0; v < n; v++) if (rimVerts.has(v)) out.addEdge(v, v + n);
+  if (rim) {
+    for (let v = 0; v < n; v++) if (rimVerts.has(v)) out.addEdge(v, v + n, false, s.num('edge_crease_rim'));
+    const sides = [s.num('edge_crease_outer'), s.num('edge_crease_inner')];
+    const [outer = 0, inner = 0] = t < 0 ? sides.reverse() : sides;
+    if (outer || inner) for (let e = 0; e < edges; e++) if (uses.get(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)))?.count === 1) {
+      out.crease[e] = Math.min(1, at(me.crease, e) + outer);
+      out.crease[e + edges] = Math.min(1, at(me.crease, e) + inner);
+    }
+  }
   out.uvLayers = me.uvLayers.map((l) => new UvLayer(l.name, l.uv));
   out.activeUv = me.activeUv;
   out.renderUv = me.renderUv;

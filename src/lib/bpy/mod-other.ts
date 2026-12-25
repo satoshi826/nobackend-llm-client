@@ -6,7 +6,7 @@ import { heldColors, shownColors } from './colors';
 import { UvLayer } from './columns';
 import { influence, taken } from './influence';
 import { add, at, dot, f32, length, scale, sub, transformPoint, UP, type Vec3 } from './math';
-import { edgeKey, MeshData } from './mesh';
+import { edgeKey, MeshData, type EdgeMark } from './mesh';
 import type { Settings } from './modifiers';
 import { Texture, unsupported, type Obj } from './scene';
 import { textureAt } from './texture';
@@ -44,7 +44,7 @@ export function triangulateModifier(me: MeshData, s: Settings): MeshData {
     for (let i = 0; i < corners.length; i += 3) push(corners.slice(i, i + 3).map((c) => s0 + c), f);
   }
   out.calcEdges();
-  out.sharpen(me.sharpPairs());
+  out.markEdges(me.edgeMarks());
   if (custom) out.setNormals(normals);
   return out;
 }
@@ -225,12 +225,11 @@ export function edgeSplit(me: MeshData, s: Settings): MeshData {
       else edgeFaces.set(k, [f]);
     });
   }
-  const sharpKeys = new Set<number>();
-  for (let e = 0; e < me.edges.length / 2; e++) if (me.sharpEdge[e]) sharpKeys.add(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)));
+  const marks = me.edgeMarks();
   const split = (k: number) => {
     const fs = edgeFaces.get(k) ?? [];
     if (fs.length !== 2) return true;
-    if (bySharp && sharpKeys.has(k)) return true;
+    if (bySharp && marks.get(k)?.sharp) return true;
     if (!byAngle) return false;
     const [a, b] = fs.map((f): Vec3 => normals[f] ?? [0, 0, 0]);
     return a !== undefined && b !== undefined && dot(a, b) < cosLimit;
@@ -284,13 +283,18 @@ export function edgeSplit(me: MeshData, s: Settings): MeshData {
   const loose = Array.from({ length: me.edges.length / 2 }, (_, e) => e).filter((e) => !used.has(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1))));
   out.edges = loose.flatMap((e) => [at(me.edges, e * 2), at(me.edges, e * 2 + 1)]);
   out.sharpEdge = loose.map((e) => at(me.sharpEdge, e));
+  out.crease = loose.map((e) => at(me.crease, e));
   out.calcEdges();
-  out.sharpen(
-    [...me.loopTotal].flatMap((n, f) => {
-      const s0 = at(me.loopStart, f);
-      return Array.from({ length: n }, (_, i): [number, number] => [s0 + i, s0 + ((i + 1) % n)]).filter(([a, b]) => sharpKeys.has(edgeKey(at(me.loopVert, a), at(me.loopVert, b)))).map(([a, b]): [number, number] => [at(out.loopVert, a), at(out.loopVert, b)]);
-    })
-  );
+  const copied = new Map<number, EdgeMark>();
+  if (marks.size) me.loopTotal.forEach((n, f) => {
+    const s0 = at(me.loopStart, f);
+    for (let i = 0; i < n; i++) {
+      const [a, b] = [s0 + i, s0 + ((i + 1) % n)];
+      const mark = marks.get(edgeKey(at(me.loopVert, a), at(me.loopVert, b)));
+      if (mark) copied.set(edgeKey(at(out.loopVert, a), at(out.loopVert, b)), mark);
+    }
+  });
+  out.markEdges(copied);
   if (me.hasCustomNormals) out.setNormals(me.cornerNormals());
   return out;
 }

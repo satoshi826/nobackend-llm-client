@@ -663,6 +663,35 @@ except NotImplementedError as e:
     expect(r).toEqual([[960, true, 4.1], [480, true, 4.1], [96, true, 3.9], expect.stringMatching(/decimate_type.*COLLAPSE with ratio/)]);
   });
 
+  test('a crease holds an edge or a vertex as it is under Subdivision Surface, goes with copies of the edge, and is kept in the main file', () => {
+    const r = run(`import bpy, bmesh
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+o = bpy.context.object
+me = o.data
+result = [me.edge_creases]
+bm = bmesh.new()
+bm.from_mesh(me)
+layer = bm.edges.layers.float.new("crease_edge")
+for e in bm.edges:
+    e[layer] = 1 if all(v.co.z > 0 for v in e.verts) else 0
+bm.to_mesh(me)
+me.vertex_creases_ensure().data[0].value = 1
+m = o.modifiers.new("S", "SUBSURF")
+def shape():
+    r = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    return [round(max(v.co.z for v in r.vertices), 3), round(min(v.co.z for v in r.vertices), 3), r.edge_creases and sum(d.value for d in r.edge_creases.data)]
+result.append(shape())
+bpy.ops.wm.save_mainfile(filepath="a.gltf")
+bpy.ops.wm.open_mainfile(filepath="a.gltf")
+o = bpy.data.objects["Cube"]
+result.append(shape())
+o.data.edge_creases_remove()
+o.data.vertex_creases_remove()
+result.append(shape())`);
+    expect(r).toEqual([null, [1, -1, 8], [1, -1, 8], [0.84, -0.84, null]]);
+  });
+
   test('a vertex group says how much a modifier moves each vertex, and a name no group has leaves it whole', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -1654,7 +1683,7 @@ result = [opened, state(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).d
     const r = run(`import bpy
 A = bpy.context.object.data.attributes
 result = []
-for what in (lambda: A.new("a", "QUATERNION", "POINT"), lambda: A.new("a", "FLOAT_COLOR", "FACE"), lambda: A.new("crease_edge", "FLOAT", "EDGE"), lambda: A.new("a", "FLOAT", "CURVE"), lambda: A.remove(A["position"])):
+for what in (lambda: A.new("a", "QUATERNION", "POINT"), lambda: A.new("a", "FLOAT_COLOR", "FACE"), lambda: A.new("bevel_weight_edge", "FLOAT", "EDGE"), lambda: A.new("a", "FLOAT", "CURVE"), lambda: A.remove(A["position"])):
     try:
         what()
         result.append(None)
@@ -1663,7 +1692,7 @@ for what in (lambda: A.new("a", "QUATERNION", "POINT"), lambda: A.new("a", "FLOA
     expect(r).toEqual([
       expect.stringMatching(/^NotImplementedError: .*QUATERNION/),
       expect.stringMatching(/^NotImplementedError: /),
-      expect.stringMatching(/^NotImplementedError: .*crease_edge/),
+      expect.stringMatching(/^NotImplementedError: .*bevel_weight_edge/),
       expect.stringMatching(/^RuntimeError: .*domain not supported/),
       expect.stringMatching(/^RuntimeError: .*required and cannot be removed/)
     ]);

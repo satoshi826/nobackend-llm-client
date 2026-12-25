@@ -1,10 +1,11 @@
 // bpy.ops.mesh and bpy.ops.uv
 import type { Session } from '../api';
+import { addAttribute, attributesOf, CREASE_EDGE, CREASE_VERT } from '../attributes';
 import { BMesh, BMFace, BMVert, deleteGeom, removeDoubles, SELECT_MODES, type BMElem, type SelectMode } from '../bmesh';
 import { contextualCreate, loaded, write } from '../edit';
 import { changeMode, flushMode } from '../select';
 import { extrudeEdges, extrudeFaceRegion } from '../extrude';
-import { add, identity, invert, length, normalize, normalMatrix, scale, scaling, transformDir, translation, UP, type Mat4, type Vec3 } from '../math';
+import { add, f32, identity, invert, length, normalize, normalMatrix, scale, scaling, transformDir, translation, UP, type Mat4, type Vec3 } from '../math';
 import { unsupported } from '../scene';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, torusMesh, type Fill } from '../primitives';
 import { subdivideEdges } from '../subdivide';
@@ -75,7 +76,26 @@ function offsetOf(bm: BMesh, a: OpArgs, world: Mat4): Vec3 {
   return along([UP, UP, normal]);
 }
 
+/** transform.edge_crease and vert_crease: adds to the crease of what is selected */
+const crease =
+  (name: string, domain: 'EDGE' | 'POINT'): OpFn =>
+  (s, a) => {
+    const me = editedMesh(s, a.op).data;
+    const value = a.num('value', 0, -1, 1);
+    // The rest say how the mouse takes part
+    for (const k of a.remaining()) a.any(k);
+    const find = () => attributesOf(me).find((x) => x.name === name);
+    if (!find()) addAttribute(me, name, 'FLOAT', domain);
+    const held = find();
+    if (held?.type !== 'FLOAT' || held.domain !== domain) throw unsupported(`${a.op} on a mesh with an attribute ${name} of another kind`, `Remove it: mesh.attributes.remove(mesh.attributes['${name}']).`);
+    const on = domain === 'EDGE' ? me.select?.edge : me.select?.vert;
+    for (let i = 0; i < held.v.length; i++) if (on?.[i] ?? true) held.v[i] = f32(Math.min(1, Math.max(0, Number(held.v[i]) + value)));
+    return FINISHED;
+  };
+
 export const MESH_OPS: Record<string, OpFn> = {
+  'transform.edge_crease': crease(CREASE_EDGE, 'EDGE'),
+  'transform.vert_crease': crease(CREASE_VERT, 'POINT'),
   'mesh.select_all': edit((bm, a) => {
     const action = a.enum('action', ['TOGGLE', 'SELECT', 'DESELECT', 'INVERT'], 'TOGGLE');
     const on = action === 'TOGGLE' ? !bm.verts.all.some((v) => v.select) : action === 'SELECT';

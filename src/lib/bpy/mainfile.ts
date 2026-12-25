@@ -162,6 +162,7 @@ function encodeMesh(m: MeshData): Json {
     sharpFace: toBase64(m.sharpFace),
     materialIndex: i32b(m.materialIndex),
     sharpEdge: toBase64(m.sharpEdge),
+    ...(m.crease.some(Boolean) && { crease: packed([...m.crease]) }),
     uvLayers: m.uvLayers.map((l) => ({ name: l.name, uv: f32b(l.uv) })),
     activeUv: m.activeUv,
     ...(m.renderUv && { renderUv: m.renderUv }),
@@ -184,6 +185,7 @@ function decodeMesh(j: Json): MeshData {
   m.sharpFace = u8a(j.sharpFace);
   m.materialIndex = i32a(j.materialIndex);
   m.sharpEdge = u8a(j.sharpEdge);
+  if (j.crease !== undefined) m.crease = unpacked(j.crease);
   m.uvLayers = arr(j.uvLayers).map((l) => new UvLayer(String(obj(l).name), f32a(obj(l).uv)));
   m.activeUv = numOr(j.activeUv, 0);
   m.renderUv = numOr(j.renderUv, 0);

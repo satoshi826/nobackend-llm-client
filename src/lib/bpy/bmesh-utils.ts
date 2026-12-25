@@ -31,8 +31,7 @@ export function edgeSplit(edge: BMEdge, v: BMVert, factor: number): { edge: BMEd
 }
 
 function copyEdge(from: BMEdge, to: BMEdge): void {
-  to.smooth = from.smooth;
-  to.seam = from.seam;
+  to.bm.copyTo(to, from);
   to.select = from.select;
   to.hide = from.hide;
 }

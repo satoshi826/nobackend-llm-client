@@ -11,7 +11,8 @@ import { BpyError, copyInto, cut, Material, numbered, unsupported, type Mesh } f
 import type { ShapeKey } from '../shapes';
 import { ASSIGN, bool, decimal, enumOf, floats, int, matrix, num, pyType, refOf, sequence, str, vec3 } from '../values';
 import { deleteKeys, insertKeys } from './animation';
-import { attributeList, attributeName, colorAttributes, removeUv } from './attribute';
+import { CREASE_EDGE, CREASE_VERT, removeAttribute } from '../attributes';
+import { attributeList, attributeName, colorAttributes, creases, removeUv } from './attribute';
 import { materials } from './material';
 import { always, datablock, fixed, flag, float, index, itemOf, nothing, objects, ofItem, onlyAs, places, text, uv, type List, type Place, type Prop, type Struct } from './struct';
 
@@ -253,6 +254,8 @@ export const meshStructs = {
       shape_keys: { get: (o, p) => (o.data.shapes.length ? p.s.ref(o, 'Key') : null) },
       has_custom_normals: { get: (o) => o.data.hasCustomNormals },
       normals_domain: { get: ({ data }) => (data.hasCustomNormals || new Set(data.sharpFace).size > 1 || (!data.sharpFace[0] && data.sharpEdge.some(Boolean)) ? 'CORNER' : data.sharpFace[0] ? 'FACE' : 'POINT') },
+      edge_creases: { get: (o, p) => creases(o, p, CREASE_EDGE) },
+      vertex_creases: { get: (o, p) => creases(o, p, CREASE_VERT) },
       remesh_voxel_size: ofItem((o: Mesh) => o.remesh, float('size', 0)),
       use_remesh_preserve_volume: ofItem((o: Mesh) => o.remesh, flag('volume')),
       use_remesh_preserve_attributes: ofItem((o: Mesh) => o.remesh, flag('attributes')),
@@ -261,6 +264,10 @@ export const meshStructs = {
       use_remesh_fix_poles: onlyAs('mesh.use_remesh_fix_poles', false, 'Leave it off.')
     },
     methods: {
+      edge_creases_ensure: (o, _a, _kw, p) => creases(o, p, CREASE_EDGE, true),
+      vertex_creases_ensure: (o, _a, _kw, p) => creases(o, p, CREASE_VERT, true),
+      edge_creases_remove: ({ data }) => removeAttribute(data, CREASE_EDGE),
+      vertex_creases_remove: ({ data }) => removeAttribute(data, CREASE_VERT),
       from_pydata: (o, a, kw) => {
         const [verts = kw.vertices, edges = kw.edges, faces = kw.faces, shadeFlat = kw.shade_flat ?? true] = a;
         fromPydata(o.data, verts, edges, faces, bool(shadeFlat, 'shade_flat'));

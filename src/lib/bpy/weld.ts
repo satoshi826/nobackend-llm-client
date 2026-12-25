@@ -50,7 +50,7 @@ export function weld(me: MeshData, map: number[]): MeshData {
     const b = idx(at(me.edges, e * 2 + 1));
     if (a === b || seen.has(edgeKey(a, b))) continue;
     seen.add(edgeKey(a, b));
-    out.addEdge(a, b, me.sharpEdge[e]);
+    out.addEdge(a, b, me.sharpEdge[e], me.crease[e]);
   }
   out.uvLayers = me.uvLayers.map((l) => new UvLayer(l.name));
   out.activeUv = me.activeUv;

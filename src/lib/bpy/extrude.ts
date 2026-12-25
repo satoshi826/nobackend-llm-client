@@ -32,8 +32,7 @@ export function duplicate(bm: BMesh, geom: BMElem[]): Dupe {
     let n = d.edges.get(e);
     if (!n) {
       n = bm.newEdge(vert(e.v1), vert(e.v2));
-      n.smooth = e.smooth;
-      n.seam = e.seam;
+      bm.copyTo(n, e);
       d.edges.set(e, n);
       if (bm.facesOfEdge(e).filter((f) => inF.has(f)).length < 2) d.boundary.push([e, n]);
     }
@@ -121,7 +120,8 @@ export function extrudeDiscrete(bm: BMesh, faces: BMFace[]): BMFace[] {
     });
     verts.forEach((v, i) => {
       const w = verts[(i + 1) % n];
-      if (w) bm.newEdge(w, v);
+      const from = bm.edgeBetween(f.verts[i] ?? v, f.verts[(i + 1) % n] ?? v);
+      if (w) bm.copyTo(bm.newEdge(w, v), from);
     });
     const top = bm.newFace(verts, false);
     bm.copyTo(top, f);

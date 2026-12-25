@@ -406,7 +406,7 @@ class Object(ID):
 class Mesh(ID):
     __slots__ = ()
     _colls = ("vertices", "edges", "polygons", "loops", "materials", "uv_layers", "attributes", "color_attributes", "skin_vertices", "loop_triangles", "vertex_normals", "polygon_normals", "corner_normals")
-    _methods = ("update", "validate", "transform", "shade_smooth", "shade_flat", "set_sharp_from_angle", "clear_geometry", "copy", "calc_loop_triangles", "flip_normals", "normals_split_custom_set", "normals_split_custom_set_from_vertices")
+    _methods = ("update", "validate", "transform", "shade_smooth", "shade_flat", "set_sharp_from_angle", "clear_geometry", "copy", "calc_loop_triangles", "flip_normals", "normals_split_custom_set", "normals_split_custom_set_from_vertices", "edge_creases_ensure", "edge_creases_remove", "vertex_creases_ensure", "vertex_creases_remove")
 
     def from_pydata(self, vertices, edges, faces, shade_flat=True):
         call("call", self._r, "from_pydata", [vertices, edges, faces, shade_flat], {})

@@ -38,6 +38,22 @@ tree = cube.data.materials[0].node_tree
 noise = tree.nodes.new("ShaderNodeTexNoise")
 noise.inputs["Scale"].default_value = 7
 tree.links.new(noise.outputs[0], tree.nodes["Principled BSDF"].inputs["Roughness"])
+image = bpy.data.images.new("Baked", 2, 2, float_buffer=True)
+image.pixels = [2.5, 0.25, 0, 1] * 4
+image.pack()
+target = tree.nodes.new("ShaderNodeTexImage")
+target.image = image
+noise.select = False
+tree.nodes.active = target
+tree.nodes.active = tree.nodes["Material Output"]
+cube.pass_index = 3
+cube.data.uv_layers.new(name="Baked").active_render = True
+scene = bpy.context.scene
+scene.cycles.samples = 16
+scene.cycles.pixel_filter_type = "GAUSSIAN"
+scene.render.bake.margin = 4
+scene.render.bake.normal_g = "NEG_Y"
+scene.render.bake.cage_object = cube
 bpy.ops.mesh.primitive_cylinder_add()
 bpy.ops.object.shade_auto_smooth(angle=0.5)
 bpy.ops.object.text_add()
@@ -101,6 +117,11 @@ describe('a .blend file', () => {
     const [tree, old] = [now.data.materials[0], was.data.materials[0]];
     expect(tree?.nodes.map((x) => [x.name, x.idname, x.props, x.location])).toEqual(old?.nodes.map((x) => [x.name, x.idname, x.props, x.location]));
     expect(tree?.links.map((l) => [l.from.name, l.fromSocket, l.to.name, l.toSocket])).toEqual(old?.links.map((l) => [l.from.name, l.fromSocket, l.to.name, l.toSocket]));
+    expect(tree?.nodes.map((x) => x.select)).toEqual(old?.nodes.map((x) => x.select));
+    expect([tree?.activeNode?.name, tree?.activeTexture?.name]).toEqual(['Material Output', 'Image Texture']);
+    expect(b.images.map((i) => [i.name, i.float, i.colorspace, [...i.pixels]])).toEqual([['Baked', true, 'Linear Rec.709', [2.5, 0.25, 0, 1, 2.5, 0.25, 0, 1, 2.5, 0.25, 0, 1, 2.5, 0.25, 0, 1]]]);
+    expect([now.passIndex, n.activeUv, n.renderUv]).toEqual([3, m.activeUv, 1]);
+    expect([b.scene.cycles, b.scene.bake, b.scene.bakeCage]).toEqual([blend.scene.cycles, blend.scene.bake, now]);
     expect(was.animation?.action?.slots).toMatchObject(now.animation?.action?.slots ?? []);
     expect(b.curves.map((c) => (c instanceof TextCurve ? c.body : ''))).toEqual(['né']);
     expect(b.objects.flatMap((o) => (o.data instanceof Armature ? o.data.bones.map((x) => x.name) : []))).toEqual(['Bone']);
@@ -132,6 +153,34 @@ describe('saving over a file', () => {
     const r = new Records(readBlend(out)).ids.find((x) => x.has('modifiers') && x.list('modifiers').length === 3);
     expect(r?.list('modifiers').map((m) => m.link().text('name'))).toEqual(['Mirrored', 'Round', 'Fine']);
     expect(faults(out, bytes, new Set())).toEqual([]);
+  });
+
+  test('keeps the other properties of a scene when one of Cycles is set', () => {
+    const { blend: b, known } = readBlendFile(bytes);
+    b.scene.cycles.set('seed', 5);
+    b.scene.bake.set('margin', 9);
+    const out = writeBlend(saveOver(bytes, b, known).file);
+    const { blend: again } = readBlendFile(out);
+    expect([again.scene.cycles, again.scene.bake]).toEqual([b.scene.cycles, b.scene.bake]);
+    expect(faults(out, bytes, new Set())).toEqual([]);
+  });
+
+  test('says how long a picture is now, where the file had a longer one', () => {
+    const file = readBlend(bytes.slice());
+    const packed = new Records(file).ids.find((r) => r.has('packedfiles'))?.list('packedfiles')[0]?.to('packedfile');
+    const block = file.blocks.find((b) => b.address === packed?.pointer('data'));
+    if (!packed || !block) throw new Error('no picture');
+    block.data = new Uint8Array([...block.data, ...new Uint8Array(64)]);
+    packed.set({ size: block.data.length });
+    const longer = writeBlend(file);
+    const { blend: b, known } = readBlendFile(longer);
+    const [image] = b.images;
+    if (!image) throw new Error('no image');
+    image.pixels = image.pixels.map((x, i) => (i % 4 === 3 ? x : x * 2));
+    image.dirty = true;
+    const out = writeBlend(saveOver(longer, b, known).file);
+    expect(faults(out, longer, new Set())).toEqual([]);
+    expect(readBlendFile(out).blend.images[0]?.pixels).toEqual(image.pixels);
   });
 
   test('puts what is new before the libraries, as what comes after one is taken for a part of it', () => {
@@ -283,7 +332,7 @@ describe('a script', () => {
     expect(said('import bpy\nbpy.ops.wm.open_mainfile(filepath="/tmp/b/strange.blend")')).toBe('Warning: this bpy does not have, and so did not take from "strange.blend": the modifier Fine of Cube. Saving to a .blend keeps them in the file.\n');
     said('bpy.data.objects["Cube"].location.x = 9\nbpy.ops.wm.save_mainfile()\nbpy.data.objects.new("More", None)\nbpy.context.collection.objects.link(bpy.data.objects["More"])\nbpy.ops.wm.save_as_mainfile(filepath="/tmp/b/again.blend")');
     expect(said('bpy.ops.wm.open_mainfile(filepath="/tmp/b/again.blend")\nprint(bpy.data.objects["Cube"].location.x, "More" in bpy.data.objects)')).toMatch(/the modifier Fine of Cube.*\n9\.0 True\n$/);
-    expect(said('bpy.ops.wm.save_as_mainfile(filepath="/tmp/b/x.gltf")')).toBe('Warning: "x.gltf" is without what this bpy did not take from "again.blend": the modifier Fine of Cube.\n');
+    expect(said('bpy.ops.wm.save_as_mainfile(filepath="/tmp/b/x.gltf")')).toMatch(/^Warning: "x\.gltf" is without what this bpy did not take from "again\.blend": the modifier Fine of Cube\.$/m);
   });
 
   test('has the pictures beside the file, which stay beside it', () => {

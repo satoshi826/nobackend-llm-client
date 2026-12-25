@@ -12,7 +12,7 @@ const TYPES: Record<ObjectType, number> = { EMPTY: 0, MESH: 1, CURVE: 2, FONT: 4
 const LOOKING: ObjectType[] = ['CAMERA', 'LIGHT'];
 const placeProps = (o: Obj): [string, unknown][] => [
   ['location', o.location], ['delta_location', o.deltaLocation], ['rotation_euler', o.rotationEuler], ['rotation_quaternion', o.rotationQuaternion], ['rotation_mode', o.rotationMode], ['scale', o.scale],
-  ['hide_viewport', o.hideViewport], ['hide_render', o.hideRender], ['display_type', o.displayType], ['empty_display_type', o.emptyDisplayType], ['empty_display_size', o.emptyDisplaySize], ['color', o.color]
+  ['hide_viewport', o.hideViewport], ['hide_render', o.hideRender], ['display_type', o.displayType], ['empty_display_type', o.emptyDisplayType], ['empty_display_size', o.emptyDisplaySize], ['color', o.color], ['pass_index', o.passIndex]
 ];
 
 /** left: takes what cannot be written */
@@ -87,6 +87,7 @@ export function readObject(r: Rec, o: Obj, idOf: (r: Rec | undefined) => ID | nu
   Object.assign(o, { emptyDisplayType: props.get('empty_display_type') });
   o.emptyDisplaySize = r.num('empty_drawsize');
   o.color = r.nums('col');
+  o.passIndex = r.num('index');
   const parent = idOf(r.id('parent'));
   o.parent = parent instanceof Obj ? parent : null;
   o.parentType = getProps([r], rnaPlaces('Child')).get('parent_type') === 'BONE' ? 'BONE' : 'OBJECT';

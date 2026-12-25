@@ -8,6 +8,7 @@ import type { BlendWriter } from './writer';
 const CLASSES: Record<string, string | undefined> = { VALUE: 'NodeSocketFloat', VECTOR: 'NodeSocketVector', RGBA: 'NodeSocketColor', SHADER: 'NodeSocketShader', INT: 'NodeSocketInt', ROTATION: 'NodeSocketRotation', STRING: 'NodeSocketString', BOOLEAN: 'NodeSocketBool' };
 const SOCKET = { plain: 64, unavailable: 8, input: 1, output: 2, manyLinks: 4095 };
 const LINK_VALID = 2;
+const NODE = { selected: 1, active: 16, activeTexture: 16384 };
 /** The largest number a float holds */
 const WIDEST = (2 - 2 ** -23) * 2 ** 127;
 /** An ID in another, as a material's tree is */
@@ -23,7 +24,7 @@ function valueOf(w: BlendWriter, idname: string, v: SocketValue | undefined): bi
   return w.data(struct, { value: v, ...range, ...(struct.endsWith('Vector') && { dimensions: 3 }) });
 }
 
-export function writeTree(w: BlendWriter, { nodes, links }: NodeTree, owner: ID, name: string): bigint {
+export function writeTree(w: BlendWriter, { nodes, links, activeNode, activeTexture }: NodeTree, owner: ID, name: string): bigint {
   const socketAt = new Map<string, bigint>();
   const at = nodes.map((n) => w.of(n));
   const key = (n: ShaderNode, side: 'in' | 'out', id: string) => `${nodes.indexOf(n)} ${side} ${id}`;
@@ -39,7 +40,7 @@ export function writeTree(w: BlendWriter, { nodes, links }: NodeTree, owner: ID,
         const idname = CLASSES[s.t] ?? 'NodeSocketVirtual';
         const link = side === 'in' ? links.findIndex((l) => l.to === n && l.toSocket === s.id) : -1;
         return {
-          identifier: s.id, name: s.n, type: socketKind(idname).type, idname, flag: SOCKET.plain | (s.off ? SOCKET.unavailable : 0), limit: side === 'in' ? 1 : SOCKET.manyLinks, in_out: side === 'in' ? SOCKET.input : SOCKET.output,
+          identifier: s.id, name: s.n, type: socketKind(idname).type, idname, flag: SOCKET.plain | (n.isOn(s) ? 0 : SOCKET.unavailable), limit: side === 'in' ? 1 : SOCKET.manyLinks, in_out: side === 'in' ? SOCKET.input : SOCKET.output,
           default_value: valueOf(w, idname, side === 'in' ? n.inputs.get(s.id) : n.outputValue(s.id)), ...(link >= 0 && { link: linkAt[link] })
         };
       }), places);
@@ -49,7 +50,8 @@ export function writeTree(w: BlendWriter, { nodes, links }: NodeTree, owner: ID,
     const id = n.props.get('image') ?? group;
     const storage = kind?.struct ? w.fill(w.one(kind.struct), kind.data) : undefined;
     const rec = w.fill(w.one('bNode', { inputs: sockets('in', n.kind.inputs), outputs: sockets('out', n.kind.outputs) }), kind?.own ?? {});
-    rec.set({ name: n.name, label: n.label, idname: n.idname, identifier: i + 1, ui_order: i, location: n.location, id: id instanceof Image || id instanceof NodeGroup ? w.of(id) : 0n });
+    const flag = (n.select ? NODE.selected : 0) | (n === activeNode ? NODE.active : 0) | (n === activeTexture ? NODE.activeTexture : 0);
+    rec.set({ flag: (rec.num('flag') & ~(NODE.selected | NODE.active | NODE.activeTexture)) | flag, name: n.name, label: n.label, idname: n.idname, identifier: i + 1, ui_order: i, location: n.location, id: id instanceof Image || id instanceof NodeGroup ? w.of(id) : 0n });
     if (kind) setProps(storage ? [rec, storage] : [rec], kind.places, n.props);
     if (n.ramp && storage) {
       storage.set({ tot: n.ramp.stops.length, data: n.ramp.stops.map(({ position, color: [r, g, b, a] }) => ({ r, g, b, a, pos: position })) });
@@ -92,6 +94,7 @@ function readValue(socket: Rec): SocketValue | undefined {
 export function readTree(tree: Rec, idOf: (r: Rec | undefined) => ID | null, left: Set<string>): NodeTree {
   const byRec = new Map<bigint, { node: ShaderNode; sockets: Map<bigint, string> }>();
   const nodes: ShaderNode[] = [];
+  const active: Pick<NodeTree, 'activeNode' | 'activeTexture'> = { activeNode: null, activeTexture: null };
   const all = tree.list('nodes');
   const at = addresses(tree, 'nodes', all);
   all.forEach((r, i) => {
@@ -103,6 +106,10 @@ export function readTree(tree: Rec, idOf: (r: Rec | undefined) => ID | null, lef
     const n = new ShaderNode(r.text('name'), idname);
     n.location = [r.num('location'), r.num('location', 1)];
     n.label = r.text('label');
+    const flag = r.num('flag');
+    n.select = (flag & NODE.selected) !== 0;
+    if (flag & NODE.active) active.activeNode = n;
+    if (flag & NODE.activeTexture && n.isTexture) active.activeTexture = n;
     const id = idOf(r.id('id'));
     const kind = nodeKind(idname);
     const storage = r.to('storage');
@@ -138,7 +145,7 @@ export function readTree(tree: Rec, idOf: (r: Rec | undefined) => ID | null, lef
     const [fromSocket, toSocket] = [from?.sockets.get(l.pointer('fromsock')), to?.sockets.get(l.pointer('tosock'))];
     return from && to && fromSocket !== undefined && toSocket !== undefined ? [{ from: from.node, fromSocket, to: to.node, toSocket }] : [];
   });
-  return { nodes, links, activeNode: null, activeTexture: null };
+  return { nodes, links, ...active };
 }
 /** What pointers to the members of a list hold */
 const addresses = (r: Rec, list: string, members: Rec[]): bigint[] => [r.inner(list).pointer('first'), ...members.map((m) => m.pointer('next'))];

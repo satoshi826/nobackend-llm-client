@@ -75,7 +75,7 @@ export function writeMesh(w: BlendWriter, m: Mesh, id: Fields): Rec {
     vertex_group_names: w.listed('bDeformGroup', named.map(({ name = '' }) => ({ name }))),
     vertex_group_active_index: 1 + Math.max(0, named.findIndex((g) => g.id === me.activeGroup)),
     active_uv_map_attribute: names(me.uvLayers[me.activeUv]),
-    default_uv_map_attribute: names(me.uvLayers[0]),
+    default_uv_map_attribute: names(me.uvLayers[me.renderUv]),
     active_color_attribute: names(me.colors[me.activeColor]),
     default_color_attribute: names(me.colors[me.renderColor]),
     key: me.shapes.length ? w.keysOf(m) : 0n
@@ -187,6 +187,7 @@ export function readMesh(r: Rec, m: Mesh): string[] {
   }
   const place = (field: string, list: { name: string }[]) => Math.max(0, list.findIndex((x) => x.name === r.line(field)));
   me.activeUv = place('active_uv_map_attribute', me.uvLayers);
+  me.renderUv = place('default_uv_map_attribute', me.uvLayers);
   me.activeColor = place('active_color_attribute', me.colors);
   me.renderColor = place('default_color_attribute', me.colors);
   const props = getProps([r], rnaPlaces('Mesh'));

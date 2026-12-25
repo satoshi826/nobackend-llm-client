@@ -1,5 +1,6 @@
 // Pictures, whose files a .blend file holds
-import { png, readImage, type Image } from './core';
+import { COLORSPACES, png, readImage, toLinear, type Image } from './core';
+import { readExr, writeExr } from './exr';
 import type { Fields, Rec } from './rec';
 import { getProps, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';
@@ -9,6 +10,8 @@ const GENERATED = 4;
 /** What an image without a file is made of: one color, or else a grid to test with */
 const BLANK = 0;
 const WITH_ALPHA = 32;
+/** Bit of what it is generated as: floats, not bytes */
+const FLOATS = 1;
 const MOST_PIXELS = 2 ** 26;
 const FIRST_TILE = 1001;
 
@@ -24,18 +27,28 @@ export function writeImage(w: BlendWriter, i: Image, id: Fields): Rec {
   setProps([rec], rnaPlaces('Image'), [['alpha_mode', i.alphaMode], ['filepath_raw', i.path]]);
   return rec;
 }
-/** The pixels a script gave, as a PNG */
+/** The pixels a script gave, as a PNG, or those that are floats as Blender packs them */
 function made(i: Image): Uint8Array {
-  const stride = i.width * 4;
-  const rows = new Uint8Array(stride * i.height);
-  for (let y = 0; y < i.height; y++) rows.set(i.pixels.subarray((i.height - 1 - y) * stride, (i.height - y) * stride), y * stride);
-  return png(i.width, i.height, 4, rows);
+  const { width, height, alpha, pixels } = i;
+  if (pixels instanceof Float32Array) return writeExr({ width, height, alpha, pixels });
+  const channels = alpha ? 4 : 3;
+  const rows = new Uint8Array(width * height * channels);
+  for (let i = 0; i < width * height; i++) {
+    const from = ((height - 1 - Math.floor(i / width)) * width + (i % width)) * 4;
+    rows.set(pixels.subarray(from, from + channels), i * channels);
+  }
+  return png(width, height, channels, rows);
 }
 
 /** Takes a picture's file. held: it is in the .blend; false where bpy cannot read it */
 export function setPicture(i: Image, bytes: Uint8Array | undefined, held: boolean): boolean {
   let got: ReturnType<typeof readImage>;
   try {
+    const floats = held && bytes ? readExr(bytes) : undefined;
+    if (floats) {
+      Object.assign(i, { ...floats, float: true, packed: floats.pixels.slice() });
+      return true;
+    }
     got = bytes && readImage(bytes.slice());
   } catch {
     // A picture that is broken is one that is not there: the rest of the file does without it
@@ -48,7 +61,7 @@ export function readPicture(r: Rec, i: Image): boolean {
   const packed = r.list('packedfiles')[0];
   const props = getProps([r], rnaPlaces('Image'));
   i.path = r.text('name');
-  i.colorspace = r.inner('colorspace_settings').text('name') === 'sRGB' ? 'sRGB' : 'Non-Color';
+  i.colorspace = COLORSPACES.find((x) => x === r.inner('colorspace_settings').text('name')) ?? 'Non-Color';
   i.alphaMode = props.get('alpha_mode') === 'CHANNEL_PACKED' ? 'CHANNEL_PACKED' : 'STRAIGHT';
   return setPicture(i, packed?.to('packedfile')?.raw('data'), true) || generate(r, i);
 }
@@ -58,7 +71,10 @@ function generate(r: Rec, i: Image): boolean {
   if (r.num('source') !== GENERATED || tile?.num('gen_type') !== BLANK) return false;
   const [width, height] = [tile.num('gen_x'), tile.num('gen_y')];
   if (!(width > 0 && height > 0 && width * height <= MOST_PIXELS)) return false;
-  const color = tile.nums('gen_color').map((x) => Math.round(Math.max(0, Math.min(1, x)) * 255));
-  Object.assign(i, { width, height, alpha: tile.num('gen_depth') === WITH_ALPHA, pixels: new Uint8Array(width * height * 4).map((_, k) => color[k % 4] ?? 0) });
+  const float = (tile.num('gen_flag') & FLOATS) !== 0;
+  const color = tile.nums('gen_color').map((x, c) => (float ? (c < 3 ? toLinear(x) : x) : Math.round(Math.max(0, Math.min(1, x)) * 255)));
+  const pixels = float ? new Float32Array(width * height * 4) : new Uint8Array(width * height * 4);
+  pixels.forEach((_, k) => (pixels[k] = color[k % 4] ?? 0));
+  Object.assign(i, { width, height, float, alpha: tile.num('gen_depth') === WITH_ALPHA, pixels });
   return true;
 }

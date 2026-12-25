@@ -14,6 +14,8 @@ const OPEN_ARRAYS: Record<string, { key: string; counts: string[] } | undefined>
   'AttributeStorage.dna_attributes': { key: 'name', counts: ['dna_attributes_num'] },
   'CustomData.layers': { key: 'type', counts: ['totlayer', 'maxlayer'] }
 };
+/** Data whose length is said beside it: Blender may have made the same thing longer than we do */
+const LENGTHS: Record<string, string | undefined> = { 'PackedFile.data': 'size' };
 /** What the members of a list are told apart by, the first of these they have */
 const NAMES = ['name', 'identifier'];
 const LEADS = ['ob', 'object', 'collection', 'tosock'];
@@ -215,6 +217,8 @@ class Merge {
       if (f.pointer) this.pairPointer(o, b, a, f);
       else if (f.type === 'ListBase') this.pairList(o, b, a, name);
       else if (this.ourDna.byName.has(f.type)) for (let i = 0; i < f.count; i++) this.pair(o.inner(name, i), b.inner(name, i), a.inner(name, i));
+      // Of properties the file has some that bpy does not know
+      else if (name === 'len' && o.struct.name === PROPERTY) o.set({ len: o.num(name) + a.num(name) - b.num(name) });
       else if (!sameBytes(b.bytes(name), a.bytes(name))) o.copy(a, name);
     }
   }
@@ -235,7 +239,11 @@ class Merge {
         const [x, y] = [os[i], bs[i]];
         if (x && y) this.pair(x, y, r);
       });
-    } else if (!ba || !bb || (as.length || bs.length ? as.length !== bs.length || as.some((r, i) => !this.same(bs[i], r)) : !sameBytes(bb.data, ba.data))) this.point(o, name, pa, f.pointer > 1);
+    } else if (!ba || !bb || (as.length || bs.length ? as.length !== bs.length || as.some((r, i) => !this.same(bs[i], r)) : !sameBytes(bb.data, ba.data))) {
+      this.point(o, name, pa, f.pointer > 1);
+      const length = LENGTHS[`${a.struct.name}.${name}`];
+      if (length) o.copy(a, length);
+    }
   }
   private point(o: Rec, name: string, address: bigint, array = false): void {
     this.take(address, array);

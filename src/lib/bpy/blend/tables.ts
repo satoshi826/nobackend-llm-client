@@ -83,6 +83,9 @@ const typed = (kind: (type: string) => Kind | undefined, table: object, numberOf
 export const modifierType = typed(modifierKind, DNA.modifiers, (k) => fieldsOf(k.data.modifier).type);
 export const constraintType = typed(constraintKind, DNA.constraints, (k) => k.own.type);
 
+/** The numbers of the choices of Cycles' settings */
+export const cyclesChoices = (setting: string): Record<string, unknown> => fieldsOf(fieldsOf(DNA.cycles)[setting]);
+
 /** The number and the struct of a socket's value, by the class of the socket */
 export const socketKind = (idname: string): { type: number; struct?: string } => {
   const [type, struct] = rowOf(fieldsOf(DNA.sockets)[idname]);

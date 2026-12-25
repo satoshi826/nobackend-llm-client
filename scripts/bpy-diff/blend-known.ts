@@ -10,7 +10,7 @@ export interface Known {
 
 /** What Blender exports of our file and of its own, of the same script */
 export const OURS: Known[] = [
-  { in: ['45', '64', '90', '95'], what: /\.picture: /, why: 'Blender does not save the pixels a script gave an image that is neither packed nor saved; ours holds them' },
+  { in: ['45', '64', '90', '95', '134', '135', '136', '137', '138', '140', '141', '142'], what: /\.picture: /, why: 'Blender does not save the pixels a script gave an image that is neither packed nor saved; ours holds them' },
   { in: ['60'], what: /^(node|mesh) Text\b/, why: 'bpy lays out and fills text a little apart from Blender, with letters of another font' },
   { in: ['69', '76'], what: new RegExp(SAME_SURFACE.replace(/[()]/g, '\\$&')), why: 'Boolean cuts its faces into other triangles' }
 ];
@@ -30,7 +30,7 @@ export const ROUND: Known[] = [
   { what: /\/(bbone_[xz]|custom_shape_scale_xyz|use_custom_shape_bone_size|relation_line_position|show_in_front):/, why: 'How bones are drawn in Blender’s window' },
   { what: /\/pose\/bones\/\d+\/child:/, why: 'Blender sets it when it first works a pose out; the evaluated bones are the same' },
   { what: /^curves:.*\/(use_path|point_count_v|order_v|weight_softbody|points\/\d+\/select):/, why: 'Not in bpy, and not in the shape of the curve' },
-  { in: ['45', '90', '95'], what: /^images:|Texture: /, why: 'An image Blender generates anew, having saved no pixels of it, is written with those pixels as its file' },
+  { in: ['45', '90', '95', ...Array.from({ length: 9 }, (_, i) => `${134 + i}`), '145'], what: /^images:|Texture: /, why: 'An image Blender generates anew, having saved no pixels of it, is written with those pixels as its file' },
   { in: ['46', '99'], what: /\/keyframe_points\/\d+\/handle_(left|right):/, why: 'The outer handles of the first and last key are placed anew, a third of the way to the next key; the curve between is the same' },
   { in: ['60'], what: /^curves:.*\/fill_rule:/, why: 'bpy has the fill rule of a new curve alone' },
   { in: ['62'], what: /\/mesh\/uv:/, why: 'No UV map is the one to render: bpy takes the first' },

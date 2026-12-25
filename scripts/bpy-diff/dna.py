@@ -20,7 +20,7 @@ def table(name):
         return json.load(f)
 
 
-NODES, MODIFIERS, CONSTRAINTS = table("shader-nodes.json"), table("modifier-rna.json"), table("constraint-rna.json")
+NODES, MODIFIERS, CONSTRAINTS, RENDER = table("shader-nodes.json"), table("modifier-rna.json"), table("constraint-rna.json"), table("render-rna.json")
 
 # Reading a file --------------------------------------------------------------------------------------------------
 
@@ -427,7 +427,7 @@ def of_id(code, prefix):
 
 
 rna = {
-    "Object": mapped("Object", ob, "location delta_location rotation_euler rotation_quaternion rotation_mode scale hide_viewport hide_render display_type empty_display_type empty_display_size color show_in_front".split(), Memory(ob.as_pointer(), "Object")),
+    "Object": mapped("Object", ob, "location delta_location rotation_euler rotation_quaternion rotation_mode scale hide_viewport hide_render display_type empty_display_type empty_display_size color show_in_front pass_index".split(), Memory(ob.as_pointer(), "Object")),
     "Child": mapped("Child", other, ["parent_type"], Memory(other.as_pointer(), "Object")),
     "Camera": mapped("Camera", camera, "type lens sensor_width sensor_height sensor_fit clip_start clip_end ortho_scale shift_x shift_y lens_unit".split(), Memory(camera.as_pointer(), "Camera")),
     "Light": mapped("Light", light, "type energy shape size size_y use_custom_distance cutoff_distance exposure normalize".split(), Memory(light.as_pointer(), "Lamp")),
@@ -455,6 +455,7 @@ rna = {
     "NlaStrip": mapped("NlaStrip", strip, "extrapolation mute repeat scale".split(), Memory(strip.as_pointer(), "NlaStrip")),
     "Scene": mapped("Scene", scene, "frame_start frame_end frame_step".split(), Memory(scene.as_pointer(), "Scene")),
     "RenderSettings": mapped("RenderSettings", scene.render, "resolution_x resolution_y resolution_percentage pixel_aspect_x pixel_aspect_y fps fps_base".split(), Memory(scene.as_pointer(), "Scene")),
+    "BakeSettings": mapped("BakeSettings", scene.render.bake, RENDER["BakeSettings"], Memory(scene.as_pointer(), "Scene")),
     "UnitSettings": mapped("UnitSettings", scene.unit_settings, "system scale_length system_rotation length_unit mass_unit use_separate".split(), Memory(scene.as_pointer(), "Scene")),
     "Image": mapped("Image", image, "alpha_mode filepath_raw".split(), Memory(image.as_pointer(), "Image")),
 }
@@ -605,8 +606,12 @@ DROP -= {"next", "prev"}
 smooth_table = {"modifier": holds(dna, "NodesModifierData", modifier_blocks["Smooth by Angle"][4], 0), "group": blocks_of("Smooth by Angle")}
 DROP |= {"next", "prev"}
 
+# Cycles keeps its settings as properties of the scene, its choices as numbers
+scene.render.engine = "CYCLES"
+cycles_table = {k: {e.identifier: e.value for e in scene.cycles.bl_rna.properties[k].enum_items} for k, r in RENDER["CyclesRenderSettings"].items() if r["t"] == "enum"}
+
 new, node_table = short(new), short(node_table)
-out = {"structs": structs, "version": bpy.app.version[0] * 100 + bpy.app.version[1], "new": new, "rna": rna, "nodes": node_table, "modifiers": modifier_table, "constraints": constraint_table, "sockets": socket_table, "smooth": smooth_table}
+out = {"structs": structs, "version": bpy.app.version[0] * 100 + bpy.app.version[1], "new": new, "rna": rna, "nodes": node_table, "modifiers": modifier_table, "constraints": constraint_table, "sockets": socket_table, "cycles": cycles_table, "smooth": smooth_table}
 with open(OUT, "w") as f:
     json.dump(out, f, separators=(",", ":"))
     f.write("\n")

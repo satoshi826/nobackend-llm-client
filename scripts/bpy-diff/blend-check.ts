@@ -98,6 +98,11 @@ export function faults(bytes: Uint8Array, like: Uint8Array, full: Set<string>): 
     }
   });
   meshes(new Records(file), out);
+  eachStruct(sdna, blocks, (struct, b, start) => {
+    if (struct.name !== 'PackedFile') return;
+    const r = new Rec(sdna, struct, b.data, start);
+    if (r.num('size') > (at.get(r.pointer('data'))?.data.length ?? 0)) out.add('a packed file is longer than its data');
+  });
   return [...out];
 }
 

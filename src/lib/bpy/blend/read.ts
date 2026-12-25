@@ -11,6 +11,7 @@ import { readGroup, readTree } from './nodes';
 import { materialOf, readObject } from './object';
 import { readProps } from './props';
 import { Records, type Rec } from './rec';
+import { readRender } from './render';
 import { isSmoothGroup, nameOf, readSmooth } from './smooth';
 import { freshOne, getProps, rnaPlaces, smooth } from './tables';
 import type { Known } from './writer';
@@ -175,6 +176,7 @@ function readScene(r: Rec, s: Scene, idOf: (r: Rec | undefined) => ID | null, ob
   s.frameCurrent = render.num('cfra');
   s.subframe = render.num('subframe');
   s.engine = render.text('engine');
+  readRender(r, s, objectOf);
 }
 /** What is selected, active and hidden in the scene's first view layer */
 function readView(r: Rec | undefined, b: Blend, idOf: (r: Rec | undefined) => ID | null, objectOf: (r: Rec | undefined) => Obj | null): void {

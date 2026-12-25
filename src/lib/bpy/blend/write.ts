@@ -11,6 +11,7 @@ import { EMBEDDED, writeGroup, writeTree } from './nodes';
 import { writeObject } from './object';
 import { writeProps } from './props';
 import { isFields, type Fields, type Rec } from './rec';
+import { writeRender } from './render';
 import { smoothGroup } from './smooth';
 import { blenderDna, newOne, rnaPlaces, setProps, smooth, VERSION } from './tables';
 import { BlendWriter, listOf, type Known } from './writer';
@@ -149,5 +150,6 @@ function writeScene(w: BlendWriter, b: Blend, s: Scene, id: Fields, layer: bigin
   const rec = w.one('Scene', { toolsettings: tools(current ? b.selectMode : ['VERT']) }).set({ id, camera: w.of(s.camera), world: w.of(s.world), master_collection: master, view_layers: listOf([layer]), r: { cfra: s.frameCurrent, subframe: s.subframe, engine: s.engine }, cursor: { location: current ? b.cursor : [0, 0, 0] } });
   for (const [type, table] of SCENE) setProps([rec], rnaPlaces(type), propsOf(s, table));
   rec.inner('unit').set({ system: UNIT_SYSTEMS.indexOf(s.unitSystem) });
+  writeRender(w, rec, s);
   return rec;
 }

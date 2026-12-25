@@ -241,6 +241,9 @@ describe('bpy in python3 and blender', () => {
     const failing = await run(code(driver([{ kind: 'expr', value: 'raise ValueError("no")' }], 7, ['blender'])));
     expect(failing.code).toBe(7);
     expect(failing.err).toContain('ValueError: no');
+    const refused = async (then: string) => (await said(`import bpy\nm = bpy.context.object.modifiers.new("D", "DISPLACE")\nm.space = "GLOBAL"\nm.direction = "X"\n${then}`)).match(/Traceback|DisplaceModifier.space/g);
+    expect(await refused('')).toEqual(['DisplaceModifier.space']);
+    expect(await refused('bpy.ops.object.modifier_apply(modifier="D")')).toEqual(['Traceback', 'DisplaceModifier.space']);
   });
 
   it('blender loads the packages its scripts import, and those of the modules beside them', async () => {

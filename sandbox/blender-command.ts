@@ -115,7 +115,12 @@ for _kind, _value in ${JSON.stringify(actions.map((a) => [a.kind, a.value]))}:
         if _exit is not None:
             sys.exit(_exit)
 import _bpy_rt
-print(_bpy_rt.call("scene_summary"))
+try:
+    print(_bpy_rt.call("scene_summary"))
+except NotImplementedError as _e:
+    # A script that failed has most likely said the same
+    if not _failed:
+        print("blender: no summary of the scene: " + str(_e), file=sys.stderr)
 # An export made after the last change has it all; with a main file open, only one over that file updates it
 _exported = [os.path.abspath(p) for p in _bpy_rt.call("exported")]
 if bpy.data.is_dirty and not (os.path.abspath(bpy.data.filepath) in _exported if bpy.data.filepath else _exported):

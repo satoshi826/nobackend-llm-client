@@ -3,7 +3,7 @@ import { decimal, isRecord, plain } from '../values';
 import type { Fields, Rec } from './rec';
 import type { BlendWriter } from './writer';
 
-const T = { string: 0, int: 1, array: 5, group: 6, double: 8, list: 9, boolean: 10 };
+export const T = { string: 0, int: 1, float: 2, array: 5, group: 6, double: 8, list: 9, boolean: 10 };
 /** Marks the group that a thing's properties are in */
 const ROOT = 16;
 const words = (v: number): [number, number] => {
@@ -23,10 +23,7 @@ function propOf(w: BlendWriter, name: string, marked: unknown): Fields | undefin
     const [val, val2] = words(v);
     return { type: T.double, name, data: { val, val2 } };
   }
-  if (typeof v === 'string') {
-    const n = new TextEncoder().encode(v).length + 1;
-    return { type: T.string, name, data: { pointer: w.raw(v) }, len: n, totallen: n };
-  }
+  if (typeof v === 'string') return stringOf(w, name, v);
   if (Array.isArray(v)) {
     const n = { len: v.length, totallen: v.length };
     if (v.every((x) => typeof x === 'number')) {
@@ -36,13 +33,15 @@ function propOf(w: BlendWriter, name: string, marked: unknown): Fields | undefin
     if (v.every((x) => typeof x === 'boolean')) return { type: T.array, subtype: T.boolean, name, data: { pointer: w.raw(Uint8Array.from(v, Number)) }, ...n };
     return { type: T.list, name, data: { pointer: w.data('IDProperty', (Array.isArray(marked) ? marked : []).flatMap((x: unknown): Fields[] => several(propOf(w, '', x)))) }, ...n };
   }
-  return isRecord(marked) ? groupOf(w, name, Object.entries(marked)) : undefined;
+  return isRecord(marked) ? groupOf(w, name, propsOf(w, Object.entries(marked))) : undefined;
 }
-function groupOf(w: BlendWriter, name: string, entries: [string, unknown][]): Fields {
-  const all = entries.flatMap(([k, v]) => several(propOf(w, k, v)));
-  return { type: T.group, name, data: { group: w.listed('IDProperty', all) }, len: all.length };
+export function stringOf(w: BlendWriter, name: string, v: string): Fields {
+  const n = new TextEncoder().encode(v).length + 1;
+  return { type: T.string, name, data: { pointer: w.raw(v) }, len: n, totallen: n };
 }
-export const writeProps = (w: BlendWriter, props: Map<string, unknown>): bigint => (props.size ? w.data('IDProperty', { ...groupOf(w, 'user_properties', [...props]), flag: ROOT }) : 0n);
+const propsOf = (w: BlendWriter, entries: [string, unknown][]): Fields[] => entries.flatMap(([k, v]) => several(propOf(w, k, v)));
+export const groupOf = (w: BlendWriter, name: string, all: Fields[]): Fields => ({ type: T.group, name, data: { group: w.listed('IDProperty', all) }, len: all.length });
+export const writeProps = (w: BlendWriter, props: Map<string, unknown>): bigint => (props.size ? w.data('IDProperty', { ...groupOf(w, 'user_properties', propsOf(w, [...props])), flag: ROOT }) : 0n);
 
 function valueOf(p: Rec): unknown {
   const d = p.inner('data');
@@ -54,6 +53,8 @@ function valueOf(p: Rec): unknown {
       return d.num('val');
     case T.boolean:
       return d.num('val') !== 0;
+    case T.float:
+      return decimal(new Float32Array(new Int32Array([d.num('val')]).buffer)[0]);
     case T.double:
       return decimal(new Float64Array(new Int32Array([d.num('val'), d.num('val2')]).buffer)[0]);
     case T.array:

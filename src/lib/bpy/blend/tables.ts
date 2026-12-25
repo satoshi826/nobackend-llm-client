@@ -80,6 +80,13 @@ export const socketKind = (idname: string): { type: number; struct?: string } =>
   return { type: Number(type ?? 0), ...(typeof struct === 'string' && { struct }) };
 };
 
+/** A block as another file had it: its struct and what each of these held, where `{ '@': n }` points at the n-th block; or a text; or pointers */
+export type Copied = [string, Fields[]] | [string] | [{ '@': number[] }];
+const isCopied = (v: unknown): v is Copied => Array.isArray(v) && (typeof v[0] === 'string' || (isRecord(v[0]) && Array.isArray(v[0]['@'])));
+const group = rowOf(DNA.smooth.group).filter(isCopied);
+/** What the Smooth by Angle modifier holds, and its group of nodes */
+export const smooth = { modifier: fields(DNA.smooth.modifier), group, nodes: group.flatMap(([name, all]) => (name === 'bNode' ? (all ?? []).flatMap((n) => (typeof n.idname === 'string' ? [n.idname] : [])) : [])) };
+
 /** Puts properties of Blender's interface where they are kept */
 export function setProps(recs: Rec[], table: Places, values: Iterable<[string, unknown]>, address: (id: ID) => bigint = () => 0n): void {
   for (const [name, v] of values) {

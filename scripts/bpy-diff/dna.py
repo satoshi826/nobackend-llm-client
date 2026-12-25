@@ -87,7 +87,7 @@ def number(kind, data, offset):
     (v,) = struct.unpack_from("<" + NUMBERS[kind], data, offset)
     if kind == "float":
         # The shortest number that is the same float
-        v = next(x for x in (float(f"{v:.{d}g}") for d in range(1, 17)) if struct.pack("<f", x) == struct.pack("<f", v)) if math.isfinite(v) else 0.0
+        v = next(x for x in (float(f"{v:.{d}g}") for d in range(1, 17)) if abs(x) < 3.40282357e38 and struct.pack("<f", x) == struct.pack("<f", v)) if math.isfinite(v) else 0.0
         return int(v) if v == int(v) else v
     return v
 
@@ -122,9 +122,11 @@ def holds(dna, name, data, base, follow=None):
             if v is not None:
                 out[field] = v
         elif kind == "ListBase" and follow:
-            (to,) = struct.unpack_from("<Q", data, at)
+            to, last = struct.unpack_from("<2Q", data, at)
             v = follow(to, "") if to else None
-            if v and v["$"] in LISTS:
+            if v and "@" in v:
+                out[field] = {"first": v, "last": follow(last, "")}
+            elif v and v["$"] in LISTS:
                 out[field] = {"$": v["$"], "list": rows(dna, to, follow)}
         elif kind in dna.structs:
             v = [holds(dna, kind, data, at + i * size, follow) for i in range(count)]
@@ -200,6 +202,40 @@ for kind in ("Float", "Color", "Vector", "Shader"):
 modifiers = {t: ob.modifiers.new(t, t) for t in MODIFIERS if t != "NODES"}
 constraints = {t: ob.constraints.new(t) for t in CONSTRAINTS}
 bone_constraint = pose_bone.constraints.new("IK")
+
+# The group of geometry nodes that shades by the angle of the edges, as bpy.ops.object.shade_auto_smooth has it: made
+# here, as Blender takes its own from a file of its assets. Its sockets get the identifiers of that one's further down
+SMOOTH_SOCKETS = {"Socket_0": "Output_2", "Socket_1": "Input_0", "Socket_2": "Input_1", "Socket_3": "Socket_1"}
+smooth = D.node_groups.new("Smooth by Angle", "GeometryNodeTree")
+smooth.is_modifier = True
+for name, in_out, kind in (("Mesh", "OUTPUT", "Geometry"), ("Mesh", "INPUT", "Geometry"), ("Angle", "INPUT", "Float"), ("Ignore Sharpness", "INPUT", "Bool")):
+    smooth.interface.new_socket(name, in_out=in_out, socket_type=f"NodeSocket{kind}")
+angle = smooth.interface.items_tree["Angle"]
+angle.subtype, angle.default_value, angle.min_value, angle.max_value = "ANGLE", math.radians(30), 0, math.pi
+
+
+def smooth_node(idname, x, y, **settings):
+    n = smooth.nodes.new(idname)
+    n.location = (x, y)
+    for k, v in settings.items():
+        setattr(n, k, v)
+    return n
+
+
+group_in, group_out = smooth_node("NodeGroupInput", -800, 0), smooth_node("NodeGroupOutput", 600, 0)
+edge_smooth, face_smooth, between = (smooth_node(f"GeometryNodeInput{k}", -800, y) for k, y in (("EdgeSmooth", 300), ("ShadeSmooth", 200), ("MeshEdgeAngle", -200)))
+selected, smooth_faces = (smooth_node("FunctionNodeBooleanMath", -400, y, operation="OR") for y in (300, 100))
+within = smooth_node("FunctionNodeCompare", -400, -150, data_type="FLOAT", operation="LESS_EQUAL")
+both = smooth_node("FunctionNodeBooleanMath", -100, 0, operation="AND")
+edges, faces = (smooth_node("GeometryNodeSetShadeSmooth", x, 0, domain=d) for x, d in ((150, "EDGE"), (400, "FACE")))
+for a, out, b, into in (
+    (edge_smooth, 0, selected, 0), (group_in, "Ignore Sharpness", selected, 1), (face_smooth, 0, smooth_faces, 0), (group_in, "Ignore Sharpness", smooth_faces, 1),
+    (between, "Unsigned Angle", within, "A"), (group_in, "Angle", within, "B"), (within, 0, both, 0), (smooth_faces, 0, both, 1),
+    (group_in, "Mesh", edges, 0), (selected, 0, edges, "Selection"), (both, 0, edges, "Shade Smooth"), (edges, 0, faces, 0), (faces, 0, group_out, "Mesh"),
+):
+    smooth.links.new(a.outputs[out], b.inputs[into])
+smoother = curve_ob.modifiers.new("Smooth by Angle", "NODES")
+smoother.node_group, smoother.use_pin_to_last, smoother.show_group_selector, smoother.show_manage_panel = smooth, True, False, False
 
 for i in D.user_map():
     if not isinstance(i, bpy.types.Scene):
@@ -406,7 +442,7 @@ rna = {
     "Collection": mapped("Collection", collection, "hide_viewport hide_render".split(), Memory(collection.as_pointer(), "Collection")),
     "Curve": mapped("Curve", curve, "dimensions bevel_depth bevel_resolution bevel_mode bevel_object taper_object taper_radius_mode use_map_taper bevel_factor_start bevel_factor_end bevel_factor_mapping_start bevel_factor_mapping_end use_fill_caps resolution_u extrude offset fill_mode".split(), Memory(curve.as_pointer(), "Curve")),
     "TextCurve": mapped("TextCurve", text, "size align_x align_y space_character space_word space_line offset_x offset_y shear fill_mode".split(), Memory(text.as_pointer(), "Curve")),
-    "Spline": mapped("Spline", spline, "type resolution_u use_cyclic_u use_smooth material_index".split(), Memory(spline.as_pointer(), "Nurb")),
+    "Spline": mapped("Spline", spline, "resolution_u use_cyclic_u use_smooth material_index".split(), Memory(spline.as_pointer(), "Nurb")),
     "Nurbs": mapped("Nurbs", poly, "order_u use_endpoint_u use_bezier_u".split(), Memory(poly.as_pointer(), "Nurb")),
     "BezierSplinePoint": mapped("BezierSplinePoint", spline.bezier_points[0], "handle_left_type handle_right_type radius tilt".split(), Memory(spline.bezier_points[0].as_pointer(), "BezTriple")),
     "Keyframe": mapped("Keyframe", fcurve.keyframe_points[0], "interpolation handle_left_type handle_right_type".split(), Memory(fcurve.keyframe_points[0].as_pointer(), "BezTriple")),
@@ -539,8 +575,38 @@ def short(v):
     return [short(x) for x in v] if isinstance(v, list) else v
 
 
+
+# The blocks of the group that shades by angle, in a row: {"@": n} points at the n-th. A block of bare bytes is a text or pointers
+def blocks_of(name):
+    start = next(i for i, b in enumerate(file.blocks) if b[0] == "NT" and b[4][40:].startswith(b"NT" + name.encode()))
+    mine = [file.blocks[start]]
+    for b in file.blocks[start + 1 :]:
+        if b[0] != "DATA":
+            break
+        mine.append(b)
+    at = {b[2]: i for i, b in enumerate(mine)}
+    out = []
+    for b in mine:
+        kind, data = file.name(b), b[4]
+        if kind != "raw_data":
+            size = len(data) // b[3]
+            made = [holds(dna, kind, data, i * size, lambda to, _: {"@": at[to]} if to in at else None) for i in range(b[3])]
+            for s in made if kind == "bNodeSocket" else ():
+                s["identifier"] = SMOOTH_SOCKETS.get(s["identifier"], s["identifier"])
+            out.append([kind, made])
+            continue
+        to = struct.unpack_from(f"<{len(data) // 8}Q", data) if len(data) % 8 == 0 else ()
+        text = data.split(b"\0")[0].decode("latin-1")
+        out.append([{"@": [at[p] for p in to]}] if to and all(p in at for p in to) else [SMOOTH_SOCKETS.get(text, text)])
+    return out
+
+
+DROP -= {"next", "prev"}
+smooth_table = {"modifier": holds(dna, "NodesModifierData", modifier_blocks["Smooth by Angle"][4], 0), "group": blocks_of("Smooth by Angle")}
+DROP |= {"next", "prev"}
+
 new, node_table = short(new), short(node_table)
-out = {"structs": structs, "version": bpy.app.version[0] * 100 + bpy.app.version[1], "new": new, "rna": rna, "nodes": node_table, "modifiers": modifier_table, "constraints": constraint_table, "sockets": socket_table}
+out = {"structs": structs, "version": bpy.app.version[0] * 100 + bpy.app.version[1], "new": new, "rna": rna, "nodes": node_table, "modifiers": modifier_table, "constraints": constraint_table, "sockets": socket_table, "smooth": smooth_table}
 with open(OUT, "w") as f:
     json.dump(out, f, separators=(",", ":"))
     f.write("\n")

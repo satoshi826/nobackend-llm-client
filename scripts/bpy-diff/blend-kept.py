@@ -65,6 +65,11 @@ D.objects.remove(copy)
 head.data.attributes.new("names", "STRING", "POINT").data[0].value = b"tip"
 head.data.attributes.new("mats", "FLOAT4X4", "POINT")
 
+# Shaded by angle, with Blender's own nodes for it
+bpy.ops.mesh.primitive_cylinder_add(vertices=12, location=(0, 6, 0))
+C.object.name = "Drum"
+bpy.ops.object.shade_auto_smooth(angle=0.4)
+
 C.scene.view_layers.new("Second")
 C.scene.eevee.taa_render_samples = 11
 C.collection.objects.link(D.objects.new("Cage", D.lattices.new("Cage")))

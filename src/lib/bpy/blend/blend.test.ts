@@ -33,6 +33,8 @@ tree = cube.data.materials[0].node_tree
 noise = tree.nodes.new("ShaderNodeTexNoise")
 noise.inputs["Scale"].default_value = 7
 tree.links.new(noise.outputs[0], tree.nodes["Principled BSDF"].inputs["Roughness"])
+bpy.ops.mesh.primitive_cylinder_add()
+bpy.ops.object.shade_auto_smooth(angle=0.5)
 bpy.ops.object.text_add()
 bpy.context.object.data.body = "né"
 bpy.ops.object.armature_add()
@@ -81,6 +83,7 @@ describe('a .blend file', () => {
     expect(now.modifiers.map((m) => [m.name, m.type])).toEqual([['Round', 'BEVEL'], ['Fine', 'SUBSURF'], ['Mirrored', 'MIRROR']]);
     // One field in Blender
     expect(now.modifiers[0]?.settings).toEqual(new Map([...(was.modifiers[0]?.settings ?? []), ['width_pct', 0.25]]));
+    expect(named(b, 'Cylinder').modifiers).toEqual(named(blend, 'Cylinder').modifiers);
     expect(now.constraints.map((c) => [c.type, c.settings.get('target')])).toEqual([['TRACK_TO', named(b, 'Camera')]]);
     if (!(was.data instanceof Mesh) || !(now.data instanceof Mesh)) throw new Error('no mesh');
     const [m, n] = [was.data.data, now.data.data];

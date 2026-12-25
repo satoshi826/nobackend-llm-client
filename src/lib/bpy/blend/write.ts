@@ -11,7 +11,8 @@ import { EMBEDDED, writeGroup, writeTree } from './nodes';
 import { writeObject } from './object';
 import { writeProps } from './props';
 import { isFields, type Fields, type Rec } from './rec';
-import { blenderDna, newOne, rnaPlaces, setProps, VERSION } from './tables';
+import { smoothGroup } from './smooth';
+import { blenderDna, newOne, rnaPlaces, setProps, smooth, VERSION } from './tables';
 import { BlendWriter, listOf, type Known } from './writer';
 
 /** The two letters each kind of ID goes by in a file */
@@ -80,6 +81,7 @@ export function writeBlendFile(b: Blend, known?: Known): { bytes: Uint8Array; le
     return rec;
   });
   put(b.node_groups, (g, id) => writeGroup(w, g, id));
+  if (w.has(smooth) && !known?.ids.has(smooth)) w.id('NT', smoothGroup(w), w.of(smooth));
   put(b.actions, (a, id) => writeAction(w, a, id));
   return { bytes: w.file(VERSION), left: [...left] };
 }

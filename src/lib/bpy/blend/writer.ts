@@ -1,9 +1,9 @@
 // Making the blocks of a file: each ID, then the data that hangs on it
 import type { ID } from '../scene';
 import { writeBlend, type Block } from './file';
-import { isFields, Rec, type Fields } from './rec';
+import { isFields, Rec, type Fields, type Value } from './rec';
 import type { Sdna } from './sdna';
-import { newOne } from './tables';
+import { newOne, type Copied } from './tables';
 
 const structOf = ({ $ }: Fields): string => (typeof $ === 'string' ? $ : '');
 
@@ -13,11 +13,12 @@ const hangs = (v: unknown): v is Fields => isFields(v) && '$' in v;
 export const listOf = (addresses: bigint[]): Fields => ({ first: addresses[0] ?? 0n, last: addresses.at(-1) ?? 0n });
 
 /**
- * The addresses that IDs have in the file they came from: of a mesh, its shape keys' too; and of the font of its texts.
+ * The addresses that IDs have in the file they came from, and the nodes of Smooth by Angle modifiers (`smooth` of
+ * tables.ts); of a mesh, its shape keys' too; and of the font of its texts.
  * taken: all that the file uses, which nothing new may have
  */
 export interface Known {
-  ids: Map<ID, bigint>;
+  ids: Map<object, bigint>;
   keys: Map<ID, bigint>;
   font?: bigint;
   taken: ReadonlySet<bigint>;
@@ -51,6 +52,7 @@ export class BlendWriter {
   }
   /** The address of an ID, or of anything else that others point at, written yet or not */
   of = (o: object | null | undefined): bigint => (o ? this.addressOf(this.known, o) : 0n);
+  has = (o: object): boolean => this.known.has(o);
   /** The address of the shape keys of a mesh */
   keysOf = (m: ID): bigint => this.addressOf(this.keys, m);
   private addressOf<K extends object>(all: Map<K, bigint>, o: K): bigint {
@@ -97,10 +99,9 @@ export class BlendWriter {
     return this.push(this.waiting, 'DATA', recs, address);
   }
   /** Bare numbers, or text */
-  raw(values: ArrayBufferView | string): bigint {
+  raw(values: ArrayBufferView | string, address = this.address()): bigint {
     const data = typeof values === 'string' ? new TextEncoder().encode(`${values}\0`) : new Uint8Array(values.buffer, values.byteOffset, values.byteLength).slice();
     if (!data.length) return 0n;
-    const address = this.address();
     this.waiting.push({ code: 'DATA', address, struct: 0, count: 1, data });
     return address;
   }
@@ -123,6 +124,30 @@ export class BlendWriter {
     const [r] = this.make(struct, [fields]);
     if (!r) throw new Error(`No ${struct}`);
     return r;
+  }
+  /** Blocks as another file had them (Copied): gives the first, which is an ID; the others hang on it */
+  copied(all: Copied[]): Rec {
+    const at = all.map(() => this.address());
+    const placed = (v: Value | undefined): Value | undefined => {
+      if (Array.isArray(v)) return v.some(isFields) ? v.map((x) => (isFields(x) ? leading(x) : {})) : v;
+      return isFields(v) ? (typeof v['@'] === 'number' ? at[v['@']] : leading(v)) : v;
+    };
+    const leading = (f: Fields): Fields => Object.fromEntries(Object.entries(f).map(([k, v]) => [k, placed(v)]));
+    const made = all.map(([is, of]) => {
+      const struct = typeof is === 'string' && of ? this.dna.byName.get(is) : undefined;
+      if (!struct || !of) return is;
+      const data = new Uint8Array(struct.size * of.length);
+      return of.map((f, i) => new Rec(this.dna, struct, data, i * struct.size).set(leading(f)));
+    });
+    made.slice(1).forEach((x, i) => {
+      const address = at[i + 1];
+      if (typeof x === 'string') this.raw(x, address);
+      else if (Array.isArray(x)) this.data(x, [], address);
+      else this.raw(BigUint64Array.from(x['@'], (n) => at[n] ?? 0n), address);
+    });
+    const [first] = made;
+    if (!Array.isArray(first) || !first[0]) throw new Error('Blocks that begin with no struct');
+    return first[0];
   }
   /** An ID, with the data made since the last one */
   id(code: string, rec: Rec, address = this.address()): void {

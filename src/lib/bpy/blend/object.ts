@@ -1,12 +1,13 @@
 // Objects with their modifiers and constraints
 import type { Constraint } from '../constraints';
-import { MODIFIER_RNA } from '../modifiers';
+import { MODIFIER_RNA, SMOOTH_BY_ANGLE } from '../modifiers';
 import { Armature, Curve, isObjectData, Material, Mesh, Obj, type ID, type Modifier, type ObjectType } from '../scene';
 import { CONSTRAINT_RNA } from '../constraints';
 import { defaultSettings } from '../settings';
 import { writeAnimation, readAnimation } from './action';
 import { columns, fromColumns, readPose, three, writePose } from './armature';
 import type { Fields, Rec } from './rec';
+import { readSmooth, writeSmooth } from './smooth';
 import { constraintKind, constraintType, getProps, modifierKind, modifierType, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';
 
@@ -41,16 +42,20 @@ function otherName({ type, settings }: Modifier): string | undefined {
 }
 /** uid: what Blender tells the modifiers of an object apart by; not 0 */
 function writeModifier(w: BlendWriter, m: Modifier, uid: number, left: Set<string>): Rec | undefined {
+  if (m.type === SMOOTH_BY_ANGLE) return named(writeSmooth(w, m), m, uid);
   const kind = modifierKind(m.type);
   if (!kind) {
     left.add(`the modifier ${m.name}`);
     return undefined;
   }
   const rec = w.fill(w.one(kind.struct), kind.data);
-  const head = rec.inner('modifier').set({ name: m.name, persistent_uid: uid });
-  setProps([head], rnaPlaces('Modifier'), [['show_viewport', m.showViewport], ['show_render', m.showRender]]);
   const other = otherName(m);
   setProps([rec], kind.places, [...m.settings].filter(([k]) => k !== other), w.of);
+  return named(rec, m, uid);
+}
+function named(rec: Rec, m: Modifier, uid: number): Rec {
+  const head = rec.inner('modifier').set({ name: m.name, persistent_uid: uid });
+  setProps([head], rnaPlaces('Modifier'), [['show_viewport', m.showViewport], ['show_render', m.showRender]]);
   return rec;
 }
 function constraintList(w: BlendWriter, all: Constraint[]): Fields {
@@ -118,14 +123,17 @@ function settingsOf(rna: Parameters<typeof defaultSettings>[0], read: Map<string
 }
 function readModifier(m: Rec, idOf: (r: Rec | undefined) => ID | null, left: Set<string>, o: Obj): Modifier[] {
   const head = m.has('modifier') ? m.inner('modifier') : m;
+  const shows = getProps([head], rnaPlaces('Modifier'));
+  const common = { name: head.text('name'), showViewport: shows.get('show_viewport') === true, showRender: shows.get('show_render') === true };
+  const angle = m.has('node_group') ? readSmooth(m) : undefined;
+  if (angle !== undefined) return [{ ...common, type: SMOOTH_BY_ANGLE, settings: new Map([['angle', angle]]) }];
   const type = modifierType(head.num('type'));
   const kind = type === undefined ? undefined : modifierKind(type);
   if (!kind || type === undefined || !isKnown(type, MODIFIER_RNA)) {
-    left.add(`the modifier ${head.text('name')} of ${o.name}`);
+    left.add(`the modifier ${common.name} of ${o.name}`);
     return [];
   }
-  const shows = getProps([head], rnaPlaces('Modifier'));
-  return [{ name: head.text('name'), type, showViewport: shows.get('show_viewport') === true, showRender: shows.get('show_render') === true, settings: settingsOf(MODIFIER_RNA[type], getProps([m], kind.places, (r, f) => idOf(r.id(f)))) }];
+  return [{ ...common, type, settings: settingsOf(MODIFIER_RNA[type], getProps([m], kind.places, (r, f) => idOf(r.id(f)))) }];
 }
 function readConstraint(c: Rec, bone: number | undefined, idOf: (r: Rec | undefined) => ID | null, left: Set<string>, o: Obj): Constraint[] {
   const type = constraintType(c.num('type'));

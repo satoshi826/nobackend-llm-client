@@ -10,6 +10,7 @@ import { readBlend, writeBlend } from '../../src/lib/bpy/blend/file';
 import { saveOver } from '../../src/lib/bpy/blend/keep';
 import { readBlendFile } from '../../src/lib/bpy/blend/read';
 import { writeBlendFile } from '../../src/lib/bpy/blend/write';
+import { SMOOTH_BY_ANGLE } from '../../src/lib/bpy/modifiers';
 import { Mesh, Obj, type Blend } from '../../src/lib/bpy/scene';
 import { messageOf } from '../../src/lib/parse';
 import { faults, neverEmpty } from './blend-check';
@@ -130,6 +131,7 @@ const EDITS: Record<string, { edit: (b: Blend) => void; changes: string[] }> = {
       object(b, 'Flag').location = [4, 0, 3];
       object(b, 'Scatter').modifiers[0]?.settings.set('thickness', 0.5);
       object(b, 'Cage').name = 'Bars';
+      object(b, 'Drum').modifiers[0]?.settings.set('angle', 1.5);
       const cube = meshOf(b, 'Cube');
       cube.data.co = cube.data.co.map((x, i) => (i ? x : x + 1));
       cube.materials[0]?.nodes.find((n) => n.idname === 'ShaderNodeBsdfPrincipled')?.inputs.set('Base Color', [1, 0, 0, 1]);
@@ -139,13 +141,14 @@ const EDITS: Record<string, { edit: (b: Blend) => void; changes: string[] }> = {
       b.place(added);
       const newcomer = new Obj(added);
       newcomer.name = 'Newcomer';
+      newcomer.modifiers.push({ name: 'Smooth', type: SMOOTH_BY_ANGLE, showViewport: true, showRender: true, settings: new Map([['angle', 0.4]]) });
       b.place(newcomer);
       b.scene.collection.objects.push(newcomer);
     },
     changes: [
-      'collections:Collection/all_objects', 'collections:Collection/objects', 'evaluated:Bars', 'evaluated:Cage', 'evaluated:Cube', 'evaluated:Flag',
+      'collections:Collection/all_objects', 'collections:Collection/objects', 'evaluated:Bars', 'evaluated:Cage', 'evaluated:Cube', 'evaluated:Drum', 'evaluated:Flag',
       'evaluated:Newcomer', 'evaluated:Scatter', 'materials:Material/node_tree/nodes/#/inputs/#/default_value', 'meshes:Cube/mesh',
-      'meshes:Cube/texspace_location', 'meshes:Cube/texspace_size', 'meshes:New', 'objects:Bars', 'objects:Cage', 'objects:Flag/location',
+      'meshes:Cube/texspace_location', 'meshes:Cube/texspace_size', 'meshes:New', 'objects:Bars', 'objects:Cage', 'objects:Drum/modifiers/#/properties/inputs/Input_1/value', 'objects:Flag/location',
       'objects:Flag/matrix_basis', 'objects:Flag/matrix_local', 'objects:Newcomer', 'objects:Scatter/modifiers/#/thickness',
       'scenes:Scene/collection/all_objects', 'scenes:Scene/collection/collection_objects', 'scenes:Scene/collection/objects',
       'scenes:Scene/layers/#/objects/Bars', 'scenes:Scene/layers/#/objects/Cage', 'scenes:Scene/layers/#/objects/Newcomer', 'scenes:Scene/objects'

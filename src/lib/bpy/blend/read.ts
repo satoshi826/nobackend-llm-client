@@ -12,7 +12,8 @@ import { readGroup, readTree } from './nodes';
 import { materialOf, readObject } from './object';
 import { readProps } from './props';
 import { Records, type Rec } from './rec';
-import { getProps, rnaPlaces } from './tables';
+import { readSmooth } from './smooth';
+import { getProps, rnaPlaces, smooth } from './tables';
 import type { Known } from './writer';
 import { BASE, CAMERA, LIGHT, LIGHT_PARTS, MATERIAL, SCENE, TEXTURE, UNIT_SYSTEMS } from './write';
 
@@ -117,6 +118,8 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
     const r = of.get(s);
     if (r) readScene(r, s, idOf, objectOf);
   }
+  const nodes = records.ids.flatMap((r) => (r.has('modifiers') ? r.list('modifiers') : [])).find((m) => m.has('node_group') && readSmooth(m) !== undefined);
+  if (nodes) known.ids.set(smooth, nodes.pointer('node_group'));
   const main = records.ids.find((r) => records.codeOf(r) === 'GLOB');
   const current = idOf(main?.id('curscene'));
   b.scene = current instanceof Scene ? current : (b.scenes[0] ?? b.newScene('Scene'));

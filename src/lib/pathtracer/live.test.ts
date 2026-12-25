@@ -83,7 +83,9 @@ describe('a live picture', () => {
     const { made, joins } = parts();
     for (let k = 0; k < STILL_AT / 2 + 2; k++) await made.frame(scene, camera);
     expect(joins[0]?.share).toBe(1);
-    expect(joins[1]?.share).toBeCloseTo(1 - 2 / STILL_AT);
+    // (the square of the samples still missing: a quarter at half of STILL_AT)
+    expect(joins[1]?.share).toBeCloseTo((1 - 2 / STILL_AT) ** 2);
+    expect(joins[STILL_AT / 4]?.share).toBeCloseTo(1 / 4);
     expect(joins[STILL_AT / 2 - 1]?.share).toBeGreaterThan(0);
     expect(joins.slice(STILL_AT / 2).map((join) => join.share)).toEqual([0, 0]);
   });
@@ -113,18 +115,20 @@ describe('a live picture', () => {
     const { made, asked, shown, rays, joins, dropped } = parts('one');
     // (the first small frame has more samples: nothing is there to join it with)
     expect(await made.frame(scene, camera)).toBe(0);
-    // Comes to stand, a thing a frame: the picture's samples (here in one part), the join and the noise out with
-    // the moving frame's first surfaces, the shot's first surfaces, and then samples and pictures in turn
+    // Comes to stand, a thing a frame: the picture's samples (here in one part) and the join and the noise out in
+    // turn, with the moving frame's first surfaces for four pictures, then the shot's first surfaces, and samples
+    // and pictures in turn with those
     const stands = [];
-    for (let k = 0; k < 5; k++) stands.push(await made.frame(scene, camera));
-    expect(stands).toEqual([0, 2, 2, 2, 4]);
+    for (let k = 0; k < 11; k++) stands.push(await made.frame(scene, camera));
+    expect(stands).toEqual([0, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10]);
+    // Moves, and is ended before the fourth picture: the shot's first surfaces are not taken
     expect(await made.frame(scene, elsewhere)).toBe(0);
     expect(await finished(made, scene, elsewhere, 3)).toBe(4);
-    expect(asked.map(({ width, samples, cache }) => [width, samples, cache])).toEqual([[4, 2 * STARTING, 'live'], [8, 2, undefined], [8, 4, undefined], [4, 2, 'live'], [8, 2, undefined], [8, 4, undefined]]);
-    expect(shown).toEqual(['small joined, denoised with small albedo 1, lifted with albedo 1', 'joined, denoised with albedo 1', 'joined, denoised with albedo 2', 'small joined, denoised with small albedo 3, lifted with albedo 3', 'joined, denoised with albedo 3', 'joined, denoised with albedo 4']);
-    expect(rays).toEqual([2, undefined, 2, undefined]);
-    expect(joins.map((join) => join.seen)).toEqual(['surfaces 1', 'again', 'still', 'surfaces 4', 'again', 'still']);
-    expect(dropped).toEqual(['albedo 1', 'normal 1', 'albedo 2', 'normal 2', 'albedo 3', 'normal 3']);
+    expect(asked.map(({ width, samples, cache }) => [width, samples, cache])).toEqual([[4, 2 * STARTING, 'live'], [8, 2, undefined], [8, 4, undefined], [8, 6, undefined], [8, 8, undefined], [8, 10, undefined], [4, 2, 'live'], [8, 2, undefined], [8, 4, undefined]]);
+    expect(shown).toEqual(['small joined, denoised with small albedo 1, lifted with albedo 1', ...Array.from({ length: 4 }, () => 'joined, denoised with albedo 1'), 'joined, denoised with albedo 2', 'small joined, denoised with small albedo 3, lifted with albedo 3', 'joined, denoised with albedo 3', 'joined, denoised with albedo 3']);
+    expect(rays).toEqual([2, undefined, 2]);
+    expect(joins.map((join) => join.seen)).toEqual(['surfaces 1', 'again', 'still', 'still', 'still', 'still', 'surfaces 7', 'again', 'still']);
+    expect(dropped).toEqual(['albedo 1', 'normal 1', 'albedo 2', 'normal 2']);
   });
 
   it('goes on to a smaller picture where the frames that move take longer than they may, from the last frame brought to it, and back where the larger one would be in time', async () => {
@@ -149,9 +153,10 @@ describe('a live picture', () => {
     const { made, shown } = parts('one');
     const had = new Set<number>();
     for (let k = 0; k < 120; k++) had.add(await made.frame(scene, camera));
-    expect([...had].filter((samples) => samples >= STILL_AT - 2 && samples <= STILL_AT + 16)).toEqual([STILL_AT - 2, STILL_AT, STILL_AT + 8, STILL_AT + 16]);
-    // (one small frame; 65 frames for a picture after each of the first 32 renders and the shot's first surfaces;
-    // then a picture every four renders, five frames each)
-    expect(shown.length).toBe(1 + STILL_AT / 2 + Math.floor((120 - 1 - 65) / 5));
+    // (two samples a render: a picture after each up to 32 samples, every 4 samples up to 64, then every 8)
+    expect([...had].filter((samples) => samples >= 28 && samples <= 80)).toEqual([28, 30, 32, 36, 40, 44, 48, 52, 56, 60, 64, 72, 80]);
+    // (one small frame; 33 frames for a picture after each of the first 16 renders and the shot's first surfaces;
+    // 24 for 8 pictures, one every two renders, three frames each; then one every four renders, five frames each)
+    expect(shown.length).toBe(1 + 16 + 8 + Math.floor((120 - 1 - 33 - 24) / 5));
   });
 });

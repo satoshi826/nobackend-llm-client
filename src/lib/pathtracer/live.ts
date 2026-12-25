@@ -108,7 +108,15 @@ const guideRays = (camera: Camera): number => ((camera.lensRadius ?? 0) > 0 ? 1 
 /** The most samples the frames before count as: more, and what has changed since stays longer */
 export const CARRIED_MOST = 16;
 /** The samples of a picture that stands from which the frames before no longer count */
-export const STILL_AT = 64;
+export const STILL_AT = 32;
+/**
+ * The part of the frames before that still counts in a picture that stands with so many samples of its own: less
+ * soon. Their light is that of frames that moved, soft and without what a shiny floor shows; left in for long, the
+ * picture stays so for seconds after it stops.
+ */
+const carried = (samples: number): number => Math.max(0, 1 - samples / STILL_AT) ** 2;
+/** The pictures of a view that stands after which the shot's first surfaces are taken: the first ones are not kept waiting for them */
+const SURFACES_AT = 4;
 
 /**
  * A live picture of that size on the renderer's canvas (Renderer.create with one), with picture.samples samples
@@ -173,7 +181,7 @@ export function liveWith<B, S>(renderer: Drawing<B, S>, picture: Picture, denois
       if (!moved && coarse && of) {
         // Where the frames that moved were small, a frame that stands does one thing, so that none is much longer
         // than a frame that moves: a part of the picture's next samples (what is shown stays), or the join with
-        // what there is and the noise taken out, or, once after the first picture, the shot's first surfaces
+        // what there is and the noise taken out, or, once after the first few pictures, the shot's first surfaces
         // (until then the last moving frame's, which are of the same view)
         const began = coarse.now();
         const budget = PART * (coarse.target ?? FRAME_MS);
@@ -195,15 +203,15 @@ export function liveWith<B, S>(renderer: Drawing<B, S>, picture: Picture, denois
           while (!done && coarse.now() - began < budget);
           if (done) {
             drawn += each;
-            // Late, a picture only every few samples: it changes little by then, and the samples come faster
-            const every = drawn <= STILL_AT ? 1 : drawn <= 4 * STILL_AT ? 8 : 16;
+            // Later, a picture only every few samples: it changes little by then, and the samples come faster
+            const every = drawn <= 16 ? 1 : drawn <= 32 ? 2 : drawn <= 64 ? 4 : drawn <= 256 ? 8 : 16;
             if (Math.floor(drawn / every) > Math.floor((drawn - each) / every)) next = 'picture';
           }
         } else {
           samples = drawn;
-          const joined = history.join(renderer.light(width, height), of.albedo, samples, samples === each ? 'again' : 'still', most, Math.max(0, 1 - samples / STILL_AT));
+          const joined = history.join(renderer.light(width, height), of.albedo, samples, samples === each ? 'again' : 'still', most, carried(samples));
           renderer.show(await denoise({ width, height, light: joined, albedo: of.albedo, normal: of.normal }), width, height, look);
-          next = samples === each ? 'surfaces' : 'samples';
+          next = samples === SURFACES_AT * each ? 'surfaces' : 'samples';
         }
         return samples;
       }
@@ -255,7 +263,7 @@ export function liveWith<B, S>(renderer: Drawing<B, S>, picture: Picture, denois
       }
       if (!of) throw new Error('unreachable');
       const seen = moved ? await renderer.surfaces(scene, camera, options) : stood === 1 ? 'again' : 'still';
-      const joined = history.join(renderer.light(width, height), of.albedo, samples, seen, most, moved ? 1 : Math.max(0, 1 - samples / STILL_AT));
+      const joined = history.join(renderer.light(width, height), of.albedo, samples, seen, most, moved ? 1 : carried(samples));
       renderer.show(await denoise({ width, height, light: joined, albedo: of.albedo, normal: of.normal }), width, height, look);
       return samples;
     },

@@ -90,7 +90,7 @@ const blendData = (p: Place, kind: IdKind): List => {
         const have = a[2] === true ? p.s.blend.images.find((i) => i.path === path) : undefined;
         if (have) return p.s.id(have);
         const read = readImage(fromBase64(bytes));
-        if (!read) throw unsupported(`Reading ${path}, which is no PNG, JPEG or WebP,`, "Convert it with Pillow first: from PIL import Image; Image.open(path).save('picture.png').");
+        if (!read) throw unsupported(`Reading ${path}, which is no picture this bpy reads,`, "Convert it with Pillow first: from PIL import Image; Image.open(path).save('picture.png').");
         return p.s.id(Object.assign(p.s.blend.newImage(path.replace(/^.*\//, '')), read, { path }));
       }
     }),

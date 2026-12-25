@@ -324,7 +324,7 @@ export class Materials {
     const read = file && readImage(file.bytes);
     const named = typeof json.uri === 'string' && !json.uri.startsWith('data:') ? decodeURIComponent(json.uri) : '';
     if (!read) {
-      this.notes.add(file || !named ? 'images that are no PNG, JPEG or WebP' : `image ${named} (no such file beside it)`);
+      this.notes.add(file || !named ? 'images of a kind this bpy cannot read' : `image ${named} (no such file beside it)`);
       return undefined;
     }
     return Object.assign(this.blend.newImage(typeof json.name === 'string' && json.name ? json.name : named.replace(/^.*\//, '') || `Image_${i}`), read, { path: file.path, alphaMode: 'CHANNEL_PACKED', held: true });

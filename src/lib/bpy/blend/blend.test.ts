@@ -6,9 +6,10 @@ import { loadParts } from '../../../../scripts/bpy-diff/run';
 import { fsOf } from '../../../../sandbox/pyodide';
 import { messageOf } from '../../parse';
 import { BPY_PATH, installBpy } from '../index';
+import { floatsOf } from '../image-file';
 import { addModifier } from '../modifiers';
 import { png } from '../png';
-import { Armature, Mesh, TextCurve, type Blend, type Obj } from '../scene';
+import { Armature, Image, Mesh, TextCurve, type ShaderNode, type Blend, type Obj } from '../scene';
 import { readBlend, writeBlend } from './file';
 import { saveOver } from './keep';
 import { openBlend } from './index';
@@ -115,11 +116,13 @@ describe('a .blend file', () => {
     expect(n.groups).toEqual(m.groups);
     expect(n.shapes.map((k) => [k.name, [...k.co]])).toEqual(m.shapes.map((k) => [k.name, [...k.co]]));
     const [tree, old] = [now.data.materials[0], was.data.materials[0]];
-    expect(tree?.nodes.map((x) => [x.name, x.idname, x.props, x.location])).toEqual(old?.nodes.map((x) => [x.name, x.idname, x.props, x.location]));
+    // An image comes back as its file: its pixels are held to the old ones below
+    const props = (x: ShaderNode): unknown[] => [...x.props].map(([k, v]) => [k, v instanceof Image ? v.name : v]);
+    expect(tree?.nodes.map((x) => [x.name, x.idname, props(x), x.location])).toEqual(old?.nodes.map((x) => [x.name, x.idname, props(x), x.location]));
     expect(tree?.links.map((l) => [l.from.name, l.fromSocket, l.to.name, l.toSocket])).toEqual(old?.links.map((l) => [l.from.name, l.fromSocket, l.to.name, l.toSocket]));
     expect(tree?.nodes.map((x) => x.select)).toEqual(old?.nodes.map((x) => x.select));
     expect([tree?.activeNode?.name, tree?.activeTexture?.name]).toEqual(['Material Output', 'Image Texture']);
-    expect(b.images.map((i) => [i.name, i.float, i.colorspace, [...i.pixels]])).toEqual([['Baked', true, 'Linear Rec.709', [2.5, 0.25, 0, 1, 2.5, 0.25, 0, 1, 2.5, 0.25, 0, 1, 2.5, 0.25, 0, 1]]]);
+    expect(b.images.map((i) => [i.name, i.float, i.colorspace, [...floatsOf(i)]])).toEqual([['Baked', true, 'Linear Rec.709', [2.5, 0.25, 0, 1, 2.5, 0.25, 0, 1, 2.5, 0.25, 0, 1, 2.5, 0.25, 0, 1]]]);
     expect([now.passIndex, n.activeUv, n.renderUv]).toEqual([3, m.activeUv, 1]);
     expect([b.scene.cycles, b.scene.bake, b.scene.bakeCage]).toEqual([blend.scene.cycles, blend.scene.bake, now]);
     expect(was.animation?.action?.slots).toMatchObject(now.animation?.action?.slots ?? []);

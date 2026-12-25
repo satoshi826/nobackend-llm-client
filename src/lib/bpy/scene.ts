@@ -169,7 +169,8 @@ export class Armature extends ID {
 
 /** The file of a picture, whose first bytes say what it is */
 export interface ImageFile {
-  format: 'PNG' | 'JPEG' | 'WEBP';
+  /** As Blender names it; glTF holds the first three */
+  format: 'PNG' | 'JPEG' | 'WEBP' | 'TARGA' | 'BMP' | 'TIFF' | 'HDR' | 'OPEN_EXR';
   bytes: Uint8Array;
   /** Bits a pixel, as Blender counts them: a channel of a PNG with 16 has 32 */
   depth: number;

@@ -13,6 +13,7 @@ export { edgeKey, MeshData, type VertexGroup } from '../mesh';
 export { MODIFIER_RNA, SMOOTH_BY_ANGLE } from '../modifiers';
 export { stripEnd } from '../nla';
 export { fromShares, toShares } from '../normals';
+export { writeExr } from '../pictures/write-exr';
 export { pack, png, unpack } from '../png';
 export { RENDER_RNA } from '../render-settings';
 export { Action, ALIGN_X, ALIGN_Y, Armature, Blend, BpyError, Camera, Collection, COLORSPACES, Curve, CYCLE_MODES, ID, Image, isObjectData, Light, Material, Mesh, newSpline, NODE_TYPES, NodeGroup, Obj, Scene, ShaderNode, TextCurve, Texture, World, type ActionSlot, type Animation, type BezierPoint, type Cycles, type FCurve, type IdKind, type ImageFile, type Interpolation, type Key, type Modifier, type NlaStrip, socketClass, type GroupSocket, type NodeLink, type NodeTree, type ObjectType, type SocketType, type SocketValue, type Spline } from '../scene';

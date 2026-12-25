@@ -2,7 +2,7 @@
 // glTF's PBR and its extensions; and which color attribute shows on the mesh
 import type { Json } from './gltfread';
 import { evalNotes } from './eval-notes';
-import { channelsOf, encodePicture, pixelsOf } from './image-file';
+import { channelsOf, encodePicture, pixelsOf, pngOfFile } from './image-file';
 import { at, f32 } from './math';
 import { crc32 } from './png';
 import { Image, linkedInput, NodeGroup, type Material, type NodeLink, type ShaderNode, unsupported } from './scene';
@@ -49,8 +49,8 @@ export class Textures {
     const [first] = images;
     if (!first) return -1;
     const whole = images.length === 1 && (sources.length > 1 || sources[0]?.from === undefined) && sources.every((s) => s.from === s.to);
-    // A picture read from a file goes by the file's name, and one read twice is one
-    const name = images.map((i) => (i.path ? i.path.replace(/^.*\//, '').replace(/\.[^.]*$/, '') : i.name)).join('-');
+    // A picture read from a file goes by the file's name, without the extension of a kind glTF holds; one read twice is one
+    const name = images.map((i) => (i.path ? i.path.replace(/^.*\//, '').replace(/\.(png|jpe?g|webp)$/i, '') : i.name)).join('-');
     const id = (i: Image): string => (i.unchanged ? `${i.path || i.name} ${i.unchanged.crc}` : `${i.name}|`);
     // Alpha that nothing is linked to does not keep an image from being a JPEG
     const jpeg = sources.some((s) => s.to === 3) ? undefined : this.jpeg;
@@ -64,12 +64,16 @@ export class Textures {
     };
     const file = whole ? first.unchanged : undefined;
     if (file && jpeg && file.format === 'WEBP') evalNotes.add(`Warning: ${name} is in the file as the WebP it was read from: this bpy cannot read a WebP to make a JPEG of it.`);
-    if (file && !(jpeg && file.format === 'PNG')) return keep(file);
+    // glTF holds these three: a file of another kind is written anew from its pixels
+    const held = file && (file.format === 'PNG' || file.format === 'JPEG' || file.format === 'WEBP');
+    if (held && !(jpeg && file.format === 'PNG')) return keep(file);
     const { width, height } = first;
     if (images.some((i) => i.width !== width || i.height !== height)) throw unsupported(`Exporting images of different sizes in one texture (${name})`, 'Make them the same size.');
     if (whole) {
+      const kept = file && !jpeg ? pngOfFile(file, first.alpha) : undefined;
+      if (kept) return keep({ format: 'PNG', bytes: kept });
       const made = encodePicture(width, height, channelsOf(first), jpeg);
-      if (made.format === 'PNG' && first.pixels instanceof Uint8Array && first.colorspace !== 'Linear Rec.709' && (first.alpha || first.pixels.every((x, i) => i % 4 < 3 || x === 255))) this.drawn.set(first, crc32(made.bytes));
+      if ((!file || held) && made.format === 'PNG' && first.pixels instanceof Uint8Array && first.colorspace !== 'Linear Rec.709' && (first.alpha || first.pixels.every((x, i) => i % 4 < 3 || x === 255))) this.drawn.set(first, crc32(made.bytes));
       return keep(made);
     }
     const channels = Array.from({ length: sources.some((s) => s.to === 3) ? 4 : 3 }, (_, c) => {

@@ -1,7 +1,7 @@
 // The nodes that say what is at a point: where it is, its UVs, colors and images, and the normals that bend it
 import { attributesOf, SIZES } from '../attributes';
 import { toLinear } from '../colors';
-import { pixelsOf } from '../image-file';
+import { floatsOf } from '../image-file';
 import { add, at, cross, dot, length, normalize, normalMatrix, scale, sub, transformDir, transformPoint, type Vec3 } from '../math';
 import { Image, unsupported, type ShaderNode } from '../scene';
 import { facing, normalOf } from './bsdf';
@@ -199,12 +199,6 @@ function fresnel(cos: number, ior: number): number {
   return 0.5 * a * a * (1 + b * b);
 }
 
-/** An image's pixels from 0 to 1, four numbers each */
-function light(image: Image): Float32Array {
-  const pixels = image.pixels.length ? image.pixels : pixelsOf(image);
-  return image.float ? Float32Array.from(pixels) : Float32Array.from(pixels, (x) => x / 255);
-}
-
 function texture(c: NodeCall): Record<string, Column | Columns> {
   const { props, name } = c.node;
   const image = props.get('image');
@@ -213,7 +207,7 @@ function texture(c: NodeCall): Record<string, Column | Columns> {
   const projection = String(props.get('projection'));
   if (projection !== 'FLAT') throw unsupported(`Baking the image texture "${name}" with projection = '${projection}'`, "Use 'FLAT' with the UVs or a Mapping node.");
   const { width: w, height: h } = image;
-  const pixels = c.points.on.once(`image ${image.name}`, () => light(image));
+  const pixels = c.points.on.once(`image ${image.name}`, () => floatsOf(image));
   const extension = String(props.get('extension'));
   const [u, v] = c.linked('Vector') ? c.vector('Vector') : uvAt(c.points, '');
   const wrap = (i: number, size: number): number => {

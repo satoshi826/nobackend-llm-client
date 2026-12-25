@@ -1254,7 +1254,7 @@ result = [failure(f) for f in (load, lambda: load(3), lambda: load("/tmp/none.pn
       'TypeError: BlendDataImages.load(): required parameter "filepath" not specified',
       'TypeError: BlendDataImages.load(): error with argument 1, "filepath" -  Function.filepath expected a string type, not int',
       "RuntimeError: Error: Cannot read '/tmp/none.png': No such file or directory",
-      expect.stringMatching(/^NotImplementedError: Reading \/tmp\/d\.txt, which is no PNG, JPEG or WebP,.*Pillow/s),
+      expect.stringMatching(/^NotImplementedError: Reading \/tmp\/d\.txt, which is no picture this bpy reads,.*Pillow/s),
       expect.stringMatching(/^NotImplementedError: Reading the pixels of a JPEG image.*Pillow/s)
     ]);
   });

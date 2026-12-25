@@ -7,7 +7,7 @@ import { isText, readCurve } from './curve';
 import { readBlend } from './file';
 import { readPicture } from './image';
 import { readKeys, readMesh } from './mesh';
-import { readGroup, readTree } from './nodes';
+import { readGroup, readTree, type Reading } from './nodes';
 import { materialOf, readObject } from './object';
 import { readProps } from './props';
 import { Records, type Rec } from './rec';
@@ -38,7 +38,7 @@ const newOf = (code: string, r: Rec): ID | undefined => {
     case 'LA': return new Light('POINT');
     case 'WO': return new World();
     case 'TE': return new Texture();
-    case 'NT': return r.text('idname') === 'ShaderNodeTree' ? new NodeGroup() : undefined;
+    case 'NT': return ['ShaderNodeTree', 'GeometryNodeTree'].includes(r.text('idname')) && !isSmoothGroup(r) ? new NodeGroup() : undefined;
     case 'GR': return new Collection();
     case 'SC': return new Scene();
     default: return undefined;
@@ -80,6 +80,8 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
     const o = idOf(r);
     return o instanceof Obj ? o : null;
   };
+  const reading: Reading = { idOf, left, unknown: new Set() };
+  known.unknown = reading.unknown;
   // What others are told by comes before them: an object's kind is that of its data, a node's inputs those of its group
   const order = (id: ID) => (id instanceof NodeGroup || id instanceof Armature ? 0 : id instanceof Obj ? 2 : 1);
   for (const [id, r] of [...of].sort(([a], [c]) => order(a) - order(c))) {
@@ -100,7 +102,7 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
     } else if (id instanceof Obj) readObject(r, id, idOf, left);
     else if (id instanceof Material || id instanceof World) {
       const tree = r.to('nodetree');
-      if (tree) Object.assign(id, readTree(tree, idOf, left));
+      if (tree) Object.assign(id, readTree(tree, reading));
       if (id instanceof Material) {
         assign(id, MATERIAL, getProps([r], rnaPlaces('Material')));
         id.diffuseColor = ['r', 'g', 'b', 'a'].map((c) => r.num(c));
@@ -116,11 +118,17 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
       const props = getProps([r], rnaPlaces('Voronoi'));
       assign(id, TEXTURE, new Map([...props, ...getProps([r], rnaPlaces('Clouds'))]));
       id.weights = [r.num('vn_w1'), r.num('vn_w2'), r.num('vn_w3'), r.num('vn_w4')];
-    } else if (id instanceof NodeGroup) readGroup(r, id);
+    } else if (id instanceof NodeGroup) readGroup(r, id, idOf);
     else if (id instanceof Action) readAction(r, id);
     else if (id instanceof Armature) readArmature(r, id);
     else if (id instanceof Collection) readCollection(r, id, idOf);
   }
+  // When all have their sockets, which nodes in them show
+  for (const g of b.node_groups) {
+    const r = of.get(g);
+    if (r) Object.assign(g, readTree(r, reading, g));
+  }
+  if (round(b.node_groups, (g) => g.nodes.flatMap((n) => { const shown = n.props.get('node_tree'); return shown instanceof NodeGroup ? [shown] : []; }))) throw new BrokenFile('its groups of nodes hang on one another in a circle');
   if (round(b.objects, (o) => (o.parent ? [o.parent] : [])) || round(b.collections, (c) => c.children)) throw new BrokenFile('its objects or collections hang on one another in a circle');
   for (const s of b.scenes) {
     const r = of.get(s);

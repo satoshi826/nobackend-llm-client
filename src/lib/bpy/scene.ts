@@ -236,7 +236,8 @@ export class Image extends ID {
   }
 }
 
-export type SocketValue = number | boolean | number[] | string;
+/** An object, material or other ID, or none, where the socket is of one */
+export type SocketValue = number | boolean | number[] | string | ID | null;
 
 /** A socket of a node type: its name, identifier, Blender's socket type, its default and whether it is off */
 export interface SocketType {
@@ -245,19 +246,43 @@ export interface SocketType {
   t: string;
   d?: SocketValue;
   off?: boolean;
+  /** Its class, where that is not the plain one of its type: NodeSocketFloatFactor */
+  c?: string;
+  /** Takes any number of links, in the order of the tree's */
+  many?: boolean;
 }
+export interface Sockets {
+  inputs: SocketType[];
+  outputs: SocketType[];
+}
+/** The class of a socket by its type, after NodeSocket */
+export const SOCKET_CLASSES: Record<string, string | undefined> = {
+  VALUE: 'Float', VECTOR: 'Vector', RGBA: 'Color', SHADER: 'Shader', INT: 'Int', ROTATION: 'Rotation', STRING: 'String', BOOLEAN: 'Bool', MATRIX: 'Matrix', MENU: 'Menu',
+  GEOMETRY: 'Geometry', OBJECT: 'Object', COLLECTION: 'Collection', IMAGE: 'Image', MATERIAL: 'Material', FONT: 'Font', SOUND: 'Sound', BUNDLE: 'Bundle', CLOSURE: 'Closure', CUSTOM: 'Virtual'
+};
+export const socketClass = ({ c, t }: Pick<SocketType, 'c' | 't'>): string => c ?? `NodeSocket${SOCKET_CLASSES[t] ?? 'Virtual'}`;
 /** A shader node type as Blender 5.3 makes one (shader-nodes.json, read from Blender) */
-export interface ShaderNodeType {
+export interface ShaderNodeType extends Sockets {
   type: string;
   name: string;
   world: boolean;
-  inputs: SocketType[];
-  outputs: SocketType[];
   props: Record<string, { t: string; d: unknown; items?: string[]; min?: number; max?: number }>;
   /** Which sockets are on: a 1 or 0 for each input, then each output, by the values of the settings that switch them */
   on?: { by: string[]; when: Record<string, string | undefined> };
 }
-export const NODE_TYPES: Record<string, ShaderNodeType | undefined> = NODES;
+/** Where a new link makes a group a new socket in Blender's window */
+const EXTEND: SocketType = { n: '', id: '__extend__', t: 'CUSTOM' };
+const passing = (t: string, d?: SocketValue, c?: string): Sockets => ({ inputs: [{ n: 'Input', id: 'Input', t, d, c }], outputs: [{ n: 'Output', id: 'Output', t, c }] });
+/** Those that the trees of every kind have. The sockets of a Group Input and a Group Output are those of the group they are in */
+const COMMON_NODES: Record<string, ShaderNodeType> = {
+  NodeGroupInput: { type: 'GROUP_INPUT', name: 'Group Input', world: false, inputs: [], outputs: [EXTEND], props: {} },
+  NodeGroupOutput: { type: 'GROUP_OUTPUT', name: 'Group Output', world: false, inputs: [EXTEND], outputs: [], props: {} },
+  NodeReroute: { type: 'REROUTE', name: 'Reroute', world: false, ...passing('RGBA', [0, 0, 0, 1]), props: {} },
+  NodeFrame: { type: 'FRAME', name: 'Frame', world: false, inputs: [], outputs: [], props: { shrink: { t: 'boolean', d: true }, label_size: { t: 'int', d: 20, min: 1, max: 32767 } } }
+};
+export const NODE_TYPES: Record<string, ShaderNodeType | undefined> = { ...NODES, ...COMMON_NODES };
+/** Whether nodes of a type show a group: what they are given is in `node_tree` */
+export const showsGroup = (idname: string): boolean => idname === 'ShaderNodeGroup' || idname === 'GeometryNodeGroup';
 
 /** A stop of a color ramp */
 export interface RampStop {
@@ -265,7 +290,7 @@ export interface RampStop {
   color: number[];
 }
 
-/** A shader node of a material's or world's tree: its inputs' values by identifier, and its settings */
+/** A node of a tree: its inputs' values by identifier, and its settings */
 export class ShaderNode {
   inputs = new Map<string, SocketValue>();
   props = new Map<string, unknown>();
@@ -276,24 +301,49 @@ export class ShaderNode {
   location: [number, number] = [0, 0];
   label = '';
   select = true;
+  /** Its links go past it: it does nothing */
+  mute = false;
+  hide = false;
+  /** Where it is not the one of its type */
+  width?: number;
+  /** Shown when it has its own color */
+  color?: number[];
+  hasColor = false;
+  /** The frame it is in, from whose corner its place is told */
+  parent?: ShaderNode;
+  /** The group whose tree it is in */
+  group?: NodeGroup;
+  /** What a file calls it, by which modifiers and other files know it; 0 for one that is in none yet */
+  uid = 0;
+  /** The sockets of this one, where its type does not say them */
+  sockets?: Sockets;
   name: string;
   readonly idname: string;
   private readonly made: ShaderNodeType;
-  constructor(name: string, idname: string) {
+  /** unknown: what a file says of a node whose type bpy does not have */
+  constructor(name: string, idname: string, unknown?: ShaderNodeType) {
     this.name = name;
     this.idname = idname;
-    const kind = NODE_TYPES[idname];
+    const kind = NODE_TYPES[idname] ?? unknown;
     if (!kind) throw new BpyError('RuntimeError', `Node type ${idname} undefined`);
     this.made = kind;
-    if (idname === 'ShaderNodeGroup') this.props.set('node_tree', null);
+    if (showsGroup(idname)) this.props.set('node_tree', null);
     this.fillInputs();
     for (const [k, p] of Object.entries(kind.props)) this.props.set(k, typeof p.d === 'number' && p.t === 'float' ? f32(p.d) : p.d);
     if (idname === 'ShaderNodeValToRGB') this.ramp = { stops: [{ position: 0, color: [0, 0, 0, 1] }, { position: 1, color: [1, 1, 1, 1] }], interpolation: 'LINEAR', colorMode: 'RGB' };
   }
-  /** Its type; a Group node has the inputs of its group */
+  /** Whether bpy has its type */
+  get isKnown(): boolean {
+    return NODE_TYPES[this.idname] !== undefined;
+  }
+  /** Its type, with the sockets this one has: a Group node has those of its group */
   get kind(): ShaderNodeType {
-    const group = this.props.get('node_tree');
-    return group instanceof NodeGroup ? { ...this.made, inputs: group.sockets } : this.made;
+    const { made, group } = this;
+    const shown = this.props.get('node_tree');
+    if (shown instanceof NodeGroup) return { ...made, inputs: shown.inputs, outputs: shown.outputs };
+    if (group && this.idname === 'NodeGroupInput') return { ...made, outputs: [...group.inputs, ...made.outputs] };
+    if (group && this.idname === 'NodeGroupOutput') return { ...made, inputs: [...group.outputs, ...made.inputs] };
+    return this.sockets ? { ...made, ...this.sockets } : made;
   }
   get isTexture(): boolean {
     return this.idname.startsWith('ShaderNodeTex') && this.idname !== 'ShaderNodeTexCoord';
@@ -308,20 +358,76 @@ export class ShaderNode {
   fillInputs(): void {
     for (const s of this.kind.inputs) if (s.d !== undefined && !this.inputs.has(s.id)) this.inputs.set(s.id, typeof s.d === 'number' ? f32(s.d) : Array.isArray(s.d) ? f32v(s.d) : s.d);
   }
+  /** Lets go of the values of inputs it has no more */
+  fit(): void {
+    const has = new Set(this.kind.inputs.map((s) => s.id));
+    for (const id of this.inputs.keys()) if (!has.has(id)) this.inputs.delete(id);
+    this.fillInputs();
+  }
+  /** Makes a reroute one of what comes into it */
+  carry({ t, d, c }: SocketType): void {
+    this.sockets = passing(t, d, c);
+    this.inputs.clear();
+    this.fillInputs();
+  }
   outputValue(id: string): SocketValue | undefined {
     return this.outputs.get(id) ?? this.kind.outputs.find((o) => o.id === id)?.d;
   }
 }
 
-/**
- * A group of shader nodes, empty but for its inputs: the glTF exporter reads those of one named glTF Material Output,
- * which a Group node in a material gives values
- */
-export class NodeGroup extends ID {
+/** What a group is given, or gives (out). props: what else is said of it, by Blender's names (min_value, description) */
+export interface GroupSocket extends SocketType {
+  out: boolean;
+  /** The identifier of the panel it is in */
+  panel?: number;
+  props: Map<string, unknown>;
+}
+export interface GroupPanel {
+  id: number;
+  name: string;
+  panel?: number;
+  description: string;
+  closed: boolean;
+}
+/** A group of nodes, which a Group node or a modifier shows */
+export class NodeGroup extends ID implements NodeTree {
   readonly kind = 'node_groups';
-  sockets: SocketType[] = [];
-  /** The number of the next input's identifier */
+  /** ShaderNodeTree or GeometryNodeTree */
+  idname = 'ShaderNodeTree';
+  /** In the order of Blender's list, where the panels of a level come after its sockets */
+  sockets: GroupSocket[] = [];
+  panels: GroupPanel[] = [];
+  /** The number of the next socket's or panel's identifier */
   next = 0;
+  /** Whether Blender's window offers it as a modifier, and as a tool */
+  isModifier = false;
+  isTool = false;
+  nodes: ShaderNode[] = [];
+  links: NodeLink[] = [];
+  activeNode: ShaderNode | null = null;
+  activeTexture: ShaderNode | null = null;
+  get inputs(): GroupSocket[] {
+    return this.sockets.filter((s) => !s.out);
+  }
+  get outputs(): GroupSocket[] {
+    return this.sockets.filter((s) => s.out);
+  }
+  /** What a panel holds, or the group itself, in Blender's order */
+  itemsIn(panel?: number): (GroupSocket | GroupPanel)[] {
+    return [...this.sockets.filter((s) => s.panel === panel), ...this.panels.filter((p) => p.panel === panel)];
+  }
+  /** All of them, each panel followed by what it holds */
+  items(panel?: number): (GroupSocket | GroupPanel)[] {
+    return this.itemsIn(panel).flatMap((x) => ('t' in x ? [x] : [x, ...this.items(x.id)]));
+  }
+  /** Puts them where Blender has them after a change: in a panel, what turns it on is first, then what goes out, then what comes in */
+  arrange(): void {
+    const rank = (s: GroupSocket): number => (s.props.get('is_panel_toggle') === true ? 0 : s.out ? 1 : 2);
+    this.sockets.sort((a, b) => rank(a) - rank(b));
+    const all = this.items();
+    this.sockets = all.flatMap((x) => ('t' in x ? [x] : []));
+    this.panels = all.flatMap((x) => ('t' in x ? [] : [x]));
+  }
 }
 
 /** A tree's nodes and links, as materials and worlds have them */
@@ -457,7 +563,12 @@ export interface NodeLink {
   fromSocket: string;
   to: ShaderNode;
   toSocket: string;
+  mute?: boolean;
 }
+/** Whether an ID has a tree of nodes */
+export const hasNodes = (id: unknown): id is Material | World | NodeGroup => id instanceof Material || id instanceof World || id instanceof NodeGroup;
+/** Whether a group leads to another through the groups in it, or is that one */
+export const leadsTo = (from: NodeGroup, to: NodeGroup): boolean => from === to || from.nodes.some((n) => { const g = n.props.get('node_tree'); return g instanceof NodeGroup && leadsTo(g, to); });
 
 
 export class Collection extends ID {
@@ -961,7 +1072,9 @@ export class Blend {
     list.splice(i, 1);
     this.nextNumber.delete(`${id.kind} ${baseOf(id.name)}`);
     id.removed = true;
-    // Modifiers and constraints that pointed at it point at nothing
+    // Sockets, modifiers and constraints that pointed at it point at nothing
+    for (const n of this.shaderNodes()) for (const [k, v] of n.inputs) if (v === id) n.inputs.set(k, null);
+    for (const g of this.node_groups) for (const s of g.sockets) if (s.d === id) s.d = null;
     for (const o of this.objects) for (const m of [...o.modifiers, ...o.constraints]) for (const [k, v] of m.settings) if (v === id) m.settings.set(k, null);
     if (id instanceof Obj) {
       for (const c of this.everyCollection()) {
@@ -1007,8 +1120,20 @@ export class Blend {
     me.keyName = numbered(name, (n) => this.meshes.some((m) => m !== me && m.data.shapes.length > 0 && m.keyName === n));
   }
 
+  trees(): (Material | World | NodeGroup)[] {
+    return [...this.materials, ...this.worlds, ...this.node_groups];
+  }
+  /** Gives the nodes that show a group, or its sockets, those it has now */
+  fit(group: NodeGroup): void {
+    for (const t of this.trees()) {
+      const nodes = new Set(t.nodes.filter((n) => n.props.get('node_tree') === group || (n.group === group && (n.idname === 'NodeGroupInput' || n.idname === 'NodeGroupOutput'))));
+      if (!nodes.size) continue;
+      for (const n of nodes) n.fit();
+      t.links = t.links.filter((l) => !(nodes.has(l.from) && !l.from.kind.outputs.some((s) => s.id === l.fromSocket)) && !(nodes.has(l.to) && !l.to.kind.inputs.some((s) => s.id === l.toSocket)));
+    }
+  }
   private shaderNodes(): ShaderNode[] {
-    return [...this.materials, ...this.worlds].flatMap((t) => t.nodes);
+    return this.trees().flatMap((t) => t.nodes);
   }
 
   /** How many users an ID has, as Blender counts them for the cases scripts read */

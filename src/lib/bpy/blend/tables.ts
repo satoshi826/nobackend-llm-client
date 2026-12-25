@@ -86,11 +86,15 @@ export const constraintType = typed(constraintKind, DNA.constraints, (k) => k.ow
 /** The numbers of the choices of Cycles' settings */
 export const cyclesChoices = (setting: string): Record<string, unknown> => fieldsOf(fieldsOf(DNA.cycles)[setting]);
 
-/** The number and the struct of a socket's value, by the class of the socket */
-export const socketKind = (idname: string): { type: number; struct?: string } => {
-  const [type, struct] = rowOf(fieldsOf(DNA.sockets)[idname]);
-  return { type: Number(type ?? 0), ...(typeof struct === 'string' && { struct }) };
+/** The number and the struct of a socket's value, its type, and what more that struct holds, by the class of the socket */
+export const socketKind = (idname: string): { type: number; struct?: string; t: string; own: Fields } => {
+  // One bpy does not know is taken for the plain one its name begins with
+  const known = fieldsOf(DNA.sockets);
+  const [type, struct, t, own] = rowOf(known[idname] ?? known[Object.keys(known).find((k) => idname.startsWith(k)) ?? '']);
+  return { type: Number(type ?? 0), ...(typeof struct === 'string' && { struct }), t: typeof t === 'string' ? t : 'CUSTOM', own: fields(own) };
 };
+/** The type of a socket by the number of it in a file */
+export const socketType = (type: number): string => Object.keys(DNA.sockets).map(socketKind).find((k) => k.type === type)?.t ?? 'CUSTOM';
 
 /** A block as another file had it: its struct and what each of these held, where `{ '@': n }` points at the n-th block; or a text; or pointers */
 export type Copied = [string, Fields[]] | [string] | [{ '@': number[] }];

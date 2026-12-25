@@ -97,13 +97,27 @@ export function faults(bytes: Uint8Array, like: Uint8Array, full: Set<string>): 
       } else if (kind !== p.type && !ANY.has(p.type)) out.add(`leads to ${kind}, not ${p.type}: ${name}`);
     }
   });
-  meshes(new Records(file), out);
+  const all = new Records(file);
+  meshes(all, out);
+  for (const r of all.ids) for (const tree of r.struct.name === 'bNodeTree' ? [r] : r.has('nodetree') ? r.many('nodetree') : []) links(tree, `the nodes of ${r.inner('id').text('name')}`, out);
   eachStruct(sdna, blocks, (struct, b, start) => {
     if (struct.name !== 'PackedFile') return;
     const r = new Rec(sdna, struct, b.data, start);
     if (r.num('size') > (at.get(r.pointer('data'))?.data.length ?? 0)) out.add('a packed file is longer than its data');
   });
   return [...out];
+}
+
+/** Whether the links and frames of a tree are between its own nodes and their sockets, and each node has a number of its own */
+function links(tree: Rec, name: string, out: Set<string>): void {
+  const nodes = new Map(tree.list('nodes').map((n) => [n.home, n]));
+  if (new Set([...nodes.values()].map((n) => n.num('identifier'))).size !== nodes.size) out.add(`${name}: two of one number`);
+  for (const n of nodes.values()) if (n.pointer('parent') && !nodes.has(n.pointer('parent'))) out.add(`${name}: a frame that is not in the tree`);
+  for (const l of tree.list('links')) {
+    for (const [node, socket, list] of [['fromnode', 'fromsock', 'outputs'], ['tonode', 'tosock', 'inputs']] as const) {
+      if (!nodes.get(l.pointer(node))?.list(list).some((s) => s.home === l.pointer(socket))) out.add(`${name}: a link to no socket of the tree`);
+    }
+  }
 }
 
 /** Whether the arrays of each mesh are as long as its counts say, and lead to elements it has */

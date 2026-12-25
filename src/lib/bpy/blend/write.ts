@@ -69,17 +69,17 @@ export function writeBlendFile(b: Blend, known?: Known): Written {
   put(b.armatures, (a, id) => writeArmature(w, a, id));
   put(b.materials, (m, id) => {
     const [r, g, bl, a] = m.diffuseColor;
-    const rec = w.one('Material', { id, r, g, b: bl, a, nodetree: writeTree(w, m, m, 'Shader Nodetree') });
+    const rec = w.one('Material', { id, r, g, b: bl, a, nodetree: writeTree(w, m, m, 'Shader Nodetree', left) });
     setProps([rec], rnaPlaces('Material'), propsOf(m, MATERIAL));
     return rec;
   });
-  put(b.worlds, (o, id) => writeWorld(w, o, id));
+  put(b.worlds, (o, id) => writeWorld(w, o, id, left));
   put(b.cameras, (c, id) => {
     const rec = w.one('Camera', { id });
     setProps([rec], rnaPlaces('Camera'), propsOf(c, CAMERA));
     return rec;
   });
-  put(b.lights, (l, id) => writeLight(w, l, id));
+  put(b.lights, (l, id) => writeLight(w, l, id, left));
   put(b.images, (i, id) => writeImage(w, i, id));
   put(b.textures, (t, id) => {
     const rec = w.one('Tex', { id });
@@ -87,7 +87,7 @@ export function writeBlendFile(b: Blend, known?: Known): Written {
     setProps([rec], rnaPlaces('Voronoi'), [...propsOf(t, TEXTURE), ...t.weights.map((x, i): [string, unknown] => [`weight_${i + 1}`, x])]);
     return rec;
   });
-  put(b.node_groups, (g, id) => writeGroup(w, g, id));
+  put(b.node_groups, (g, id) => writeGroup(w, g, id, left));
   if (w.has(smooth) && !known?.ids.has(smooth)) w.id('NT', smoothGroup(w), w.of(smooth));
   put(b.actions, (a, id) => writeAction(w, a, id));
   const file = w.file(VERSION);
@@ -96,18 +96,18 @@ export function writeBlendFile(b: Blend, known?: Known): Written {
 export const takenIn = (blocks: Block[]): Set<bigint> => new Set(blocks.map((b) => b.address));
 const slots = (w: BlendWriter, { materials }: Mesh | Curve): Fields => ({ mat: w.pointers(materials.map(w.of)), totcol: materials.length });
 
-function writeWorld(w: BlendWriter, o: World, id: Fields): Rec {
+function writeWorld(w: BlendWriter, o: World, id: Fields, left: Set<string>): Rec {
   const [horr, horg, horb] = o.color;
-  return w.one('World', { id, horr, horg, horb, nodetree: writeTree(w, o, o, 'World Nodetree') });
+  return w.one('World', { id, horr, horg, horb, nodetree: writeTree(w, o, o, 'World Nodetree', left) });
 }
 /** With the nodes Blender gives a new light: bpy has none */
-function writeLight(w: BlendWriter, l: Light, id: Fields): Rec {
+function writeLight(w: BlendWriter, l: Light, id: Fields, left: Set<string>): Rec {
   const [r, g, b] = l.color;
   const [from, to] = [new ShaderNode('Emission', 'ShaderNodeEmission'), new ShaderNode('Light Output', 'ShaderNodeOutputLight')];
   from.inputs.set('Color', [1, 1, 1, 1]);
   from.location = [-200, 100];
   to.location = [200, 100];
-  const rec = w.one('Lamp', { id, r, g, b, nodetree: writeTree(w, { nodes: [from, to], links: [{ from, fromSocket: 'Emission', to, toSocket: 'Surface' }], activeNode: null, activeTexture: null }, l, 'Shader Nodetree') });
+  const rec = w.one('Lamp', { id, r, g, b, nodetree: writeTree(w, { nodes: [from, to], links: [{ from, fromSocket: 'Emission', to, toSocket: 'Surface' }], activeNode: null, activeTexture: null }, l, 'Shader Nodetree', left) });
   setProps([rec], rnaPlaces('Light'), propsOf(l, LIGHT));
   for (const [part, table] of LIGHT_PARTS) setProps([rec], rnaPlaces(part), propsOf<Light>(l, table));
   return rec;

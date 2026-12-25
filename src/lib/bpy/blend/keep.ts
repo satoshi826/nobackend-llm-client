@@ -219,7 +219,11 @@ class Merge {
       else if (this.ourDna.byName.has(f.type)) for (let i = 0; i < f.count; i++) this.pair(o.inner(name, i), b.inner(name, i), a.inner(name, i));
       // Of properties the file has some that bpy does not know
       else if (name === 'len' && o.struct.name === PROPERTY) o.set({ len: o.num(name) + a.num(name) - b.num(name) });
-      else if (!sameBytes(b.bytes(name), a.bytes(name))) o.copy(a, name);
+      else if (!sameBytes(b.bytes(name), a.bytes(name))) {
+        // Of a flag, only the bits that changed: bpy does not know them all
+        if (name.endsWith('flag') && f.count === 1 && !this.ourDna.byName.has(f.type)) o.set({ [name]: o.num(name) ^ a.num(name) ^ b.num(name) });
+        else o.copy(a, name);
+      }
     }
   }
   private pairPointer(o: Rec, b: Rec, a: Rec, f: Field): void {
@@ -292,6 +296,11 @@ class Merge {
       if (!struct) return [];
       return [new Rec(this.dna, struct, block.data, 0, undefined, r.home)];
     });
+    // What was taken out, for what still leads to a part of it: a link to a socket of a node
+    bs.forEach((y, i) => {
+      const x = ka.includes(kb[i] ?? '') ? undefined : os[ko.indexOf(kb[i] ?? '')];
+      if (x) this.remember(x, y);
+    });
     // In the order the file has, which may be another than ours
     if (ka.join() === kb.join() && members.every((r) => os.includes(r))) return;
     // What bpy did not take stays behind what it stood behind
@@ -303,6 +312,18 @@ class Merge {
     members.forEach((r, i) => r.link().set({ next: members[i + 1]?.home ?? 0n, prev: members[i - 1]?.home ?? 0n }));
     o.inner(name).set({ first: members[0]?.home ?? 0n, last: members.at(-1)?.home ?? 0n });
   }
+  private remember(o: Rec, b: Rec): void {
+    if (o.home && b.home) this.was.set(b.home, o.home);
+    for (const { name, type, pointer } of b.struct.fields.values()) {
+      if (pointer || type !== 'ListBase' || !o.has(name)) continue;
+      const [os, bs] = [o.list(name), b.list(name)];
+      const [ko, kb] = [this.keys(os), this.keys(bs, this.was)];
+      bs.forEach((y, i) => {
+        const x = os[ko.indexOf(kb[i] ?? '')];
+        if (x) this.remember(x, y);
+      });
+    }
+  }
   /** What tells the members of a list apart, as the file has it: the same for the same member in all three */
   private keys(members: Rec[], turned = new Map<bigint, bigint>()): string[] {
     const seen = new Map<string, number>();
@@ -310,7 +331,9 @@ class Merge {
       const head = r.link();
       const name = NAMES.find((n) => head.has(n));
       const lead = LEADS.find((n) => head.has(n));
-      const key = lead ? String(turned.get(head.pointer(lead)) ?? head.pointer(lead)) : name ? (head.struct.fields.get(name)?.pointer ? head.line(name) : head.text(name)) : '';
+      const to = (n: string) => String(turned.get(head.pointer(n)) ?? head.pointer(n));
+      // A socket may have links from several others
+      const key = lead ? (head.has('fromsock') ? `${to('fromsock')} ` : '') + to(lead) : name ? (head.struct.fields.get(name)?.pointer ? head.line(name) : head.text(name)) : '';
       seen.set(key, (seen.get(key) ?? 0) + 1);
       return `${key} ${seen.get(key)}`;
     });

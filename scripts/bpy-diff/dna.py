@@ -21,6 +21,8 @@ def table(name):
 
 
 NODES, MODIFIERS, CONSTRAINTS, RENDER = table("shader-nodes.json"), table("modifier-rna.json"), table("constraint-rna.json"), table("render-rna.json")
+# Those that every kind of tree has: COMMON_NODES in scene.ts
+NODES.update({"NodeGroupInput": {"props": {}}, "NodeGroupOutput": {"props": {}}, "NodeReroute": {"props": {}}, "NodeFrame": {"props": {"shrink": {}, "label_size": {}}}})
 
 # Reading a file --------------------------------------------------------------------------------------------------
 
@@ -199,6 +201,27 @@ for idname in NODES:
 tree = D.node_groups.new("NG", "ShaderNodeTree")
 for kind in ("Float", "Color", "Vector", "Shader"):
     tree.interface.new_socket(kind, in_out="INPUT", socket_type=f"NodeSocket{kind}")
+# A socket of every class
+classes = D.node_groups.new("Classes", "GeometryNodeTree")
+SUBTYPES = "NONE PIXEL PERCENTAGE FACTOR MASS ANGLE TIME TIME_ABSOLUTE DISTANCE WAVELENGTH COLOR_TEMPERATURE FREQUENCY UNSIGNED TRANSLATION DIRECTION VELOCITY ACCELERATION EULER XYZ FILE_PATH".split()
+for kind in "Float Int Bool Vector IntVector Color Rotation Matrix String Menu Geometry Object Collection Image Material Font Sound Bundle Closure".split():
+    for size in (2, 3, 4) if "Vector" in kind else (0,):
+        for sub in SUBTYPES:
+            try:
+                s = classes.interface.new_socket(kind, in_out="INPUT", socket_type=f"NodeSocket{kind}")
+            except TypeError:
+                break
+            try:
+                if size:
+                    s.dimensions = size
+                if sub != "NONE":
+                    s.subtype = sub
+            except (TypeError, AttributeError):
+                classes.interface.remove(s)
+socket_types = {s.bl_idname: s.type for s in classes.nodes.new("NodeGroupInput").outputs}
+socket_types.update({s.bl_idname: s.type for n in nodes.values() for s in [*n.inputs, *n.outputs]})
+face = classes.interface.items_tree[0]
+face_panel = classes.interface.new_panel("P")
 modifiers = {t: ob.modifiers.new(t, t) for t in MODIFIERS if t != "NODES"}
 constraints = {t: ob.constraints.new(t) for t in CONSTRAINTS}
 bone_constraint = pose_bone.constraints.new("IK")
@@ -457,6 +480,8 @@ rna = {
     "RenderSettings": mapped("RenderSettings", scene.render, "resolution_x resolution_y resolution_percentage pixel_aspect_x pixel_aspect_y fps fps_base".split(), Memory(scene.as_pointer(), "Scene")),
     "BakeSettings": mapped("BakeSettings", scene.render.bake, RENDER["BakeSettings"], Memory(scene.as_pointer(), "Scene")),
     "UnitSettings": mapped("UnitSettings", scene.unit_settings, "system scale_length system_rotation length_unit mass_unit use_separate".split(), Memory(scene.as_pointer(), "Scene")),
+    "Interface": mapped("Interface", face, "hide_value hide_in_modifier force_non_field is_panel_toggle layer_selection_field menu_expanded optional_label attribute_domain default_input structure_type".split(), Memory(face.as_pointer(), "bNodeTreeInterfaceSocket")),
+    "Panel": mapped("Panel", face_panel, ["default_closed"], Memory(face_panel.as_pointer(), "bNodeTreeInterfacePanel")),
     "Image": mapped("Image", image, "alpha_mode filepath_raw".split(), Memory(image.as_pointer(), "Image")),
 }
 
@@ -547,7 +572,8 @@ for b in file.blocks:
     s = holds(dna, "bNodeSocket", b[4], 0)
     (at,) = struct.unpack_from("<Q", b[4], next(o for f, _, _, o, _ in flat("bNodeSocket") if f == "default_value"))
     value = file.by.get(at)
-    socket_table.setdefault(s["idname"], [s.get("type", 0), file.name(value) if value else None])
+    own = holds(dna, file.name(value), value[4], 0) if value else {}
+    socket_table.setdefault(s["idname"], [s.get("type", 0), file.name(value) if value else None, socket_types.get(s["idname"], "CUSTOM"), {k: own[k] for k in ("subtype", "dimensions") if k in own}])
 
 # The scene, with the settings that hang on it: Blender needs those of the tools
 DROP |= AWAY

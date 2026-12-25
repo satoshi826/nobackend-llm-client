@@ -24,6 +24,8 @@ export interface Known {
   taken: ReadonlySet<bigint>;
   /** The pictures that were read from files beside it: they stay there */
   beside?: ReadonlyMap<ID, ImageFile>;
+  /** The nodes in it whose types bpy does not have */
+  unknown?: ReadonlySet<object>;
 }
 
 export class BlendWriter {
@@ -39,10 +41,12 @@ export class BlendWriter {
   /** The font of all texts */
   readonly font: bigint;
   readonly beside: ReadonlyMap<ID, ImageFile>;
+  readonly unknown: ReadonlySet<object>;
   /** What has a block of its own, among all that is pointed at */
   private readonly heads: Set<bigint>;
-  constructor(dna: Sdna, { ids, keys, font, taken, beside }: Known = { ids: new Map(), keys: new Map(), taken: new Set() }) {
+  constructor(dna: Sdna, { ids, keys, font, taken, beside, unknown }: Known = { ids: new Map(), keys: new Map(), taken: new Set() }) {
     this.beside = beside ?? new Map();
+    this.unknown = unknown ?? new Set();
     this.heads = new Set([...ids.values(), ...(font ? [font] : [])]);
     this.dna = dna;
     this.known = new Map(ids);
@@ -168,6 +172,6 @@ export class BlendWriter {
   }
   /** Where everything is, for the next time these are saved over this file */
   now(): Omit<Known, 'taken'> {
-    return { ids: new Map([...this.known].filter(([, at]) => this.heads.has(at))), keys: this.keys, ...(this.heads.has(this.font) && { font: this.font }), beside: this.beside };
+    return { ids: new Map([...this.known].filter(([, at]) => this.heads.has(at))), keys: this.keys, ...(this.heads.has(this.font) && { font: this.font }), beside: this.beside, unknown: this.unknown };
   }
 }

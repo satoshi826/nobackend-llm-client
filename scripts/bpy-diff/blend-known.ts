@@ -25,6 +25,7 @@ export const ROUND: Known[] = [
   { what: /^objects:[^/]*\/(field|collision):/, why: 'bpy has no physics; the startup file’s objects have settings of it that do nothing' },
   { what: /^images:.*\/(generated_\w+|is_generated_tile):/, why: 'What an image is generated from does not show when it has a picture of its own' },
   { what: /\/(auto_texspace|use_auto_texspace|texspace_\w+):/, why: 'bpy has no texture space' },
+  { what: /^node_groups:[^/]*\/interface\/(active_index|.*\/select):/, why: 'bpy does not have which socket of a group is selected in the list of them' },
   { what: /\/channelbags\/\d+\/groups:|\/fcurves\/\d+\/color_mode:|\/use_sync_length:/, why: 'bpy has no groups and colors of F-curves, and no strips that keep the length of their action' },
   { what: /\/collections(_all)?:/, why: 'bpy has no collections of bones' },
   { what: /\/(bbone_[xz]|custom_shape_scale_xyz|use_custom_shape_bone_size|relation_line_position|show_in_front):/, why: 'How bones are drawn in Blender’s window' },
@@ -37,7 +38,6 @@ export const ROUND: Known[] = [
   { in: ['66'], what: /^node_groups:Smooth by Angle\//, why: 'The nodes of this modifier are our own, which do the same' },
   { in: ['80'], what: /\/mesh\/color:/, why: 'The name of the active color is that of none the mesh has' },
   { in: ['97'], what: /\/active_shape_key_index:/, why: 'The index left on an object whose mesh has no shape keys, which selects nothing' },
-  { in: ['118'], what: /^materials:Cut\/node_tree\/nodes:|^node_groups:glTF Material Output\/nodes:|\/nodes\/\d+\/width:/, why: 'bpy has no frames, no nodes inside groups and no widths of nodes' },
   { in: ['118'], what: /\/use_(raytrace|screen)_refraction:/, why: 'bpy does not have these of a material' },
   { in: ['119'], what: /custom_normals?:/, why: 'Custom normals of a mesh without faces, which are none' },
   { in: ['121'], what: /\/keyframe_points\/\d+\/(back|amplitude|period):/, why: 'bpy does not have these: they are written as those of a new key' }

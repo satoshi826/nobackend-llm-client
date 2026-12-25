@@ -25,7 +25,7 @@ SKIP = set(
     vertex_colors uv_layers skin_vertices vertex_creases edge_creases matrix_world bound_box dimensions animation_data view_layers"""
     # The same again
     """ children_recursive group sampled_points total_vert_sel total_edge_sel total_face_sel texture_space_location texture_space_size
-    transform_orientation_slots uv_layer_clone uv_layer_stencil pixels packed_file packed_files frame_duration node links"""
+    transform_orientation_slots uv_layer_clone uv_layer_stencil pixels packed_file packed_files frame_duration node links enum_definition"""
     # How it was last looked at
     """ view_center internal_links dimensions_cache select_control_point select_left_handle select_right_handle sort_index parented_sort_index""".split()
 )

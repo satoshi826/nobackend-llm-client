@@ -560,7 +560,7 @@ result = [min(before) > 0.88, max(before) < 1.12, max(before) - min(before) > 0.
     expect(r).toEqual([true, true, true, true, 1, expect.stringMatching(/WOOD.*CLOUDS.*mathutils\.noise/)]);
   });
 
-  test("a group's thickness makes glass solid in the file, the same one again from a saved file; nodes in a group are refused", () => {
+  test("a group's thickness makes glass solid in the file, the same one again from a saved file", () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)
 g = bpy.data.node_groups.new("glTF Material Output", "ShaderNodeTree")
@@ -578,10 +578,73 @@ def error(f):
         f()
     except NotImplementedError as e:
         return str(e)
-result = [n.node_tree == g, g.users, n.inputs["Thickness"].default_value, repr(g), isinstance(g, bpy.types.ShaderNodeTree), error(lambda: g.nodes.new("NodeGroupInput")), error(lambda: bpy.data.node_groups.new("G", "GeometryNodeTree"))]
+result = [n.node_tree == g, g.users, n.inputs["Thickness"].default_value, repr(g), isinstance(g, bpy.types.ShaderNodeTree), error(lambda: bpy.data.node_groups.new("G", "GeometryNodeTree"))]
 bpy.data.node_groups.remove(g)
 result.append([n.node_tree, len(n.inputs)])`);
-    expect(r).toEqual([true, 2, 0.25, "bpy.data.node_groups['glTF Material Output']", true, expect.stringMatching(/in the material itself/), expect.stringMatching(/bmesh/), [null, 0]]);
+    expect(r).toEqual([true, 2, 0.25, "bpy.data.node_groups['glTF Material Output']", true, expect.stringMatching(/bmesh/), [null, 0]]);
+  });
+
+  test('a group of nodes has nodes, links and sockets that go out, which what shows it has, and a saved file too', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+D = bpy.data
+g = D.node_groups.new("Rough", "ShaderNodeTree")
+face = g.interface
+panel = face.new_panel("Fine", description="Small things", default_closed=True)
+scale = face.new_socket("Scale", in_out="INPUT", socket_type="NodeSocketFloat", parent=panel)
+scale.subtype, scale.min_value, scale.default_value = "FACTOR", 0.5, 2
+face.new_socket("Tint", in_out="INPUT", socket_type="NodeSocketColor")
+face.new_socket("Out", in_out="OUTPUT", socket_type="NodeSocketFloat")
+start, noise, bend, end, box = [g.nodes.new(n) for n in ("NodeGroupInput", "ShaderNodeTexNoise", "NodeReroute", "NodeGroupOutput", "NodeFrame")]
+box.location = (10, 20)
+noise.location = (100, 100)
+noise.parent = box
+g.links.new(start.outputs["Scale"], noise.inputs["Scale"])
+g.links.new(noise.outputs[0], bend.inputs[0])
+g.links.new(bend.outputs[0], end.inputs["Out"]).is_muted = True
+noise.mute = True
+outer = D.node_groups.new("Outer", "ShaderNodeTree")
+within = outer.nodes.new("ShaderNodeGroup")
+within.node_tree = g
+self_shown = g.nodes.new("ShaderNodeGroup")
+self_shown.node_tree = outer
+m = D.materials.new("M")
+n = m.node_tree.nodes.new("ShaderNodeGroup")
+n.node_tree = g
+m.node_tree.links.new(n.outputs["Out"], m.node_tree.nodes["Principled BSDF"].inputs["Roughness"])
+n.inputs["Scale"].default_value = 7
+D.materials["M"].use_fake_user = outer.use_fake_user = True
+def said():
+    g, m = D.node_groups["Rough"], D.materials["M"]
+    n = m.node_tree.nodes["Group"]
+    noise = g.nodes["Noise Texture"]
+    s = g.interface.items_tree["Scale"]
+    return [
+        [(i.name, i.item_type, i.index, i.position, i.parent.name if i.parent else None) for i in g.interface.items_tree],
+        [s.identifier, s.default_value, s.min_value, s.subtype, s.bl_socket_idname, s.in_out, g.interface.items_tree["Fine"].default_closed],
+        [(x.name, x.bl_idname) for x in g.nodes["Group Input"].outputs], [(x.name, x.bl_idname) for x in g.nodes["Group Output"].inputs],
+        [(l.from_node.name, l.from_socket.name, l.to_node.name, l.to_socket.name, l.is_muted) for l in g.links],
+        [noise.parent.name, list(noise.location), noise.mute, g.nodes["Reroute"].socket_idname, g.nodes["Group"].node_tree],
+        [n.inputs["Scale"].default_value, [l.from_socket.name for l in m.node_tree.links], g.users],
+    ]
+before = said()
+result = [before]
+for kind in ("glb", "blend"):
+    bpy.ops.wm.save_as_mainfile(filepath=f"/tmp/groups.{kind}")
+    bpy.ops.wm.open_mainfile(filepath=f"/tmp/groups.{kind}")
+    result.append(said() == before)
+g = D.node_groups["Rough"]
+g.interface.remove(g.interface.items_tree["Out"])
+g.interface.remove(g.interface.items_tree["Fine"])
+result.append([[i.name for i in g.interface.items_tree], len(g.links), len(D.materials["M"].node_tree.links), len(D.materials["M"].node_tree.nodes["Group"].outputs)])`);
+    expect(r).toEqual([[
+      [['Out', 'SOCKET', 0, 0, null], ['Tint', 'SOCKET', 1, 1, null], ['Fine', 'PANEL', 2, 2, null], ['Scale', 'SOCKET', 3, 0, 'Fine']],
+      ['Socket_1', 2, 0.5, 'FACTOR', 'NodeSocketFloatFactor', 'INPUT', true],
+      [['Tint', 'NodeSocketColor'], ['Scale', 'NodeSocketFloatFactor'], ['', 'NodeSocketVirtual']], [['Out', 'NodeSocketFloat'], ['', 'NodeSocketVirtual']],
+      [['Group Input', 'Scale', 'Noise Texture', 'Scale', false], ['Noise Texture', 'Factor', 'Reroute', 'Input', false], ['Reroute', 'Output', 'Group Output', 'Out', true]],
+      ['Frame', [90, 80], true, 'NodeSocketFloat', null],
+      [7, ['BSDF', 'Out'], 2]
+    ], true, true, [['Tint', 'Scale'], 2, 1, 0]]);
   });
 
   test('holes_fill closes each hole of up to so many sides, as the faces beside it run and look', () => {

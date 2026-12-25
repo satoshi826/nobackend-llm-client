@@ -11,7 +11,7 @@ import { saveOver } from '../../src/lib/bpy/blend/keep';
 import { readBlendFile } from '../../src/lib/bpy/blend/read';
 import { writeBlendFile } from '../../src/lib/bpy/blend/write';
 import { SMOOTH_BY_ANGLE } from '../../src/lib/bpy/modifiers';
-import { Mesh, Obj, type Blend } from '../../src/lib/bpy/scene';
+import { Mesh, Obj, ShaderNode, type Blend } from '../../src/lib/bpy/scene';
 import { messageOf } from '../../src/lib/parse';
 import { faults, neverEmpty } from './blend-check';
 import { OURS, ROUND, type Known } from './blend-known';
@@ -170,6 +170,35 @@ const EDITS: Record<string, { edit: (b: Blend) => void; changes: string[] }> = {
   'without its material': {
     edit: (b) => b.materials.filter((m) => m.name === 'Material').forEach((m) => b.remove(m)),
     changes: ['evaluated:Cube', 'materials:Material', 'meshes:Cube/materials', 'objects:Cube/active_material', 'objects:Cube/material_slots/#/material', 'objects:Cube/material_slots/#/name']
+  },
+  'in a group of geometry nodes': {
+    edit: (b) => {
+      const g = b.node_groups.find((x) => x.name === 'Inner');
+      const node = (idname: string): ShaderNode => {
+        const n = g?.nodes.find((x) => x.idname === idname);
+        if (!n) throw new Error(`no node ${idname}`);
+        return n;
+      };
+      if (!g) return;
+      // Nodes of types bpy does not have, too: a value, a link, another in the place of one
+      node('GeometryNodeSetPosition').inputs.set('Selection', false);
+      const gone = node('GeometryNodeObjectInfo');
+      g.links = g.links.filter((l) => l.from !== gone && l.to !== gone);
+      const bend = new ShaderNode('Bend', 'NodeReroute');
+      bend.group = g;
+      bend.carry({ n: '', id: '', t: 'GEOMETRY' });
+      g.nodes = g.nodes.map((n) => (n === gone ? bend : n));
+      g.links.push({ from: node('GeometryNodeSetPosition'), fromSocket: 'Geometry', to: bend, toSocket: 'Input' });
+      for (const s of g.sockets) if (s.n === 'Turn') s.d = 1;
+      g.sockets.push({ n: 'Count', id: `Socket_${g.next++}`, t: 'INT', d: 4, out: false, props: new Map() });
+      g.arrange();
+      b.fit(g);
+    },
+    changes: [
+      'node_groups:Inner/interface/items_tree', 'node_groups:Inner/interface/root_panel/interface_items',
+      ...['', 'color_tag', 'inputs', 'inputs/#/default_value', 'inputs/#/inferred_structure_type', 'inputs/#/is_linked', 'name', 'outputs', 'outputs/#/inferred_structure_type', 'socket_idname', 'transform_space', 'type', 'width'].map((k) => `node_groups:Inner/nodes/#/${k}`),
+      'node_groups:Scatter/nodes/#/inputs'
+    ]
   },
   resized: {
     edit: (b) => {

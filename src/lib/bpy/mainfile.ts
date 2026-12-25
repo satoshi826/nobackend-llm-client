@@ -15,8 +15,8 @@ import { f32v, invert, mul, type Mat4 } from './math';
 import { MeshData } from './mesh';
 import { placeAt } from './placed';
 import { crc32, deflate, inflate } from './png';
-import { fromBase64, toBase64 } from './values';
-import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, ID, Image, isObjectData, Light, Material, Mesh, NodeGroup, Obj, Scene, ShaderNode, TextCurve, Texture, World, type IdKind } from './scene';
+import { fromBase64, isRecord, toBase64 } from './values';
+import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, hasNodes, ID, Image, isObjectData, Light, Material, Mesh, NodeGroup, Obj, Scene, ShaderNode, TextCurve, Texture, World, type IdKind, type SocketType, type SocketValue } from './scene';
 
 export const MAINFILE_VERSION = 1;
 const KINDS: IdKind[] = ['images', 'meshes', 'curves', 'armatures', 'materials', 'cameras', 'lights', 'worlds', 'textures', 'node_groups', 'actions', 'collections', 'objects', 'scenes'];
@@ -107,10 +107,11 @@ function fieldsOf(blend: Blend, o: object): Json {
   for (const [k, v] of Object.entries(o)) {
     // A file opens in object mode
     if (k === 'activeNode' || k === 'activeTexture' || k === 'kind' || k === 'name' || k === 'removed' || k === 'mode' || k === 'editBones') continue;
-    if ((o instanceof Material || o instanceof World) && k === 'links') {
+    if (hasNodes(o) && k === 'links') {
       const nodes = o.nodes;
       for (const a of ['activeNode', 'activeTexture'] as const) out[a] = o[a] && nodes.indexOf(o[a]);
-      out.links = o.links.map((l) => ({ from: nodes.indexOf(l.from), fromSocket: l.fromSocket, to: nodes.indexOf(l.to), toSocket: l.toSocket }));
+      out.links = o.links.map((l) => ({ ...l, from: nodes.indexOf(l.from), to: nodes.indexOf(l.to) }));
+      if (nodes.some((n) => n.parent)) out.frames = nodes.map((n) => (n.parent ? nodes.indexOf(n.parent) : -1));
       continue;
     }
     out[k] = encode(blend, v);
@@ -128,7 +129,7 @@ function encode(blend: Blend, v: unknown): unknown {
   if (v instanceof Uint8Array) return { $bytes: toBase64(deflate(v)) };
   if (v instanceof Float32Array) return { $floats: toBase64(deflate(new Uint8Array(v.buffer, v.byteOffset, v.byteLength))) };
   if (v instanceof MeshData) return { $mesh: encodeMesh(v) };
-  if (v instanceof ShaderNode) return { $node: { name: v.name, idname: v.idname, location: v.location, label: v.label, ...(!v.select && { select: false }), inputs: [...v.inputs], props: [...v.props].map(([k, x]) => [k, encode(blend, x)]), ...(v.outputs.size && { outputs: [...v.outputs] }), ...(v.ramp ? { ramp: v.ramp } : {}) } };
+  if (v instanceof ShaderNode) return { $node: { name: v.name, idname: v.idname, location: v.location, label: v.label, ...(!v.select && { select: false }), ...(v.mute && { mute: true }), ...(v.hide && { hide: true }), width: v.width, color: v.color, ...(v.hasColor && { hasColor: true }), sockets: encode(blend, v.isKnown ? v.sockets : { inputs: v.kind.inputs, outputs: v.kind.outputs }), inputs: [...v.inputs].map(([k, x]) => [k, encode(blend, x)]), props: [...v.props].map(([k, x]) => [k, encode(blend, x)]), ...(v.outputs.size && { outputs: [...v.outputs] }), ...(v.ramp ? { ramp: v.ramp } : {}) } };
   if (v instanceof Map) {
     const entries: [unknown, unknown][] = [...v.entries()];
     return { $map: entries.map(([k, x]) => [k, encode(blend, x)]) };
@@ -263,6 +264,11 @@ function restore(blend: Blend, data: Json): void {
     }
   }
   blend.scene = blend.scenes.find((s) => s.name === obj(data.view).scene) ?? blend.scenes[0] ?? blend.newScene('Scene');
+  const valueOf = (v: unknown): SocketValue | undefined => {
+    const x = decode(v);
+    return x === null || x instanceof ID || typeof x === 'number' || typeof x === 'boolean' || typeof x === 'string' ? x : Array.isArray(x) ? x.map((y) => numOr(y, 0)) : undefined;
+  };
+  const socketsOf = (v: unknown): SocketType[] => arr(v).map(obj).map((s) => ({ n: String(s.n), id: String(s.id), t: String(s.t), ...(s.d !== undefined && { d: valueOf(s.d) }), ...(s.off === true && { off: true }), ...(typeof s.c === 'string' && { c: s.c }), ...(s.many === true && { many: true }) }));
   const decode = (v: unknown): unknown => {
     if (v === null || typeof v !== 'object') return v;
     if (Array.isArray(v)) return v.map((x: unknown) => decode(x));
@@ -273,14 +279,22 @@ function restore(blend: Blend, data: Json): void {
     if (j.$mesh !== undefined) return decodeMesh(obj(j.$mesh));
     if (j.$node !== undefined) {
       const n = obj(j.$node);
-      const node = new ShaderNode(String(n.name), String(n.idname));
+      const sockets = isRecord(n.sockets) ? { inputs: socketsOf(n.sockets.inputs), outputs: socketsOf(n.sockets.outputs) } : undefined;
+      const node = new ShaderNode(String(n.name), String(n.idname), sockets && { type: 'CUSTOM', name: String(n.idname), world: false, props: {}, ...sockets });
+      if (node.isKnown) node.sockets = sockets;
       const loc = arr(n.location).map((x) => numOr(x, 0));
       node.location = [loc[0] ?? 0, loc[1] ?? 0];
       node.label = typeof n.label === 'string' ? n.label : '';
       node.select = n.select !== false;
+      node.mute = n.mute === true;
+      node.hide = n.hide === true;
+      if (typeof n.width === 'number') node.width = n.width;
+      node.hasColor = n.hasColor === true;
+      if (Array.isArray(n.color)) node.color = n.color.map((x) => numOr(x, 0));
       for (const [saved, values] of [[n.inputs, node.inputs], [n.outputs, node.outputs]] as const) for (const e of arr(saved)) {
-        const [k, x] = arr(e);
-        if (typeof k === 'string' && (typeof x === 'number' || typeof x === 'boolean' || typeof x === 'string' || Array.isArray(x))) values.set(k, Array.isArray(x) ? x.map((y) => numOr(y, 0)) : x);
+        const [k, v] = arr(e);
+        const x = valueOf(v);
+        if (typeof k === 'string' && x !== undefined) values.set(k, x);
       }
       for (const e of arr(n.props)) {
         const [k, x] = arr(e);
@@ -304,17 +318,23 @@ function restore(blend: Blend, data: Json): void {
   };
   const assign = (target: object, fields: Json) => {
     for (const [k, v] of Object.entries(fields)) {
-      if (k === 'name' || k === 'type' || k === 'links' || k === 'activeNode' || k === 'activeTexture') continue;
+      if (k === 'name' || k === 'type' || k === 'links' || k === 'activeNode' || k === 'activeTexture' || k === 'frames') continue;
       Reflect.set(target, k, decode(v));
     }
-    if ((target instanceof Material || target instanceof World) && Array.isArray(fields.links)) {
+    // A group's inputs were all it had once
+    if (target instanceof NodeGroup) target.sockets = target.sockets.map((s) => ({ ...s, out: s.out ?? false, props: s.props ?? new Map() }));
+    if (hasNodes(target) && Array.isArray(fields.links)) {
       const nodes = target.nodes;
+      nodes.forEach((n, i) => {
+        n.parent = nodes[numOr(arr(fields.frames)[i], -1)];
+        if (target instanceof NodeGroup) n.group = target;
+      });
       for (const a of ['activeNode', 'activeTexture'] as const) target[a] = nodes[numOr(fields[a], -1)] ?? null;
       target.links = fields.links.flatMap((l) => {
         const j = obj(l);
         const from = nodes[numOr(j.from, -1)];
         const to = nodes[numOr(j.to, -1)];
-        return from && to ? [{ from, fromSocket: String(j.fromSocket), to, toSocket: String(j.toSocket) }] : [];
+        return from && to ? [{ from, fromSocket: String(j.fromSocket), to, toSocket: String(j.toSocket), ...(j.mute === true && { mute: true }) }] : [];
       });
     }
   };

@@ -32,6 +32,33 @@ scatter.modifiers.new("Solid", "SOLIDIFY").thickness = 0.2
 scatter.modifiers.new("Nodes", "NODES").node_group = tree
 scatter.modifiers.new("Tri", "TRIANGULATE")
 
+# A group in it, with all a tree can have beside its nodes: panels, frames, reroutes, muted links, menus, zones, objects
+inner = D.node_groups.new("Inner", "GeometryNodeTree")
+face = inner.interface
+face.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+face.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+panel = face.new_panel("Placing", description="Where they go", default_closed=True)
+turn = face.new_socket("Turn", in_out="INPUT", socket_type="NodeSocketFloat", parent=panel, description="How far")
+turn.subtype, turn.min_value, turn.max_value, turn.default_value = "ANGLE", 0, 3, 0.5
+turn.hide_in_modifier = True
+face.new_socket("Target", in_out="INPUT", socket_type="NodeSocketObject").default_value = cube
+at = face.new_socket("At", in_out="INPUT", socket_type="NodeSocketVector")
+at.default_input = "POSITION"
+start, end, move, switch, joined, info, bend, box = [inner.nodes.new(n) for n in ("NodeGroupInput", "NodeGroupOutput", "GeometryNodeSetPosition", "GeometryNodeMenuSwitch", "GeometryNodeJoinGeometry", "GeometryNodeObjectInfo", "NodeReroute", "NodeFrame")]
+switch.enum_items.new("Third")
+box.label, box.label_size, box.shrink = "Moves", 30, False
+box.use_custom_color, box.color = True, (0.2, 0.4, 0.6)
+box.location = (40, 60)
+for n in (move, bend):
+    n.parent = box
+move.mute, joined.hide, info.width = True, True, 200
+for a, b in ((start.outputs["Geometry"], bend.inputs[0]), (bend.outputs[0], move.inputs[0]), (start.outputs["At"], move.inputs["Offset"]), (start.outputs["Target"], info.inputs["Object"]), (info.outputs["Geometry"], switch.inputs["B"]), (move.outputs[0], switch.inputs["A"]), (switch.outputs[0], joined.inputs[0]), (move.outputs[0], joined.inputs[0]), (joined.outputs[0], end.inputs[0])):
+    inner.links.new(a, b)
+inner.links[3].is_muted = True
+shown = tree.nodes.new("GeometryNodeGroup")
+shown.node_tree = inner
+shown.inputs["Turn"].default_value = 0.75
+
 bpy.ops.mesh.primitive_grid_add(size=2, x_subdivisions=10, y_subdivisions=10, location=(4, 0, 2))
 flag = C.object
 flag.name = "Flag"

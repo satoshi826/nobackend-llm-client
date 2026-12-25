@@ -4,7 +4,7 @@
 import { TranslatedError } from '../i18n';
 import { t } from './messages';
 import { folderStore, StaleWrite, type Disk, type Listed } from './folder-store';
-import type { FolderChoice } from './file-store';
+import { tooLargeError, type FolderChoice } from './file-store';
 import { isRecord } from '../parse';
 
 async function call(endpoint: string, params: Record<string, string>, init: RequestInit = {}): Promise<Response> {
@@ -54,7 +54,7 @@ const shellDisk: Disk = {
   },
   async read(path, limit) {
     const r = await call('read', limit === undefined ? { path } : { path, limit: String(limit) });
-    if (r.status === 413) throw new TranslatedError(() => t('files.tooLarge', { path }));
+    if (r.status === 413) throw tooLargeError(path);
     if (r.status === 400) throw refusal(r, path);
     if (!r.ok) return undefined;
     return { data: await r.blob(), version: versionOf(r, path), readOnly: r.headers.has('X-NBL-Read-Only') };

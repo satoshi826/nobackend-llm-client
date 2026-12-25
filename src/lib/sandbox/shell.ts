@@ -163,7 +163,7 @@ export function serveReads(
       answer({ n: d.n, data });
     } catch (err) {
       const code = isRecord(err) ? err.code : undefined;
-      answer({ n: d.n, code: isErrno(code) ? code : 'ENOENT' });
+      answer(isErrno(code) ? { n: d.n, code, message: messageOf(err) } : { n: d.n, code: 'ENOENT' });
     }
   };
   return served;

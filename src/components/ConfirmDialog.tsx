@@ -1,8 +1,10 @@
-// In-app confirmation dialog used instead of the browser's native confirm()/alert().
-import { signal } from '@preact/signals';
+// In-app confirmation dialog used instead of the browser's native confirm()/alert(), also for what the app only says
+// (state/tell.ts): closed with one button
+import { computed, signal } from '@preact/signals';
 import { useRef } from 'preact/hooks';
 import { Button, Checkbox, cx, Icon, TextField } from './ui';
 import { useDialog, useLayerMotion } from './dialog';
+import { closeTold, told } from '../state/tell';
 import { t } from './messages';
 
 interface ConfirmOptions {
@@ -19,7 +21,8 @@ interface ConfirmOptions {
 
 /** Confirmed (with the box's state), or null when cancelled */
 type Answer = { checked: boolean } | null;
-type Question = ConfirmOptions & { resolve(a: Answer): void };
+/** says: there is nothing to cancel */
+type Question = ConfirmOptions & { says?: boolean; resolve(a: Answer): void };
 const state = signal<Question | null>(null);
 /**
  * What is typed in the confirmation field, and whether the box is ticked: emptied as a question is asked, not by an
@@ -41,14 +44,17 @@ export function askConfirmWithCheck(opts: ConfirmOptions): Promise<Answer> {
 
 export const askConfirm = (opts: ConfirmOptions): Promise<boolean> => askConfirmWithCheck(opts).then((a) => !!a);
 
+/** The question asked, else what the app says */
+const shown = computed((): Question | null => state.value ?? (told.value && { ...told.value, confirmLabel: t('ui.close'), says: true, resolve: closeTold }));
+
 function close(a: Answer) {
-  const cur = state.value;
+  const cur = shown.value;
   state.value = null;
   cur?.resolve(a);
 }
 
 export function ConfirmDialog() {
-  const s = state.value;
+  const s = shown.value;
   return s ? <Confirm s={s} /> : null;
 }
 
@@ -99,11 +105,13 @@ function Confirm({ s }: { s: Question }) {
           </Checkbox>
         )}
         <div class="mt-5 flex justify-end gap-2">
-          <Button variant="outline" onClick={() => close(null)} {...(s.requireText ? {} : { 'data-autofocus': true })}>
-            {t('confirm.cancel')}
-          </Button>
-          <Button variant={s.danger ? 'danger' : 'primary'} disabled={!canConfirm} onClick={() => close({ checked: checked.value })}>
-            <Icon name={s.danger ? 'trash' : 'check'} />
+          {!s.says && (
+            <Button variant="outline" onClick={() => close(null)} {...(s.requireText ? {} : { 'data-autofocus': true })}>
+              {t('confirm.cancel')}
+            </Button>
+          )}
+          <Button variant={s.danger ? 'danger' : 'primary'} {...(s.says ? { 'data-autofocus': true } : {})} disabled={!canConfirm} onClick={() => close({ checked: checked.value })}>
+            {!s.says && <Icon name={s.danger ? 'trash' : 'check'} />}
             {s.confirmLabel}
           </Button>
         </div>

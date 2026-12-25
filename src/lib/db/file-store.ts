@@ -3,11 +3,27 @@
 // in the desktop app its Files folder on disk (file-store.desktop.ts). What sits above it is the same for every store: the filesystem and the catalog
 // (catalog.ts), the files of temporary chats (memory only), making thumbnails, and the rules on paths (files.ts,
 // paths.ts). Conversations, messages, settings and skills are not in it.
-import { TranslatedError } from '../i18n';
+import { formatNumber, TranslatedError } from '../i18n';
+import { MAX_FILE_BYTES } from '../paths';
+import type { FileNode } from '../vfs/types';
 import { t } from './messages';
 
 /** Why a write was refused: what it would replace changed outside the app since the app read it */
 export const changedOutside = (path: string) => new TranslatedError(() => t('files.changedOutside', { path }));
+
+/**
+ * Whether a file is larger than what comes in from outside may be: one another program put in the folder. The app lists
+ * and moves it, and never reads it whole. One the app wrote itself (a video a chat made, a file of a backup) is read
+ * whatever its size
+ */
+export const tooLargeToOpen = (f: Pick<FileNode, 'bytes' | 'current'>): boolean => f.current.by === 'outside' && f.bytes > MAX_FILE_BYTES;
+
+/** Why a file's content was not read (tooLargeToOpen) */
+export const tooLargeError = (path: string) => new TranslatedError(() => t('files.tooLarge', { path }));
+
+/** Why files too large to open were not deleted: the trash would have to keep a content the app does not read */
+export const tooLargeForTrash = (paths: readonly string[]) =>
+  new TranslatedError(() => t('files.tooLargeForTrash', { paths: paths.slice(0, 3).join(', '), count: formatNumber(paths.length) }));
 
 /** Whether the app may use the picked folder now: none (no folder), allowed, or waiting for the user's leave */
 export type FolderAccess = 'none' | 'allowed' | 'needed';
@@ -27,8 +43,11 @@ export interface FolderChoice {
   pick(): Promise<FileSystemDirectoryHandle | null>;
   /** Keeps the files in that folder from the next start, writing them there now (refused when one is there at a file's path) */
   useFolder(handle: FileSystemDirectoryHandle, onProgress?: (done: number, total: number) => void): Promise<void>;
-  /** Keeps the files in the browser's database again from the next start, reading them from the folder now */
-  useBrowser(onProgress?: (done: number, total: number) => void): Promise<void>;
+  /**
+   * Keeps the files in the browser's database again from the next start, reading them from the folder now; the paths of
+   * those left in the folder alone (tooLargeToOpen)
+   */
+  useBrowser(onProgress?: (done: number, total: number) => void): Promise<string[]>;
   /** Whether the app may use the picked folder now, and hearing when that changes */
   access(): FolderAccess;
   onAccess(fn: (a: FolderAccess) => void): () => void;

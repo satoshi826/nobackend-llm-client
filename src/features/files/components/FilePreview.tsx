@@ -4,6 +4,7 @@ import { useContext, useMemo } from 'preact/hooks';
 import { computed } from '@preact/signals';
 import { MediaViewer } from '../../../components/media/Viewer';
 import { Later } from '../../../components/ui';
+import { tooLargeToOpen } from '../../../lib/db/files';
 import { fileEntry } from '../state';
 import { FileName, FilePlace, UseInChat } from './common';
 import { FileView } from './FileView';
@@ -32,6 +33,8 @@ export function FilePreview({ id }: { id: string }) {
       </Later>
     );
   if (!f) return <p class="grid flex-1 place-items-center px-4 text-sm text-muted">{t('file.notFound')}</p>;
+  // The app never reads it: its card says so
+  if (tooLargeToOpen(f)) return <OtherFile f={f} />;
   if (isModel(f.path)) return inPane && editing && editable(f) ? <SceneEdit f={f} /> : <ModelFile key={f.id} f={f} />;
   if (f.kind === 'text') return <FileView f={f} />;
   if (f.kind === 'image' || f.kind === 'video')

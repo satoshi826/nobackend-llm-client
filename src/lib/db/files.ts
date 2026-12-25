@@ -16,6 +16,7 @@ import { formatNumber, TranslatedError } from '../i18n';
 import { t } from './messages';
 import { baseName, cleanFileName, cleanFolderName, extOfMime, fitPath, folderOf, freeDir, freePath, isTextMime, MAX_FILE_BYTES, pathFits, textMimeFromName, timeName, type PathSpace } from '../paths';
 import { fileStore } from '#file-store';
+import { tooLargeError, tooLargeForTrash, tooLargeToOpen } from './file-store';
 import { leaveTrash, trashed } from './trash';
 import type { Content, Contents, Slot, StoreOp } from '../vfs/store';
 import type { Version } from '../vfs/versions';
@@ -24,7 +25,7 @@ import { VfsError, type DirNode, type FileNode, type Node, type NodeId } from '.
 
 /** Upper bound for one file's text */
 export const MAX_FILE_CHARS = 2_000_000;
-export { MAX_FILE_BYTES };
+export { MAX_FILE_BYTES, tooLargeError, tooLargeToOpen };
 
 /** Refuse a content too large to be opened again where the files are a folder of the user's */
 export function checkSize(path: string, data: string | Blob): void {
@@ -389,11 +390,20 @@ function toTrash(ids: readonly NodeId[], at: number): StoreOp {
   return { op: 'trash', files };
 }
 
-/** Delete files: into the trash (trash.ts), but a temporary chat's, which go at once */
+/**
+ * Delete files: into the trash (trash.ts), but a temporary chat's, which go at once. One too large to open stays: an
+ * error names those, once the rest is deleted
+ */
 export async function deleteFiles(ids: string[]): Promise<void> {
   await ensureCatalog();
-  const there = ids.filter((id) => catalogFile(id));
+  const large = (id: string) => {
+    const f = catalogFile(id);
+    return !!f && tooLargeToOpen(f);
+  };
+  const there = ids.filter((id) => catalogFile(id) && !large(id));
   if (there.length) await userFs.commit([toTrash(there, Date.now())]);
+  const kept = ids.filter(large);
+  if (kept.length) throw tooLargeForTrash(kept.map((id) => tree.pathOf(id)));
 }
 
 /**
@@ -608,11 +618,17 @@ export interface ExportedFile {
   previous?: ExportedVersion;
 }
 
-/** Every stored file with its contents; binary: files other than text too (they are large: the user chooses) */
+/** Whether a backup is to hold a file; binary: files other than text too (they are large: the user chooses) */
+const backedUp = (f: FileEntry, binary: boolean) => !isTemporary(f.id) && (binary || f.kind === 'text');
+
+/** The paths of the files a backup leaves out, too large to open */
+export const leftOutOfBackup = async (binary: boolean): Promise<string[]> => (await listFiles()).filter((f) => backedUp(f, binary) && tooLargeToOpen(f)).map((f) => f.path);
+
+/** Every stored file a backup holds, with its contents */
 async function exportFiles(binary: boolean): Promise<ExportedFile[]> {
   const out: ExportedFile[] = [];
   for (const f of await listFiles()) {
-    if (isTemporary(f.id) || (f.kind !== 'text' && !binary)) continue;
+    if (!backedUp(f, binary) || tooLargeToOpen(f)) continue;
     const version = async (at: number): Promise<{ text: string } | { data: Blob } | undefined> => {
       const c = await userFs.readVersion(f.id, at);
       if (c === undefined) return undefined;

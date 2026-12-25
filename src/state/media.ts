@@ -75,8 +75,12 @@ export const savedPathOf = (id: string): string | undefined => catalogFile(id)?.
  */
 export async function removeFiles(ids: string[]) {
   await emptySlots((await Promise.all(ids.map((id) => getFile(id)))).filter((f): f is FileEntry => f !== undefined && isTemporary(f.id)));
-  await deleteFiles(ids);
-  filesDeleted(ids);
+  try {
+    await deleteFiles(ids);
+  } finally {
+    // One too large to open stays, whatever else went
+    filesDeleted(ids.filter((id) => !catalogFile(id)));
+  }
 }
 
 let told: ((ids: readonly string[]) => void) | undefined;

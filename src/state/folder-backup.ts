@@ -12,6 +12,7 @@ import { formatNumber, TranslatedError } from '../lib/i18n';
 import { messageOf } from '../lib/parse';
 import { backUpCopy } from './folder-copy';
 import { registerDataLoader } from './lifecycle';
+import { tellLeftInFolder } from './tell';
 import { dataWork, showToast } from './toast';
 import { t } from './messages';
 
@@ -86,7 +87,10 @@ export function watchFolderBackup() {
     progress('0', '…');
     void choice
       .useBrowser((done, total) => progress(formatNumber(done), formatNumber(total)))
-      .then(() => saveBackupFolder({ folder, at: null }))
+      .then(async (left) => {
+        await saveBackupFolder({ folder, at: null });
+        tellLeftInFolder(folder.name, left);
+      })
       .then(() => location.reload())
       .catch((e: unknown) => {
         bringing = false;

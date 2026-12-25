@@ -7,12 +7,12 @@ import { contentRows } from './contents';
 import { dbStore, storedFiles } from './file-store.db';
 import { folderStore } from './folder-store';
 import { canPickFolder, isFolderHandle, pickedDisk, pickFolder } from './picked-folder';
-import { FOLDER_SETTING, type FolderAccess, type FolderChoice } from './file-store';
+import { FOLDER_SETTING, tooLargeToOpen, type FolderAccess, type FolderChoice } from './file-store';
 import { formatNumber, TranslatedError } from '../i18n';
 import { t } from './messages';
 import type { Store } from '../vfs/store';
+import { Tree } from '../vfs/tree';
 import type { FileNode } from '../vfs/types';
-
 
 let active: Store = dbStore;
 let disk: ReturnType<typeof pickedDisk> | null = null;
@@ -90,13 +90,17 @@ async function useFolder(handle: FileSystemDirectoryHandle, onProgress?: (done: 
 
 /**
  * Keeps the files in the browser's database again, from the next start: each file's current content is read from
- * the folder into the database with its node; then the folder is no longer the choice. The files stay in the folder
+ * the folder into the database with its node; then the folder is no longer the choice. The files stay in the folder.
+ * One too large to open (another program put it there) stays there alone: returns their paths
  */
-async function useBrowser(onProgress?: (done: number, total: number) => void) {
-  if (!disk) return;
+async function useBrowser(onProgress?: (done: number, total: number) => void): Promise<string[]> {
+  if (!disk) return [];
   const folder = await disk.location();
   if (!(await disk.list())) throw new TranslatedError(() => t('files.folderNotAllowed', { folder }));
-  const files = (await active.list()).filter((n): n is FileNode => n.kind === 'file');
+  const nodes = await active.list();
+  const all = nodes.filter((n): n is FileNode => n.kind === 'file');
+  const left = all.filter(tooLargeToOpen);
+  const files = all.filter((n) => !tooLargeToOpen(n));
   let done = 0;
   for (const node of files) {
     const content = await active.read(node.id, 'current', node.mime);
@@ -107,7 +111,15 @@ async function useBrowser(onProgress?: (done: number, total: number) => void) {
     });
     onProgress?.(++done, files.length);
   }
+  if (left.length) {
+    const ids = left.map((n) => n.id);
+    await dbStore.commit([{ op: 'remove', ids }]);
+    await (await import('./versions')).dropVersions(ids);
+  }
   await db().settings.delete(FOLDER_SETTING);
+  const tree = new Tree();
+  tree.put(nodes);
+  return left.map((n) => tree.pathOf(n.id));
 }
 
 /** Where the browser lets the user pick a folder */

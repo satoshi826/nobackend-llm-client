@@ -14,5 +14,6 @@ export { diffuseTransmission, scatter } from './gltf-plugins.ts';
 export { Renderer, type Checkpoint, type RenderResult, type Schedule } from './gpu/renderer.ts';
 export { renderShot, type Denoise, type Picture, type Shot, type ShotHooks } from './shot.ts';
 export { film, type Film } from './film.ts';
+export { GpuLost } from './gpu-lost.ts';
 export { finished, live, type DenoiseOn, type Live, type Look } from './live.ts';
 export type { RenderReply, RenderRequest } from './gpu/worker.ts';

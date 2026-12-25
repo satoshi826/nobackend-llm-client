@@ -6,7 +6,7 @@
 import { loadDenoiser } from 'oidn-webgpu';
 import { Matrix4 } from 'three';
 import weights from '../../../sandbox/denoiser/rt_hdr_alb_nrm_small.tza?url';
-import { type Camera, type DenoiseOn, extractCamera, extractScene, type Live, live, type Look, Renderer, type Scene } from '../../../src/lib/pathtracer/index.ts';
+import { type Camera, type DenoiseOn, extractCamera, extractScene, type Live, live, type Look, GpuLost, Renderer, type Scene } from '../../../src/lib/pathtracer/index.ts';
 import { FRAME_MS, MOVING_STEPS } from '../../../src/lib/pathtracer/live.ts';
 import { APERTURE, type Drawing, type Frame, type MakeWorld, pixelsFor, type World } from './way.ts';
 
@@ -67,25 +67,33 @@ interface Engine {
 
 async function createEngine<S>(world: World<S>): Promise<Engine> {
   const canvas = document.createElement('canvas');
-  const renderer = await Renderer.create(canvas);
-  const { device } = renderer;
-  const network = await loadDenoiser(await (await fetch(weights)).arrayBuffer(), { device, hdr: true });
-  const denoise: DenoiseOn = async ({ width, height, light, albedo, normal }) => {
-    const of = (data: GPUBuffer) => ({ data, width, height });
-    const { output } = await network.denoise({ color: of(light), albedo: of(albedo), normal: of(normal) }, { priority: 'throughput' });
-    if (!(output.data instanceof GPUBuffer)) throw new Error('The denoiser gave no buffer on the device');
-    return output.data;
+  const network = await (await fetch(weights)).arrayBuffer();
+  // The picture shown last, to be put on the canvas once more
+  let last: Parameters<Renderer['show']> | undefined;
+  const gone = new WeakSet<GPUDevice>();
+  // What lives on a device: made again on the same canvas once the device is lost
+  const onDevice = async () => {
+    const renderer = await Renderer.create(canvas);
+    const { device } = renderer;
+    void device.lost.then(() => gone.add(device));
+    const denoiser = await loadDenoiser(network, { device, hdr: true });
+    const denoise: DenoiseOn = async ({ width, height, light, albedo, normal }) => {
+      const of = (data: GPUBuffer) => ({ data, width, height });
+      const { output } = await denoiser.denoise({ color: of(light), albedo: of(albedo), normal: of(normal) }, { priority: 'throughput' });
+      if (!(output.data instanceof GPUBuffer)) throw new Error('The denoiser gave no buffer on the device');
+      return output.data;
+    };
+    const show = renderer.show.bind(renderer);
+    renderer.show = (...given) => {
+      last = given;
+      show(...given);
+    };
+    return { renderer, device, denoise, show };
   };
+  let { renderer, device, denoise, show } = await onDevice();
   const look: Look = { exposure: 1, neutral: true };
   const sceneFor = follower(world);
   let picture: Promise<Live> | undefined;
-  // The picture shown last, to be put on the canvas once more
-  let last: Parameters<Renderer['show']> | undefined;
-  const show = renderer.show.bind(renderer);
-  renderer.show = (...given) => {
-    last = given;
-    show(...given);
-  };
   // Without its caustics, light by mirrors and glass is what the paths from the eye find by themselves
   let caustics = true;
   const begin = (): void => {
@@ -110,11 +118,22 @@ async function createEngine<S>(world: World<S>): Promise<Engine> {
       look.exposure = exposure;
       const through: Camera = extractCamera(camera);
       if (effects.lens) Object.assign(through, { lensRadius: APERTURE / 2, focusDistance: focus });
-      const samples = await (await picture).frame(sceneFor(), through);
-      if (last && (drawn || brighter)) show(...last);
-      drawn?.(canvas);
-      await device.queue.onSubmittedWorkDone();
-      return samples;
+      try {
+        const samples = await (await picture).frame(sceneFor(), through);
+        if (last && (drawn || brighter)) show(...last);
+        drawn?.(canvas);
+        await device.queue.onSubmittedWorkDone();
+        return samples;
+      } catch (e) {
+        // (what waits on the queue itself fails with the browser's own error)
+        if (!(e instanceof GpuLost) && !gone.has(device)) throw e;
+        // The GPU was lost: all of it anew, and the picture starts over
+        last = undefined;
+        picture = undefined;
+        ({ renderer, device, denoise, show } = await onDevice());
+        begin();
+        return 0;
+      }
     }
   };
 }

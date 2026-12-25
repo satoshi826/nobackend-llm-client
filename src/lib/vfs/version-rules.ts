@@ -1,5 +1,6 @@
 // Which versions a file keeps, worked out as its content changes (loaded with the first change: versions.ts): its
-// latest versions, as many as its limit says, never fewer than two (the current one and the one before, for undo). A
+// latest versions, as many as its limit says, never fewer than two (the current one and the one before, for undo), and
+// the latest one no model wrote, which a model's own writes would else push out where nothing brings it back. A
 // change that keeps no previous stamp (appending to a file, a page saving its data) amends the current version: the one
 // it replaces is not kept.
 import type { Content, StoreOp } from './store';
@@ -11,11 +12,12 @@ export type VersionLimit = (n: FileNode) => number;
 
 const rowOf = (n: FileNode, key: string): Version => ({ fileId: n.id, ...n.current, mime: n.mime, bytes: n.bytes, key });
 
-/** The rows of a file that stay: its latest `limit`, and the one before the current one */
+/** The rows of a file that stay: its latest `limit`, the one before the current one, and the latest no model wrote */
 function staying(n: FileNode, rows: Iterable<Version>, limit: VersionLimit): Set<Version> {
   const newest = [...rows].filter((v) => v.at <= n.current.at).sort((a, b) => b.at - a.at);
   const keep = new Set(newest.slice(0, Math.max(2, limit(n))));
-  for (const v of newest) if (v.at === n.previous?.at) keep.add(v);
+  const own = newest.find((v) => v.by !== 'model');
+  for (const v of newest) if (v.at === n.previous?.at || v === own) keep.add(v);
   return keep;
 }
 

@@ -2,8 +2,8 @@
 // user brought in, data a page saved; and the folders they are in. A file's record holds what lists show; its contents
 // are apart: the current one, and a thumbnail for images, videos and HTML pages (a picture of the page, of the version
 // thumbOf names); its earlier versions apart again (the filesystem keeps them: vfs/versions.ts), each named by its
-// stamp's time: the latest few (versionsKept), the one before its last change among them, for undo. A text is kept as text, anything else as
-// bytes. These functions take and give files by path, over the filesystem of /user (catalog.ts userFs): a file is a
+// stamp's time: the latest few (versionsKept), the one before its last change among them, for undo, and the latest no
+// model wrote. A text is kept as text, anything else as bytes. These functions take and give files by path, over the filesystem of /user (catalog.ts userFs): a file is a
 // node in a folder, and a path's folders are made as a file is put there. Lists and path checks read the catalog, which
 // the filesystem keeps up to date; a content is read only when it is needed. A deleted file goes into the trash
 // (trash.ts), from which it can be restored. The files of temporary chats are held in memory only.

@@ -1,10 +1,11 @@
-// Every write keeps a version: a file keeps its latest few (three unless the user chose otherwise), each content once by
-// its key; lowering the number lets the older ones go, a file purged takes its own with it.
+// Every write keeps a version: a file keeps its latest few (three unless the user chose otherwise) and
+// the latest no model wrote, each content once by its key; lowering the number lets the older ones go, a file purged
+// takes its own with it.
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from './schema';
 import { resetCatalog } from './catalog';
-import { changeFiles, createBytes, createFile, deleteFiles, getFile, keepVersions, newFile, readVersion, setContent, setText, trimVersions, VERSIONS_KEPT } from './files';
+import { changeFiles, createBytes, createFile, deleteFiles, getFile, keepVersions, listVersions, newFile, readVersion, setContent, setText, trimVersions, VERSIONS_KEPT } from './files';
 import { purgeTrash } from './trash';
 import { contentKey } from '../vfs/version-rules';
 
@@ -40,6 +41,35 @@ describe('versions of a file', () => {
     await trimVersions();
     expect(await texts('n')).toEqual(['three', 'four']);
     expect(await db().versionData.count()).toBe(1);
+  });
+
+  it('keeps the latest version no model wrote, beyond the number kept, however often a model writes after it', async () => {
+    await note();
+    await setText('n', 'mine', 'user');
+    for (const text of ['a', 'b', 'c', 'd']) await setText('n', text, 'model');
+    expect(await texts('n')).toEqual(['mine', 'b', 'c', 'd']);
+    // Through a command line as through the text's own way
+    await changeFiles([{ op: 'write', id: 'n', data: 'e', mime: 'text/markdown' }], { by: 'model', expect: new Map(), temporary: false });
+    expect(await texts('n')).toEqual(['mine', 'c', 'd', 'e']);
+    // Fewer kept: still one more than the number
+    keepVersions(2);
+    await trimVersions();
+    expect(await texts('n')).toEqual(['mine', 'd', 'e']);
+    // Saved anew by the user, that one is kept in its place
+    await setText('n', 'mine again', 'user');
+    for (const text of ['f', 'g', 'h']) await setText('n', text, 'model');
+    expect(await texts('n')).toEqual(['mine again', 'g', 'h']);
+  });
+
+  it('keeps a file the user brought in, bytes and in a temporary chat too', async () => {
+    const bytes = (n: number) => new Blob([new Uint8Array([n])]);
+    for (const [id, temporary] of [['g', false], ['h', true]] as const) {
+      const brought = await createBytes({ id, path: `${id}.glb`, mime: 'model/gltf-binary', origin: { kind: 'upload' }, by: 'upload' }, bytes(1), temporary);
+      for (const n of [2, 3, 4, 5]) await setContent(id, bytes(n), 'model/gltf-binary', 'model');
+      expect(await listVersions(id)).toHaveLength(4);
+      const kept = await readVersion(id, brought.current.at);
+      expect(kept instanceof Blob && [...new Uint8Array(await kept.arrayBuffer())]).toEqual([1]);
+    }
   });
 
   it('stores a content once, whichever files and versions name it', async () => {

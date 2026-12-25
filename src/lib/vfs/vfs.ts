@@ -4,7 +4,7 @@
 // Every call answers with a promise and takes and gives plain data, so it can later run in a worker of its own: a
 // client keeps its own copy of the tree from what load gives and what the events tell, which are told before the call
 // that made them settles. Where it is given a place for them, a file's versions are kept as its content changes
-// (versions.ts): its latest few, as its limit says.
+// (which ones: version-rules.ts).
 import { memoryStore } from './memory';
 import { nameProblem, pathKey } from './names';
 import { StoppedPartway, takenOut, type Content, type OutsideChange, type Slot, type Store, type StoreOp } from './store';

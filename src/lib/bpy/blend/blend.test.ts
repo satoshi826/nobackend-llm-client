@@ -207,10 +207,10 @@ describe('a file that is broken', () => {
 });
 
 describe('a file of another version', () => {
-  /** The file as a Blender would have saved it whose structs lack these fields */
-  const without = (gone: Record<string, string[] | 'all'>): Uint8Array => {
+  /** The file as a Blender would have saved it whose structs lack these fields, or have them as another type */
+  const without = (gone: Record<string, string[] | 'all'>, other: Record<string, string> = {}): Uint8Array => {
     const file = readBlend(bytes);
-    const older = Sdna.of(Object.fromEntries(file.sdna.structs.slice(1).map((s) => [gone[s.name] === 'all' ? `Not${s.name}` : s.name, [...s.fields.values()].flatMap((f) => (gone[s.name]?.includes(f.name) ? [] : [`${f.type} ${f.text}`])).join(';')])));
+    const older = Sdna.of(Object.fromEntries(file.sdna.structs.slice(1).map((s) => [gone[s.name] === 'all' ? `Not${s.name}` : s.name, [...s.fields.values()].flatMap((f) => (gone[s.name]?.includes(f.name) ? [] : [`${other[`${s.name}.${f.name}`] ?? f.type} ${f.text}`])).join(';')])));
     const blocks = file.blocks.map((b) => {
       const [from, to] = [file.sdna.structs[b.struct], older.structs[b.struct]];
       if (!from?.size || !to) return b;
@@ -229,6 +229,17 @@ describe('a file of another version', () => {
     expect(named(b, 'Cube').modifiers[0]?.settings.get('segments')).toBe(1);
     // As Blender before 5.3 keeps it
     expect(named(b, 'Cylinder').modifiers).toEqual(named(blend, 'Cylinder').modifiers);
+  });
+
+  test('takes what is new, though it calls the types of its fields otherwise', () => {
+    // As Blender 5.0 does, padding apart
+    const file = without({}, { 'Object.data': 'void', 'Object.restrictflag': 'short', 'Mesh.runtime': 'MeshRuntimeHandle' });
+    const { blend: b, known } = readBlendFile(file);
+    const added = b.newObject('Added', b.newMesh('Added'));
+    b.scene.collection.objects.push(added);
+    const out = writeBlend(saveOver(file, b, known).file);
+    expect(faults(out, file, new Set())).toEqual([]);
+    expect(named(readBlendFile(out).blend, 'Added').data).toBeInstanceOf(Mesh);
   });
 
   test('is saved over without what it has no place for, which it says', () => {

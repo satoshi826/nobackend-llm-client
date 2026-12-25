@@ -232,8 +232,11 @@ export class Rec {
     for (const f of only ? [this.find(only)] : this.struct.fields.values()) {
       const other = from.struct.fields.get(f.name);
       if (!other || !f.pointer !== !other.pointer) continue;
-      if (f.type === other.type && f.count === other.count && (f.pointer || !this.dna.byName.has(f.type))) this.bytes(f.name).set(from.bytes(f.name));
-      else if (this.dna.byName.has(f.type)) for (let i = 0; i < Math.min(f.count, other.count); i++) this.inner(f.name, i).copy(from.inner(f.name, i));
+      const count = Math.min(f.count, other.count);
+      // An address, whatever the struct it leads to is called in each
+      if (f.pointer) this.bytes(f.name).set(from.bytes(f.name).subarray(0, count * f.size));
+      else if (this.dna.byName.has(f.type)) for (let i = 0; i < count; i++) this.inner(f.name, i).copy(from.inner(f.name, i));
+      else if (f.type === other.type && f.count === other.count) this.bytes(f.name).set(from.bytes(f.name));
       else this.set({ [f.name]: f.type === 'char' && f.count > 1 ? from.text(f.name) : from.nums(f.name).slice(0, f.count) });
     }
   }

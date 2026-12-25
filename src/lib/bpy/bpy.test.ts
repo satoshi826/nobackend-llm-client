@@ -1998,3 +1998,122 @@ for mode in 'ACTIONS', 'SCENE':
     expect(r).toEqual([[true, ['Goal']], [false, ['Box', 'Eye', 'Goal', 'Shin', 'Thigh']]]);
   });
 });
+
+describe('files', () => {
+  const START = `import bpy, os, signal, shutil, sys
+shutil.rmtree('/tmp/keep', ignore_errors=True)
+os.mkdir('/tmp/keep')
+def held():
+    return {n: open('/tmp/keep/' + n, 'rb').read() for n in sorted(os.listdir('/tmp/keep'))}
+def save():
+    bpy.ops.wm.save_as_mainfile(filepath='/tmp/keep/s.gltf')
+bpy.ops.wm.read_factory_settings()
+save()
+old = held()
+bpy.ops.mesh.primitive_uv_sphere_add()
+save()
+new = held()
+`;
+
+  test('a save stopped at any point leaves the files of the last one or those of the new one, whole', () => {
+    const r = run(`${START}
+import _bpy_rt
+seen = {}
+stop = 0
+while True:
+    for n, data in old.items():
+        open('/tmp/keep/' + n, 'wb').write(data)
+    left = [stop]
+    def trace(frame, event, arg):
+        if frame.f_code.co_filename != _bpy_rt.__file__ or frame.f_code.co_name not in ('flush', '_put'):
+            return None
+        if event == 'line':
+            if left[0] == 0:
+                signal.raise_signal(signal.SIGINT)
+            left[0] -= 1
+        return trace
+    stopped = False
+    sys.settrace(trace)
+    try:
+        save()
+    except KeyboardInterrupt:
+        stopped = True
+    sys.settrace(None)
+    now = held()
+    kind = 'old' if now == old else 'new' if now == new else sorted(now)
+    seen[str(kind)] = seen.get(str(kind), 0) + 1
+    if not stopped:
+        break
+    stop += 1
+result = [sorted(seen), seen['old'] > 2, seen['new'] > 9, signal.getsignal(signal.SIGINT) is signal.default_int_handler]`);
+    expect(r).toEqual([['new', 'old'], true, true, true]);
+  });
+
+  test('a save that fails at any file leaves those of the last one, and says that the changes are not saved', () => {
+    const r = run(`${START}
+import _bpy_rt
+result = []
+for at in range(2):
+    for n, data in old.items():
+        open('/tmp/keep/' + n, 'wb').write(data)
+    bpy.context.object.location.x += 1
+    count = [0]
+    def failing(*a):
+        count[0] += 1
+        if count[0] == at + 1:
+            raise OSError(28, 'No space left on device')
+        return open(*a)
+    _bpy_rt.open = failing
+    try:
+        save()
+        said = None
+    except OSError as e:
+        said = str(e)
+    del _bpy_rt.open
+    result.append([said, held() == old, bpy.data.is_dirty])
+os.mkdir('/tmp/keep/d.bin')
+for path in '/tmp/none/s.gltf', '/tmp/keep/d.gltf':
+    try:
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+    except OSError as e:
+        result.append([type(e).__name__, e.filename, sorted(os.listdir('/tmp/keep'))])`);
+    const files = ['d.bin', 's.bin', 's.gltf'];
+    expect(r).toEqual([
+      ["[Errno 28] No space left on device: '/tmp/keep/s.gltf'", true, true],
+      ["[Errno 28] No space left on device: '/tmp/keep/s.bin'", true, true],
+      ['FileNotFoundError', '/tmp/none/s.gltf', files],
+      ['IsADirectoryError', '/tmp/keep/d.bin', files]
+    ]);
+  });
+});
+
+describe('what the host gives', () => {
+  test('is told what may take long, with the script\'s own line, and how much the files may hold', async () => {
+    const said: (string | undefined)[] = [];
+    const own = await loadPyodide();
+    installBpy(own, { doing: (what) => said.push(what), writeMax: 9000 });
+    own.runPython(`import sys\nsys.path.insert(0, '${BPY_PATH}')`);
+    const script = (text: string): unknown => own.runPython(`exec(compile(${JSON.stringify(text)}, '/user/a.py', 'exec'), globals())\nresult`);
+    script(`import bpy
+def subdivide(o, n):
+    o.modifiers.new('S', 'SUBSURF').levels = n
+    bpy.ops.object.modifier_apply(modifier='S')
+subdivide(bpy.context.object, 1)
+result = None`);
+    expect(said).toEqual([
+      'bpy.ops.object.modifier_apply(), called at line 4 of /user/a.py',
+      'bpy.ops.object.modifier_apply(): the modifier "S" of "Cube", called at line 4 of /user/a.py',
+      'bpy.ops.object.modifier_apply(), called at line 4 of /user/a.py',
+      undefined
+    ]);
+    const refused = script(`import os
+def export(name):
+    try:
+        bpy.ops.export_scene.gltf(filepath='/tmp/' + name)
+        return os.path.getsize('/tmp/' + name) < 9000
+    except RuntimeError as e:
+        return str(e) + str(os.path.exists('/tmp/' + name))
+result = '; '.join(map(str, [export('a.glb'), export('a.glb'), export('b.glb')]))`);
+    expect(refused).toMatch(/^True; True; Error: Cannot write "\/tmp\/b\.glb": b\.glb 0 MB, with 0 MB written before; the files one command line writes may hold 0 MB together\. Nothing was written\. Make the scene lighter: .*False$/);
+  });
+});

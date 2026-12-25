@@ -4,14 +4,18 @@ Python only maps names and arguments here; the geometry and the data live in the
 """
 import json
 import os
+import signal
+import sys
 from array import array
 from base64 import b64decode, b64encode
+from errno import EISDIR
 from functools import partial
 
 import _bpy_core
 from mathutils import Color, Euler, Matrix, Quaternion, Vector, _held, _hold, _let_go, _Live
 
 COMPATIBLE = "Blender 5.3 compatible"
+_HERE = os.path.dirname(os.path.abspath(__file__)) + "/"
 
 _EXC = {
     "TypeError": TypeError,
@@ -118,13 +122,55 @@ def call(name, *args):
     return r["ok"]
 
 
+def _where():
+    """The script's own line that called this package, for the host to say where a run was stopped"""
+    f = sys._getframe(1)
+    while f and f.f_code.co_filename.startswith(_HERE):
+        f = f.f_back
+    return f', called at line {f.f_lineno} of {f.f_code.co_filename}' if f else ""
+
+
+_bpy_core.where(_where)
+
+
+def _put(files):
+    """Puts files in their places all together or not at all: each is written beside its place first"""
+    beside = [(f"{f.path}.{i}.part", f) for i, f in enumerate(files)]
+    try:
+        for temp, f in beside:
+            try:
+                if os.path.isdir(f.path):
+                    raise IsADirectoryError(EISDIR, os.strerror(EISDIR))
+                with open(temp, "wb") as out:
+                    out.write(f.bytes.to_bytes())
+            except OSError as e:
+                raise type(e)(e.errno, e.strerror, f.path) from None
+        # The first names the others: it comes last
+        for temp, f in reversed(beside):
+            os.replace(temp, f.path)
+    finally:
+        for temp, _ in beside:
+            if os.path.exists(temp):
+                os.remove(temp)
+
+
 def flush():
     """Writes the files the last operator made (export, save) where it was asked to"""
-    files = _bpy_core.take_files()
     messages = call("take_messages")
-    for f in files:
-        with open(f.path, "wb") as out:
-            out.write(f.bytes.to_bytes())
+    files = _bpy_core.take_files()
+    if len(files):
+        # The end of the line's time interrupts a script anywhere: here it waits until the files are in their places
+        late = []
+        was = signal.signal(signal.SIGINT, lambda *_: late.append(True))
+        written = False
+        try:
+            _put(files)
+            written = True
+        finally:
+            _bpy_core.settle_files(written)
+            signal.signal(signal.SIGINT, was)
+        if late:
+            raise KeyboardInterrupt
     for m in messages:
         print(m)
 

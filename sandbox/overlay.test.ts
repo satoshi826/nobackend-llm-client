@@ -115,6 +115,8 @@ describe('the sandbox shell filesystem', () => {
     const fs = new OverlayFs(t.entries, ['/tmp'], async () => new Uint8Array());
     await fs.write('/user/w/big', new Uint8Array(WRITE_MAX - 10));
     await expect(fs.write('/user/w/more', new Uint8Array(11))).rejects.toMatchObject({ code: 'ENOSPC' });
+    expect(await fs.fits(new Map([['/user/w/more', 11]]))).toBe(false);
+    expect(await fs.fits(new Map([['/user/w/more', 11], ['/user/w/big', WRITE_MAX - 11]]))).toBe(true);
     await fs.remove('/user/w/big');
     await fs.write('/user/w/more', new Uint8Array(11));
   });

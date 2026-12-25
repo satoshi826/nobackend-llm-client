@@ -75,6 +75,10 @@ export class MemoryFs implements ShellFs {
     this.entries.set(p, { kind: 'file', data: all, mtime: this.clock++ });
   }
 
+  async fits() {
+    return true;
+  }
+
   async mkdir(p: string) {
     if (this.at(p)) throw new FsError('EEXIST');
     this.folderOf(p);

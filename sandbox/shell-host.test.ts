@@ -35,7 +35,7 @@ function busyPage(): PageLink {
         port.postMessage({ running: true });
         port.postMessage({ out: { stream: 'stdout', bytes: new TextEncoder().encode('python began\n') } });
         port.postMessage({ out: { stream: 'stderr', bytes: new TextEncoder().encode('a warning\n') } });
-        port.postMessage({ doing: 'bpy.ops.object.convert()' });
+        port.postMessage({ doing: 'bpy.ops.object.convert(), called at line 3 of /user/a.py' });
       };
     },
     onNews(f) {
@@ -48,7 +48,8 @@ describe('a line stopped while its code runs', () => {
   it('ends with what the line and its code printed until then, and exit status 143', async () => {
     const cases: [string, string, string][] = [
       ['echo first; node -e "for (;;) {}"; echo never', 'first\nnode began\n', ''],
-      ['echo first; python3 -c "while True: pass"; echo never', 'first\npython began\n', 'a warning\npython3: stopped in bpy.ops.object.convert()\n']
+      ['echo first; python3 -c "while True: pass"; echo never', 'first\npython began\n', 'a warning\npython3: stopped in bpy.ops.object.convert(), called at line 3 of /user/a.py\n'],
+      ['blender -b --python-expr "while True: pass"', 'python began\n', 'a warning\nblender: stopped in bpy.ops.object.convert(), called at line 3 of /user/a.py\n']
     ];
     for (const [line, stdout, stderr] of cases) {
       const stop = new AbortController();

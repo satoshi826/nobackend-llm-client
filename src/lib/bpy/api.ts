@@ -47,10 +47,18 @@ const WORKED_OUT = {
   }
 };
 
+interface OutFile {
+  path: string;
+  bytes: Uint8Array;
+}
+const megabytes = (n: number): string => `${(n / 1024 / 1024).toFixed(1).replace(/\.0$/, '')} MB`;
+
 export class Session {
   blend: Blend = factorySettings(false);
-  /** Files written by export_scene.gltf and save_mainfile, for the host to put where they go */
-  written: { path: string; bytes: Uint8Array }[] = [];
+  /** Files made by export_scene.gltf and save_mainfile, for Python to put in their places */
+  private made: OutFile[] = [];
+  /** Those Python is writing now */
+  private taken: OutFile[] = [];
   /** The file the session was opened from (save_mainfile writes it) */
   mainfile = '';
   dirty = false;
@@ -62,13 +70,19 @@ export class Session {
   readonly depsgraph = { depsgraph: true };
   /** What a script sets of bpy.context.preferences: nothing here reads it, as Blender without its window does not */
   readonly preferences = { interpolation: 'BEZIER' };
-  /** The paths of every file written in this session */
-  private wrote: string[] = [];
+  /** Every file written in this session, by its path, and its size */
+  private wrote = new Map<string, number>();
+  /** The most bytes the files a session writes may hold together */
+  private readonly writeMax: number;
   private handles = new Map<number, object>();
   private handleOf = new WeakMap<object, number>();
   private last = 0;
 
   private loans: Loans | undefined;
+
+  constructor(writeMax = Infinity) {
+    this.writeMax = writeMax;
+  }
 
   // References -------------------------------------------------------------------------------------------------
   ref(o: object, t: string, i?: number, j?: number): { $r: Ref } {
@@ -117,12 +131,28 @@ export class Session {
     }
   }
 
+  /** Has files written that belong together, the one that names the others first; none when they would hold too much */
+  write(files: OutFile[]): void {
+    const all = new Map([...this.wrote, ...files.map((f) => [f.path, f.bytes.length] as const)]);
+    if ([...all.values()].reduce((sum, n) => sum + n, 0) > this.writeMax) {
+      const each = files.map((f) => `${f.path.slice(f.path.lastIndexOf('/') + 1)} ${megabytes(f.bytes.length)}`).join(', ');
+      const others = [...all].filter(([p]) => files.every((f) => f.path !== p));
+      const before = others.length ? `, with ${megabytes(others.reduce((sum, [, n]) => sum + n, 0))} written before` : '';
+      throw new BpyError('RuntimeError', `Error: Cannot write "${files[0]?.path ?? ''}": ${each}${before}; the files one command line writes may hold ${megabytes(this.writeMax)} together. Nothing was written. Make the scene lighter: fewer faces (Decimate, fewer Subdivision levels, a larger voxel size), one mesh shared by the objects that look alike, smaller images.`);
+    }
+    this.made = files;
+  }
   /** The files the last operator made, for Python to write */
-  takeFiles(): { path: string; bytes: Uint8Array }[] {
-    const files = this.written;
-    this.written = [];
-    this.wrote.push(...files.map((f) => f.path));
-    return files;
+  takeFiles(): OutFile[] {
+    this.taken = this.made;
+    this.made = [];
+    return this.taken;
+  }
+  /** Told whether Python has written them */
+  settleFiles(written: boolean): void {
+    if (written) for (const f of this.taken) this.wrote.set(f.path, f.bytes.length);
+    else this.touch();
+    this.taken = [];
   }
 
   /** The short way in, for what is done element by element: the arrays it shares with Python are given anew with its runtime */
@@ -197,7 +227,7 @@ export class Session {
       case 'exported':
         return this.exported;
       case 'scene_summary':
-        return sceneSummary(this, this.wrote);
+        return sceneSummary(this, [...this.wrote.keys()]);
       case 'take_messages': {
         const messages = this.messages;
         this.messages = [];

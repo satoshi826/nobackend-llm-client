@@ -91,7 +91,7 @@ export async function runInPython(ctx: CommandContext, host: PythonHost, run: Py
   const r = await inWorker(host, run, ctx.signal, printed.add, (what) => (at = what));
   // Stopped (the line's time is up, or the user stopped it): what it printed until then, and what bpy was at
   if (r === undefined) {
-    if (at !== undefined) printed.add('stderr', `python3: stopped in ${at}\n`);
+    if (at !== undefined) printed.add('stderr', `${ctx.argv[0]}: stopped in ${at}\n`);
     await printed.writeTo(ctx);
     return 143;
   }

@@ -16,6 +16,7 @@ import { boolean } from './mod-boolean';
 import { bevelModifier } from './bevel';
 import { decimate } from './decimate';
 import { skin } from './mod-skin';
+import { shrinkwrap } from './mod-shrinkwrap';
 import { subsurf } from './mod-subsurf';
 import { displace, edgeSplit, simpleDeform, smooth, triangulateModifier, weldModifier } from './mod-other';
 import { weightedNormal } from './mod-weighted';
@@ -31,6 +32,8 @@ export const MODIFIER_RNA = settingsRna(RNA);
 export interface EvalContext {
   /** Another object's evaluated mesh, moved into the space of the object being evaluated, with its slots (null for no mesh) */
   meshOf(other: Obj): MeshData | null;
+  /** The same in its own space */
+  ownMeshOf(other: Obj): MeshData | null;
   /** The materials of the object being evaluated, slot by slot, at this mesh of its stack */
   slotsOf(me: MeshData): (Material | null)[];
 }
@@ -93,6 +96,7 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['SIMPLE_DEFORM', { fixed: { origin: 'Place the object at the deform origin.', lock_x: 'Leave it off.', lock_y: 'Leave it off.', lock_z: 'Leave it off.' }, whole: true, apply: simpleDeform }],
   ['SMOOTH', { fixed: {}, whole: true, apply: smooth }],
   ['SUBSURF', { fixed: { use_custom_normals: 'Leave it off.', use_adaptive_subdivision: 'Leave it off.' }, apply: subsurf }],
+  ['SHRINKWRAP', { fixed: { subsurf_levels: 'Put a Subdivision Surface modifier before it.' }, whole: true, apply: shrinkwrap }],
   ['REMESH', { fixed: { mode: 'Use VOXEL with voxel_size.', adaptivity: 'Leave it 0; a larger voxel_size gives fewer faces.' }, apply: remesh }],
   ['DECIMATE', { fixed: { decimate_type: 'Use COLLAPSE with ratio.', use_symmetry: 'Leave it off, and put a Mirror modifier after it on half of the mesh.' }, apply: decimate }],
   ['WEIGHTED_NORMAL', { fixed: {}, whole: true, apply: weightedNormal }],
@@ -166,10 +170,14 @@ function modified(data: MeshData, mod: Modifier, o: Obj, ctx: EvalContext): Mesh
 export function evalContext(self: Obj, busy = new Set<Obj>()): EvalContext {
   return {
     slotsOf: (me) => materialSlots(self, me),
-    meshOf(other) {
+    ownMeshOf(other) {
       if (!(other.data instanceof MeshID)) return null;
       if (busy.has(other) || other === self) throw new BpyError('RuntimeError', `Modifier dependency cycle through "${other.name}"`);
-      const m = evaluatedMesh(other, other.data, true, new Set([...busy, self]));
+      return evaluatedMesh(other, other.data, true, new Set([...busy, self]));
+    },
+    meshOf(other) {
+      const m = this.ownMeshOf(other);
+      if (!m) return null;
       const t = mul(invert(self.matrixWorld), other.matrixWorld);
       m.transform(t);
       if (det3(t) < 0) m.flipFaces();

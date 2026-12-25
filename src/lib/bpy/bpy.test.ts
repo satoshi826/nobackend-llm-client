@@ -692,6 +692,35 @@ result.append(shape())`);
     expect(r).toEqual([null, [1, -1, 8], [1, -1, 8], [0.84, -0.84, null]]);
   });
 
+  test('Shrinkwrap moves vertices onto another object, and leaves them where there is nothing to move onto', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+target = bpy.context.object
+bpy.ops.mesh.primitive_plane_add(size=1, location=(0, 0, 3))
+o = bpy.context.object
+m = o.modifiers.new("S", "SHRINKWRAP")
+def heights():
+    r = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    return sorted({round(v.co.z + 3, 3) for v in r.vertices})
+result = [heights()]
+m.target = target
+result.append(heights())
+m.offset = 0.25
+result.append(heights())
+m.wrap_method = "PROJECT"
+result.append(heights())
+m.use_negative_direction = True
+result.append(heights())
+m.project_limit = 1
+result.append(heights())
+try:
+    m.subsurf_levels = 2
+except NotImplementedError as e:
+    result.append(str(e))`);
+    expect(r).toEqual([[3], [1], [1.25], [3], [1.25], [3], expect.stringContaining('Subdivision Surface modifier before it')]);
+  });
+
   test('a vertex group says how much a modifier moves each vertex, and a name no group has leaves it whole', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)

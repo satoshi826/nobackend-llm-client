@@ -1,8 +1,9 @@
-// Compression with Python's zlib, which the host's Pyodide has, and PNG files of 8-bit pixels made with it
+// Compression with what the host's Pyodide has of Python's: zlib, and _bpy_pack for .blend files. PNG files of 8-bit pixels made with it
 
 /** What is used of Pyodide */
 export interface ZlibHost {
   pyimport(name: 'zlib'): { compress(data: unknown): PyBytes; decompress(data: unknown): PyBytes; crc32(data: unknown): number };
+  pyimport(name: '_bpy_pack'): { pack(data: unknown): PyBytes; unpack(data: unknown, most: number): PyBytes | string };
   toPy(bytes: Uint8Array): { destroy(): void };
 }
 interface PyBytes {
@@ -14,11 +15,11 @@ let host: ZlibHost | undefined;
 export const setZlib = (py: ZlibHost): void => {
   host = py;
 };
-function run<T>(bytes: Uint8Array, call: (zlib: ReturnType<ZlibHost['pyimport']>, data: unknown) => T): T {
+function given<T>(bytes: Uint8Array, call: (py: ZlibHost, data: unknown) => T): T {
   if (!host) throw new Error('no zlib');
   const data = host.toPy(bytes);
   try {
-    return call(host.pyimport('zlib'), data);
+    return call(host, data);
   } finally {
     data.destroy();
   }
@@ -28,9 +29,19 @@ const taken = (b: PyBytes): Uint8Array => {
   b.destroy();
   return bytes;
 };
+const run = <T>(bytes: Uint8Array, call: (zlib: ReturnType<typeof zlibOf>, data: unknown) => T): T => given(bytes, (py, data) => call(zlibOf(py), data));
+const zlibOf = (py: ZlibHost) => py.pyimport('zlib');
 export const deflate = (bytes: Uint8Array): Uint8Array => run(bytes, (zlib, data) => taken(zlib.compress(data)));
 export const inflate = (bytes: Uint8Array): Uint8Array => run(bytes, (zlib, data) => taken(zlib.decompress(data)));
 export const crc32 = (bytes: Uint8Array): number => run(bytes, (zlib, data) => zlib.crc32(data));
+
+/** A .blend file packed as Blender does, and unpacked: no more than so many bytes, or what is wrong with it */
+export const pack = (bytes: Uint8Array): Uint8Array => given(bytes, (py, data) => taken(py.pyimport('_bpy_pack').pack(data)));
+export const unpack = (bytes: Uint8Array, most: number): Uint8Array | string =>
+  given(bytes, (py, data) => {
+    const out = py.pyimport('_bpy_pack').unpack(data, most);
+    return typeof out === 'string' ? out : taken(out);
+  });
 
 /** A PNG of rows top first, with 3 or 4 bytes a pixel */
 export function png(width: number, height: number, channels: 3 | 4, pixels: Uint8Array): Uint8Array {

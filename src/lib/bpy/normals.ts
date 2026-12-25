@@ -141,6 +141,39 @@ export function customNormals(me: MeshData): Vec3[] {
   return own;
 }
 
+/** The fans of a mesh's corners, each with the space its custom normals are told in */
+function spaces(me: MeshData): { fan: Fan; space: Space }[] {
+  const sides = around(me);
+  const fans = cornerFans(me, sides.next);
+  const normals = fanNormals(me, fans, sides);
+  return fans.map((fan, i) => ({ fan, space: spaceOf(me, fan, normals[i] ?? [0, 0, 1], sides) }));
+}
+/** As a .blend file keeps custom normals: two numbers per corner, how far each leans from its fan's normal and which way, as shares of the fan's own lean and reach, or, below 0, of the rest of the turn */
+const SHARE = 32767;
+export function toShares(me: MeshData, normals: Vec3[]): Int16Array {
+  const out = new Int16Array(me.loopCount * 2);
+  const share = (a: number, of: number) => Math.round((a <= of ? a / of : (a - TURN) / (TURN - of)) * SHARE);
+  for (const { fan, space } of spaces(me)) {
+    for (const l of fan.loops) {
+      const lean = share(angle(space.axis, normals[l] ?? space.axis), space.lean);
+      if (lean) out.set([lean, share(heading(normals[l] ?? space.axis, space), space.reach)], l * 2);
+    }
+  }
+  return out;
+}
+export function fromShares(me: MeshData, shares: ArrayLike<number>): Vec3[] {
+  const out = Array.from({ length: me.loopCount }, (): Vec3 => [0, 0, 1]);
+  const turned = (i: number, of: number) => (at(shares, i) / SHARE) * (at(shares, i) > 0 ? of : TURN - of);
+  for (const { fan, space } of spaces(me)) {
+    for (const l of fan.loops) {
+      const [lean, way] = [turned(l * 2, space.lean), turned(l * 2 + 1, space.reach)];
+      const across = add(scale(space.x, Math.cos(way)), scale(space.y, Math.sin(way)));
+      out[l] = normalize(add(scale(space.axis, Math.cos(lean)), scale(across, Math.sin(lean))));
+    }
+  }
+  return out;
+}
+
 /** How alike two normals of a fan are to be one: 0.8 degrees */
 const SAME = 0.9999;
 

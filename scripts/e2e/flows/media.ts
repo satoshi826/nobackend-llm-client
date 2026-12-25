@@ -73,7 +73,7 @@ export const images: Flow = {
     await page.keyboard.press('Escape');
     // The same picture again: the same seed, and the same settings
     await answer.getByRole('button', { name: 'Again with the same seed' }).click();
-    await until('the second request', () => sent.length === 2, 20_000);
+    await until('the second request', () => sent.length === 2);
     const [, again] = sent;
     if (!again || JSON.stringify(asked(again)) !== expected || again.seed !== first.seed) throw new Error(`Again with the same seed asked for ${JSON.stringify(again)}`);
     await settled(page);
@@ -204,7 +204,7 @@ export const video: Flow = {
     await shot('making the video');
     // The mock answers on its third ask, five seconds apart
     const play = page.getByRole('button', { name: 'Play the video' });
-    await play.waitFor({ timeout: 30_000 });
+    await play.waitFor();
     await settled(page);
     await shot('video made');
     await play.click();
@@ -231,7 +231,7 @@ export const video: Flow = {
     await page.getByRole('button', { name: 'Generate', exact: true }).click();
     await until('the job to be queued with both frames', () => queued.some((b) => b.image_url?.startsWith('data:image/png') && b.end_image_url?.startsWith('data:image/png')));
     // The first video, played, shows its own controls: this one is the only one still to play
-    await page.getByRole('button', { name: 'Play the video' }).waitFor({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Play the video' }).waitFor();
   }
 };
 
@@ -304,7 +304,7 @@ export const tasks: Flow = {
     await line.filter({ hasText: '2 running' }).waitFor();
     for (const prompt of both) await videoEnds(mock, prompt, 'made');
     const plays = page.getByRole('button', { name: 'Play the video' });
-    await until('both videos to be made', async () => (await plays.count()) === 2, 40_000);
+    await until('both videos to be made', async () => (await plays.count()) === 2);
     await line.waitFor({ state: 'detached' });
     for (const prompt of both) if ((await asked(prompt)) !== 1) throw new Error(`Not asked for once: ${prompt}`);
     await shot('done');
@@ -365,7 +365,7 @@ export const goOn: Flow = {
     // A running task has a Stop button too: the input box's is Send again
     const idle = () => page.getByRole('button', { name: 'Send', exact: true }).waitFor();
     const chatOn = (message: string) => page.getByRole('button', { name: 'Video', exact: true }).click().then(() => send(page, message)).then(() => answer(page, message).waitFor()).then(() => idle());
-    const card = (prompt: string, how: string) => videoCard(page, prompt).getByText(how, { exact: false }).first().waitFor({ timeout: 30_000 });
+    const card = (prompt: string, how: string) => videoCard(page, prompt).getByText(how, { exact: false }).first().waitFor();
     await page.goto(url);
     await addVenice(page);
     await makeVideo(page, 'Reeds in the wind #until');
@@ -375,7 +375,7 @@ export const goOn: Flow = {
     await card('Reeds in the wind #until', 'Done');
     if (await ask.count()) throw new Error('It asks while another task runs');
     await ends('A ferry at noon #until', 'made');
-    await ask.waitFor({ timeout: 30_000 });
+    await ask.waitFor();
     await shot('asked to go on');
     await a11y('asked to go on');
     await focus('asked to go on');
@@ -389,7 +389,7 @@ export const goOn: Flow = {
     await makeVideo(page, 'Mist over fields #until');
     await chatOn('And that one');
     await ends('Mist over fields #until', 'refused');
-    await ask.getByRole('button', { name: 'Always go on' }).click({ timeout: 30_000 });
+    await ask.getByRole('button', { name: 'Always go on' }).click();
     await went.waitFor();
     await idle();
     await went.click();
@@ -405,10 +405,10 @@ export const goOn: Flow = {
     for (const [i, prompt] of more.entries()) {
       await ends(prompt, 'refused');
       // The next one ends once this one's answer is written: the "Always" one, then one for each
-      if (i < 3) await until('it to go on by itself', async () => (await answersAfterTasks(page)) === i + 2, 30_000);
+      if (i < 3) await until('it to go on by itself', async () => (await answersAfterTasks(page)) === i + 2);
     }
     await page.getByRole('navigation').getByRole('button', { name: 'Reeds in the wind #until' }).first().click();
-    await ask.getByText(/by itself 3 times/).waitFor({ timeout: 30_000 });
+    await ask.getByText(/by itself 3 times/).waitFor();
 // Counted as saved: the list draws a long conversation a page at a time
     const by = (await answersAfterTasks(page)) - 1;
     if (by !== 3) throw new Error(`It went on ${by} times by itself, not 3`);
@@ -465,7 +465,7 @@ export const imageReferences: Flow = {
     await a11y('a request made from references');
     await shot('a request made from references');
     await page.getByRole('button', { name: 'Regenerate' }).last().click();
-    await until('the second request with both images', () => sent[1] === 2, 20_000);
+    await until('the second request with both images', () => sent[1] === 2);
     await settled(page);
     await page.getByRole('list', { name: 'Reference images' }).getByRole('button', { name: /^Remove / }).click();
     // A style model: both used as styles, with their strength
@@ -507,7 +507,7 @@ export const imageReferences: Flow = {
     await a11y('generate_image with a reference image');
     await shot('generate_image with a reference image');
     await page.getByRole('button', { name: 'Run', exact: true }).click();
-    await until('the tool request with the photo', () => sent[2] === 1, 20_000);
+    await until('the tool request with the photo', () => sent[2] === 1);
     await settled(page);
   }
 };

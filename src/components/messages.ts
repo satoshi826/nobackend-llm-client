@@ -10,8 +10,8 @@ export const t = defineMessages(
     'app.loadingUpdating': 'アプリを更新しています。もうしばらくお待ちください。',
     'app.loadingMoving': 'データの保存場所を移しています。一度だけの作業です。このままお待ちください。',
     'app.loadingHeld': '時間がかかっています。このアプリを開いている別のタブがあれば、閉じてください。それでも開かないときは、ブラウザを終了して、もう一度開いてください。',
-    'app.replacedTitle': '新しい版に更新されました',
-    'app.replacedText': '別のタブでアプリが新しい版に更新されたため、このタブではデータを使えなくなりました。再読み込みしてください。',
+    'app.replacedTitle': '新しいバージョンに更新されました',
+    'app.replacedText': '別のタブでアプリが新しいバージョンに更新されたため、このタブではデータを使えなくなりました。再読み込みしてください。',
     'app.clearedTitle': 'ブラウザがこのアプリのデータを消しました',
     'app.clearedText': '開いている間に、ブラウザ（または端末の容量整理）がこのサイトのデータを消しました。この画面に残っている設定、スキル、会話の一覧と開いていた会話は戻せます。ほかの会話のメッセージ、ファイル、API キーは戻りません。バックアップがあれば、そのあと設定の「プライバシーとデータ」から読み込めます。',
     'app.restoreHeld': '残っている分を戻す',
@@ -109,8 +109,8 @@ export const t = defineMessages(
 
 
     // MessageItem
-    'msg.prevVersion': '前の版',
-    'msg.nextVersion': '次の版',
+    'msg.prevVersion': '前のバージョン',
+    'msg.nextVersion': '次のバージョン',
     'msg.copied': 'コピーしました',
     'msg.copyFailed': 'コピーできませんでした',
     'msg.thinking': '考えています',
@@ -265,7 +265,7 @@ export const t = defineMessages(
     'settings.back': '設定に戻る',
     'settings.connected': '{n} 件',
     'settings.notConnected': '未設定',
-    'side.updateTitle': '新しい版があります',
+    'side.updateTitle': '新しいバージョンがあります',
     'side.updateText': '再読み込みすると切り替わります。',
     'side.updateReload': '再読み込み',
 

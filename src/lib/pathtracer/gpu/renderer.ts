@@ -16,7 +16,7 @@
 //   the samples changes.
 // The renderer itself is the order in which these work for a sample, and what goes in and out of a render.
 import { put } from '../layout.ts';
-import { FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS } from '../prepare.ts';
+import { FEATURE_AIMS, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS } from '../prepare.ts';
 import { makeReady } from '../preparing.ts';
 import type { Camera, RenderOptions, Scene } from '../scene.ts';
 import { at } from '../vec.ts';
@@ -193,7 +193,7 @@ export class Renderer {
     }
     const current = this.current;
     const { pool } = current;
-    const block = paramsBlock(current.scene.attributes, camera, options);
+    const block = paramsBlock(current.scene, camera, options);
     const words = new Uint32Array(block);
 
     const result: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: pool.dropped, cutoff: pool.cutoff, ...(current.choice ? { cache: current.choice } : {}), ...(current.caustics ? { caustics: current.caustics } : {}) };
@@ -213,7 +213,7 @@ export class Renderer {
       const { light } = current;
       words[PARAMS.alone] = current.caustics?.kept === false ? 1 : 0;
       // A stretch of the light's rounds goes before the samples with their numbers
-      if (light) result.dispatches += await light.before(current.step === null && current.reached >= light.rounds, pool.bindings, block, schedule.slicePaths ?? this.pace.slicePaths);
+      if (light) result.dispatches += await light.before(current.step === null && current.reached >= light.rounds, pool, block, schedule.slicePaths ?? this.pace.slicePaths);
       if (current.step === null) {
         pool.beginStep();
         current.step = Math.min(options.samples, light?.rounds ?? Infinity, current.cache ? nextMerge(current.cache.merged) : Infinity, choosing() ? judgedAt(current.reached) : Infinity);
@@ -364,12 +364,12 @@ export class Renderer {
     const uploaded = await this.upload(scene);
     const built = builtFor(uploaded.features, camera, options);
     // (the first surface has nothing of the light's kernel's nor of the cache of light's: one kernel with or without them)
-    const pipeline = await kernels.guides({ ...built, features: built.features & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS), render: built.render & ~RENDER.cache });
+    const pipeline = await kernels.guides({ ...built, features: built.features & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS | FEATURE_AIMS), render: built.render & ~RENDER.cache });
     const out = storageBuffer(device, 'the guides', pixels * 32);
     // The layout's path buffer: the guides keep no paths, only its counters
     const paths = storageBuffer(device, 'the counters', PATH_HEADER_BYTES + PATH_BYTES);
     const bindings = kernels.sceneBindings(uploaded, paths, out);
-    await kernels.inSlices(pipeline, [bindings], paramsBlock(uploaded.attributes, camera, { ...options, samples }), pixels, this.pace.slicePaths);
+    await kernels.inSlices(pipeline, [bindings], paramsBlock(uploaded, camera, { ...options, samples }), pixels, this.pace.slicePaths);
     const both = new Float32Array(await readBuffer(device, out));
     out.destroy();
     paths.destroy();
@@ -388,7 +388,7 @@ export class Renderer {
     const pipeline = await kernels.surfaces({ ...built, features: built.features & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS), render: built.render & ~(RENDER.cache | RENDER.lens) });
     const out = storageBuffer(device, 'the surfaces', pixels * 16);
     const paths = storageBuffer(device, 'the counters', PATH_HEADER_BYTES + PATH_BYTES);
-    await kernels.inSlices(pipeline, [kernels.sceneBindings(uploaded, paths, out), kernels.restBindings(uploaded)], paramsBlock(uploaded.attributes, camera, options), pixels, this.pace.slicePaths);
+    await kernels.inSlices(pipeline, [kernels.sceneBindings(uploaded, paths, out), kernels.restBindings(uploaded)], paramsBlock(uploaded, camera, options), pixels, this.pace.slicePaths);
     paths.destroy();
     return out;
   }

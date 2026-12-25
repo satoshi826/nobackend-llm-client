@@ -22,6 +22,7 @@ export interface GpuScene {
   features: number;
   links: PreparedScene['links'];
   tried: boolean;
+  solids?: number[];
   /** Frees what it holds on the device */
   destroy(): void;
 }
@@ -66,7 +67,7 @@ export async function uploadScene(device: GPUDevice, prepared: PreparedScene): P
     const rest = prepared.rest ? buffer('the triangles at rest', prepared.rest.byteLength, prepared.rest) : triangles;
     const texture = uploadTextures(device, prepared.textures);
     made.push(texture);
-    scene = { nodes, triangles, rest, tables, attributes, textures: texture.createView({ dimension: '2d-array' }), features: prepared.features, links: prepared.links, tried: prepared.tried, destroy };
+    scene = { nodes, triangles, rest, tables, attributes, textures: texture.createView({ dimension: '2d-array' }), features: prepared.features, links: prepared.links, tried: prepared.tried, ...(prepared.solids ? { solids: prepared.solids } : {}), destroy };
   } catch (error) {
     destroy();
     void device.popErrorScope();

@@ -11,6 +11,7 @@ import { messageOf } from '../lib/parse';
 import { holdsCopy, restoreFolderCopy } from '../state/folder-copy';
 import { backsUpToFolder, useBackupFolder } from '../state/folder-backup';
 import { ownsCopy } from '../lib/db/folder-copy';
+import { tellLeftInFolder } from '../state/tell';
 import { dataWork, showToast } from '../state/toast';
 import { askConfirm } from './ConfirmDialog';
 import { t } from './messages';
@@ -58,7 +59,7 @@ export async function moveToBrowser(folder: string) {
   const choice = folderChoice;
   if (!choice) return;
   const ok = await askConfirm({ title: t('where.toBrowserTitle'), message: t('where.toBrowserText', { folder }), confirmLabel: t('where.toBrowser') });
-  if (ok) await move(() => choice.useBrowser(progress));
+  if (ok) await move(async () => tellLeftInFolder(folder, await choice.useBrowser(progress)));
 }
 
 /**

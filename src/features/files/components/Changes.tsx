@@ -19,6 +19,7 @@ import { showToast } from '../../../state/toast';
 import type { FileChange } from '../tools';
 import type { FileLinkProps } from '../../../components/extensions';
 import { conversations } from '../../../state/conversations';
+import { writersOf } from '../../../state/runs';
 import { messages, messagesById } from '../../../state/screen/open';
 import { namedFile } from '../state';
 import { shownVersion } from '../changes';
@@ -153,8 +154,8 @@ function ChangeRow({ c }: { c: FileChange }) {
         ) : (
           what.line && <span class="text-muted">{line}</span>
         )}
-        <span class="ml-auto flex shrink-0 items-center gap-2">
-          {isCurrent ? <Badge>{t('change.current')}</Badge> : now && after && <Restore fileId={c.fileId} at={c.after} name={name} mime={after.mime} />}
+        <span class="ml-auto flex max-w-full items-center gap-2 text-right">
+          {isCurrent ? <Badge>{t('change.current')}</Badge> : now && after && <Restore class="flex-row-reverse" fileId={c.fileId} at={c.after} name={name} mime={after.mime} />}
         </span>
       </div>
       {now && !after && <p class="text-muted">{t('change.gone')}</p>}
@@ -310,8 +311,12 @@ function Shot({ label, blob }: { label: string; blob: Blob }) {
   );
 }
 
-/** Make that version the file's current one again: a new version, so this too can be gone back from */
-function Restore({ fileId, at, name, mime }: { fileId: string; at: number; name: string; mime: string }) {
+/**
+ * Make that version the file's current one again: a new version, so this too can be gone back from. It waits for an
+ * answer at work on the file, which would go on from what it wrote
+ */
+function Restore({ class: className, fileId, at, name, mime }: { class?: string; fileId: string; at: number; name: string; mime: string }) {
+  const waits = writersOf(fileId).length > 0;
   const [busy, setBusy] = useState(false);
   const run = async () => {
     setBusy(true);
@@ -326,9 +331,12 @@ function Restore({ fileId, at, name, mime }: { fileId: string; at: number; name:
     }
   };
   return (
-    <Button variant="outline" class="px-2.5 py-1 text-xs" aria-label={t('change.restoreName', { name })} disabled={busy} onClick={() => void run()}>
-      {busy ? <Spinner /> : <Icon name="history" class="size-3.5" />}
-      {t('change.restore')}
-    </Button>
+    <span class={cx('flex flex-wrap items-center gap-x-3 gap-y-1', className)}>
+      <Button variant="outline" class="px-2.5 py-1 text-xs" aria-label={t('change.restoreName', { name })} disabled={busy || waits} onClick={() => void run()}>
+        {busy ? <Spinner /> : <Icon name="history" class="size-3.5" />}
+        {t('change.restore')}
+      </Button>
+      {waits && <span class="fade-in text-xs text-muted">{t('change.waits')}</span>}
+    </span>
   );
 }

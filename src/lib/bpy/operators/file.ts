@@ -10,22 +10,32 @@ import { BpyError } from '../scene';
 import { factorySettings } from '../startup';
 import { fromBase64, isRecord } from '../values';
 import { OpArgs } from './args';
+import { isBlend, isBlendName, lostFrom, openBlendFile, saveBlendFile } from './blend-file';
 import { FINISHED, type OpFn } from './operator';
 
 /** Starts again from the factory settings */
 function restart(s: Session, a: OpArgs): string[] {
   s.blend = factorySettings(a.bool('use_empty', false));
   s.mainfile = '';
+  s.openBlend = undefined;
   return FINISHED;
 }
 
-function save(s: Session, a: OpArgs, need: string): string[] {
+function save(s: Session, a: OpArgs, need: string, copy = false): string[] {
+  const { mainfile } = s;
   const path = a.str('filepath', s.mainfile);
   a.bool('check_existing', true);
-  a.bool('compress', false);
+  const compress = a.bool('compress', true);
   a.bool('relative_remap', true);
   if (!path) throw new BpyError('RuntimeError', `Error: Cannot save: ${need}`);
-  saveMain(s, path);
+  if (isBlendName(path)) {
+    saveBlendFile(s, path, compress, copy);
+    s.dirty = false;
+  } else {
+    saveMain(s, path);
+    s.messages.push(...lostFrom(s, path));
+  }
+  s.mainfile = copy ? mainfile : path;
   return FINISHED;
 }
 
@@ -50,11 +60,16 @@ export const FILE_OPS: Record<string, OpFn> = {
     const files = filesArg(a);
     if (!path) throw new BpyError('RuntimeError', 'Error: Cannot read file "": No such file or directory');
     if (!files.has(path)) throw new BpyError('RuntimeError', `Error: Cannot read file "${path}": No such file or directory`);
-    const { blend, notes } = openMain(path, files);
-    s.blend = blend;
+    const bytes = files.get(path);
+    if (isBlend(bytes)) openBlendFile(s, path, bytes);
+    else {
+      const { blend, notes } = openMain(path, files);
+      s.blend = blend;
+      s.openBlend = undefined;
+      s.messages.push(...notes);
+    }
     s.mainfile = path;
     s.dirty = false;
-    s.messages.push(...notes);
     return FINISHED;
   },
   'import_scene.gltf': (s, a) => {
@@ -80,19 +95,13 @@ export const FILE_OPS: Record<string, OpFn> = {
     s.messages.push(...importGltf(s.blend, readGltf(path, files), opt).notes);
     return FINISHED;
   },
-  'wm.save_as_mainfile': (s, a) => {
-    const { mainfile } = s;
-    const copy = a.bool('copy', false);
-    const done = save(s, a, 'give a filepath');
-    if (copy) s.mainfile = mainfile;
-    return done;
-  }
+  'wm.save_as_mainfile': (s, a) => save(s, a, 'give a filepath', a.bool('copy', false))
 };
 
 /** The files the Python side read for an operator that opens one, by path */
-function filesArg(a: OpArgs): Map<string, Uint8Array> {
+const filesArg = (a: OpArgs): Map<string, Uint8Array> => filesOf(a.take('_files'));
+export function filesOf(v: unknown): Map<string, Uint8Array> {
   const out = new Map<string, Uint8Array>();
-  const v = a.take('_files');
   if (isRecord(v)) for (const [k, x] of Object.entries(v)) if (typeof x === 'string') out.set(k, fromBase64(x));
   return out;
 }

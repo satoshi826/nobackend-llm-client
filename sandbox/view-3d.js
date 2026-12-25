@@ -4,22 +4,27 @@
 // the page's site files; it reaches no address (a resource at one is refused) and loads nothing until a model is shown.
 //   start(o): o = { model: the model's path in the site ('table.glb'), mode: 'orbit' | 'views', labels? }
 //   - 'orbit' (the file preview): the model to turn by drag or touch, zoom by wheel or pinch and by the keyboard (arrows
-//     turn, + and - zoom, 0 resets), in the light and from the side the app's controls tell it (orbit(); labels:
-//     { view, failed }, in the user's language; sunInFile: whether the file has a sun of its own).
-//   - 'views' (preview_3d): the model from the sides asked (views: of 'front', 'right', 'back', 'left', 'top',
-//     'bottom'; none: only its numbers), drawn in style ('shaded', 'wireframe' or 'points'), each size px square, in one image with each view
-//     named, and its numbers (engine: gltf-transform's module, sandbox/gltf-engine.ts, is the site's gltf-transform.js).
-//     window.view3dResult resolves to JSON: { image (a data: URL), report, missing }, or { error, report? }.
+//     turn, + and - zoom, 0 resets), in the light and from the side the app's controls tell it (orbit(); label: its
+//     name, in the user's language; ground: the colours of its plain ground, from its middle out; sunInFile: whether
+//     the file has a sun of its own).
+//   - 'views' (preview_3d): the model as each of views sees it (a side: 'front', 'right', 'back', 'left', 'top',
+//     'bottom'; '45,30': degrees round from the front to the right, and up; or a camera of the file, by name; none: only
+//     its numbers), framed on object where one is named, drawn in style ('shaded', 'wireframe' or 'points'), each size
+//     px square, in one image with each view named, and its numbers (engine: gltf-transform's module, sandbox/
+//     gltf-engine.ts, is the site's gltf-transform.js). over (a picture, a file of the site's; boxes: the part of it
+//     for each view, [x, y, width, height] in its px): the model's lines instead, over the picture.
+//     window.view3dResult resolves to JSON: { image (a data: URL), report, missing, widths? (over: how wide the model
+//     is by what is drawn, both as high) }, or { error, report? }.
 //   - 'shot' (the shell's render): the scene through each of its cameras called in shots (none: its first), each
 //     width × height px, as a PNG, lit and finished as the scene editor's preview has it (look and sky: see finish()),
 //     drawn by the app's path tracer where it can (tracer: its module, src/lib/pathtracer, is the site's
 //     pathtracer.js, and what takes the noise out of its pictures, sandbox/denoiser.ts, the site's denoiser.js;
 //     state: the scene as the app read it, a file of the site's, where its lens blurs; sunAngle: the angle its sun's
-//     disc spans, in radians; samples and bounces: the scene's render settings; until: when the last shot's samples
-//     end, as Date.now() tells it; lost: why it is not tried again, once the GPU was lost while it drew), else by
-//     three.js. window.view3dResult resolves to JSON: { shots: [{ image (a data: URL), past?, and samples and of (those
-//     each pixel got from the path tracer, of those asked) or rasterized (why three.js drew it) }] }, or { error }; with
-//     lost where the GPU was lost.
+//     disc spans, in radians; samples and bounces: the scene's render settings; lost: why it is not tried again, once
+//     the GPU was lost while it drew) in the time the app says is left, in ms, by nbl.files.read('left') (the
+//     clock is sandbox/clock.js, the site's clock.js), else by three.js. window.view3dResult resolves to JSON: { shots:
+//     [{ image (a data: URL), past?, and samples and of (those each pixel got from the path tracer, of those asked) or
+//     rasterized (why three.js drew it) }] }, or { error }; with lost where the GPU was lost.
 //   - 'video' (the shell's render --frames): the scene's animation (clip: the clip played, else all) through one camera
 //     (shot, else its first), played as the scene editor plays it (state, as above), frames from to to (n / fps
 //     seconds in), as H.264 (codec, bitrate): lit as a shot is, by the path tracer as a film (each frame joined with
@@ -130,75 +135,231 @@ function styled(model, style) {
   return model;
 }
 
-/** An orthographic camera that frames the box from a side, with a margin */
-function sideCamera(box, side) {
-  const s = SIDES[side];
-  const center = box.getCenter(new THREE.Vector3());
-  const size = box.getSize(new THREE.Vector3());
-  const from = new THREE.Vector3(...s.from);
-  const up = new THREE.Vector3(...s.up);
-  const right = new THREE.Vector3().crossVectors(up, from).normalize();
-  const extent = (v) => Math.abs(v.x) * size.x + Math.abs(v.y) * size.y + Math.abs(v.z) * size.z;
-  const half = (Math.max(extent(right), extent(up), 0.01) / 2) * 1.2;
-  const cam = new THREE.OrthographicCamera(-half, half, half, -half, 0.001, 1e5);
-  const dist = Math.max(size.length(), 1) * 4;
-  cam.position.copy(center).addScaledVector(from, dist);
-  cam.up.copy(up);
-  cam.lookAt(center);
-  cam.updateProjectionMatrix();
-  return cam;
+/** The name an object has in the file, which three.js changes where it holds spaces or dots, or is there twice */
+const nameOf = (o) => o.userData.name ?? o.name;
+const names = (objects) => {
+  const all = [...new Set(objects.map(nameOf).filter(Boolean))];
+  return all.slice(0, 40).join(', ') + (all.length > 40 ? ` and ${all.length - 40} more` : '');
+};
+
+/**
+ * Where a view looks from: a side's direction and up, or those of degrees ('45,30': 45 round from the front to the
+ * right, 30 up), or the file's camera of that name
+ */
+export function viewOf(view, cameras) {
+  if (Object.hasOwn(SIDES, view)) return SIDES[view];
+  const degrees = /^\s*([-+]?\d+(?:\.\d+)?)\s*,\s*([-+]?\d+(?:\.\d+)?)\s*$/.exec(view);
+  if (!degrees) {
+    const camera = cameras.find((c) => nameOf(c) === view);
+    if (camera) return { camera };
+    throw new Error(`no view called ${JSON.stringify(view)}: give ${Object.keys(SIDES).join(', ')}, two numbers of degrees such as "45,30" (round from the front to the right, then up), or a camera of the file (${names(cameras) || 'it has none'})`);
+  }
+  const [round, up] = [degrees[1], degrees[2]].map((d) => THREE.MathUtils.degToRad(Number(d)));
+  return {
+    from: [Math.sin(round) * Math.cos(up), Math.sin(up), Math.cos(round) * Math.cos(up)],
+    up: [-Math.sin(round) * Math.sin(up), Math.cos(up), -Math.cos(round) * Math.sin(up)]
+  };
 }
 
+/** An orthographic camera that looks at an object of the scene from a side, and the object's box as the camera has it, about its middle */
+export function facing(scene, object, { from, up }) {
+  const back = new THREE.Vector3(...from);
+  const top = new THREE.Vector3(...up);
+  const turned = new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(top, back), top, back);
+  // The box is taken with the whole scene turned to the camera
+  scene.quaternion.setFromRotationMatrix(turned).invert();
+  scene.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(object, true);
+  if (box.isEmpty()) throw new Error(`${nameOf(object) || 'the model'} holds nothing to draw`);
+  const whole = new THREE.Box3().setFromObject(scene);
+  scene.quaternion.identity();
+  scene.updateMatrixWorld(true);
+  const middle = box.getCenter(new THREE.Vector3());
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, whole.max.z - whole.min.z + 2);
+  camera.position.set(middle.x, middle.y, whole.max.z + 1).applyMatrix4(turned);
+  camera.quaternion.setFromRotationMatrix(turned);
+  return { camera, size: box.getSize(new THREE.Vector3()) };
+}
+
+/** The camera taking in width × height px, a meter `perMeter` px long */
+function frame(camera, width, height, perMeter) {
+  Object.assign(camera, { left: -width / 2 / perMeter, right: width / 2 / perMeter, top: height / 2 / perMeter, bottom: -height / 2 / perMeter });
+  camera.updateProjectionMatrix();
+}
+
+/**
+ * Draws a scene's lines: its outline, where one thing stands before another, and its edges (over 25 degrees), clear
+ * between them
+ */
+function liner(renderer) {
+  const flat = new THREE.MeshNormalMaterial({ flatShading: true, side: THREE.DoubleSide });
+  const target = new THREE.WebGLRenderTarget(1, 1, { depthTexture: new THREE.DepthTexture(1, 1, THREE.FloatType), minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  const material = new THREE.ShaderMaterial({
+    uniforms: { normals: { value: target.texture }, depths: { value: target.depthTexture }, near: { value: 0 }, far: { value: 0 }, perspective: { value: false }, pixel: { value: 0 } },
+    vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `
+      uniform sampler2D normals;
+      uniform highp sampler2D depths;
+      uniform float near, far, pixel;
+      uniform bool perspective;
+      // How far a pixel's surface is, and how far one pixel reaches there
+      float away(ivec2 p) { float d = texelFetch(depths, p, 0).x; return perspective ? near * far / (far - d * (far - near)) : near + d * (far - near); }
+      bool line(ivec2 a, ivec2 b) {
+        vec4 na = texelFetch(normals, a, 0), nb = texelFetch(normals, b, 0);
+        if (na.a == 0.0 || nb.a == 0.0) return na.a != nb.a;
+        vec3 u = na.xyz * 2.0 - 1.0, v = nb.xyz * 2.0 - 1.0;
+        if (dot(u, v) < 0.9) return true;
+        // What a slope alone makes between two pixels is no step
+        float da = away(a), db = away(b), reach = pixel * (perspective ? min(da, db) : 1.0), z = max(min(abs(u.z), abs(v.z)), 0.01);
+        return abs(da - db) > reach * (3.0 + 2.5 * sqrt(1.0 - min(1.0, z * z)) / z);
+      }
+      void main() {
+        ivec2 p = ivec2(gl_FragCoord.xy), last = textureSize(normals, 0) - 1;
+        if (!line(p, min(p + ivec2(1, 0), last)) && !line(p, min(p + ivec2(0, 1), last))) discard;
+        gl_FragColor = vec4(0.88, 0.0, 0.0, 1.0);
+      }`
+  });
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+  quad.frustumCulled = false;
+  return (scene, camera, width, height) => {
+    target.setSize(width, height);
+    const { background } = scene;
+    Object.assign(scene, { overrideMaterial: flat, background: null });
+    renderer.setRenderTarget(target);
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(null);
+    Object.assign(scene, { overrideMaterial: null, background });
+    const u = material.uniforms;
+    u.near.value = camera.near;
+    u.far.value = camera.far;
+    u.perspective.value = !!camera.isPerspectiveCamera;
+    u.pixel.value = camera.isPerspectiveCamera ? (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / height : (camera.top - camera.bottom) / height;
+    renderer.render(quad, camera);
+  };
+}
+
+/** What is drawn in a part of a picture ([x, y, width, height] in its px; none: all of it): the box of all that has not its first pixel's colour */
+function drawnIn(picture, part) {
+  const [x, y, width, height] = part ?? [0, 0, picture.width, picture.height];
+  const said = `${picture.width} × ${picture.height} px`;
+  if (!(x >= 0 && y >= 0 && width >= 1 && height >= 1 && x + width <= picture.width && y + height <= picture.height))
+    throw new Error(`the box ${JSON.stringify(part)} is not within the picture, which is ${said}: a box is [x, y, width, height] in its px, x and y from its top left`);
+  const canvas = new OffscreenCanvas(width, height);
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, width, height);
+  g.drawImage(picture, -x, -y);
+  const { data } = g.getImageData(0, 0, width, height);
+  let [left, top, right, bottom] = [canvas.width, canvas.height, -1, -1];
+  for (let i = 0; i < data.length; i += 4) {
+    if (Math.abs(data[i] - data[0]) + Math.abs(data[i + 1] - data[1]) + Math.abs(data[i + 2] - data[2]) <= 40) continue;
+    const at = i / 4;
+    const [c, r] = [at % canvas.width, Math.floor(at / canvas.width)];
+    [left, top, right, bottom] = [Math.min(left, c), Math.min(top, r), Math.max(right, c), Math.max(bottom, r)];
+  }
+  if (right < 0) throw new Error(`nothing is drawn in the box ${JSON.stringify([x, y, width, height])} of the picture, which is ${said}: a box is [x, y, width, height] in its px, x and y from its top left`);
+  return { canvas, left, top, width: right - left + 1, height: bottom - top + 1 };
+}
+
+/** Lets the page take the messages waiting for it, in a hidden tab too, whose timers wait a second */
+const answering = () =>
+  new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      resolve();
+    };
+    port2.postMessage(0);
+  });
+
 async function views(o) {
-  const want = (Array.isArray(o.views) ? o.views : ['front', 'right', 'back', 'top']).filter((v) => SIDES[v]);
-  const px = Math.max(128, Math.min(768, Math.round(o.size || 384)));
+  const px = o.size;
   const missing = [];
   const engine = o.engine ? await import('./gltf-transform.js') : null;
   const files = { read: async (p) => new Uint8Array(await (await fetchOk(p)).arrayBuffer()) };
   const numbers = engine ? engine.inspectModel('/' + o.model, files).then((r) => ({ report: engine.reportText(r) }), (e) => ({ report: 'gltf-transform inspect: ' + message(e) })) : Promise.resolve({ report: '' });
-  if (!want.length) return { ...(await numbers), missing: [] };
-  let gltf;
+  if (!o.views.length) return { ...(await numbers), missing: [] };
+  let renderer;
   try {
-    gltf = await loadModel(o.model, missing);
+    const { scene: loaded } = await loadModel(o.model, missing);
+    const [cameras, objects] = [[], []];
+    loaded.updateMatrixWorld(true);
+    // three.js keeps a node's own name there: what else it makes (a mesh's parts) has none
+    loaded.traverse((x) => (x.isCamera ? cameras.push(x) : x.userData.name !== undefined && !x.isLight && objects.push(x)));
+    const from = o.views.map((v) => viewOf(v, cameras));
+    const object = o.object === undefined ? loaded : objects.find((x) => nameOf(x) === o.object);
+    if (!object) throw new Error(`the model has no object called ${JSON.stringify(o.object)}: its objects are ${names(objects)}`);
+    const picture = o.over ? await createImageBitmap(await (await fetchOk('/' + o.over)).blob()).catch(() => { throw new Error('the picture could not be read: give a PNG, JPEG or WebP'); }) : null;
+    const parts = picture && from.map((_, i) => drawnIn(picture, o.boxes?.[i]));
+    const model = styled(loaded, picture ? 'shaded' : o.style || 'shaded');
+    renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: !!picture });
+    renderer.setPixelRatio(1);
+    const scene = new THREE.Scene();
+    scene.add(model);
+    const lines = picture ? liner(renderer) : null;
+    if (!picture) lit(scene);
+    const { size } = picture ? {} : stage(scene, model);
+    const cameraTo = from.map((v) => (v.camera ? { camera: v.camera } : facing(scene, object, v)));
+    const cols = o.views.length <= 1 ? 1 : o.views.length <= 4 ? 2 : 3;
+    const out = document.createElement('canvas');
+    out.width = cols * px;
+    out.height = Math.ceil(o.views.length / cols) * px;
+    // In memory, so each view is drawn as it is asked for, and not all of them at the end
+    const g = out.getContext('2d', { willReadFrequently: true });
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, out.width, out.height);
+    const label = (text, x, y) => {
+      g.fillStyle = 'rgba(255,255,255,0.85)';
+      g.fillRect(x, y, g.measureText(text).width + 12, 22);
+      g.fillStyle = '#1f2329';
+      g.fillText(text, x + 6, y + 16);
+    };
+    const widths = [];
+    for (const [i, { camera, size }] of cameraTo.entries()) {
+      const [x, y] = [(i % cols) * px, Math.floor(i / cols) * px];
+      const part = parts?.[i];
+      let [width, height] = [px, px];
+      let wide;
+      g.globalAlpha = 0.55;
+      if (!size) {
+        // A camera of the file: its whole picture, in its own shape, or the part's
+        const shape = part ? part.canvas.width / part.canvas.height : camera.isPerspectiveCamera ? camera.aspect : (camera.right - camera.left) / (camera.top - camera.bottom);
+        [width, height] = shape >= 1 ? [px, Math.max(1, Math.round(px / shape))] : [Math.max(1, Math.round(px * shape)), px];
+        if (camera.isPerspectiveCamera) camera.aspect = shape;
+        else frame(camera, width, height, height / (camera.top - camera.bottom));
+        camera.updateProjectionMatrix();
+        if (part) g.drawImage(part.canvas, x + (px - width) / 2, y + (px - height) / 2, width, height);
+      } else if (part) {
+        // Brought to one height with what is drawn, the middle of one on the middle of the other
+        const scale = (px * 0.88) / Math.max(part.width, part.height);
+        const perMeter = (part.height * scale) / Math.max(size.y, 1e-6);
+        frame(camera, px, px, perMeter);
+        g.drawImage(part.canvas, part.left, part.top, part.width, part.height, x + (px - part.width * scale) / 2, y + (px - part.height * scale) / 2, part.width * scale, part.height * scale);
+        wide = (size.x * perMeter) / (part.width * scale);
+      } else frame(camera, px, px, px / (Math.max(size.x, size.y, 0.01) * 1.2));
+      g.globalAlpha = 1;
+      renderer.setSize(width, height);
+      if (lines) lines(scene, camera, width, height);
+      else renderer.render(scene, camera);
+      g.drawImage(renderer.domElement, x + Math.round((px - width) / 2), y + Math.round((px - height) / 2));
+      g.font = '600 15px sans-serif';
+      label(o.views[i], x + 6, y + 6);
+      g.strokeStyle = 'rgba(31,35,41,0.5)';
+      g.strokeRect(x + 0.5, y + 0.5, px - 1, px - 1);
+      widths.push(wide);
+      // Many triangles without a GPU take seconds a view: the page answers the app between them, or it is taken for stuck
+      await answering();
+    }
+    if (size) {
+      g.font = '12px sans-serif';
+      label(`1 m grid · ${round(size.x)} × ${round(size.y)} × ${round(size.z)} m (x × y × z)`, 0, out.height - 22);
+    }
+    return { image: out.toDataURL('image/webp', 0.85), ...(await numbers), missing: [...new Set(missing)], ...(picture ? { widths } : {}) };
   } catch (e) {
     return { error: message(e), ...(await numbers) };
+  } finally {
+    if (renderer) release(renderer);
   }
-  const model = styled(gltf.scene, o.style || 'shaded');
-  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-  renderer.setPixelRatio(1);
-  renderer.setSize(px, px);
-  const scene = new THREE.Scene();
-  lit(scene);
-  scene.add(model);
-  const { box, size } = stage(scene, model);
-  const cols = want.length <= 1 ? 1 : want.length <= 4 ? 2 : 3;
-  const rows = Math.ceil(want.length / cols);
-  const out = document.createElement('canvas');
-  out.width = cols * px;
-  out.height = rows * px;
-  const g = out.getContext('2d');
-  const scale = `1 m grid · ${round(size.x)} × ${round(size.y)} × ${round(size.z)} m (x × y × z)`;
-  want.forEach((side, i) => {
-    renderer.render(scene, sideCamera(box, side));
-    const x = (i % cols) * px;
-    const y = Math.floor(i / cols) * px;
-    g.drawImage(renderer.domElement, x, y);
-    g.font = '600 15px sans-serif';
-    g.fillStyle = 'rgba(255,255,255,0.85)';
-    g.fillRect(x + 6, y + 6, g.measureText(side).width + 12, 22);
-    g.fillStyle = '#1f2329';
-    g.fillText(side, x + 12, y + 22);
-    g.strokeStyle = 'rgba(31,35,41,0.5)';
-    g.strokeRect(x + 0.5, y + 0.5, px - 1, px - 1);
-  });
-  g.font = '12px sans-serif';
-  g.fillStyle = 'rgba(255,255,255,0.85)';
-  g.fillRect(0, out.height - 20, g.measureText(scale).width + 12, 20);
-  g.fillStyle = '#1f2329';
-  g.fillText(scale, 6, out.height - 6);
-  release(renderer);
-  const n = await numbers;
-  return { image: out.toDataURL('image/webp', 0.85), views: want, size: px, ...n, missing: [...new Set(missing)] };
 }
 
 async function fetchOk(p) {
@@ -268,6 +429,208 @@ function shadowGround() {
   return { ground, spread };
 }
 
+/** The app's plain ground, as it paints it (styles.css view-ground): its colours from a little above the middle out */
+function plainGround(colors) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 512;
+  const g = canvas.getContext('2d');
+  const light = g.createRadialGradient(256, 215, 0, 256, 215, 420);
+  colors.forEach((c, i) => light.addColorStop(i / (colors.length - 1), c));
+  g.fillStyle = light;
+  g.fillRect(0, 0, 512, 512);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/**
+ * What gives points of the model's surface in the world, in the pose it stands in: of each mesh the vertices farthest
+ * out in directions all around, which hold its outline, and some between, which a pose may bring out
+ */
+function surfaceOf(model) {
+  const meshes = [];
+  model.traverse((x) => x.isMesh && x.geometry.attributes.position?.count && meshes.push(x));
+  const all = meshes.reduce((n, x) => n + x.geometry.attributes.position.count, 0);
+  // Directions spread evenly over a sphere
+  const around = Array.from({ length: 48 }, (_, i) => new THREE.Vector3().setFromSphericalCoords(1, Math.acos(1 - (2 * i + 1) / 48), i * Math.PI * (3 - Math.sqrt(5))));
+  const p = new THREE.Vector3();
+  const chosen = meshes.map((mesh) => {
+    const { position } = mesh.geometry.attributes;
+    const far = around.map(() => -Infinity);
+    const at = around.map(() => 0);
+    for (let i = 0; i < position.count; i += Math.ceil(all / 50000)) {
+      p.fromBufferAttribute(position, i);
+      around.forEach((dir, k) => {
+        const d = p.dot(dir);
+        if (d > far[k]) [far[k], at[k]] = [d, i];
+      });
+    }
+    for (let i = 0; i < position.count; i += Math.ceil(all / 400)) at.push(i);
+    return { mesh, at: [...new Set(at)] };
+  });
+  return () => {
+    model.updateMatrixWorld(true);
+    const points = chosen.flatMap(({ mesh, at }) => at.map((i) => mesh.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(mesh.matrixWorld)));
+    if (points.length) return points;
+    // Lines or points alone: the corners of what holds them
+    const { min, max } = new THREE.Box3().setFromObject(model);
+    return [min.x, max.x].flatMap((x) => [min.y, max.y].flatMap((y) => [min.z, max.z].map((z) => new THREE.Vector3(x, y, z)))).filter((q) => q.toArray().every(Number.isFinite));
+  };
+}
+
+/** Whether an object is drawn: it and all that holds it visible */
+const isDrawn = (x) => !x || (x.visible && isDrawn(x.parent));
+
+/** The bone that moves a skinned mesh's vertex most */
+function boneOf(mesh, vertex) {
+  const { skinIndex, skinWeight } = mesh.geometry.attributes;
+  let most = 0;
+  for (let k = 1; k < 4; k++) if (skinWeight.getComponent(vertex, k) > skinWeight.getComponent(vertex, most)) most = k;
+  return mesh.skeleton.bones[skinIndex.getComponent(vertex, most)];
+}
+
+/** A mesh of `geometry` in `material` where another stands, whatever moves that one */
+function twinOf(mesh, geometry, material) {
+  const twin = new mesh.constructor(geometry, material);
+  if (mesh.isSkinnedMesh) twin.bind(mesh.skeleton, mesh.bindMatrix);
+  twin.morphTargetInfluences = mesh.morphTargetInfluences;
+  return Object.assign(twin, { matrixWorld: mesh.matrixWorld, matrixAutoUpdate: false, matrixWorldAutoUpdate: false, frustumCulled: false });
+}
+
+/**
+ * How a model is drawn: 'shaded', as it is; 'wireframe', the edges of its faces on a plain shape; 'through', so that
+ * what is inside and behind shows. whole: the model with what is drawn beside it for that
+ */
+function drawing(model) {
+  const edges = new THREE.Group();
+  const whole = new THREE.Group().add(model, edges);
+  const meshes = [];
+  model.traverse((x) => x.isMesh && meshes.push({ mesh: x, material: x.material }));
+  const seeThrough = (m) => Object.assign(m.clone(), { transparent: true, opacity: m.opacity * 0.3, depthWrite: false, transmission: 0 });
+  let made = [];
+  return {
+    whole,
+    as(style = 'shaded') {
+      edges.clear();
+      for (const m of made) m.dispose();
+      made = [];
+      const plain = new THREE.MeshStandardMaterial({ color: 0x9aa3b5, roughness: 0.9, flatShading: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+      const line = new THREE.MeshBasicMaterial({ color: 0x0b0e16, wireframe: true, transparent: true, opacity: 0.45 });
+      for (const { mesh, material } of meshes) {
+        mesh.material = material;
+        if (style === 'wireframe') {
+          mesh.material = plain;
+          if (isDrawn(mesh)) edges.add(twinOf(mesh, mesh.geometry, line));
+        } else if (style === 'through') made.push((mesh.material = seeThrough(material)));
+      }
+      made.push(plain, line);
+    }
+  };
+}
+
+/** Which node of the file each object of the loaded model is */
+function nodesOf(gltf) {
+  const node = (x) => gltf.parser.associations.get(x)?.nodes;
+  return {
+    /** The part under a hit of a ray: the node of the mesh, of a skinned one the bone's that moves it there; or null */
+    under(hit) {
+      const bone = hit.object.isSkinnedMesh ? node(boneOf(hit.object, hit.face.a)) : undefined;
+      if (bone !== undefined) return bone;
+      for (let x = hit.object; x; x = x.parent) if (node(x) !== undefined) return node(x);
+      return null;
+    },
+    /** What there is to see of a node: the meshes in it, and of a skinned mesh the faces its bones move, each to be drawn in `material` where it stands */
+    shapes(index, material) {
+      const inside = (x) => !!x && (node(x) === index || inside(x.parent));
+      const shapes = [];
+      gltf.scene.traverse((mesh) => {
+        if (!mesh.isMesh) return;
+        let { geometry } = mesh;
+        if (!inside(mesh)) {
+          if (!mesh.isSkinnedMesh || !mesh.skeleton.bones.some(inside)) return;
+          const { index: order, attributes, morphAttributes, morphTargetsRelative } = geometry;
+          const vertex = (i) => (order ? order.getX(i) : i);
+          const moved = new Map(mesh.skeleton.bones.map((b) => [b, inside(b)]));
+          const faces = [];
+          for (let i = 0; i < (order ?? attributes.position).count; i += 3) if (moved.get(boneOf(mesh, vertex(i)))) faces.push(vertex(i), vertex(i + 1), vertex(i + 2));
+          geometry = Object.assign(new THREE.BufferGeometry(), { attributes, morphAttributes, morphTargetsRelative });
+          geometry.setIndex(faces);
+        }
+        shapes.push(twinOf(mesh, geometry, material));
+      });
+      return shapes;
+    }
+  };
+}
+
+/** How wide the line around a part is, and its shade, in CSS pixels */
+const LINE = 2;
+const LINE_SHADE = 4;
+
+/** A line around parts of the model, seen through what is before them, laid over the finished picture */
+function outline(renderer) {
+  const mask = new THREE.Scene();
+  mask.background = new THREE.Color(0);
+  const white = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, toneMapped: false });
+  const target = new THREE.WebGLRenderTarget(1, 1, { samples: 4 });
+  const material = new THREE.ShaderMaterial({
+    uniforms: { mask: { value: target.texture }, pixel: { value: new THREE.Vector2() } },
+    vertexShader: 'varying vec2 at; void main() { at = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `uniform sampler2D mask; uniform vec2 pixel; varying vec2 at;
+      float around(float r) {
+        float most = 0.0;
+        for (int i = 0; i < 16; i++) most = max(most, texture2D(mask, at + vec2(cos(float(i) * 0.3927), sin(float(i) * 0.3927)) * r * pixel).r);
+        return most;
+      }
+      void main() {
+        float outside = 1.0 - texture2D(mask, at).r;
+        float line = around(${LINE}.0) * outside;
+        gl_FragColor = vec4(vec3(line), max(line, around(${LINE_SHADE}.0) * outside * 0.4));
+      }`,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false
+  });
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+  quad.frustumCulled = false;
+  const size = new THREE.Vector2();
+  return {
+    /** shapes: nodesOf's */
+    around(shapes) {
+      mask.clear();
+      if (shapes.length) mask.add(...shapes);
+    },
+    white,
+    draw(camera) {
+      if (!mask.children.length) return;
+      renderer.getDrawingBufferSize(size);
+      target.setSize(size.x, size.y);
+      renderer.setRenderTarget(target);
+      renderer.render(mask, camera);
+      renderer.setRenderTarget(null);
+      material.uniforms.pixel.value.set(renderer.getPixelRatio() / size.x, renderer.getPixelRatio() / size.y);
+      renderer.autoClear = false;
+      renderer.render(quad, camera);
+      renderer.autoClear = true;
+    }
+  };
+}
+
+/** The model's numbers, for the app to show */
+function factsOf(model, box, clips) {
+  const materials = new Set();
+  let triangles = 0;
+  let vertices = 0;
+  model.traverse((x) => {
+    if (!x.isMesh) return;
+    const { index, attributes } = x.geometry;
+    triangles += (index ?? attributes.position).count / 3;
+    vertices += attributes.position.count;
+    for (const m of [x.material].flat()) materials.add(m);
+  });
+  return { size: box.getSize(new THREE.Vector3()).toArray(), triangles: Math.round(triangles), vertices, materials: materials.size, lengths: clips.map((c) => c.duration) };
+}
+
 /** The shadow of a clear material, thinner than a solid one's: every fourth texel of it, which the blur evens out */
 function thinShadow() {
   const material = new THREE.MeshDepthMaterial();
@@ -276,6 +639,9 @@ function thinShadow() {
   };
   return material;
 }
+
+/** Where the user's view looks from at first: the front, a little from the right and above */
+const HOME = [1, 0.45, 1.6];
 
 /** The most the sun's disc shines, where white is about 1 */
 const BRIGHTEST = 60;
@@ -291,40 +657,46 @@ function withoutGpu(renderer) {
  * The view for the user. The app's controls over it tell it how to show the model (window.appTold, and the event
  * 'app-told': sandbox.html), each part where it changes:
  *   sky: { width, height, data } the environment's picture, or null
- *   look: preview-look.ts's, with soft (how wide its sun looks, in degrees) and ground (whether a ground takes the shadow)
- *   play: { clip (an index, or 'all': all as one), playing }
- *   side: { name } of 'front', 'right', 'back', 'top', 'reset': turned to it once
- * It draws only when something changes
+ *   look: preview-look.ts's, with soft (how wide its sun looks, in degrees), ground (whether a ground takes the shadow)
+ *     and plain (its colour behind is no one's choice: the app's plain ground is drawn)
+ *   play: { clip (an index, or 'all': all as one), playing, time (s), since }: at time, and from there on since `since`
+ *     (Date.now()) while playing
+ *   side: { name } of 'front', 'right', 'back', 'left', 'top', 'bottom', 'reset': turned to it once
+ *   covered: { top, right, bottom, left } what lies over the view's edges, in CSS pixels: the model is framed in the rest
+ *   picture: { width, height }: a picture of it that large, made once
+ *   style: how it is drawn ('shaded', unless told; 'wireframe', 'through': see drawing())
+ *   point: { nodes, picks } the parts with a line around them, and whether a press of the model tells which part is there
+ * It draws only when something changes, and tells the app (window.tellApp) { type }:
+ *   'shown': its first frame is drawn; size (m), triangles, vertices, materials, lengths (each clip's, in s)
+ *   'failed': the model cannot be shown
+ *   'turned': the user turned it away from the side it was told
+ *   'picture': picture (a PNG, or null when there is none)
+ *   'pointed': node, the part pressed (its node in the file), or null beside the model
  */
 async function orbit(o) {
-  const L = o.labels || {};
+  const say = (said) => window.tellApp?.(said);
   document.documentElement.style.cssText = 'height:100%;margin:0';
   document.body.style.cssText = 'height:100%;margin:0;overflow:hidden;font:13px system-ui,sans-serif';
   let renderer;
-  let model;
-  let clips;
+  let gltf;
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     // The browser gives a page only so many contexts, a closed view's among them until it is collected
     addEventListener('pagehide', () => release(renderer));
-    ({ scene: model, animations: clips } = await loadModel(o.model, []));
+    gltf = await loadModel(o.model, []);
   } catch (e) {
     console.error(message(e));
-    const p = document.createElement('p');
-    p.setAttribute('role', 'alert');
-    p.textContent = L.failed || 'The model could not be shown.';
-    p.style.cssText = 'position:fixed;inset:0;display:grid;place-items:center;margin:0;padding:16px;text-align:center;color:#1f2329;background:#' + BACKGROUND.toString(16);
-    document.body.append(p);
-    return;
+    return say({ type: 'failed' });
   }
+  const { scene: model, animations: clips } = gltf;
   const canvas = renderer.domElement;
   canvas.tabIndex = 0;
   canvas.setAttribute('role', 'img');
-  canvas.setAttribute('aria-label', L.view || '3D');
-  canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;outline:none';
+  canvas.setAttribute('aria-label', o.label || '3D');
+  // Not seen until its first frame: the app's ground is behind it
+  canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;outline:none;opacity:0;transition:opacity 200ms';
   document.body.append(canvas);
   const scene = new THREE.Scene();
-  scene.add(model);
 
   // The app tells of the file's sun as it does of any other (sunInFile): the model's own is not drawn beside it
   let sun = null;
@@ -365,50 +737,132 @@ async function orbit(o) {
   disc.frustumCulled = false;
   scene.add(disc);
 
-  const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 1e5);
+  const camera = new THREE.PerspectiveCamera(30, 1, 0.01, 1e5);
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
-  /** The camera looking at the model from a direction, far enough to see all of it */
-  const look = (dir, up = [0, 1, 0]) => {
-    const dist = (radius / Math.sin((camera.fov * Math.PI) / 360) / Math.min(1, camera.aspect)) * 1.1;
-    camera.up.set(...up);
-    camera.position.copy(center).addScaledVector(new THREE.Vector3(...dir).normalize(), dist);
-    camera.near = dist / 100;
-    camera.far = dist * 100;
+  const mixer = clips.length ? new THREE.AnimationMixer(model) : null;
+  let told = {};
+  const surface = surfaceOf(model);
+  const drawn = drawing(model);
+  scene.add(drawn.whole);
+  const nodes = nodesOf(gltf);
+  const line = outline(renderer);
+  /** Points of the model as it is framed, from its middle: of the pose it stands in, and those its clips take it to */
+  let points = [];
+  /**
+   * Seen from a direction, what the camera looks at and from how far, for all of the model to just fit in the middle of
+   * what is not covered: what is nearer looks larger, so that is not the model's middle
+   */
+  const frame = (dir) => {
+    const right = new THREE.Vector3().crossVectors(camera.up, dir).normalize();
+    const up = new THREE.Vector3().crossVectors(dir, right);
+    const half = Math.tan((camera.fov * Math.PI) / 360);
+    const at = center.clone();
+    let far = radius * 0.1;
+    for (const [axis, slope] of [[right, half * camera.aspect], [up, half]]) {
+      // The distance at which each edge of the view just holds the model, looking at its middle
+      const edge = (sign) => points.reduce((most, p) => Math.max(most, p.dot(dir) + (sign * p.dot(axis)) / slope), 0);
+      const [one, other] = [edge(1), edge(-1)];
+      at.addScaledVector(axis, ((one - other) * slope) / 2);
+      far = Math.max(far, (one + other) / 2);
+    }
+    return { at, far: far * 1.06 };
+  };
+  /** Where the camera stands: from where it looks, how far from that distance (share), and how far beside that middle */
+  const stand = () => {
+    const off = camera.position.clone().sub(controls.target);
+    const { theta, phi, radius: away } = new THREE.Spherical().setFromVector3(off);
+    const { at, far } = frame(off.normalize());
+    return { theta, phi, share: away / far, beside: controls.target.clone().sub(at) };
+  };
+  const put = ({ theta, phi, share, beside }) => {
+    const dir = new THREE.Vector3().setFromSphericalCoords(1, phi, theta);
+    const { at, far: whole } = frame(dir);
+    const far = whole * share;
+    controls.target.copy(at).add(beside);
+    camera.position.copy(controls.target).addScaledVector(dir, far);
+    camera.near = far / 100;
+    camera.far = far * 100;
     camera.updateProjectionMatrix();
-    controls.target.copy(center);
     controls.update();
     request();
   };
-  // Framed again when the view changes size, until the user turns or zooms it
-  let turned = false;
-  controls.addEventListener('start', () => (turned = true));
-  const home = () => {
-    turned = false;
-    look([1, 0.45, 1.6]);
+  /** What changes the frame leaves the model as large in it as it was */
+  const reframe = (change) => {
+    const was = points.length ? stand() : null;
+    change();
+    if (was) put(was);
   };
-  const VIEWS = { front: () => look(SIDES.front.from), right: () => look(SIDES.right.from), back: () => look(SIDES.back.from), top: () => look([0, 1, 0.0001], [0, 0, -1]), reset: home };
+  let glide = null;
+  /** Turned to a side, all of it in sight: over a moment, the shorter way round, or at once */
+  const face = (name, ms = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 300) => {
+    const dir = new THREE.Vector3(...(SIDES[name]?.from ?? HOME));
+    const { theta, phi } = new THREE.Spherical().setFromVector3(dir).makeSafe();
+    const from = stand();
+    const to = { beside: new THREE.Vector3(), theta: from.theta + Math.atan2(Math.sin(theta - from.theta), Math.cos(theta - from.theta)), phi, share: 1 };
+    glide = ms ? { from, to, ms, since: performance.now() } : null;
+    if (!glide) put(to);
+    request();
+  };
+  const gliding = (now) => {
+    const { from, to, ms, since } = glide;
+    const t = Math.min(1, Math.max(0, (now - since) / ms));
+    const k = 1 - (1 - t) ** 3;
+    const mix = (a, b) => a + (b - a) * k;
+    put({ beside: from.beside.clone().lerp(to.beside, k), theta: mix(from.theta, to.theta), phi: mix(from.phi, to.phi), share: mix(from.share, to.share) });
+    if (t === 1) glide = null;
+  };
+  // The side it was told, until the user turns it away
+  let side = null;
+  const turned = () => {
+    if (!side || glide) return;
+    const dir = camera.position.clone().sub(controls.target).normalize();
+    if (dir.dot(new THREE.Vector3(...(SIDES[side]?.from ?? HOME)).normalize()) > 0.9995) return;
+    side = null;
+    say({ type: 'turned' });
+  };
+  controls.addEventListener('start', () => (glide = null));
 
   // Without a GPU the first frame alone could take so long that the app closes the view as stuck
   let step = withoutGpu(renderer) ? STEPS.length - 1 : 0;
   const resize = () => {
+    // A view folded away has no size
+    if (!innerWidth || !innerHeight) return;
     renderer.setPixelRatio(Math.min(STEPS[step].pixels, devicePixelRatio || 1));
     renderer.transmissionResolutionScale = STEPS[step].through;
     renderer.setSize(innerWidth, innerHeight, false);
-    camera.aspect = innerWidth / innerHeight;
-    camera.updateProjectionMatrix();
-    if (!turned) home();
+    const { top = 0, right = 0, bottom = 0, left = 0 } = told.covered ?? {};
+    const [width, height] = [Math.max(40, innerWidth - left - right), Math.max(40, innerHeight - top - bottom)];
+    reframe(() => camera.setViewOffset(width, height, -left, -top, innerWidth, innerHeight));
     request();
   };
 
-  const mixer = clips.length ? new THREE.AnimationMixer(model) : null;
-  let told = {};
   let sky = null;
   let backdrop = null;
   const pictureOf = (told) => (told ? skyTexture(told.data, told.width, told.height, true) : null);
-  let built;
+  /** Resolves once the GPU has done all it was given: a frame asked for before that holds the page up until then */
+  const caughtUp = async () => {
+    const gl = renderer.getContext();
+    const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    while (!gl.isContextLost() && gl.getSyncParameter(done, gl.SYNC_STATUS) !== gl.SIGNALED) await new Promise((r) => setTimeout(r, 10));
+    gl.deleteSync(done);
+  };
+  /** Its shaders are built while the page goes on answering: on a slow GPU they take seconds */
   let ready = false;
+  const build = () => {
+    ready = false;
+    void renderer
+      .compileAsync(scene, camera)
+      .then(caughtUp)
+      .finally(() => {
+        ready = true;
+        request();
+      });
+  };
+  let shown = false;
   let news = false;
+  const plain = plainGround(o.ground);
   /** The look's sun, with its shadow */
   const shine = () => {
     const { sun: light, soft, shade, disc: angle, ground: grounded } = told.look;
@@ -443,24 +897,49 @@ async function orbit(o) {
     spread.value = Math.max(0.004, Math.tan((Math.min(soft, 40) * Math.PI) / 360) * (radius / reach) * 0.3);
     ground.material.opacity = shade;
   };
-  /** The clip at its start when it is another; the pose it was loaded in is no clip's */
+  /** What plays; the pose the model was loaded in is no clip's */
   let actions = [];
-  let time = 0;
   let length = 0;
-  const pose = () => {
+  const pose = (time) => {
     // One that ends before the others stands at its end until all start again
     for (const action of actions) action.time = Math.min(time, action.getClip().duration);
     mixer.update(0);
     renderer.shadowMap.needsUpdate = true;
   };
+  const timeOf = ({ playing, time, since }) => (playing && length ? (time + (Date.now() - since) / 1000) % length : time);
   const play = ({ clip }) => {
     const next = clip === 'all' ? clips : clips.slice(clip, clip + 1);
     if (!next.length || (next.length === actions.length && actions[0].getClip() === next[0])) return;
     mixer.stopAllAction();
     actions = next.map((c) => mixer.clipAction(c).play());
     length = Math.max(...next.map((c) => c.duration));
-    time = 0;
-    pose();
+    reframe(measurePoints);
+  };
+  /** The model's points in the poses it takes as it plays, a few of each: what moves stays in sight */
+  function measurePoints() {
+    const poses = length ? [0, 0.2, 0.4, 0.6, 0.8] : [null];
+    points = [];
+    for (const share of poses) {
+      if (share !== null) pose(share * length);
+      points.push(...surface().map((p) => p.sub(center)));
+    }
+  }
+  /** A picture of it as it is seen, all of the view in it */
+  const picture = ({ width, height }) => {
+    const seen = stand();
+    const lens = camera.clone();
+    const target = controls.target.clone();
+    camera.clearViewOffset();
+    camera.aspect = width / height;
+    put(seen);
+    renderer.setPixelRatio(1);
+    renderer.transmissionResolutionScale = 1;
+    renderer.setSize(width, height, false);
+    render();
+    renderer.domElement.toBlob((blob) => say({ type: 'picture', picture: blob }), 'image/png');
+    camera.copy(lens);
+    controls.target.copy(target);
+    resize();
   };
   const take = () => {
     news = false;
@@ -476,21 +955,40 @@ async function orbit(o) {
     if (told.look !== was.look || told.sky !== was.sky) {
       finish(renderer, scene, told.look, sky);
       if (backdrop && scene.background === sky) scene.background = backdrop;
+      if (told.look.plain) scene.background = plain;
       shine();
     }
-    if (mixer && told.play && told.play !== was.play) play(told.play);
-    if (told.side && told.side !== was.side) {
-      VIEWS[told.side.name]?.();
-      turned = told.side.name !== 'reset';
+    if (told.covered !== was.covered) resize();
+    if (mixer && told.play && told.play !== was.play) {
+      play(told.play);
+      pose(timeOf(told.play));
     }
-    // The first shaders are built while the page goes on answering: on a slow GPU they take seconds
-    built ??= renderer.compileAsync(scene, camera).finally(() => {
-      ready = true;
-      request();
-    });
+    if (told.side && told.side !== was.side) {
+      side = told.side.name;
+      face(side);
+    }
+    if (told.picture && told.picture !== was.picture) wanted = told.picture;
+    if (!was.look || told.style !== was.style) {
+      drawn.as(told.style);
+      build();
+    }
+    if (told.point !== was.point) {
+      line.around((told.point?.nodes ?? []).flatMap((n) => nodes.shapes(n, line.white)));
+      canvas.style.cursor = told.point?.picks ? 'crosshair' : '';
+    }
     request();
   };
 
+  let wanted = null;
+  const render = () => {
+    if (disc.visible) {
+      const far = camera.far * 0.9;
+      disc.position.copy(camera.position).addScaledVector(disc.userData.toward, far);
+      disc.scale.setScalar(disc.userData.size * far);
+      disc.lookAt(camera.position);
+    }
+    renderer.render(scene, camera);
+  };
   // Frames asked for right after one another tell how long one takes; one after a pause does not
   let pending = 0;
   let last = 0;
@@ -513,25 +1011,42 @@ async function orbit(o) {
     if (news) take();
     if (!ready) return;
     measure(now);
-    const moving = actions.length && told.play.playing;
-    if (moving) {
-      // From where it stood when it was paused, or after a hidden tab
-      time += last ? Math.min((now - last) / 1000, 0.1) : 0;
-      if (time > length) time = length ? time % length : 0;
-      pose();
+    if (wanted) {
+      picture(wanted);
+      wanted = null;
+      // This frame draws the view again: a slow GPU is spared another
+      cancelAnimationFrame(pending);
+      pending = 0;
+    }
+    if (glide) gliding(now);
+    if (actions.length && told.play.playing) {
+      pose(timeOf(told.play));
       request();
     }
     controls.update();
-    if (disc.visible) {
-      const far = camera.far * 0.9;
-      disc.position.copy(camera.position).addScaledVector(disc.userData.toward, far);
-      disc.scale.setScalar(disc.userData.size * far);
-      disc.lookAt(camera.position);
-    }
-    renderer.render(scene, camera);
+    turned();
+    render();
+    line.draw(camera);
     last = pending ? now : 0;
+    if (shown) return;
+    shown = true;
+    canvas.style.opacity = '1';
+    say({ type: 'shown', ...factsOf(model, box, clips) });
   }
   controls.addEventListener('change', request);
+
+  // A press that turns nothing tells which part is under it
+  let pressed = null;
+  canvas.addEventListener('pointerdown', (e) => (pressed = e.isPrimary ? { x: e.clientX, y: e.clientY } : null));
+  canvas.addEventListener('pointerup', (e) => {
+    if (!pressed || !told.point?.picks || Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > 6) return;
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2), camera);
+    // A skinned mesh is looked for where it stood when it was last measured
+    model.traverse((x) => x.isSkinnedMesh && x.computeBoundingSphere());
+    const hit = ray.intersectObject(model, true).find((h) => h.object.isMesh && isDrawn(h.object));
+    say({ type: 'pointed', node: hit ? nodes.under(hit) : null });
+  });
   canvas.addEventListener('webglcontextrestored', () => {
     renderer.shadowMap.needsUpdate = true;
     request();
@@ -550,14 +1065,18 @@ async function orbit(o) {
       camera.position.copy(controls.target).add(camera.position.clone().sub(controls.target).multiplyScalar(k));
       controls.update();
     };
-    const keys = { ArrowLeft: () => turn(-0.26, 0), ArrowRight: () => turn(0.26, 0), ArrowUp: () => turn(0, -0.2), ArrowDown: () => turn(0, 0.2), '+': () => zoom(0.85), '=': () => zoom(0.85), '-': () => zoom(1 / 0.85), 0: home, Home: home };
+    const keys = { ArrowLeft: () => turn(-0.26, 0), ArrowRight: () => turn(0.26, 0), ArrowUp: () => turn(0, -0.2), ArrowDown: () => turn(0, 0.2), '+': () => zoom(0.85), '=': () => zoom(0.85), '-': () => zoom(1 / 0.85), 0: () => face('reset'), Home: () => face('reset') };
     const act = keys[e.key];
     if (!act) return;
     e.preventDefault();
-    turned = true;
+    glide = null;
     act();
   });
+  measurePoints();
+  controls.target.copy(center);
+  camera.position.copy(center).add(new THREE.Vector3(...HOME));
   resize();
+  face('reset', 0);
   // Taken with the next frame: a light being turned may be told faster than a slow GPU draws
   addEventListener('app-told', () => {
     news = true;
@@ -623,14 +1142,14 @@ async function tracerOf(tracer, scene, sunAngle) {
  * pixel at most and o.bounces bounces: { pixels (linear light, r, g, b, 1, rows from the top), samples, of }, or
  * { why } it drew nothing (the scene is larger than the device's memory, its time allowed no sample, the GPU was
  * lost: the tracer draws no more then). Its samples end when its share of the time is over: of what is left until
- * `until` (Date.now()) once its first sample is there (the first shot's makes the scene ready and builds the
- * shaders), one part in `shots`, the shots still to draw (without `until` it has them all)
+ * time.until by time.clock once its first sample is there (the first shot's makes the scene ready and builds the
+ * shaders), one part in time.shots, the shots still to draw
  */
-async function trace(t, camera, o, width, height, until, shots) {
+async function trace(t, camera, o, width, height, time) {
   if (t.why) return t;
   if (!camera.isPerspectiveCamera) return { why: 'the path tracer has no orthographic camera' };
   try {
-    return await t.shot(t.renderer, t.scene, t.cameraOf(camera), { width, height, samples: o.samples || 64, bounces: Math.max(1, Math.round(o.bounces || 12)) }, { ...(until ? { time: { until, shots } } : {}), denoise: t.denoise });
+    return await t.shot(t.renderer, t.scene, t.cameraOf(camera), { width, height, samples: o.samples || 64, bounces: Math.max(1, Math.round(o.bounces || 12)) }, { time, denoise: t.denoise });
   } catch (e) {
     t.renderer.destroy();
     t.why = said(e);
@@ -712,11 +1231,11 @@ async function sceneOf(o, shots) {
   const play = o.state ? { ...(await import('./play.js')), state: await (await fetch('/' + o.state)).json() } : null;
   const gltf = await loadModel(o.model, [], [...(tracer ? [tracer.diffuseTransmission, tracer.scatter] : []), ...(play ? [play.mainSceneAlone] : [])]);
   const all = gltf.cameras || [];
-  const cameras = shots.map((name) => (name === undefined ? all[0] : all.find((c) => c.name === name)));
+  const cameras = shots.map((name) => (name === undefined ? all[0] : all.find((c) => nameOf(c) === name)));
   const missing = cameras.indexOf(undefined);
   if (missing >= 0) {
-    const names = all.map((c) => c.name).filter(Boolean);
-    return { error: (shots[missing] === undefined ? 'the scene has no camera' : 'the scene has no camera called ' + shots[missing]) + (names.length ? ': its cameras are ' + names.join(', ') : '') };
+    const called = names(all);
+    return { error: (shots[missing] === undefined ? 'the scene has no camera' : 'the scene has no camera called ' + shots[missing]) + (called ? ': its cameras are ' + called : '') };
   }
   const width = Math.max(16, Math.min(2048, Math.round(o.width || 1280)));
   const height = Math.max(16, Math.min(2048, Math.round(o.height || 960)));
@@ -770,9 +1289,11 @@ async function shot(o) {
   const s = await sceneOf(o, o.shots ?? [undefined]);
   if (s.error) return s;
   const { gltf, cameras, width, height, canvas, scene, t } = s;
+  const clock = (await import('./clock.js')).awakeClock();
+  const until = Number(await nbl.files.read('left')) + clock.now();
   const shots = [];
   for (const [i, camera] of cameras.entries()) {
-    const traced = await trace(t, camera, o, width, height, o.until, cameras.length - i);
+    const traced = await trace(t, camera, o, width, height, { clock, until, shots: cameras.length - i });
     const image = canvas.of(
       (renderer) => (traced.pixels ? show(renderer, traced.pixels, width, height) : renderer.render(scene, camera)),
       (element) => element.toDataURL('image/png')
@@ -780,6 +1301,7 @@ async function shot(o) {
     const past = framing(gltf.scene, camera);
     shots.push({ image, ...(past ? { past } : {}), ...(traced.pixels ? { samples: traced.samples, of: traced.of } : { rasterized: traced.why }) });
   }
+  clock.stop();
   s.close();
   return { shots, lost };
 }

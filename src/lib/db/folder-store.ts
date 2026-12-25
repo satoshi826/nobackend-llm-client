@@ -9,7 +9,7 @@
 import { PREVIEW_CHARS } from './schema';
 import { dropContents, removeContents, writeContents } from './contents';
 import { dbStore as records } from './file-store.db';
-import { changedOutside } from './file-store';
+import { changedOutside, tooLargeForTrash, tooLargeToOpen } from './file-store';
 import { TranslatedError } from '../i18n';
 import { t } from './messages';
 import { baseName, fileMime, folderOf, isTextMime, pathFits, pathKey, SNIFF_BYTES } from '../paths';
@@ -241,7 +241,8 @@ export function folderStore(disk: Disk): Store {
   }
 
   async function readDisk(n: Extract<Kept, { kind: 'file' }>): Promise<Blob | undefined> {
-    const r = await disk.read(pathOf(n.id));
+    // The limit is for what another program wrote (tooLargeToOpen): the app's own is read whole
+    const r = await disk.read(pathOf(n.id), n.current.by === 'outside' ? undefined : Number.MAX_SAFE_INTEGER);
     if (r && r.version !== n.disk) hearNow();
     return r?.data;
   }
@@ -350,6 +351,8 @@ export function folderStore(disk: Disk): Store {
     // it: one with none is the app's alone
     commit: (ops) =>
       serial(async () => {
+        const large = ops.flatMap((op) => (op.op === 'trash' ? op.files.filter((f) => tooLargeToOpen(f.node)) : []));
+        if (large.length) throw tooLargeForTrash(large.map((f) => f.path));
         const puts = placed(ops.flatMap((op) => (op.op === 'put' ? [op] : [])));
         await look(puts);
         const staged = new Tree();

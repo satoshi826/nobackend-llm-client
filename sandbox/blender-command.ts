@@ -1,7 +1,7 @@
 // blender: Blender's command line, run in background on the sandbox's Python with bpy (src/lib/bpy). As Blender
-// does, it takes its arguments in order: a .gltf or .glb opens as the main file (with no file, Blender's startup
-// scene: Cube, Camera, Light), each --python script runs on what is open, --python-expr runs code. The main file is
-// glTF: bpy.ops.wm.save_mainfile() writes it. A run ends with one line on the scene (not Blender's: docs/bpy.md), and
+// does, it takes its arguments in order: a .gltf, .glb or .blend opens as the main file (with no file, Blender's startup
+// scene: Cube, Camera, Light), each --python script runs on what is open, --python-expr runs code.
+// bpy.ops.wm.save_mainfile() writes the main file as what it is. A run ends with one line on the scene (not Blender's: docs/bpy.md), and
 // with one more when its changes are in no file it was to leave them in.
 import type { Command, CommandContext } from '../src/lib/shell/types';
 import { resolvePath } from '../src/lib/shell/args';
@@ -9,19 +9,21 @@ import { stdinOf, toRun } from './code-command';
 import { runInPython, type PythonHost } from './python-command';
 import { PY_ENV } from './shell-protocol';
 
-export const BLENDER_USAGE = 'blender -b [FILE.gltf|FILE.glb] [--python SCRIPT.py | --python-expr CODE]... [--python-exit-code N] [-- ARGS...]';
+export const BLENDER_USAGE = 'blender -b [FILE.gltf|FILE.glb|FILE.blend] [--python SCRIPT.py | --python-expr CODE]... [--python-exit-code N] [-- ARGS...]';
 const HELP = `usage: ${BLENDER_USAGE}
 Blender 5.3 in background, with bpy, bmesh and mathutils as in Blender 5.3 (what is not supported says so).
   -b, --background          run without a window (required: there is no window here)
-  FILE.gltf, FILE.glb       open it as the main file; with none, Blender's startup scene (Cube, Camera, Light)
+  FILE.gltf, .glb, .blend   open it as the main file; with none, Blender's startup scene (Cube, Camera, Light)
   -P, --python SCRIPT       run a Python script
   --python-expr CODE        run Python code
   --python-exit-code N      exit with N when a script raises (else Blender goes on and exits 0)
   --factory-startup         taken; the startup scene is always the factory one
   -v, --version             print the version
   --                        what follows goes to sys.argv
-The main file is glTF: any glTF reader sees the evaluated meshes; bpy keeps the rest in its extras.
+The main file is best a glTF: any glTF reader sees the evaluated meshes; bpy keeps the rest in its extras.
 bpy.ops.wm.save_mainfile() saves it; bpy.ops.export_scene.gltf(filepath=...) writes a plain copy.
+A .blend is for the user's own Blender: files saved by Blender 5.0 and later open here, and
+save_as_mainfile(filepath="x.blend") writes one. What this bpy does not have it says, and leaves in the file.
 `;
 
 export type Action = { kind: 'open' | 'file' | 'expr'; value: string };
@@ -58,9 +60,8 @@ async function blender(ctx: CommandContext, host: PythonHost): Promise<number> {
       else if (a === '-v' || a === '--version') return ctx.stdout.write('Blender 5.3.0\n').then(() => 0);
       else if (a === '-h' || a === '--help') return ctx.stdout.write(HELP).then(() => 0);
       else if (a.startsWith('-')) throw new Error(`unknown option ${a} (see blender --help)`);
-      else if (/\.(gltf|glb)$/i.test(a)) actions.push({ kind: 'open', value: resolvePath(ctx.cwd, a) });
-      else if (/\.blend$/i.test(a)) throw new Error(`${a}: .blend files are not supported here; the main file is a .gltf or .glb (bpy.ops.wm.save_mainfile writes one)`);
-      else throw new Error(`${a}: not a file to open (.gltf, .glb) or an option (see blender --help)`);
+      else if (/\.(gltf|glb|blend)$/i.test(a)) actions.push({ kind: 'open', value: resolvePath(ctx.cwd, a) });
+      else throw new Error(`${a}: not a file to open (.gltf, .glb, .blend) or an option (see blender --help)`);
     } catch (e) {
       await ctx.stderr.write(`blender: ${e instanceof Error ? e.message : String(e)}\n`);
       return 1;
@@ -98,11 +99,11 @@ sys.argv = ${JSON.stringify(argv)}
 print("Blender 5.3.0")
 _exit = ${exitCode === undefined ? 'None' : String(exitCode)}
 _failed = False
-for _kind, _value in ${JSON.stringify(actions.map((a) => [a.kind, a.value]))}:
+for _kind, _value, _what in ${JSON.stringify(actions.map((a) => [a.kind, a.value, /\.blend$/i.test(a.value) ? 'blend' : 'glTF']))}:
     try:
         if _kind == "open":
             bpy.ops.wm.open_mainfile(filepath=_value)
-            print("Read glTF: " + repr(_value))
+            print("Read " + _what + ": " + repr(_value))
         elif _kind == "file":
             runpy.run_path(_value, run_name="__main__")
         else:

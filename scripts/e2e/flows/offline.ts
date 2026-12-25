@@ -1,6 +1,6 @@
 // The flow of the Service Worker: a release served while a tab is open, and working offline
 import type { Page } from 'playwright';
-import { addVenice, attachPdf, type Flow, send, settled, until } from './helpers.ts';
+import { addVenice, attachPdf, type Flow, send, settled, until, WAIT_MS } from './helpers.ts';
 
 /** Controlled by the Service Worker, which has cached the build's files */
 const swReady = (page: Page) => until('the Service Worker to control the page', () => page.evaluate(() => navigator.serviceWorker.ready.then(() => !!navigator.serviceWorker.controller)));
@@ -10,7 +10,7 @@ const swReady = (page: Page) => until('the Service Worker to control the page', 
  * activated: done with its activate step, which comes after it takes over the page
  */
 const swUpdate = (page: Page) =>
-  page.evaluate(async () => {
+  page.evaluate(async (ms) => {
     const reg = await navigator.serviceWorker.getRegistration();
     if (!reg) throw new Error('No Service Worker is registered');
     const activated = new Promise<void>((ok) =>
@@ -21,8 +21,8 @@ const swUpdate = (page: Page) =>
       })
     );
     await reg.update();
-    await Promise.race([activated, new Promise((_, fail) => setTimeout(() => fail(new Error('No new Service Worker activated')), 20_000))]);
-  });
+    await Promise.race([activated, new Promise((_, fail) => setTimeout(() => fail(new Error('No new Service Worker activated')), ms))]);
+  }, WAIT_MS);
 
 /** The files under assets/ the Service Worker has cached */
 const cachedAssets = (page: Page) =>
@@ -55,7 +55,7 @@ export const update: Flow = {
     await settled(page);
     await send(page, `#call bash ${JSON.stringify({ command: 'node three.mjs' })}`);
     await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Run', exact: true }).click();
-    await page.locator('[data-message-id]').last().getByText(/\bthree 187\b/).first().waitFor({ timeout: 60_000 });
+    await page.locator('[data-message-id]').last().getByText(/\bthree 187\b/).first().waitFor();
     await settled(page);
 
     await page.reload();
@@ -81,7 +81,8 @@ export const update: Flow = {
     }
     await page.context().setOffline(true);
     await page.reload();
-    // Within the default timeout: sooner than the app gives up on a vault that does not answer
     await page.locator('[data-message-id]').filter({ hasText: 'この PDF を読んで' }).first().waitFor();
+    // With the vault: the app also starts once it gives up on one that does not answer, whose frame it takes away
+    await page.frameLocator('iframe[src*="/vault/"]').locator('#root').waitFor({ state: 'attached' });
   }
 };

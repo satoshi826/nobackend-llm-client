@@ -23,18 +23,18 @@ export const shell: Flow = {
     await settled(page);
 
     await send(page, bash(IMPORT));
-    await latest(page).getByText(/^結果: Oslo\|2\s*Rome\|1\s*\[saved: 1 file made\]$/).waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/^結果: Oslo\|2\s*Rome\|1\s*\[saved: 1 file made\]$/).waitFor();
     await settled(page);
     await send(page, bash("sqlite3 -json people.db 'select name from people where city = \"Oslo\"'"));
-    await latest(page).getByText(/^結果: \[\{"name":"Ann"\},\s*\{"name":"Cy"\}\]$/).waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/^結果: \[\{"name":"Ann"\},\s*\{"name":"Cy"\}\]$/).waitFor();
     await settled(page);
 
     await send(page, bash('days() { local a=$(date -u -d "$1" +%s) b=$(date -u -d "$2" +%s); echo $(( (b - a) / 86400 )); }; echo "$(days 2026-12-12 2026-12-25) days, ending $(date -u -d \'2026-12-12 +13 days\' +%A)"'));
-    await latest(page).getByText(/^結果: 13 days, ending Friday$/).waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/^結果: 13 days, ending Friday$/).waitFor();
     await settled(page);
 
     // What the model is given: the next request to the provider holds the result whole (the mock echoes only its start)
-    const sent = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('left out of stdout'), { timeout: 30_000 });
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('left out of stdout'));
     await send(page, bash('seq 1 100000'));
     const messages = sentMessages(await sent);
     const result = String(messages.filter((m) => m.role === 'tool').at(-1)?.content ?? '');
@@ -68,19 +68,19 @@ export const shellCurl: Flow = {
 
     await send(page, bash(CURL));
     const ask = latest(page).getByRole('group', { name: 'Allow a site' });
-    await ask.getByText('Blocked a request to other.example: not among the allowed sites.').waitFor({ timeout: 30_000 });
+    await ask.getByText('Blocked a request to other.example: not among the allowed sites.').waitFor();
     await ask.getByRole('button', { name: 'Allow once' }).click();
     await latest(page).getByText('Allowed other.example for the next run.').waitFor();
     await latest(page).getByText(/curl: \(7\) Failed to fetch https:\/\/other\.example\/items\.json: other\.example is not among the sites the sandbox may reach/).first().waitFor();
     await settled(page);
 
     await send(page, bash(CURL));
-    await latest(page).getByText(/^結果: curl: 0\s*\[saved: 1 file made\]$/).waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/^結果: curl: 0\s*\[saved: 1 file made\]$/).waitFor();
     await settled(page);
 
     await send(page, bash(`node -e "const b = require('fs').readFileSync('items.json'); console.log(Buffer.isBuffer(b), b.length, b.toString('base64'))"`));
     await approve(page);
-    await latest(page).getByText(/^結果: true 6 WzEsIDJd$/).waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/^結果: true 6 WzEsIDJd$/).waitFor();
   }
 };
 
@@ -96,16 +96,16 @@ export const shellPictures: Flow = {
     await settled(page);
     await send(page, bash(DRAW));
     await approve(page);
-    await latest(page).getByText(/^結果: 300 true\s*\[saved: 1 file made\]$/).waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/^結果: 300 true\s*\[saved: 1 file made\]$/).waitFor();
     await settled(page);
     await send(page, bash('rsvg-convert -w 600 -o b.png a.svg'));
-    await latest(page).getByText(/^結果: wrote \/user\/pic\/b\.png \(600×400 px\)[\s\S]*its scripts do not run[\s\S]*other\.example\/b\.png/).waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/^結果: wrote \/user\/pic\/b\.png \(600×400 px\)[\s\S]*its scripts do not run[\s\S]*other\.example\/b\.png/).waitFor();
     await settled(page);
     const nested = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><g id="a0"><path d="M0 0h9"/></g>${Array.from({ length: 12 }, (_, i) => `<g id="a${i + 1}">${`<use href="#a${i}"/>`.repeat(9)}</g>`).join('')}</svg>`;
     await send(page, `#call write_file ${JSON.stringify({ path: 'nested.svg', content: nested })}`);
     await settled(page);
     await send(page, bash('rsvg-convert nested.svg -o c.png'));
-    await latest(page).getByText(/rsvg-convert: nested\.svg: it is too heavy to draw here: its elements are drawn billions of times/).first().waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/rsvg-convert: nested\.svg: it is too heavy to draw here: its elements are drawn billions of times/).first().waitFor();
     await settled(page);
     await until('the Service Worker to control the page', () => page.evaluate(() => navigator.serviceWorker.ready.then(() => !!navigator.serviceWorker.controller)));
     await openSettings(page, 'Running code');

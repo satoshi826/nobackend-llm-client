@@ -186,7 +186,7 @@ export function settle(curve: FCurve): void {
  * continuous. A clamped one is level where the values turn too, and held so that no piece runs past its keys. In a loop the last key
  * comes before the first
  */
-function slopes(keys: Key[], loop: boolean): number[] {
+export function slopes(keys: Key[], loop: boolean): number[] {
   const n = keys.length;
   const x = keys.map((k) => k.frame);
   const y = keys.map((k) => k.value);

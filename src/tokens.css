@@ -39,6 +39,10 @@
   --series-7: #6250d6;
   --series-8: #e34948;
   --series-other: #8a90a2;
+  /* The plain ground behind a 3D model, from its middle out (light on the model, not a surface of the app's) */
+  --ground-1: #ffffff;
+  --ground-2: #eef0f6;
+  --ground-3: #d3d8e4;
   /* The axes X, Y and Z in 3D views and on the fields of a vector (the scene editor) only */
   --axis-x: #d1343a;
   --axis-y: #2f8f46;
@@ -95,6 +99,9 @@
   --series-7: #9085e9;
   --series-8: #e66767;
   --series-other: #7d8196;
+  --ground-1: #5a6379;
+  --ground-2: #343a4b;
+  --ground-3: #14161f;
   --axis-x: #f0636a;
   --axis-y: #63c174;
   --axis-z: #6c9cff;

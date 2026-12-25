@@ -35,6 +35,8 @@ export interface PreparedScene {
   links: [number, number, number, number][];
   /** Whether a render may choose to go on without the light's kernel (RenderOptions.caustics): CAUSTIC_TRIED_ANGLE */
   tried: boolean;
+  /** The box around the solids a path may be within (FEATURE_WITHIN): its least corner, then its greatest; none without */
+  solids?: number[];
 }
 
 /** The textures' pixels: `layers` images of width × height, r, g, b, a bytes, one after the other (at least one) */
@@ -55,11 +57,12 @@ export function prepareScene(scene: Scene): PreparedScene {
   const features = sceneFeatures(scene, geometry.instances, links);
   const tables = writeTables(scene, geometry, emitters, sky, links, features);
   const textures = texturePixels(scene.textures ?? []);
-  return { nodes: geometry.nodes, triangles: geometry.triangles, rest: geometry.rest, attributes: geometry.attributes, tables, textures, features, links: links.balls, tried: links.tried };
+  const solids = (features & FEATURE_WITHIN) !== 0 ? solidsBox(scene, geometry.asListed) : undefined;
+  return { nodes: geometry.nodes, triangles: geometry.triangles, rest: geometry.rest, attributes: geometry.attributes, tables, textures, features, links: links.balls, tried: links.tried, ...(solids ? { solids } : {}) };
 }
 
 // ---- The features: what a scene can use that costs shader code. The renderer leaves out what the scene does not
-// use. One bit each, here in the bits' order; 262144 and 8388608 are free. What a render adds by its camera and its
+// use. One bit each, here in the bits' order; 8388608 is free. What a render adds by its camera and its
 // options is not among them (gpu/wgsl/storage.ts RENDER).
 
 /** A material has a normal texture, a texture of roughness (with metallic or alone) or an emissive texture */
@@ -91,8 +94,18 @@ export const FEATURE_ANISOTROPY = 32768;
  */
 export const FEATURE_CAUSTICS = 65536;
 export const FEATURE_CAUSTIC_LAMPS = 131072;
+/**
+ * A solid takes from the light that crosses it (Material.attenuationColor) without scattering it: a path keeps which
+ * such solid it is within, so what lies in a liquid is seen through the liquid (gpu/wgsl/media.ts within)
+ */
+export const FEATURE_WITHIN = 262144;
 /** A material that emits is not there everywhere (an alpha cutoff, or partly there) */
 export const FEATURE_LIGHT_HOLES = 524288;
+/**
+ * The links are in more than one ball (FEATURE_CAUSTICS): the light's kernel aims at each by what its paths brought
+ * the picture (gpu/aims.ts). Not among ALL_FEATURES, as FEATURE_CAUSTICS.
+ */
+export const FEATURE_AIMS = 8388608;
 /** A texture is read with the second set of uvs */
 export const FEATURE_UV2 = 1048576;
 /** A mesh has colours at its vertices */
@@ -126,7 +139,28 @@ export const FEATURE_FOG = 1073741824;
 export const FEATURE_PANES = 2 ** 31;
 /** As a u32: FEATURE_PANES is the top bit, which JavaScript's bitwise operators give a minus sign */
 export const ALL_FEATURES =
-  (FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT | FEATURE_AREA | FEATURE_SHEEN | FEATURE_BLEND | FEATURE_IRIDESCENCE | FEATURE_UV_TRANSFORM | FEATURE_ANISOTROPY | FEATURE_LIGHT_HOLES | FEATURE_UV2 | FEATURE_COLORS | FEATURE_LAYER_MAPS | FEATURE_BACKGROUND | FEATURE_SKY_TURN | FEATURE_COAT_NORMAL | FEATURE_DIFFUSE_TRANSMISSION | FEATURE_SCATTER | FEATURE_DISPERSION | FEATURE_FOG | FEATURE_PANES) >>> 0;
+  (FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_WITHIN | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT | FEATURE_AREA | FEATURE_SHEEN | FEATURE_BLEND | FEATURE_IRIDESCENCE | FEATURE_UV_TRANSFORM | FEATURE_ANISOTROPY | FEATURE_LIGHT_HOLES | FEATURE_UV2 | FEATURE_COLORS | FEATURE_LAYER_MAPS | FEATURE_BACKGROUND | FEATURE_SKY_TURN | FEATURE_COAT_NORMAL | FEATURE_DIFFUSE_TRANSMISSION | FEATURE_SCATTER | FEATURE_DISPERSION | FEATURE_FOG | FEATURE_PANES) >>> 0;
+
+/** Whether a path keeps that it is within this material (FEATURE_WITHIN): clear glass with a body that takes from the light */
+const isSolid = (material: Material): boolean =>
+  (material.transmission ?? 0) > 0 && !thinOf(material) && scatterStrength(material) === 0 && Number.isFinite(material.attenuationDistance ?? Infinity) && (material.attenuationColor ?? [1, 1, 1]).some((c) => c < 1);
+
+/** The box around the triangles of such materials: only a camera in it can be within one (gpu/kernels.ts paramsBlock) */
+function solidsBox(scene: Scene, instances: Placed[]): number[] {
+  const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  const solid = scene.materials.map(isSolid);
+  for (const instance of instances) {
+    for (const { corners } of worldTriangles(instance, solid)) {
+      for (const point of corners) {
+        point.forEach((v, k) => {
+          box[k] = Math.min(box[k] ?? 0, v);
+          box[3 + k] = Math.max(box[3 + k] ?? 0, v);
+        });
+      }
+    }
+  }
+  return box;
+}
 
 /** The FEATURE_ bits of what a scene uses */
 function sceneFeatures(scene: Scene, instances: Placed[], links: Links): number {
@@ -145,7 +179,7 @@ function sceneFeatures(scene: Scene, instances: Placed[], links: Links): number 
   if (instances.some((instance) => instance.mesh.colored)) features |= FEATURE_COLORS;
   if (textures.some((texture) => texture.set === 1)) features |= FEATURE_UV2;
   // The links, where the light's kernel covers a lamp (findLinks)
-  if (links.balls.length > 0) features |= FEATURE_CAUSTICS | (links.lamps ? FEATURE_CAUSTIC_LAMPS : 0);
+  if (links.balls.length > 0) features |= FEATURE_CAUSTICS | (links.lamps ? FEATURE_CAUSTIC_LAMPS : 0) | (links.balls.length > 1 ? FEATURE_AIMS : 0);
   return features;
 }
 
@@ -159,6 +193,7 @@ function materialFeatures(material: Material, textures: Texture[]): number {
   if (material.normalTexture !== undefined) features |= FEATURE_NORMALS;
   if (material.metallic > 0) features |= FEATURE_METAL;
   if ((material.transmission ?? 0) > 0) features |= FEATURE_TRANSMISSION;
+  if (isSolid(material)) features |= FEATURE_WITHIN;
   if (material.side || material.emitsBothWays) features |= FEATURE_SIDES;
   if (material.specularColor || material.specularColorTexture !== undefined || (material.ior ?? 1.5) !== 1.5) features |= FEATURE_TINT;
   if ((material.clearcoat ?? 0) > 0) features |= FEATURE_COAT;
@@ -588,7 +623,7 @@ function writeTables(scene: Scene, geometry: Geometry, emitters: Emitter[], sky:
   const skyPower = sky ? (luminance(scene.environment) * sky.picked * Math.PI * extent * extent) / 4 : 0;
   const skyChance = skyPower > 0 ? skyPower / (skyPower + totalPower) : 0;
   put(words, 0, HEADER, { ...where, lightCount: emitters.length, punctualCount: punctual.length, areaCount: rectangles.length });
-  put(floats, 0, HEADER, { totalPower: totalPower + skyPower, epsilon: extent * 1e-5, skyChance, environment: scene.environment });
+  put(floats, 0, HEADER, { totalPower: totalPower + skyPower, extent, skyChance, environment: scene.environment });
 
   geometry.instances.forEach((instance, i) => {
     const b = where.instances + i * INSTANCE_WORDS;
@@ -718,6 +753,30 @@ function texturePixels(textures: Texture[]): TexturePixels {
 
 // ---- Reading the tables back
 
+/**
+ * A ray that starts this near a triangle's plane, as a share of how far the start is from the origin along the axis
+ * it is furthest on, starts on that plane as far as the numbers tell, 32 times what a float keeps of a position: it
+ * leaves the surface the triangle is of, and does not meet it. Beside the triangle a ray starts on, left out by its
+ * number, these are the others of the same flat surface, which the start may lie behind by a rounding. No hit is
+ * left out for being near, so a gap however thin between two surfaces stays a gap in a scene of any size.
+ */
+export const ON_PLANE = 2e-6;
+/**
+ * A hit is held against its triangle's plane (ON_PLANE) only when it is nearer than this many times that distance: a
+ * ray that starts on a plane and meets it further off lies flatter in it than one in a thousand million does, and
+ * the test for every other hit cost 4% of a render.
+ */
+export const ON_PLANE_NEAR = 1024;
+
+/**
+ * Two hits along a ray whose distances are this share of each other apart, or less, are at one place: faces of two
+ * things that touch (a liquid's side in its vessel's face). The ray meets the one it comes to from the front: it
+ * enters that thing, and the back of the thing it leaves, which lies in the same plane, is left out then (ON_PLANE).
+ * Only in a scene with glass (FEATURE_TRANSMISSION), where which of the two is met first decides what the ray is in:
+ * the test cost up to 4% of a render.
+ */
+export const SAME_PLACE = 4e-6;
+
 /** The tables as the CPU reads them */
 export interface Tables {
   floats: Float32Array;
@@ -742,8 +801,8 @@ export interface Tables {
   areaCount: number;
   /** The emitting triangles' luminance × area, summed, and the sky's power: a triangle is picked by its share of it */
   totalPower: number;
-  /** Hits nearer than this to a ray's start are not hits */
-  epsilon: number;
+  /** The scene's size: the length of its box from corner to corner */
+  extent: number;
   environment: Vec3;
 }
 
@@ -766,7 +825,7 @@ export function readTables(tables: ArrayBuffer): Tables {
     punctualCount: at(words, HEADER.punctualCount),
     areaCount: at(words, HEADER.areaCount),
     totalPower: at(floats, HEADER.totalPower),
-    epsilon: at(floats, HEADER.epsilon),
+    extent: at(floats, HEADER.extent),
     environment: [at(floats, HEADER.environment), at(floats, HEADER.environment + 1), at(floats, HEADER.environment + 2)]
   };
 }

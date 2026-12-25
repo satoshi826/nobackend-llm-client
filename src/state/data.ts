@@ -1,7 +1,7 @@
 // Data management (backup, import, delete all)
 import * as repo from '../lib/db/repo';
 import { exportBackup, importBackup } from '../lib/db/export';
-import { fileUsage } from '../lib/db/files';
+import { fileUsage, leftOutOfBackup } from '../lib/db/files';
 import { saveSettings, settings } from './settings';
 import { loadConversations } from './conversations';
 import { loadFeatureData, loadLaterData } from './lifecycle';
@@ -10,6 +10,7 @@ import { dropTasks } from './tasks';
 import { clearAllKeys, LOCAL_KEY_COPY, LOCAL_KEY_DB } from './keys';
 import { t } from './messages';
 import { keepData } from './keep-data';
+import { tellLeftOut } from './tell';
 import { forgetStoredData } from './mirror';
 import { forgetFolderCopy } from './folder-copy';
 import { clearLogs } from '../lib/db/db-log';
@@ -27,7 +28,7 @@ function outOfMemory(e: unknown): boolean {
   return e instanceof RangeError || (e instanceof DOMException && ['NotReadableError', 'QuotaExceededError', 'DataCloneError'].includes(e.name));
 }
 
-/** Write a backup file */
+/** Write a backup file, and say which files it leaves out as too large to open */
 export async function downloadExport() {
   try {
     const file = await exportBackup(settings.value.backupIncludeImages);
@@ -42,6 +43,7 @@ export async function downloadExport() {
     throw outOfMemory(e) ? new Error(t('data.exportTooLarge')) : e;
   }
   await saveSettings({ lastBackupAt: Date.now() });
+  tellLeftOut(await leftOutOfBackup(settings.value.backupIncludeImages));
 }
 
 export async function importFromFile(file: File) {

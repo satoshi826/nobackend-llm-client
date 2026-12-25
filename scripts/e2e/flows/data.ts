@@ -631,7 +631,15 @@ export const heldOpen: Flow = {
     // Reloaded as the move begins, then at a few moments of the next starts
     await page.waitForFunction(() => ['move-tries', 'place'].some((k) => localStorage.getItem(`nobackend-llm-client:${k}`)));
     for (const ms of [0, 100, 300]) {
-      await page.reload({ waitUntil: 'commit' });
+      // Chromium refuses one while it is putting the page of the last in place
+      await until('the reload to begin', () =>
+        page.reload({ waitUntil: 'commit' }).then(
+          () => true,
+          (e: unknown) => {
+            if (!String(e).includes('Not attached to an active page')) throw e;
+          }
+        )
+      );
       await page.waitForTimeout(ms);
     }
     for (let i = 0; i < 2; i++) {
@@ -781,7 +789,8 @@ export const cleared: Flow = {
     // Only Chromium deletes a site's data on command (DevTools protocol)
     if (page.context().browser()?.browserType().name() !== 'chromium') return;
     const cdp = await page.context().newCDPSession(page);
-    await cdp.send('Storage.clearDataForOrigin', { origin: new URL(url).origin, storageTypes: 'indexeddb,local_storage' });
+    // The databases last: the app learns of it from them, and what it then writes down is not to be deleted too
+    for (const storageTypes of ['local_storage', 'indexeddb']) await cdp.send('Storage.clearDataForOrigin', { origin: new URL(url).origin, storageTypes });
     const heading = page.getByRole('heading', { name: "The browser deleted this app's data" });
     await heading.waitFor();
     await a11y('data deleted while open');

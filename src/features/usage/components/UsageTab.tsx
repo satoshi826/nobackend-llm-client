@@ -467,31 +467,36 @@ export function UsageTab() {
         <Later>
           <UsagePlaceholder />
         </Later>
-      ) : s.total.requests === 0 ? (
-        <EmptyState icon="history">{t('empty')}</EmptyState>
       ) : (
         <>
-          <Headline total={s.total} prev={prev} />
-          <Split s={s} split={split} onChange={setSplit} />
+          {s.total.requests === 0 ? (
+            <EmptyState icon="history">{t('empty')}</EmptyState>
+          ) : (
+            <>
+              <Headline total={s.total} prev={prev} />
+              <Split s={s} split={split} onChange={setSplit} />
+            </>
+          )}
+          {/* Once what is above them is there: come before, they moved down as one was pressed */}
+          <BalanceSection />
+          <div class="border-t border-line pt-4">
+            <Button
+              variant="danger"
+              onClick={() =>
+                void askConfirm({ title: t('clear.title'), message: t('clear.message'), confirmLabel: t('clear.confirm'), danger: true }).then(async (ok) => {
+                  if (!ok) return;
+                  await clearUsage();
+                  load();
+                  showToast(t('clear.done'));
+                })
+              }
+            >
+              <Icon name="trash" />
+              {t('clear.button')}
+            </Button>
+          </div>
         </>
       )}
-      <BalanceSection />
-      <div class="border-t border-line pt-4">
-        <Button
-          variant="danger"
-          onClick={() =>
-            void askConfirm({ title: t('clear.title'), message: t('clear.message'), confirmLabel: t('clear.confirm'), danger: true }).then(async (ok) => {
-              if (!ok) return;
-              await clearUsage();
-              load();
-              showToast(t('clear.done'));
-            })
-          }
-        >
-          <Icon name="trash" />
-          {t('clear.button')}
-        </Button>
-      </div>
     </div>
   );
 }

@@ -34,7 +34,7 @@ describe('a GPU lost while the path tracer drew', () => {
   it('is not tried again until the app is reloaded, and the next picture says why', async () => {
     const { shotPictures, canTrace, scene } = await opened();
     answers = [{ shots: [{ image, rasterized: WHY }], lost: WHY }, { shots: [{ image, rasterized: '' }] }];
-    const draw = () => shotPictures(scene, Date.now() + 60_000, new AbortController().signal);
+    const draw = () => shotPictures(scene, () => 60_000, new AbortController().signal);
     expect(await canTrace()).toBe(true);
     expect(await draw()).toMatchObject([{ rasterized: WHY }]);
     expect(await canTrace()).toBe(false);
@@ -53,7 +53,19 @@ describe('a GPU lost while the path tracer drew', () => {
   it('is another thing than a scene it does not take, after which it is tried again', async () => {
     const { shotPictures, scene } = await opened();
     answers = [{ shots: [{ image, rasterized: 'too large' }] }, { shots: [{ image, samples: 4, of: 4 }] }];
-    for (let i = 0; i < 2; i++) await shotPictures(scene, Date.now() + 60_000, new AbortController().signal);
+    for (let i = 0; i < 2; i++) await shotPictures(scene, () => 60_000, new AbortController().signal);
     expect(pages.every((p) => p.includes('"tracer":true'))).toBe(true);
   });
+});
+
+it('draws with three.js where the browser never says whether it has WebGPU', async () => {
+  const { shotPictures, scene } = await opened();
+  vi.stubGlobal('navigator', { gpu: { requestAdapter: () => new Promise(() => {}) } });
+  answers = [{ shots: [{ image, rasterized: 'no WebGPU' }] }];
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  const drawn = shotPictures(scene, () => 10_000, new AbortController().signal);
+  await vi.advanceTimersByTimeAsync(5000);
+  vi.useRealTimers();
+  expect(await drawn).toMatchObject([{ rasterized: 'no WebGPU' }]);
+  expect(pages[0]).not.toContain('"tracer":true');
 });

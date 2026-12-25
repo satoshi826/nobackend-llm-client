@@ -37,7 +37,7 @@ const filesOf = (all: Record<string, Uint8Array>): ModelFiles & { written: Recor
       if (!f) throw new Error('ENOENT');
       return f;
     },
-    write: async (p, data) => void (written[p] = data)
+    write: async (all) => void all.forEach((data, p) => (written[p] = data))
   };
 };
 
@@ -68,9 +68,9 @@ describe('gltf-transform inspect', () => {
 
   it('warns of a scale that is not meters, a model below the ground or floating, and one far from the origin', async () => {
     const warn = async (o: Parameters<typeof box>[0]) => (await inspectModel('/m.glb', filesOf({ '/m.glb': await box(o) }))).warnings.join('\n');
-    expect(await warn({ w: 120, h: 75, d: 60 })).toMatch(/120 m across: larger than 100 m, so its units are likely not meters/);
-    expect(await warn({ w: 0.005, h: 0.004, d: 0.003 })).toMatch(/0.5 cm across: smaller than 1 cm/);
-    expect(await warn({ y: -0.375 })).toMatch(/0.375 m below the ground .* --pivot below/);
+    expect(await warn({ w: 120, h: 75, d: 60 })).toMatch(/120 m across\. A place or a large structure can be; if the real thing is smaller, its units are likely not meters/);
+    expect(await warn({ w: 0.005, h: 0.004, d: 0.003 })).toMatch(/0.5 cm across\. If the real thing is larger, its units are likely not meters/);
+    expect(await warn({ y: -0.375 })).toMatch(/0.375 m below the ground .*If it is lying on its side, turn it upright .* If it stands upright, .* --pivot below/);
     expect(await warn({ y: 2 })).toMatch(/floats 2 m above the ground/);
     expect(await warn({ x: 30 })).toMatch(/bottom centre is at \(30, 0, 0\), 30 m from the origin/);
     expect(await warn({ w: 1, h: 0.02, d: 1.8 })).toMatch(/lying on its back \(Z up\)/);
@@ -129,7 +129,7 @@ describe('gltf-transform inspect', () => {
     const files = filesOf({ '/m.glb': await box({ copies: 5 }) });
     const doc = await new WebIO().readBinary(await files.read('/m.glb'));
     doc.getRoot().listMeshes()[0]?.setName('');
-    await files.write?.('/m.glb', await new WebIO().writeBinary(doc));
+    await files.write?.(new Map([['/m.glb', await new WebIO().writeBinary(doc)]]));
     expect((await cli(['inspect', '/m.glb'], files)).out).toContain('| 0 | (node) table0, table1, table2 and 2 more | TRIANGLES |');
   });
 

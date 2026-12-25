@@ -64,6 +64,7 @@ describe('the shell', () => {
     const posix = await sh('time -p -- ls none 2>/dev/null || echo "$?"');
     expect(posix.out).toBe('2\n');
     expect(posix.err).toMatch(/^real \d\.\d\d\nuser -\nsys -\n$/);
+    expect((await sh('time -- true')).err).toMatch(/^real \d\.\d\d\nuser -\nsys -\n$/);
     expect(await sh('{ time echo a; } 2>/dev/null; type time')).toMatchObject({ out: 'a\ntime is a shell keyword\n', err: '' });
     // Once where it is written twice, with !, and where the command leaves what it is in
     const once = async (line: string) => {

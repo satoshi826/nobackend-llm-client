@@ -4,6 +4,7 @@
 // limits of their own and do not count against the line's.
 import type { Command, CommandContext } from '../src/lib/shell/types';
 import { resolvePath } from '../src/lib/shell/args';
+import { awakeClock } from './clock.js';
 import { applyEdits, printedSoFar, shownText, stdinOf, toRun, type CodeHost, type Given } from './code-command';
 import { parsePythonArgs, PYTHON_USAGE, type PythonArgs } from './python-args';
 import { parsePyResult, type PyResult, type PyRun, type UntilNear } from './python-run';
@@ -129,7 +130,8 @@ function parseFromPython(v: unknown): FromPython | undefined {
 async function inWorker(host: PythonHost, run: PyRun, signal: AbortSignal, out: (stream: 'stdout' | 'stderr', b: Uint8Array) => void, at: (what: string | undefined) => void): Promise<PyResult | string | undefined> {
   const ch = new MessageChannel();
   let worker: PythonWorker | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const clock = awakeClock();
+  let limited = () => {};
   let held = true;
   const left = host.hold();
   try {
@@ -144,8 +146,8 @@ async function inWorker(host: PythonHost, run: PyRun, signal: AbortSignal, out: 
       if (signal.aborted) return stopped();
       signal.addEventListener('abort', stopped, { once: true });
       const limit = (ms: number, why: string) => {
-        clearTimeout(timer);
-        timer = setTimeout(() => end(`python3: ${why}`), ms);
+        limited();
+        limited = clock.after(ms, () => end(`python3: ${why}`));
       };
       limit(START_MS, `Python did not start within ${START_MS / 1000} s`);
       ch.port1.onmessage = (e: MessageEvent) => {
@@ -153,10 +155,10 @@ async function inWorker(host: PythonHost, run: PyRun, signal: AbortSignal, out: 
         if (!d) return;
         if ('out' in d) out(d.out.stream, d.out.bytes);
         else if ('doing' in d) at(d.doing);
-        else if ('started' in d) clearTimeout(timer);
+        else if ('started' in d) limited();
         else if ('packages' in d) limit(PACKAGES_MS, `Pyodide's packages (${d.packages.join(', ')}) did not load within ${PACKAGES_MS / 1000} s`);
         else if ('running' in d) {
-          clearTimeout(timer);
+          limited();
           held = false;
           host.release();
         } else if ('result' in d) end(d.result);
@@ -173,7 +175,7 @@ async function inWorker(host: PythonHost, run: PyRun, signal: AbortSignal, out: 
       );
     });
   } finally {
-    clearTimeout(timer);
+    clock.stop();
     worker?.stop();
     ch.port1.close();
     if (held) host.release();

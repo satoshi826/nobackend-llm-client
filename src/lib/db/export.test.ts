@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { BACKUP_ENTRY, BACKUP_ZIP_LIMITS, EXPORT_FORMAT, EXPORT_VERSION, exportBackup, importAll, importBackup, validate } from './export';
 import { registerMessageCleaner } from './message-cleaners';
 import { folderPath, resetCatalog } from './catalog';
-import { createFile, listFiles, listFolders, makeFolder, newFile, readBytes, storeBytes } from './files';
+import { createFile, listFiles, listFolders, makeFolder, MAX_FILE_CHARS, newFile, readBytes, readText, storeBytes } from './files';
 import { getConversation } from './repo';
 import { t } from './messages';
 import { db } from './schema';
@@ -235,4 +235,13 @@ describe('folders in a backup', () => {
     expect(row).toEqual({ path: 'a/b/', createdAt: 5 });
     expect(typeof updatedAt).toBe('number');
   });
+});
+
+it('a text longer than one the file tools write comes back whole', async () => {
+  await Promise.all(db().tables.map((t) => t.clear()));
+  resetCatalog();
+  const text = 'x'.repeat(MAX_FILE_CHARS + 1);
+  const r = await importAll(file({ conversations: [], messages: [], files: [{ id: 'long', path: 'rows.csv', mime: 'text/csv', current: { at: 1, by: 'model', text } }] }));
+  expect(r.tables.files).toBe(1);
+  expect(await readText('long')).toHaveLength(text.length);
 });

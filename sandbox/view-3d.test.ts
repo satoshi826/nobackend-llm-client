@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ImageBitmapLoader, Texture, TextureLoader } from 'three';
+import { BoxGeometry, ImageBitmapLoader, Mesh, PerspectiveCamera, Scene, Texture, TextureLoader, Vector3 } from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { withoutFetch } from './view-3d.js';
+import { facing, viewOf, withoutFetch, type From } from './view-3d.js';
 
 /** A .gltf of one triangle whose buffer is a data: URI, with `more` in its JSON */
 function gltf(more: object = {}): ArrayBuffer {
@@ -51,5 +51,37 @@ describe('the 3D view', () => {
     const loaded = await new Promise<GLTF>((resolve, reject) => withoutFetch(new GLTFLoader()).parse(model, '/', resolve, reject));
     await loaded.parser.getDependencies('material');
     expect(used.sort()).toEqual(['fetch /paint.png', 'image blob:', 'image data:']);
+  });
+
+  const from = (view: string): From => {
+    const v = viewOf(view, []);
+    if (!('from' in v)) throw new Error('a camera');
+    return v;
+  };
+  it('looks from degrees as from the side they name, and through a camera by its name in the file', () => {
+    for (const [side, degrees] of [['front', '0,0'], ['right', '90,0'], ['back', '180,0'], ['left', '-90, 0'], ['top', '0,90'], ['bottom', '0,-90']] as const)
+      for (const k of ['from', 'up'] as const) from(degrees)[k].forEach((x, i) => expect(x).toBeCloseTo(from(side)[k][i] ?? NaN));
+    const hero = new PerspectiveCamera();
+    hero.name = 'Hero_shot';
+    hero.userData.name = 'Hero shot';
+    expect(viewOf('Hero shot', [hero])).toEqual({ camera: hero });
+    expect(() => viewOf('hero', [hero])).toThrow('give front, right, back, left, top, bottom, two numbers of degrees such as "45,30" (round from the front to the right, then up), or a camera of the file (Hero shot)');
+  });
+
+  it('faces one object from a side, whatever stands before it, with its width and height as seen', () => {
+    const scene = new Scene();
+    const lamp = new Mesh(new BoxGeometry(1, 2, 3));
+    lamp.position.set(5, 1, 0);
+    const wall = new Mesh(new BoxGeometry(1, 1, 1));
+    wall.position.set(20, 0, 0);
+    scene.add(lamp, wall);
+    const { camera, size } = facing(scene, lamp, from('right'));
+    expect([size.x, size.y]).toEqual([expect.closeTo(3), expect.closeTo(2)]);
+    camera.updateMatrixWorld(true);
+    const middle = new Vector3(5, 1, 0).applyMatrix4(camera.matrixWorldInverse);
+    expect([middle.x, middle.y]).toEqual([expect.closeTo(0), expect.closeTo(0)]);
+    // The wall between them is before the camera too
+    expect(camera.position.x).toBeGreaterThan(20.5);
+    expect(() => facing(new Scene(), new Scene(), from('front'))).toThrow('holds nothing to draw');
   });
 });

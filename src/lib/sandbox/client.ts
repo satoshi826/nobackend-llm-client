@@ -8,6 +8,7 @@ import { isSiteHost, sandboxCsp, sandboxPage, type SandboxNetwork } from '../../
 import { fetchableUrl } from '../fetcher/protocol';
 import { PageError, type Completion, type CompletionChunk, type CompletionRequest } from '../chat/completions';
 import { isOneOf, isRecord, messageOf } from '../parse';
+import { awakeClock, ownTicks, type Clock } from '../../../sandbox/clock';
 import { parseParsed, type Parsed, type ParseScript } from '../../../sandbox/shell-protocol';
 
 export { isSiteHost, LIBRARY_HOSTS, SANDBOX_NETWORKS, type SandboxNetwork } from '../../../csp.config';
@@ -90,6 +91,8 @@ export interface SandboxPage {
    * what ends it. The page finds what it was told so far in window.appTold, and hears of more by the event 'app-told'
    */
   tell?(send: (told: Record<string, unknown>) => void): () => void;
+  /** What the page tells the app while it is shown (window.tellApp), for the taker to check */
+  hear?(said: unknown): void;
 }
 
 /**
@@ -147,6 +150,7 @@ export type FromSandbox =
   | { type: 'callAbort'; id: number }
   | { type: 'log'; entries: PageLog[] }
   | { type: 'storage'; items: Record<string, string> }
+  | { type: 'said'; said: unknown }
   | { type: 'pythonFile'; id: number; name: string }
   | { type: 'pythonKeep'; name: string; data: Blob }
   | { type: 'library'; id: number; path: string }
@@ -178,6 +182,8 @@ export function parseFromSandbox(raw: unknown): FromSandbox | undefined {
       const items = cleanStorage(raw.items);
       return items ? { type, items } : undefined;
     }
+    case 'said':
+      return { type, said: raw.said };
     case 'pythonFile':
       return typeof id === 'number' && typeof name === 'string' ? { type, id, name } : undefined;
     case 'library':
@@ -254,44 +260,6 @@ export function callAnswerer(port: MessagePort, api: PageApi, signal: AbortSigna
   };
 }
 
-/**
- * Time that stops while held: a tried page's time does not count while a request of it waits to be fetched again
- * through the app (the user may be asked)
- */
-export interface Clock {
-  /** Runs fn after ms of time not held; returns what cancels it */
-  after(ms: number, fn: () => void): () => void;
-  hold(): void;
-  release(): void;
-}
-export function holdableClock(): Clock {
-  type Wait = { left: number; since: number; timer?: ReturnType<typeof setTimeout>; fn(): void };
-  let held = 0;
-  const waits = new Set<Wait>();
-  const start = (w: Wait) => {
-    w.since = Date.now();
-    w.timer = setTimeout(() => (waits.delete(w), w.fn()), w.left);
-  };
-  return {
-    after(ms, fn) {
-      const w: Wait = { left: ms, since: 0, fn };
-      waits.add(w);
-      if (!held) start(w);
-      return () => (clearTimeout(w.timer), waits.delete(w));
-    },
-    hold() {
-      if (held++) return;
-      for (const w of waits) {
-        clearTimeout(w.timer);
-        w.left -= Date.now() - w.since;
-      }
-    },
-    release() {
-      if (!held || --held) return;
-      for (const w of waits) start(w);
-    }
-  };
-}
 /** Wait ms of the clock's time (a stop given ends the wait at once) */
 export const sleepOn = (clock: Clock, ms: number, signal?: AbortSignal) =>
   new Promise<void>((r) => {
@@ -418,22 +386,24 @@ export function renderInFrame(
 ): () => void {
   const ctrl = new AbortController();
   let timer: ReturnType<typeof setInterval> | undefined;
+  const clock = awakeClock(ownTicks);
+  ctrl.signal.addEventListener('abort', () => clock.stop(), { once: true });
   // A sandbox page that never announces itself (it failed to load) counts as stuck, rather than a blank frame
-  const waiting = setTimeout(() => {
+  const loaded = clock.after(CONNECT_MS, () => {
     ctrl.abort();
     onStuck();
-  }, CONNECT_MS);
+  });
   void connect(frame, reach, ctrl.signal).then((port) => {
-    clearTimeout(waiting);
+    loaded();
     if (ctrl.signal.aborted) return port.close();
-    let last = Date.now();
+    let last = clock.now();
     let n = 0;
     const calls = page?.api && callAnswerer(port, page.api, ctrl.signal);
     const picture = page?.picture?.();
     port.onmessage = (e) => {
       const d = parseFromSandbox(e.data);
       if (!d) return;
-      if (d.type === 'pong') last = Date.now();
+      if (d.type === 'pong') last = clock.now();
       else if (d.type === 'started' && picture) void pictureForFile(port, picture, ctrl.signal);
       else if (d.type === 'blocked') cleanHosts([d.host]).forEach((h) => onBlocked?.(h));
       else if (d.type === 'refetch') void answerRefetch(port, reach, d, ctrl.signal);
@@ -442,6 +412,7 @@ export function renderInFrame(
       else if (d.type === 'log') onLog?.(d.entries);
       // What the shown page sent: kept only in the shape storage has
       else if (d.type === 'storage') page?.storage?.save(d.items);
+      else if (d.type === 'said') page?.hear?.(d.said);
     };
     // With page: path and files (Blobs go across without copying their bytes), the localStorage it starts with, and
     // the calls it may make
@@ -449,27 +420,26 @@ export function renderInFrame(
       type: 'render',
       html,
       ...(page ? { path: page.path, files: page.files, root: page.root, storage: page.storage?.items(), api: page.api && apiNames(page.api) } : {}),
-      ...(picture ? { keepDrawings: true } : {})
+      ...(picture ? { keepDrawings: true } : {}),
+      ...(page?.hear ? { hears: true } : {})
     });
     const untold = page?.tell?.((told) => {
       port.postMessage({ type: 'tell', told });
     });
     timer = setInterval(() => {
-      if (Date.now() - last <= STUCK_MS) {
+      if (clock.now() - last <= STUCK_MS) {
         port.postMessage({ type: 'ping', n: ++n });
         return;
       }
       clearInterval(timer);
+      clock.stop();
       port.close();
       onStuck();
     }, 1000);
     // On the way out the page sends what it had not saved yet: the port stays open for that a moment
     ctrl.signal.addEventListener('abort', () => (clearInterval(timer), untold?.(), setTimeout(() => port.close(), 300)), { once: true });
   });
-  return () => {
-    clearTimeout(waiting);
-    ctrl.abort();
-  };
+  return () => ctrl.abort();
 }
 
 // ---- trying a page (inspect.ts, loaded on first use): what it reads back ----
@@ -566,14 +536,19 @@ const PICTURE_MS = 10_000;
 /** When the app has nothing else to do (at most a second from now; Safari has no requestIdleCallback) */
 const idle = () => new Promise<void>((resolve) => ('requestIdleCallback' in window ? requestIdleCallback(() => resolve(), { timeout: 1000 }) : setTimeout(resolve, 0)));
 
+/** When a page that just started may be pictured, apart from the work of its start; at once when stopped */
+export async function settledIn(stop: AbortSignal): Promise<void> {
+  await sleep(PICTURE_AFTER_MS, stop);
+  if (!stop.aborted) await idle();
+}
+
 /**
  * Picture a started page for its file (SandboxPage.picture), PICTURE_AFTER_MS after it started and when the app is
  * idle, and give the picture to take. Settles when that is done, at most PICTURE_MS after it was asked for; nothing
  * comes of a failure (the page's doing, or a browser that cannot picture it), or of a page going first (stop)
  */
 export async function pictureForFile(port: MessagePort, take: (view: ImageBitmap) => void, stop: AbortSignal): Promise<void> {
-  await sleep(PICTURE_AFTER_MS, stop);
-  if (!stop.aborted) await idle();
+  await settledIn(stop);
   const code = stop.aborted ? null : await loadShotLibrary().catch(() => null);
   if (!code || stop.aborted) return;
   const id = crypto.randomUUID();
@@ -679,11 +654,12 @@ function hiddenFrame(reach: SandboxReach): Hidden {
   });
   f.src = sandboxUrl(reach);
   document.body.append(f);
-  const late = sleep(CONNECT_MS).then(() => {
+  const clock = awakeClock(ownTicks);
+  const late = sleepOn(clock, CONNECT_MS).then(() => {
     giveUp.abort();
     return null;
   });
-  return { frame: f, port: Promise.race([connected, late]) };
+  return { frame: f, port: Promise.race([connected, late]).finally(() => clock.stop()) };
 }
 
 export const RUN_TIMEOUT_MS = 10_000;

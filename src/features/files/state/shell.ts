@@ -6,7 +6,7 @@ import * as fdb from '../../../lib/db/files';
 import { catalogFile, ensureCatalog, tree as userTree, withTakenPaths } from '../../../lib/db/catalog';
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, Origin } from '../../../lib/db/schema';
-import { TranslatedError } from '../../../lib/i18n';
+import { formatNumber, TranslatedError } from '../../../lib/i18n';
 import { t as tm } from '../../../lib/messages';
 import { skillMdOf, type PathContext } from '../../../lib/model-path';
 import { asText, baseName, contentMime, extOf, folderOf, freeFolder, isTextMime, textMimeFromName } from '../../../lib/paths';
@@ -95,6 +95,8 @@ export function shellOf(d: ShellDeps) {
       { line, cwd: st.cwd, env: { HOME: st.cwd, USER: 'user', PATH: '/bin' }, tty: true, tree: st.entries, scratch: st.scratch, missing, limits, code, ...(shown ? { shown } : {}), languages, curl, sees, ...(d.tasks ? { tasks: d.tasks.running() } : {}) },
       {
         async read(e: ShellEntry) {
+          const f = catalogFile(e.id);
+          if (f && fdb.tooLargeToOpen(f)) throw Object.assign(new Error(`File too large (${formatNumber(fdb.MAX_FILE_BYTES / 1024 / 1024)} MB at most)`), { code: 'EFBIG' });
           const data = await bytes(e.id);
           served.set(e.id, data);
           return data;

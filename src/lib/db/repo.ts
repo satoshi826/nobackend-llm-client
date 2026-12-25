@@ -51,9 +51,9 @@ export async function deleteConversation(id: string, withItems = false): Promise
     await db().tasks.where('conversationId').equals(id).delete();
     await db().conversations.delete(id);
   });
-  for (const t of DATA_TABLES) await t.onConversationDeleted?.(id, { temporary: false, withItems });
   for (const [k, m] of searchIndex) if (m.conversationId === id) searchIndex.delete(k);
   searchOrder = null;
+  for (const t of DATA_TABLES) await t.onConversationDeleted?.(id, { temporary: false, withItems });
 }
 
 /** Images and files made in or brought into a stored conversation, which deleting it can take along */

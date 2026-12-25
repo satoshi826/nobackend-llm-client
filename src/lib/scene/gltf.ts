@@ -130,6 +130,7 @@ import { playTogether } from './clips';
 import { readFacts } from './gltf-facts';
 import { KeptParts, dropPointless, extensionNames, isEndless, keep, restore, setEndless } from './gltf-keep';
 import { same } from './merge';
+import { partsOf, type ModelPart } from './named-parts';
 import { MATERIAL_DEFAULTS } from './presets';
 import { copyInto, dropUnused } from './parts';
 import { KHRMaterialsScatter, type Scatter } from './scatter';
@@ -507,10 +508,10 @@ function lightSettings(scene: Scene | undefined, sunNode: Node | undefined): Lig
 }
 
 /**
- * A model's own light, and its animations' names in the file's order ('' for one without) and whether they can play together, from its JSON alone: for a
- * look at a model, however large, or one whose resources are missing
+ * What a look at a model takes, from its JSON alone, however large it is or with resources missing: its own light, its
+ * animations' names in the file's order ('' for one without) and whether they can play together, and its parts
  */
-export async function readFileLight(bytes: Uint8Array): Promise<{ settings: LightSettings; clips: string[]; together: boolean }> {
+export async function readForLook(bytes: Uint8Array): Promise<{ settings: LightSettings; clips: string[]; together: boolean; parts: ModelPart[] }> {
   // A .glb's first part is its JSON, its length at byte 12
   const text = isGlb(bytes) ? bytes.subarray(20, 20 + new DataView(bytes.buffer, bytes.byteOffset).getUint32(12, true)) : bytes;
   const json: unknown = JSON.parse(new TextDecoder().decode(text));
@@ -525,7 +526,7 @@ export async function readFileLight(bytes: Uint8Array): Promise<{ settings: Ligh
     const target = fieldsOf(fieldsOf(channel).target);
     return stringOf(fieldsOf(fieldsOf(target.extensions).KHR_animation_pointer).pointer) ?? `/nodes/${finiteOf(target.node)}/${stringOf(target.path)}`;
   };
-  return { settings: lightSettings(own, settingNodes(own).sun), clips: animations.map((a) => stringOf(a.name) ?? ''), together: playTogether(animations.map((a) => listOf(a.channels).map(moved))) };
+  return { settings: lightSettings(own, settingNodes(own).sun), clips: animations.map((a) => stringOf(a.name) ?? ''), together: playTogether(animations.map((a) => listOf(a.channels).map(moved))), parts: partsOf(json) };
 }
 
 /** Reads a model file (and, for a .gltf, the resources among `files`) into the editor's terms */

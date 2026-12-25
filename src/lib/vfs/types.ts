@@ -5,8 +5,8 @@
 
 export type NodeId = string;
 
-/** Who saved a version: a model, the user (editing, or a page of theirs saving its data), an upload or a fetch, or something outside the app */
-export type SavedBy = 'model' | 'user' | 'upload' | 'outside';
+/** Who saved a version: a model, the user, a page saving its data, an upload or a fetch, or something outside the app */
+export type SavedBy = 'model' | 'user' | 'page' | 'upload' | 'outside';
 
 /** When and by whom a version was saved */
 export interface Stamp {

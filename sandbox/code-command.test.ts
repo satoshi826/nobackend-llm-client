@@ -45,12 +45,12 @@ describe('applyEdits', () => {
       { op: 'write' as const, path: '/w/scene.gltf', data: bytes('new') },
       { op: 'write' as const, path: '/w/scene.bin', data: new Uint8Array(3 << 20) }
     ];
-    fs.fits = async () => false;
+    fs.problemOf = async (sizes) => `too large: ${[...sizes].map(([path, n]) => `${path} ${n}`).join(', ')}`;
     expect(await applyEdits(ctx, edits, 0)).toBe(1);
     expect([...fs.entries.keys()].sort()).toEqual(['/', '/w', '/w/a.txt', '/w/scene.bin', '/w/scene.gltf']);
     expect(await fs.read('/w/scene.gltf')).toEqual(bytes('old'));
-    expect(said.join('')).toBe('blender: nothing it changed in files is kept: the files one command line writes may hold 50.0 MB together, and it wrote 3.0 MB: /w/scene.bin (3.0 MB), /w/scene.gltf (0.0 MB). Write smaller files, or fewer in one line\n');
-    fs.fits = async () => true;
+    expect(said.join('')).toBe('blender: nothing it changed in files is kept: too large: /w/scene.gltf 3, /w/scene.bin 3145728\n');
+    fs.problemOf = async () => undefined;
     expect(await applyEdits(ctx, edits, 0)).toBe(0);
     expect(await fs.read('/w/scene.gltf')).toEqual(bytes('new'));
   });

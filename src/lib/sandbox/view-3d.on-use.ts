@@ -7,6 +7,7 @@ import { isOneOf, isRecord, listOf } from '../parse';
 import type { LightSettings, ReadModel } from '../scene/gltf';
 import { daylight } from '../scene/atmosphere';
 import { EMPTY_SCENE, NODE_PATHS, type Vec3 } from '../scene/model';
+import type { ModelPart } from '../scene/named-parts';
 import type { Played } from '../scene/play';
 import { previewLook } from '../scene/preview-look';
 import { FINAL_SKY_WIDTH, litStudioPicture, skyPicture, type HdrPicture } from '../scene/sky';
@@ -14,7 +15,7 @@ import { firstLight, litBy, underSky, type Viewing } from '../scene/view-light';
 import { denoiserFile, gltfEngineFile, pathtracerSource, playSource, view3dSource } from './carried';
 import { inspectPage } from './inspect';
 import type { SandboxPage } from './client';
-import type { Side, Style } from './view-3d-options';
+import type { Over, ViewsAsked } from './view-3d-options';
 import { parseDrawn, type Drawn, type Shots, type VideoJob } from '../../../sandbox/shell-protocol';
 
 /** A model and what it needs: its path in its files ('table.glb'), and its files (it, and a .gltf's .bin and images) */
@@ -23,13 +24,40 @@ export interface ModelFiles {
   files: Record<string, string | Blob>;
 }
 
-/** The words of the user's view, in their language: its name, and what it says when the model cannot be shown */
-export interface OrbitLabels {
-  view: string;
-  failed: string;
+/** How the user's view of a model is made: its name in their language, and the colours of its plain ground, from its middle out */
+export interface OrbitLook {
+  label: string;
+  ground: string[];
+}
+
+/** A model's numbers as it is shown: its size in meters, and the length of each clip in seconds */
+export interface ModelFacts {
+  size: Vec3;
+  triangles: number;
+  vertices: number;
+  materials: number;
+  lengths: number[];
+}
+
+/** What the user's view tells (sandbox/view-3d.js orbit()) */
+export type ViewSaid = { type: 'shown'; facts: ModelFacts } | { type: 'failed' | 'turned' } | { type: 'picture'; picture: Blob | null } | { type: 'pointed'; node: number | null };
+
+const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+export function parseViewSaid(raw: unknown): ViewSaid | undefined {
+  if (!isRecord(raw)) return undefined;
+  const { type, triangles, vertices, materials, picture, node } = raw;
+  if (type === 'failed' || type === 'turned') return { type };
+  if (type === 'picture') return { type, picture: picture instanceof Blob ? picture : null };
+  if (type === 'pointed') return { type, node: isCount(node) ? node : null };
+  if (type !== 'shown' || !isCount(triangles) || !isCount(vertices) || !isCount(materials)) return undefined;
+  const [x, y, z] = listOf(raw.size).filter(isCount);
+  if (x === undefined || y === undefined || z === undefined) return undefined;
+  return { type, facts: { size: [x, y, z], triangles, vertices, materials, lengths: listOf(raw.lengths).filter(isCount) } };
 }
 
 const VIEW_FILE = 'view-3d.js';
+const OVER_FILE = 'view-3d-over';
 const ENGINE_FILE = 'gltf-transform.js';
 const TRACER_FILE = 'pathtracer.js';
 const DENOISER_FILE = 'denoiser.js';
@@ -43,10 +71,9 @@ const pageHtml = (o: Record<string, unknown>) =>
 const siteFiles = (model: ModelFiles, own: Record<string, string>) => ({ ...model.files, ...own });
 
 /** The user's view of a model, to turn, which `tell` tells how to show it: the page and its files, for SandboxFrame */
-export async function orbitPage(model: ModelFiles, labels: OrbitLabels, o: { sunInFile: boolean } & Required<Pick<SandboxPage, 'picture' | 'tell'>>): Promise<{ html: string; page: SandboxPage }> {
+export async function orbitPage(model: ModelFiles, look: OrbitLook, sunInFile: boolean, on: Required<Pick<SandboxPage, 'tell' | 'hear'>>): Promise<{ html: string; page: SandboxPage }> {
   const view = await view3dSource();
-  const { sunInFile, picture, tell } = o;
-  return { html: pageHtml({ mode: 'orbit', model: model.path, labels, sunInFile }), page: { path: 'index.html', files: siteFiles(model, { [VIEW_FILE]: view }), picture, tell } };
+  return { html: pageHtml({ mode: 'orbit', model: model.path, ...look, sunInFile }), page: { path: 'index.html', files: siteFiles(model, { [VIEW_FILE]: view }), ...on } };
 }
 
 /**
@@ -56,8 +83,9 @@ export async function orbitPage(model: ModelFiles, labels: OrbitLabels, o: { sun
 export function teller(own: LightSettings): (viewing: Viewing, draft?: boolean) => Record<string, unknown> {
   let sky = '';
   let look = '';
+  let choice = '';
   let last: Partial<Viewing> = {};
-  return (viewing, draft = false) => {
+  const light = (viewing: Viewing, draft: boolean): Record<string, unknown> => {
     const lit = litBy(viewing, own);
     const told: Record<string, unknown> = {};
     const { type, intensity } = lit.environment;
@@ -78,11 +106,25 @@ export function teller(own: LightSettings): (viewing: Viewing, draft?: boolean) 
       soft: lit.sun.angularDiameter,
       shade: seen.sun ? (day ? shadeOf(luminance(day.sun.irradiance) * seen.sun.direction[1], luminance(day.sky)) : 0.8 * shareOf(seen.sun.intensity * Math.max(...seen.sun.color) * seen.sun.direction[1], 1.6 * intensity)) : 0,
       // The file's own light shows what the file holds, and no ground it does not
-      ground: !ofFile
+      ground: !ofFile,
+      plain: lit.background.type === 'color' && own.background?.type !== 'color'
     };
     if (look !== (look = JSON.stringify(now))) told.look = now;
-    if (viewing.play !== last.play) told.play = viewing.play;
-    if (viewing.side && viewing.side !== last.side) told.side = viewing.side;
+    return told;
+  };
+  return (viewing, draft = false) => {
+    const { style, play, side, covered, picture, point } = viewing;
+    // The light takes work to tell, and most of what changes is not it
+    const chosen = JSON.stringify([viewing.light, viewing.direction, viewing.plain, draft]);
+    const told = {
+      ...(choice !== (choice = chosen) ? light(viewing, draft) : {}),
+      ...(style && style !== last.style ? { style } : {}),
+      ...(play !== last.play ? { play } : {}),
+      ...(side && side !== last.side ? { side } : {}),
+      ...(covered && covered !== last.covered ? { covered } : {}),
+      ...(picture && picture !== last.picture ? { picture } : {}),
+      ...(point && point !== last.point ? { point } : {})
+    };
     last = viewing;
     return told;
   };
@@ -94,15 +136,15 @@ const shareOf = (sun: number, around: number) => Math.max(0, sun) / Math.max(1e-
 /** How dark that is laid over the finished picture, whose numbers go up by about the 2.2nd root of the light */
 const shadeOf = (sun: number, around: number) => 1 - (1 - shareOf(sun, around)) ** (1 / 2.2);
 
-/** A model's own light, its clips' names and whether they can play together; nothing of a file that cannot be read (the view then says so) */
-export async function lightAndClips(model: ModelFiles): Promise<{ own: LightSettings; clips: string[]; together: boolean }> {
-  const { readFileLight } = await import('../scene/gltf');
+/** A model's own light, its clips' names and whether they can play together, and its parts; nothing of a file that cannot be read (the view then says so) */
+export async function lookAt(model: ModelFiles): Promise<{ own: LightSettings; clips: string[]; together: boolean; parts: ModelPart[] }> {
+  const { readForLook } = await import('../scene/gltf');
   const file = model.files[model.path];
   try {
-    const { settings, ...clips } = await readFileLight(typeof file === 'string' ? new TextEncoder().encode(file) : new Uint8Array((await file?.arrayBuffer()) ?? []));
-    return { own: settings, ...clips };
+    const { settings, ...rest } = await readForLook(typeof file === 'string' ? new TextEncoder().encode(file) : new Uint8Array((await file?.arrayBuffer()) ?? []));
+    return { own: settings, ...rest };
   } catch {
-    return { own: {}, clips: [], together: false };
+    return { own: {}, clips: [], together: false, parts: [] };
   }
 }
 
@@ -115,29 +157,36 @@ export interface ModelViews {
   missing: string[];
   /** Why the model could not be drawn */
   error?: string;
+  /** Over a picture: how wide the model is by what is drawn there, both as high, for each view (none for a camera's) */
+  widths?: (number | undefined)[];
 }
 
 /** Time to draw the views at most, in the sandbox's script time */
 const VIEWS_SCRIPT = 'for (let i = 0; i < 360 && !window.view3dResult; i++) await new Promise((r) => setTimeout(r, 25));\nreturn window.view3dResult ? await window.view3dResult : JSON.stringify({ error: "the 3D view did not start" });';
 
-/** A model seen from `views`, drawn in `style`, each view `size` px square, with its numbers */
-export async function viewModel(model: ModelFiles, o: { views: Side[]; style: Style; size: number }, signal: AbortSignal): Promise<ModelViews> {
+/** How long a model's views may take, in ms: 200,000 triangles take a second or more a view where the browser draws without a GPU */
+const VIEWS_MS = 45_000;
+
+/** A model as its views see it, or its lines over a picture, with its numbers */
+export async function viewModel(model: ModelFiles, { over, ...asked }: ViewsAsked & { over?: Over<Blob> }, signal: AbortSignal): Promise<ModelViews> {
   const [view, engine] = await Promise.all([view3dSource(), gltfEngineFile().then((b) => b.text())]);
-  const html = pageHtml({ mode: 'views', model: model.path, views: o.views, style: o.style, size: o.size, engine: true });
-  const r = await inspectPage(html, { path: 'index.html', files: siteFiles(model, { [VIEW_FILE]: view, [ENGINE_FILE]: engine }) }, { waitMs: 0, script: VIEWS_SCRIPT, scriptAlone: true, reach: 'none', signal });
+  const html = pageHtml({ mode: 'views', model: model.path, ...asked, ...(over ? { over: OVER_FILE, boxes: over.boxes } : {}), engine: true });
+  const files = { ...siteFiles(model, { [VIEW_FILE]: view, [ENGINE_FILE]: engine }), ...(over ? { [OVER_FILE]: over.picture } : {}) };
+  const r = await inspectPage(html, { path: 'index.html', files }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: VIEWS_MS, scriptAlone: true, reach: 'none', signal });
   const problems = r.logs.filter((l) => l.level === 'error' || l.level === 'exception').map((l) => l.text);
   if (r.scriptError || r.scriptResult === undefined)
-    return { report: '', missing: [], error: r.scriptError ?? (r.scriptTimedOut ? 'drawing the views took too long' : r.closed ? 'the 3D view stopped answering' : (problems[0] ?? 'the 3D view did not answer')) };
+    return { report: '', missing: [], error: r.scriptError ?? (r.scriptTimedOut || (r.closed && !('notStarted' in r.closed)) ? 'drawing the views took too long: ask for fewer or smaller ones, or make the model of fewer triangles' : r.closed ? 'the 3D view did not start' : (problems[0] ?? 'the 3D view did not answer')) };
   return parseViews(r.scriptResult);
 }
 
+/** Longer than any video takes: it ends when it is made, or stopped with the task that makes it */
+const UNLIMITED_MS = 7 * 24 * 60 * 60 * 1000;
+
 /**
- * The part of the line's time, in ms, kept for what follows the last sample: the pictures are read, made PNGs, handed
- * to the app and to the shell, and written (about twice what a fast laptop takes in the slower engine: 1.5 s for one
- * picture of 1280 × 960 px, 2.2 s for three of 2048 × 2048 px), and before that the path tracer's have their noise
- * taken out (a second for the denoiser to load, and a quarter of a second for each million pixels)
+ * How long pictures may take besides the path tracer's samples, in ms: a phone that draws without a GPU takes ten
+ * seconds and more for one
  */
-const afterDrawingMs = (shots: Shots): number => 4000 + (400 * (shots.shots?.length ?? 1) * shots.width * shots.height) / 1e6;
+const PICTURES_MS = 120_000;
 
 /**
  * The path tracer's module, and the denoiser's that finishes its pictures (as it is: nothing in it is the page's to
@@ -165,20 +214,27 @@ function told(text: string): Record<string, unknown> {
   return v;
 }
 
+/** How long the browser may take to say whether it has WebGPU, in ms: one whose GPU process is busy may never say */
+const ADAPTER_MS = 5000;
+
 /** Whether the path tracer draws here, not three.js */
-export const canTrace = async (): Promise<boolean> => lost === undefined && 'gpu' in navigator && !!(await navigator.gpu.requestAdapter().catch(() => null));
+export const canTrace = async (): Promise<boolean> =>
+  lost === undefined && 'gpu' in navigator && !!(await Promise.race([navigator.gpu.requestAdapter().catch(() => null), new Promise<null>((r) => setTimeout(r, ADAPTER_MS, null))]));
 
 /**
  * A scene drawn through its cameras called in `shots` (none: its first), each `width` × `height` px, as PNGs (the
  * shell's render), in the order asked: by the app's path tracer where the browser has WebGPU, as far as the time goes
- * until `ends` (Date.now(): when the line's time is over), else by three.js; fails saying why. signal: the line ended
+ * that is left (left(): the ms until the line's time is over, asked once the scene is ready), else by three.js; fails
+ * saying why. signal: the line ended
  */
-export async function shotPictures(shots: Shots, ends: number, signal: AbortSignal): Promise<Drawn[]> {
+export async function shotPictures(shots: Shots, left: () => number, signal: AbortSignal): Promise<Drawn[]> {
   const free = holdGpu();
   try {
-    const { html, files } = await scenePage(shots, false, (traces) => ({ mode: 'shot', ...(shots.shots ? { shots: shots.shots } : {}), ...(traces ? { until: ends - afterDrawingMs(shots) } : {}) }));
-    const r = await inspectPage(html, { path: 'index.html', files }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: Math.max(0, ends - Date.now()), scriptAlone: true, reach: 'none', signal });
-    if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? (r.scriptTimedOut ? 'drawing the scene took too long' : 'the 3D view did not answer'));
+    const { html, files } = await scenePage(shots, false, () => ({ mode: 'shot', ...(shots.shots ? { shots: shots.shots } : {}) }));
+    const clock = (await import('../../../sandbox/clock.js?raw')).default;
+    const api = { files: { list: async () => [], read: async () => String(left()), write: async () => {} } };
+    const r = await inspectPage(html, { path: 'index.html', files: { ...files, 'clock.js': clock }, api }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: left() + PICTURES_MS, scriptAlone: true, reach: 'none', signal });
+    if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? (r.scriptTimedOut || (r.closed && 'stuck' in r.closed) ? 'drawing took too long: ask for fewer or smaller pictures, or make the scene of fewer triangles' : 'the 3D view did not answer'));
     const drawn = parseShots(r.scriptResult);
     if (typeof drawn === 'string') throw new Error(drawn);
     return drawn;
@@ -235,9 +291,6 @@ export type VideoScene = Omit<VideoJob, 'title' | 'out'> & {
   environment?: HdrPicture;
 };
 
-/** Longer than any video takes: it ends when it is made, or stopped */
-const VIDEO_MS = 7 * 24 * 60 * 60 * 1000;
-
 /**
  * A video of a scene's animation (the shell's render --frames), drawn as its shots are, frame by frame; made(n): n of
  * its frames are (from 1 again where the GPU was lost on the way, which three.js then draws from the start). Fails
@@ -261,7 +314,7 @@ export async function sceneVideo(job: VideoScene, made: (n: number) => void, sig
       }
     }
   };
-  const r = await inspectPage(html, { path: 'index.html', files, api }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: VIDEO_MS, scriptAlone: true, reach: 'none', signal });
+  const r = await inspectPage(html, { path: 'index.html', files, api }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: UNLIMITED_MS, scriptAlone: true, reach: 'none', signal });
   signal.throwIfAborted();
   if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? 'the 3D view stopped answering');
   if (!r.scriptBytes) {
@@ -376,5 +429,6 @@ export function parseViews(text: string): ModelViews {
   const error = typeof v.error === 'string' ? v.error : undefined;
   const m = typeof v.image === 'string' ? /^data:(image\/(?:webp|png));base64,([A-Za-z0-9+/=]+)$/.exec(v.image) : null;
   const image = m?.[1] && m[2] ? new Blob([fromBase64(m[2])], { type: m[1] }) : undefined;
-  return { report, missing, ...(image ? { image } : {}), ...(error ? { error } : {}) };
+  const widths = Array.isArray(v.widths) ? v.widths.map((w) => (typeof w === 'number' ? w : undefined)) : undefined;
+  return { report, missing, ...(image ? { image } : {}), ...(error ? { error } : {}), ...(widths ? { widths } : {}) };
 }

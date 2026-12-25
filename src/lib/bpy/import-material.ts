@@ -4,7 +4,7 @@ import { arr, isJson, numOr, obj, type GltfFile, type Json } from './gltfread';
 import { readImage } from './image-file';
 import { f32, f32v } from './math';
 import { crc32 } from './png';
-import { numbered, ShaderNode, Material, type Blend, type Image, type SocketType, type SocketValue } from './scene';
+import { numbered, ShaderNode, Material, type Blend, type Image, type SocketValue } from './scene';
 
 /** The UV maps and color attributes of an imported mesh, by their number in the glTF */
 export const uvMapName = (i: number): string => numberedName('UVMap', i);
@@ -336,7 +336,7 @@ export class Materials {
     let group = blend.node_groups.find((g) => g.name === OUTPUT_GROUP);
     if (!group) {
       group = blend.newNodeGroup(OUTPUT_GROUP);
-      group.sockets = GROUP_INPUTS.map(([n, d], i): SocketType => ({ n, id: `Socket_${i}`, t: 'VALUE', d }));
+      group.sockets = GROUP_INPUTS.map(([n, d], i) => ({ n, id: `Socket_${i}`, t: 'VALUE', d, out: false, props: new Map() }));
       group.next = GROUP_INPUTS.length;
     }
     const node = t.m.nodes.find((n) => n.props.get('node_tree') === group) ?? t.node('ShaderNodeGroup', { props: { node_tree: group } });

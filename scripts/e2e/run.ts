@@ -38,7 +38,7 @@ import { checkSizes } from '../sizes.ts';
 import { check, describe, failing, parseReport, report, type Finding } from './a11y.ts';
 import { areasOf, changedSince, COVERS, coversFile, flowsFor, parseCovers, readFlows, shardOf, type Engine, type MadeOf } from './covers.ts';
 import { checkFocus } from './focus.ts';
-import { within } from './flows/helpers.ts';
+import { WAIT_MS, within } from './flows/helpers.ts';
 import { FLOWS, type Flow } from './flows/index.ts';
 
 const ROOT = resolve(import.meta.dirname, '../..');
@@ -101,9 +101,11 @@ const webkitNoise = (m: ConsoleMessage) => {
  * What WebKit logs, as an error, of a Blob's bytes being read (arrayBuffer, stream) when their page goes away: the app
  * copies a changed conversation as its page is hidden, and a reload cuts that off (what is not copied yet is, at the
  * next start). Bytes that cannot be read, a blob: URL that is gone and a fetch refused are each told in other words.
- * Playwright takes "Cannot load blob:http://…" apart at its first colon
+ * So is the look for a new release (version.json), which the next start makes again. Playwright takes what WebKit says,
+ * "Cannot load blob:http://…", apart at its first colon
  */
-const webkitCutRead = (e: Error) => e.name === 'Cannot load blob' && e.message.endsWith(' due to access control checks.');
+const webkitCutRead = (e: Error) =>
+  e.message.endsWith(' due to access control checks.') && (e.name === 'Cannot load blob' || (e.name === 'Fetch API cannot load http' && /^\/localhost:\d+\/version\.json /.test(e.message)));
 function markScreenshots(page: Page) {
   const s = { taking: 0, ended: 0 };
   shooting.set(page, s);
@@ -289,7 +291,7 @@ async function newContext(fresh: () => Promise<BrowserContext>, problems: Set<st
   const context = await fresh();
   // A browser launched with its context opens a page: the flows open their own
   for (const p of context.pages()) await p.close();
-  context.setDefaultTimeout(10_000);
+  context.setDefaultTimeout(WAIT_MS);
   await watch(context, problems, allowed, expected, reach);
   return context;
 }

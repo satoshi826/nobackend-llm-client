@@ -20,8 +20,8 @@ export function blenderHas(type: string, name: string): boolean {
 }
 const FLOATS = new Set(list(names.floats));
 const INTS = new Set(list(names.ints));
-/** Whether a type's number is a float; an attribute says it itself, by its own type */
-export const isFloat = (type: string, name: string): boolean => !type.startsWith('Attribute') && FLOATS.has(name) && !INTS.has(`${type}.${name}`);
+/** Whether a type's number is a float; attributes and sockets say it themselves, by their own types */
+export const isFloat = (type: string, name: string): boolean => !/^(Attribute|NodeSocket|NodeTreeInterfaceSocket)/.test(type) && FLOATS.has(name) && !INTS.has(`${type}.${name}`);
 /** A type of Blender's as its classes spell it: POINT, PointLight */
 export const titled = (type: string): string => type.charAt(0) + type.slice(1).toLowerCase();
 export const isBlenderType = (name: string): boolean => list(names.classes).includes(name) || TYPES[name] !== undefined || name.startsWith('ShaderNode');
@@ -75,7 +75,7 @@ const COLLECTIONS: Record<string, string | undefined> = {
   'Mesh.vertices': 'MeshVertices', 'Mesh.edges': 'MeshEdges', 'Mesh.polygons': 'MeshPolygons', 'Mesh.loops': 'MeshLoops', 'Mesh.uv_layers': 'UVLoopLayers', 'Mesh.materials': 'IDMaterials',
   'Curve.materials': 'IDMaterials', 'Curve.splines': 'CurveSplines', 'Spline.bezier_points': 'SplineBezierPoints', 'Spline.points': 'SplinePoints',
   'Object.modifiers': 'ObjectModifiers', 'Object.constraints': 'ObjectConstraints', 'PoseBone.constraints': 'PoseBoneConstraints', 'Collection.objects': 'CollectionObjects', 'Collection.children': 'CollectionChildren', 'Scene.objects': 'SceneObjects', 'ViewLayer.objects': 'LayerObjects',
-  'NodeTree.nodes': 'Nodes', 'NodeTree.links': 'NodeLinks', 'ColorRamp.elements': 'ColorRampElements', 'Mesh.color_attributes': 'AttributeGroupMesh', 'Mesh.attributes': 'AttributeGroupMesh',
+  'NodeTree.nodes': 'Nodes', 'NodeTree.links': 'NodeLinks', 'NodeGroup.nodes': 'Nodes', 'NodeGroup.links': 'NodeLinks', 'ColorRamp.elements': 'ColorRampElements', 'Mesh.color_attributes': 'AttributeGroupMesh', 'Mesh.attributes': 'AttributeGroupMesh',
   'MetaBall.elements': 'MetaBallElements', 'MetaBall.materials': 'IDMaterials', 'BlendData.metaballs': 'BlendDataMetaBalls', 'BlendData.node_groups': 'BlendDataNodeTrees', 'Object.vertex_groups': 'VertexGroups', 'Armature.bones': 'ArmatureBones', 'Armature.edit_bones': 'ArmatureEditBones'
 };
 /** The same for a collection, whose own errors Blender words differently */

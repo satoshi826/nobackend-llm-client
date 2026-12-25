@@ -39,7 +39,7 @@ export const modelWeb: Flow = {
     await closeSettings(page);
 
     // No web tool is offered
-    const sent = page.waitForRequest((r) => r.method() === 'POST' && /chat\/completions/.test(r.url()), { timeout: 30_000 });
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && /chat\/completions/.test(r.url()));
     await send(page, `#call write_file ${JSON.stringify({ path: '/user/net/get.js', content: GET_JS })}`);
     const body: unknown = JSON.parse((await sent).postData() ?? '{}');
     const tools = (typeof body === 'object' && body && 'tools' in body && Array.isArray(body.tools) ? body.tools : []).map((t: { function?: { name?: string } }) => t.function?.name);
@@ -48,14 +48,14 @@ export const modelWeb: Flow = {
 
     // No curl, and why
     await send(page, bash('curl -fsS https://other.example/items.json'));
-    await latest(page).getByText(/curl: not in this shell \(`help` lists what is\)\. The user turned off your use of the web \(Settings → Web\): nothing here reaches the network\./).first().waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/curl: not in this shell \(`help` lists what is\)\. The user turned off your use of the web \(Settings → Web\): nothing here reaches the network\./).first().waitFor();
     await settled(page);
 
     // The model's code: asked as code is, and its fetch fails saying why
     await send(page, bash('node get.js'));
     const approval = page.getByRole('group', { name: 'Confirm tool run' });
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
-    await latest(page).getByText("failed: fetch failed: https://other.example/items.json: the user turned off models' use of the web (Settings → Web)").first().waitFor({ timeout: 30_000 });
+    await latest(page).getByText("failed: fetch failed: https://other.example/items.json: the user turned off models' use of the web (Settings → Web)").first().waitFor();
     await settled(page);
 
     // The user's own Run of the same file reaches the site, on the sandbox's network
@@ -64,7 +64,7 @@ export const modelWeb: Flow = {
     await page.getByRole('main').getByText('get.js', { exact: true }).click();
     const layer = previewLayer(page);
     await layer.getByRole('button', { name: 'Run', exact: true }).click();
-    await layer.getByRole('region', { name: 'Result' }).getByText('got 2 items from https://other.example/items.json').waitFor({ timeout: 30_000 });
+    await layer.getByRole('region', { name: 'Result' }).getByText('got 2 items from https://other.example/items.json').waitFor();
     await page.keyboard.press('Escape');
     await layer.waitFor({ state: 'detached' });
     await page.getByRole('tab', { name: 'Chats', exact: true }).click();
@@ -75,7 +75,7 @@ export const modelWeb: Flow = {
     await settingsDialog(page).getByRole('switch', { name: /^Let models read pages/ }).waitFor();
     await closeSettings(page);
     await send(page, bash('curl -fsS https://other.example/items.json'));
-    await latest(page).getByText(/^結果: \[1, 2\]$/).waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/^結果: \[1, 2\]$/).waitFor();
     await settled(page);
   }
 };

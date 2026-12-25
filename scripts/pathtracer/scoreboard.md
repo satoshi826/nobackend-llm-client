@@ -681,6 +681,16 @@ What draws them (`RenderOptions.caustics`; `false` leaves everything to the path
   walk the same boxes and triangles ("Where the time goes"). A path's place in its cell moves round by round along
   a sequence that fills the cell evenly; the lamp, the point on it and everything after the first link come from
   the sequence all the paths of all rounds share.
+- **Which link a path is aimed at**: among the balls around the links, by the solid angle each fills from the lamp
+  times its share. The shares come from what the picture got through each ball in the samples so far (both kernels
+  count it, one path in 8; set after samples 1, 2, 4, 8, 16 and 32; a quarter stays dealt by solid angle alone).
+  Without them a large mirror beside a small glass ball took nearly all the paths: the grain of the ball's caustic
+  at 256 samples was 0.278, with them 0.0330 (0.0354 with no mirror in the scene); the picture's mean is the same.
+  A scene whose links are in one ball keeps its bits. The shares are used only where the counts promise half the
+  noise or less (`AIM_WORTH`): aimed anew the paths meet more links and a sample takes up to 24% more time. At equal
+  time (three rounds, error against 8192 samples): the ball beside the mirror 0.04 times the error; `caustic_small`,
+  where the counts promise 1.3 times less noise, 1.11 to 1.15 times the error with the shares always used, so there
+  they are not; `caustic_sun` 1.01.
 - **The lamps it covers**: lights without a size (point, spot, the sun), emitting surfaces that fill no more than
   0.25 sr from the middle of the links, and the sky's picture where it has a texel 100× its mean. Larger lamps and
   an even sky are left to the paths from the eye.
@@ -1550,6 +1560,8 @@ otherwise; "+" is slower. The caustics' numbers are region or floor relMSE at 12
 | Caustics | One ball around all links, not up to 8 around groups of them | with 8: the small lamp 0.00056 → 0.00015, a point light 0.0011 → 0.00029; `caustic_small` +13% a sample | more error for the same paths |
 | Caustics | The grid a round's light paths are aimed by placed anew each round (a shift and a place in the cell of each round's own) | the sun through cut glass and through water, region relMSE at 16 to 256 samples, two seeds: +5% to +15% and +1% to +5%; with the place in a cell moved along one sequence round by round: 0% to +2% and 0% to +1%; the same time | more noise under lights without a size, where the rounds have to fill the places between them |
 | Speed | The surface passed to the BSDF's 23 functions by pointer, not by value | the bench, two rounds in turn with the same kernels by value: the same bits and the same times (−1% to +1% where no other work disturbed a run) | no gain: the compiler does not copy the surface either way; the pointers need WGSL's `unrestricted_pointer_parameters` |
+| Speed | A hit held against its triangle's plane (`ON_PLANE`) whatever its distance, not only a near one | +5.5% over four scenes (the open room +6.8%, `glass_balls` +7.5%) against +2.4% | the time; past 1024 times the distance a ray needs the test once in a thousand million |
+| Speed | Two faces at one place (`SAME_PLACE`) told by limits kept as the walk goes, not by a comparison with the hit kept | +15% over the 16 scenes (Sponza +22%) against +2.5% | the time: the compiler's choices only, no less work |
 | Caustics | Independent random numbers for the light's paths | Sobol': the small lamp at 16 samples 0.00064 → 0.00060 for +2% | more noise |
 | Caustics | A path shared between the two kernels by the density with which the eye's path left the first surface it saw (all of it to the light's kernel on a rough surface, none in a mirror) | the power heuristic of both densities: no less noise, the light's kernel 10% faster, a glossy floor 0.00040 → 0.00057 | the power heuristic holds for lights without a size too, and the light's kernel then joins the eye at rough surfaces only |
 | Caustics | A pane stops shadow rays and the kernel's joins | a sunlit room through a window: region mean 0.88 of the reference and relMSE 1040 (let through: 0.999 and 0.024); from inside, whole image 207 → 0.025; 10% faster with panes let through | nothing converged on a room seen through a window |

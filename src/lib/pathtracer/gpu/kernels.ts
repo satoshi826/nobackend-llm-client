@@ -1,8 +1,9 @@
 // The kernels on a device: what is made once for the device (the layouts, the shaders, the uniform block) and once
 // for each set of features (the pipelines), whatever the scene and the render.
 import { put } from '../layout.ts';
-import { ALL_FEATURES, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS } from '../prepare.ts';
+import { ALL_FEATURES, CAUSTIC_BALLS, FEATURE_AIMS, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions } from '../scene.ts';
+import { at } from '../vec.ts';
 import { COPY_DST, STORAGE, UNIFORM } from './buffers.ts';
 import { lightPaths } from './light.ts';
 import type { GpuScene } from './scene.ts';
@@ -37,7 +38,7 @@ export type EyePipelines = Record<'plan' | 'trace' | 'shade' | 'shadow', GPUComp
  * camera and the options add; and what the options compare with
  */
 export function builtFor(own: number, camera: Camera, options: RenderOptions): Built {
-  const caustics = FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS;
+  const caustics = FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS | FEATURE_AIMS;
   const features = options.features === 'all' ? ALL_FEATURES | (own & caustics) : own;
   return {
     features: options.caustics === false ? features & ~caustics : features,
@@ -50,14 +51,18 @@ export function builtFor(own: number, camera: Camera, options: RenderOptions): B
  * The uniform block for a camera and options, and where the scene's attributes start in its tables' buffer; the slice
  * is filled in for each dispatch
  */
-export function paramsBlock(attributes: number, camera: Camera, options: RenderOptions): ArrayBuffer {
+export function paramsBlock({ attributes, solids }: Pick<GpuScene, 'attributes' | 'solids'>, camera: Camera, options: RenderOptions): ArrayBuffer {
   const basis = cameraBasis(camera, options.width, options.height);
   const block = new ArrayBuffer(PARAMS_BYTES);
   put(new Float32Array(block), 0, PARAMS, { camPos: basis.position, camRight: basis.right, camUp: basis.up, camForward: basis.forward, lens: basis.lens, focus: basis.focus, lightPaths: lightPaths(options) / (options.width * options.height) });
   put(new Uint32Array(block), 0, PARAMS, {
     width: options.width, height: options.height, samples: options.samples, maxBounces: Math.min(options.maxBounces, MAX_BOUNCES),
-    rrStart: options.rrStart, seed: options.seed, frame: options.frame, attributes
+    rrStart: options.rrStart, seed: options.seed, frame: options.frame, attributes,
+    // Only a camera in the box around the solids (its lens too) can be within one
+    submerged: solids?.every((edge, k) => (k < 3 ? at(camera.position, k) + (camera.lensRadius ?? 0) >= edge : at(camera.position, k - 3) - (camera.lensRadius ?? 0) <= edge)) ? 1 : 0
   });
+  // Each of the links' balls aimed at by its own share, until the light's kernel has counted (gpu/aims.ts)
+  new Float32Array(block).fill(1, PARAMS.shares, PARAMS.shares + CAUSTIC_BALLS);
   return block;
 }
 

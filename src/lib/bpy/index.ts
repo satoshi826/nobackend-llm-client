@@ -1,6 +1,7 @@
 // bpy, bmesh and mathutils for Pyodide: the Python facade (python/) over the core in this folder. The host gives a
 // Pyodide; installBpy puts the Python modules in its filesystem and the core where they reach it (_bpy_core)
 import { Session } from './api';
+import type { BlendPart } from './blend/index';
 import type { MakeArray, SharedArray } from './columns';
 import { setTell, setWhere } from './doing';
 import type { Forget } from './loans';
@@ -11,6 +12,7 @@ import { setJpeg, type EncodeJpeg } from './image-file';
 import rt from './python/_bpy_rt.py?raw';
 import elements from './python/_bpy_elements.py?raw';
 import idprop from './python/_bpy_idprop.py?raw';
+import pack from './python/_bpy_pack.py?raw';
 import mathutils from './python/mathutils/__init__.py?raw';
 import mathutilsVector from './python/mathutils/_vector.py?raw';
 import mathutilsEuler from './python/mathutils/_euler.py?raw';
@@ -51,6 +53,7 @@ const FILES: [string, string][] = [
   ['_bpy_rt.py', rt],
   ['_bpy_elements.py', elements],
   ['_bpy_idprop.py', idprop],
+  ['_bpy_pack.py', pack],
   ['mathutils/__init__.py', mathutils],
   ['mathutils/_vector.py', mathutilsVector],
   ['mathutils/_euler.py', mathutilsEuler],
@@ -78,7 +81,8 @@ const FILES: [string, string][] = [
 ];
 
 export { isManifoldLib };
-export type { ManifoldLib };
+export type { BlendPart, ManifoldLib };
+export const isBlendPart = (m: unknown): m is BlendPart => typeof m === 'object' && m !== null && 'openBlend' in m && 'saveBlend' in m;
 
 /** What the host loads for bpy. Without one, what needs it fails, saying so */
 export interface BpyParts {
@@ -90,18 +94,20 @@ export interface BpyParts {
   jpeg?: EncodeJpeg;
   /** Told what the core begins that may take long, and what it is back at after it: nothing can stop it within */
   doing?: (what: string | undefined) => void;
+  /** What reads and writes .blend files, for a run that names one */
+  blend?: BlendPart;
   /** The most bytes the files a script has bpy write may hold together (none: any) */
   writeMax?: number;
 }
 
 /** Installs the modules and a fresh session (Blender's startup scene); returns the session */
-export function installBpy(py: PyodideLike, { manifold, font, jpeg, doing, writeMax }: BpyParts): Session {
+export function installBpy(py: PyodideLike, { manifold, font, jpeg, doing, blend, writeMax }: BpyParts): Session {
   if (manifold) setManifold(manifold);
   setFont(font);
   setJpeg(jpeg);
   setTell(doing);
   setZlib(py);
-  const session = new Session(writeMax);
+  const session = new Session(writeMax, blend);
   py.registerJsModule('_bpy_core', {
     call: (name: string, payload: string) => session.call(name, payload),
     quick: (floats: SharedArray<Float32Array>, ints: SharedArray<Int32Array>) => session.quick(floats, ints),

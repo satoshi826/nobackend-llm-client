@@ -9,6 +9,7 @@
 //   error after the answer started)
 //   "#background" → writes a file, then the start of the answer, whose connection drops (venice-chat-tools.mjs)
 //   "#slow" → streams at its usual pace even when MOCK_MAX_WAIT_MS caps the mock's waits (npm run e2e sets it)
+//   "#until" → goes on until an e2e flow says it ends (/chat/ends?message=…), or the user stops it
 //   "#notemp" → a request with temperature is refused as OpenAI refuses it for its reasoning models (error.param names it)
 import { fail, failureAsked } from './failures.mjs';
 import { chunk, chunked, json, readBody, sleep, wait } from './http.mjs';
@@ -25,6 +26,15 @@ function unansweredCall(msgs) {
     if (missing) return missing.id;
   }
   return null;
+}
+
+/** What ends the answer that goes on, by its message (#until) */
+const ends = new Map();
+/** /chat/ends */
+export function chatEnds(_req, res, url) {
+  const end = ends.get(url.searchParams.get('message'));
+  end?.();
+  return json(res, end ? 200 : 404, {});
 }
 
 export async function veniceChat(req, res) {
@@ -112,6 +122,8 @@ export async function veniceChat(req, res) {
   if (last.includes('思考') || body.model === 'mock-private-reasoner') {
     for (const p of chunked('まず質問の意図を整理します。次に、重要な点を順番に確認します。', 4)) await send({ reasoning_content: p });
   }
+  // Ready before anything of the answer shows, which is when a flow may end it
+  const until = last.includes('#until') && new Promise((end) => ends.set(last, end));
   let answer;
   if (last.includes('think')) answer = '<think>タグ方式の思考です。</think>タグ方式の回答です。';
   else if (last.includes('実行できる例'))
@@ -146,6 +158,7 @@ export async function veniceChat(req, res) {
       return res.end();
     }
   }
+  await until;
   if (aborted) return res.end();
   chunk(res, { id, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
   chunk(res, { id, choices: [], usage: { prompt_tokens: 120, completion_tokens: answer.length, total_tokens: 120 + answer.length }, cost: { usd: COST, diem: COST } });

@@ -1082,9 +1082,10 @@ describe('preview_3d', () => {
   const model = (sees: boolean) => {
     const { deps, images } = memDeps(new Set(), 'work/');
     images.set('m1', { file: binary('m1', 'work/table.glb', 'model/gltf-binary', 'other'), inFolder: true });
-    const asked: { views: string[]; style: string; size: number }[] = [];
+    images.set('d1', { file: binary('d1', 'work/drawing.png', 'image/png', 'image'), inFolder: true });
+    const asked: unknown[] = [];
     const tools = makeFileTools(
-      { ...deps, view3d: async (f, o) => (asked.push(o), { report: `# OVERVIEW\n${f.path}\n\nWARNINGS\n- too big`, missing: [], ...(o.views.length ? { image: new Blob(['v'], { type: 'image/webp' }) } : {}) }) },
+      { ...deps, view3d: async (f, o) => (asked.push(o), { report: `# OVERVIEW\n${f.path}\n\nWARNINGS\n- too big`, missing: [], ...(o.over ? { widths: o.views.map((v) => (v === 'front' ? 0.974 : undefined)) } : {}), ...(o.views.length ? { image: new Blob(['v'], { type: 'image/webp' }) } : {}) }) },
       { sees }
     );
     const call = async (raw: unknown) => {
@@ -1129,7 +1130,7 @@ describe('preview_3d', () => {
     const r = await seeing.call({ path: 'table.glb', mode: 'points', size: 9999 });
     expect(seeing.asked).toEqual([{ views: ['front', 'right', 'back', 'top'], style: 'points', size: 768 }]);
     // The views and the warnings come before the numbers, so a result cut short still shows them
-    const order = ['The views follow in one image, each named in its corner (points, 768 px each', 'WARNINGS\n- too big', '# OVERVIEW\nwork/table.glb'].map((x) => r.content.indexOf(x));
+    const order = ['The views follow in one image, each named in its corner (points, 768 px each', '"front" is seen from +Z', 'WARNINGS\n- too big', '# OVERVIEW\nwork/table.glb'].map((x) => r.content.indexOf(x));
     expect(order.every((at, k) => at >= 0 && (k === 0 || at > (order[k - 1] ?? 0)))).toBe(true);
     expect(r.media).toHaveLength(1);
     const blind = model(false);
@@ -1138,6 +1139,25 @@ describe('preview_3d', () => {
     expect(b.content).not.toContain('views');
     expect(b.media).toBeUndefined();
     await expect(blind.call({ path: 'table.glb', views: ['top'] })).rejects.toThrow();
+    await expect(blind.call({ path: 'table.glb', over: 'drawing.png' })).rejects.toThrow();
     await expect(seeing.call({ path: 'nothing.txt' })).rejects.toThrow();
+  });
+  it('sees from degrees or a camera, one object close up, and lays the lines over a picture of the folder, each view on its part', async () => {
+    const { asked, call } = model(true);
+    const boxes = [[0, 0, 10, 20], [30, 0, 10, 20]];
+    const r = await call({ path: 'table.glb', views: ['front', 'Hero shot'], object: 'leg', over: 'drawing.png', boxes });
+    expect(asked).toMatchObject([{ views: ['front', 'Hero shot'], style: 'shaded', size: 640, object: 'leg', over: { picture: { id: 'd1' }, boxes } }]);
+    expect(r.content).toContain('by the object "leg"');
+    expect(r.content).toContain("The model's width by the drawing's, at that height: front 97%.");
+  });
+  it('says what to pass instead of what it cannot use', async () => {
+    const { asked, call } = model(true);
+    const views = ['front', 'top'];
+    for (const wrong of [{ over: 'drawing.png', boxes: [[0, 0, 1, 1]] }, { over: 'drawing.png', boxes: [[0, 0, 1, 1], [0, 0, 1]] }, { boxes: [[0, 0, 1, 1], [0, 0, 1, 1]] }])
+      await expect(call({ path: 'table.glb', views, ...wrong })).rejects.toThrow('boxes');
+    await expect(call({ path: 'table.glb', over: 'table.glb' })).rejects.toThrow('PNG');
+    await expect(call({ path: 'table.glb', over: 'none.png' })).rejects.toThrow('none.png');
+    await expect(call({ path: 'table.glb', views: Array.from({ length: 10 }, () => 'front') })).rejects.toThrow('9');
+    expect(asked).toEqual([]);
   });
 });

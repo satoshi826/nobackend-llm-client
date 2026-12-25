@@ -13,7 +13,7 @@ import { cancelSuggestions } from '../../state/suggestions';
 import { stopGeneration } from '../../state/runs';
 import { sendMessage } from '../../state/generation';
 import { needsSetup } from '../../state/screen/setup';
-import { keyboardUp, sendPressed } from '../../state/screen/pane';
+import { keyboardUp, sendPressed, sheetCovers } from '../../state/screen/pane';
 import { messageSent } from '../../state/scene-notes';
 import { activeComposerMode, visibleComposerAddons, type ComposerApi } from '../extensions';
 import { Icon, IconButton, cx } from '../ui';
@@ -199,8 +199,8 @@ export function Composer() {
       </div>
       {/* Below the box: the features' chips, and the model (with a mode's options before it) on the right, on one line.
           When it is narrow the chips keep only their icons (their labels: @max-[22rem]:hidden), the options their cost
-          (@max-[30rem]:hidden), and the model's name gives way last (ellipsis) */}
-      <div class="@container mt-2 flex items-center gap-1.5 px-1">
+          (@max-[30rem]:hidden), and the model's name gives way last (ellipsis). A file over the whole chat takes its room */}
+      <div class={cx('@container mt-2 flex items-center gap-1.5 px-1', sheetCovers.value && 'hidden')}>
         {below.map((a) => a.Button && <a.Button key={a.id} conv={conv} />)}
         <div class="flex min-w-0 flex-1 items-center justify-end gap-0.5">
           {Mode?.Options && <Mode.Options />}

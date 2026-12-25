@@ -5,10 +5,10 @@ import type { FileEntry } from '../../../lib/db/catalog';
 import { baseName, extOf, folderOf } from '../../../lib/paths';
 import { formatDate as fmtDate, formatTime } from '../../../lib/i18n';
 import { useRef, useState } from 'preact/hooks';
-import { Badge, Button, Icon, IconButton, TextField, WebLink, cx, useInPlace, type IconName } from '../../../components/ui';
-import { MenuItem, MenuSeparator, Popover } from '../../../components/menu';
+import { Badge, Button, Chevron, Icon, IconButton, TextField, WebLink, cx, useInPlace, type IconName } from '../../../components/ui';
+import { MenuItem, MenuSeparator, Popover, type Placement } from '../../../components/menu';
 import { askConfirm } from '../../../components/ConfirmDialog';
-import { attachExisting, attachTo, deletedHow, deleteFiles, openChat, openFolder, renameFile } from '../state';
+import { attachExisting, attachTo, deletedHow, deleteFiles, downloadFile, openChat, openFolder, renameFile } from '../state';
 import { conversationTitles } from '../../../state/conversations';
 import { currentConv, openConversation } from '../../../state/screen/open';
 import { mainView } from '../../../state/screen/ui';
@@ -24,6 +24,31 @@ export interface MenuAction {
   run(): void;
   note?: string;
   danger?: boolean;
+}
+
+/** The items of a menu of actions: what deletes last, apart, in red */
+function Actions({ actions, anchor, onClose, placement, label }: { actions: MenuAction[]; anchor: HTMLElement | null; onClose(): void; placement: Placement; label: string }) {
+  const firstDanger = actions.findIndex((a) => a.danger);
+  return (
+    <Popover anchor={anchor} onClose={onClose} placement={placement} label={label} class="w-64">
+      {actions.map((a, i) => (
+        <span key={i}>
+          {i === firstDanger && i > 0 && <MenuSeparator />}
+          <MenuItem
+            icon={<Icon name={a.icon} class="mt-0.5 size-4 shrink-0" />}
+            class={cx('pointer-coarse:py-3', a.danger && 'text-danger! hover:bg-danger-soft! focus-visible:bg-danger-soft!')}
+            onSelect={() => {
+              onClose();
+              a.run();
+            }}
+          >
+            {a.label}
+            {a.note && <span class="ml-1.5 text-xs text-muted">{a.note}</span>}
+          </MenuItem>
+        </span>
+      ))}
+    </Popover>
+  );
 }
 
 /**
@@ -67,7 +92,6 @@ export function ActionMenu({
     e.stopPropagation();
     set(!open);
   };
-  const firstDanger = items.findIndex((a) => a.danger);
   return (
     <span ref={wrap} class={cls}>
       {text ? (
@@ -81,26 +105,7 @@ export function ActionMenu({
           <Icon name={icon} class={compact ? 'size-4' : undefined} />
         </IconButton>
       )}
-      {open && (
-        <Popover anchor={wrap.current} onClose={() => set(false)} placement={start ? 'bottom-start' : 'bottom-end'} label={text ?? label} class="w-64">
-          {items.map((a, i) => (
-            <span key={i}>
-              {i === firstDanger && i > 0 && <MenuSeparator />}
-              <MenuItem
-                icon={<Icon name={a.icon} class="mt-0.5 size-4 shrink-0" />}
-                class={a.danger ? 'text-danger! hover:bg-danger-soft! focus-visible:bg-danger-soft!' : undefined}
-                onSelect={() => {
-                  set(false);
-                  a.run();
-                }}
-              >
-                {a.label}
-                {a.note && <span class="ml-1.5 text-xs text-muted">{a.note}</span>}
-              </MenuItem>
-            </span>
-          ))}
-        </Popover>
-      )}
+      {open && <Actions actions={items} anchor={wrap.current} onClose={() => set(false)} placement={start ? 'bottom-start' : 'bottom-end'} label={text ?? label} />}
     </span>
   );
 }
@@ -206,42 +211,85 @@ export function FileIcon({ f, class: cls = 'size-4' }: { f: Pick<FileRecord, 'or
   return <Icon name={f.origin.kind === 'made' ? 'sparkle' : 'upload'} class={cls} />;
 }
 
+/** The field a file's name becomes while it is renamed in place; onClose(true): by a key, so the focus goes back */
+function RenameField({ f, onClose }: { f: FileEntry; onClose(focusBack?: boolean): void }) {
+  const [name, setName] = useState(baseName(f.path));
+  return (
+    <form
+      class="min-w-0 flex-1"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onClose(true);
+        if (name.trim() && name.trim() !== baseName(f.path)) void renameFile(f.id, folderOf(f.path) + name.trim());
+      }}
+    >
+      <TextField
+        compact
+        class="w-full"
+        value={name}
+        autoFocus
+        aria-label={t('file.name')}
+        onInput={(e) => setName(e.currentTarget.value)}
+        onBlur={() => onClose()}
+        onKeyDown={(e) => e.key === 'Escape' && onClose(true)}
+      />
+    </form>
+  );
+}
+
+/**
+ * A file's name in the pane, over a view that fills it: pressed, it opens what can be done with the file (more: what its
+ * view adds, before deleting), so that nothing but the name takes room over the view
+ */
+export function FileNameMenu({ f, more }: { f: FileEntry; more?: MenuAction[] }) {
+  const rename = useInPlace<HTMLButtonElement>();
+  const [open, setOpen] = useState(false);
+  if (rename.open)
+    return (
+      <div class="w-56 max-w-full px-2">
+        <RenameField f={f} onClose={rename.close} />
+      </div>
+    );
+  const actions: MenuAction[] = [
+    { icon: 'edit', label: t('file.rename'), run: rename.show },
+    { icon: 'paperclip', label: t('useInMessage'), run: () => void attachExisting([f], currentConv.peek()) },
+    { icon: 'download', label: t('download'), run: () => void downloadFile(f) },
+    { icon: 'folder', label: t('file.openFolder'), run: () => openFolder(folderOf(f.path) || null) },
+    ...(more ?? []),
+    { icon: 'trash', label: t('delete'), run: () => void askDelete(f), danger: true }
+  ];
+  return (
+    <>
+      <button
+        ref={rename.control}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        class="flex h-11 min-w-0 items-center gap-1.5 rounded-full px-4 text-sm font-medium text-ink-strong hover:bg-glass-strong"
+        onClick={() => setOpen(!open)}
+      >
+        <span class="truncate">{baseName(f.path)}</span>
+        <Chevron open={open} />
+      </button>
+      {open && <Actions actions={actions} anchor={rename.control.current} onClose={() => setOpen(false)} placement="bottom-start" label={baseName(f.path)} />}
+    </>
+  );
+}
+
 /** A file's name in the preview, renamed in place (pressed, it becomes a field), with its type */
 export function FileName({ f }: { f: FileEntry }) {
   const rename = useInPlace<HTMLButtonElement>();
-  const [name, setName] = useState('');
   return (
     <>
       {rename.open ? (
-        <form
-          class="min-w-0 flex-1"
-          onSubmit={(e) => {
-            e.preventDefault();
-            rename.close(true);
-            if (name.trim() && name.trim() !== baseName(f.path)) void renameFile(f.id, folderOf(f.path) + name.trim());
-          }}
-        >
-          <TextField
-            compact
-            class="w-full"
-            value={name}
-            autoFocus
-            aria-label={t('file.name')}
-            onInput={(e) => setName(e.currentTarget.value)}
-            onBlur={() => rename.close()}
-            onKeyDown={(e) => e.key === 'Escape' && rename.close(true)}
-          />
-        </form>
+        <RenameField f={f} onClose={rename.close} />
       ) : (
         <button
           ref={rename.control}
           type="button"
           class="flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-left hover:bg-glass-strong"
           data-tip={t('file.rename')}
-          onClick={() => {
-            setName(baseName(f.path));
-            rename.show();
-          }}
+          onClick={rename.show}
         >
           <FileIcon f={f} class="size-4 shrink-0 text-muted" />
           <span class="truncate text-sm font-medium text-ink-strong">{baseName(f.path)}</span>
@@ -282,16 +330,14 @@ export function UseInChat({ files, compact, disabled }: { files: readonly FileEn
  * Delete the file in the preview, once the user confirms (it leaves the preview, which shows the next item); the question
  * says when changes not saved go with it
  */
+async function askDelete(f: FileEntry) {
+  const message = sentences(t('file.deleteMessage', { name: f.path }), deletedHow([f.id]), hasUnsaved() && t('file.deleteUnsaved'));
+  if (await askConfirm({ title: t('file.deleteTitle'), message, confirmLabel: t('delete'), danger: true })) await deleteFiles([f.id]);
+}
+
 export function DeleteFileButton({ f }: { f: FileEntry }) {
   return (
-    <IconButton
-      variant="remove"
-      label={t('file.deleteTitle')}
-      onClick={async () => {
-        const message = sentences(t('file.deleteMessage', { name: f.path }), deletedHow([f.id]), hasUnsaved() && t('file.deleteUnsaved'));
-        if (await askConfirm({ title: t('file.deleteTitle'), message, confirmLabel: t('delete'), danger: true })) await deleteFiles([f.id]);
-      }}
-    >
+    <IconButton variant="remove" label={t('file.deleteTitle')} onClick={() => void askDelete(f)}>
       <Icon name="trash" />
     </IconButton>
   );

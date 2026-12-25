@@ -4,7 +4,7 @@
 // under reduced motion
 import type { Locator, Page } from 'playwright';
 import { back, drawerOpen, settings, sidebar } from './back.ts';
-import { addVenice, ask, entryName, type Flow, type FlowContext, previewLayer, send, settled, until } from './helpers.ts';
+import { addVenice, ask, entryName, type Flow, type FlowContext, previewLayer, send, settled, until, WAIT_MS } from './helpers.ts';
 
 declare global {
   interface Window {
@@ -95,10 +95,10 @@ const MOVING = '[data-motion-in], [data-motion-out], .layer-enter, .drawer';
 /**
  * Holds what moves halfway, watched from before the press: each motion is paused as the page's change starts it, not
  * at a later frame (on a slow machine a frame lasts longer than a motion), and a few frames after the first (a part
- * comes in a frame after its copy starts leaving) all are set halfway; resolved false when nothing moved within 10 s
+ * comes in a frame after its copy starts leaving) all are set halfway; resolved false when nothing moved
  */
 const arm = (page: Page) =>
-  page.evaluate((moving) => {
+  page.evaluate(([moving, ms]) => {
     const w = window;
     w.held = new Promise<boolean>((done) => {
       const caught = new Set<Animation>();
@@ -123,12 +123,12 @@ const arm = (page: Page) =>
           for (const a of caught) a.currentTime = Number(a.effect?.getComputedTiming().duration ?? 200) / 2;
           return end(true);
         }
-        if (performance.now() - since > 10_000) return end(false);
+        if (performance.now() - since > ms) return end(false);
         requestAnimationFrame(look);
       };
       look();
     });
-  }, MOVING);
+  }, [MOVING, WAIT_MS] as const);
 const held = (page: Page) => page.evaluate(() => window.held ?? false);
 const release = (page: Page) =>
   page.evaluate(() => {
@@ -438,7 +438,7 @@ export const motionWide: Flow = {
     await shot('nav-forward-preview-midway', { moving: true });
     const frame = previewLayer(page).frameLocator('iframe[src*="/sandbox/"]');
     await frame.getByRole('button', { name: 'Press me' }).click();
-    await frame.getByRole('button', { name: 'Pressed' }).waitFor({ timeout: 5000 }).catch(() => {
+    await frame.getByRole('button', { name: 'Pressed' }).waitFor().catch(() => {
       throw new Error("A click in the page's frame as the preview moved in did not land");
     });
     if (!(await page.evaluate(() => document.getAnimations().some((a) => a.playState === 'paused')))) throw new Error('The preview stopped moving before the click');

@@ -346,7 +346,8 @@ function manyCopies(r: Run, count: number): Record<string, boolean> {
     // (two kinds of house, ten of each)
     const groups = [...byMesh.values(), ...bySource.values()].filter((l) => l.length >= 2);
     const copies = [...byMesh.values()].filter((l) => l.length >= 2).reduce((n, l) => n + l.length, 0);
-    const meshesUsed = new Set(placed.map((q) => q.node.mesh).filter((m) => typeof m === 'number')).size;
+    // Copies that share only a part (a roof) leave a mesh of its own for each of the others
+    const alone = [...byMesh.values()].filter((l) => l.length === 1).length;
     // Each group of copies as where each stands: nodes, and a node's GPU instances (EXT_mesh_gpu_instancing)
     const stands = groups.map((l) => l.map((i) => standOf(piecesUnder(model, placed, i))));
     for (const q of placed) {
@@ -362,7 +363,7 @@ function manyCopies(r: Run, count: number): Record<string, boolean> {
     const overlapFree = (l: (Stand | undefined)[]) => l.every((a, x) => a && l.every((b, y) => y <= x || (b && !a.outlines.some((o) => b.outlines.some((p) => meet(o, p))))));
     const apart = stands.length > 0 && stands.filter((l) => lowest(l) <= ground + 0.3).every(overlapFree);
     const bytes = g.buffers.reduce((sum, b) => sum + (typeof b.byteLength === 'number' ? b.byteLength : 0), 0);
-    return { shared: (copies >= count && meshesUsed < count) || instanced, apart, small: bytes > 0 && bytes < 2_000_000 };
+    return { shared: (copies >= count && alone < count) || instanced, apart, small: bytes > 0 && bytes < 2_000_000 };
   });
   return {
     [`at least ${count} copies share their geometry (shared meshes or GPU instances)`]: results.some((x) => x?.shared),

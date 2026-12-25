@@ -237,16 +237,7 @@ export const Card = memo(function Card({ it, picked, api }: { it: FilerItem; pic
             {previewText(it.file.preview, it.ext)}
           </pre>
         ) : it.kind === 'image' || it.kind === 'video' ? (
-          <>
-            <MediaImage fileId={it.id} alt="" version={it.file.current.at} />
-            {it.kind === 'video' && (
-              <span class="absolute inset-0 grid place-items-center">
-                <span class="grid size-10 place-items-center rounded-full bg-black/60 text-white">
-                  <Icon name="play" class="size-4" />
-                </span>
-              </span>
-            )}
-          </>
+          <MediaImage fileId={it.id} alt="" version={it.file.current.at} video={it.kind === 'video'} />
         ) : (
           // Nothing to show of it: its kind
           <span class="grid h-full place-items-center text-muted">

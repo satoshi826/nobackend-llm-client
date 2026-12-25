@@ -146,7 +146,7 @@ export const HEADER = {
   // totalPower: the emitting triangles' and the environment map's, which a triangle is picked by its share of.
   // skyChance: the chance that a point on a light is looked for in the environment map. punctualCount, an integer:
   // the number of point, spot and directional lights
-  totalPower: 4, epsilon: 5, skyChance: 6, punctualCount: 7,
+  totalPower: 4, extent: 5, skyChance: 6, punctualCount: 7,
   // The environment's radiance. areaCount, an integer: the number of rectangles of light
   environment: 8, areaCount: 11,
   // glass, sky (the environment map's table): 0 where the scene has none

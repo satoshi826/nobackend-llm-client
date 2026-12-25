@@ -1,6 +1,6 @@
 // Flows of the conversation: answers, models, temporary chats, usage, errors, the sidebar, versions, thinking, built-in search
 import type { Page } from 'playwright';
-import { addFirstProvider, addVenice, answer, ask, changed, composer, type Flow, modelButton, openSettings, pickFiles, pickModel, previewLayer, send, sentMessages, settled, stored, until } from './helpers.ts';
+import { addFirstProvider, addVenice, answer, answerEnds, ask, changed, composer, type Flow, modelButton, openSettings, pickFiles, pickModel, previewLayer, send, sentMessages, settled, stored, until } from './helpers.ts';
 
 declare global {
   interface Window {
@@ -274,16 +274,17 @@ async function deleteChat(page: Page, title: string) {
 export const leftRunning: Flow = {
   name: 'left-running',
   label: 'a conversation left as its answer is written, and again as it is compacted → another one answers meanwhile, and shows nothing of it → back in the first, the whole answer and the summary are there',
-  async run({ page, url, shot }) {
+  async run({ page, url, mock, shot }) {
     const chats = page.getByRole('navigation');
     await page.goto(url);
     await addVenice(page);
     for (const n of ['one', 'two', 'three', 'four #slow']) await ask(page, `Message ${n}`);
-    await send(page, 'Message five #slow');
+    await send(page, 'Message five #until');
     await page.getByRole('button', { name: 'New chat' }).click();
     await ask(page, 'Another one');
+    await answerEnds(mock, 'Message five #until');
     await chats.getByRole('button', { name: 'Message one', exact: true }).click();
-    await answer(page, 'Message five #slow').waitFor();
+    await answer(page, 'Message five #until').waitFor();
     await settled(page);
     // The summary comes at the usual pace: the message it stops at says #slow, and the ask names it
     await page.getByRole('button', { name: 'Compact conversation' }).or(page.getByRole('button', { name: /^Context usage/ })).first().click();
@@ -295,7 +296,7 @@ export const leftRunning: Flow = {
     if (await page.getByText(/^Summarized the older/).count()) throw new Error('The other conversation shows the summary');
     await chats.getByRole('button', { name: 'Message one', exact: true }).click();
     await page.getByRole('button', { name: /^Summarized the older messages/ }).waitFor();
-    await answer(page, 'Message five #slow').waitFor();
+    await answer(page, 'Message five #until').waitFor();
     await shot('compacted while away');
   }
 };
@@ -314,7 +315,7 @@ export const sentMeanwhile: Flow = {
   name: 'sent-meanwhile',
   label:
     'a message sent while a tool call waits for approval shows below the call, and not as its answer → the call run, the answer is closed there and the message goes to the model as the user\'s own, after the result, the same element on screen → two sent while an answer is written, one with a file: one taken back, changed and sent again, both go when the answer ends → "Stop and send" sends one at once → Stop leaves one unsent, also after a reload, until Send is pressed',
-  async run({ page, url, a11y, focus, shot }) {
+  async run({ page, url, mock, a11y, focus, shot }) {
     await page.goto(url);
     await addVenice(page);
     const box = page.locator('[data-composer-box]');
@@ -350,7 +351,7 @@ export const sentMeanwhile: Flow = {
     await shot('sent at the pause');
 
     // An answer with no calls: they go when it ends
-    await send(page, 'Tell me about the shore 長文 #slow');
+    await send(page, 'Tell me about the shore 長文 #until');
     await sendMeanwhile(page, 'Second thought');
     await box.locator('input[type="file"]').setInputFiles({ name: 'shore.md', mimeType: 'text/markdown', buffer: Buffer.from('# Shore\n\nTwo hours of walking.\n') });
     await page.getByRole('button', { name: 'Remove shore.md' }).waitFor();
@@ -367,7 +368,9 @@ export const sentMeanwhile: Flow = {
     await composer(page).press('Enter');
     await waiting(page).filter({ hasText: 'Third thought' }).waitFor();
     if ((await waiting(page).count()) !== 2) throw new Error('Not two messages wait');
-    const both = await nextRequest();
+    const next = nextRequest();
+    await answerEnds(mock, 'Tell me about the shore 長文 #until');
+    const both = await next;
     const last = sentMessages(both).slice(-3);
     if (last.map((m) => String(m.role)).join(' ') !== 'assistant user user' || !JSON.stringify(last[1]).includes('And read this') || !JSON.stringify(last[1]).includes('Two hours of walking') || !JSON.stringify(last[2]).includes('Third thought'))
       throw new Error(`The request ends with ${JSON.stringify(last)}`);
@@ -375,7 +378,7 @@ export const sentMeanwhile: Flow = {
     await settled(page);
 
     // Now, not when it ends
-    await send(page, 'One more list 長文 #slow');
+    await send(page, 'One more list 長文 #until');
     await sendMeanwhile(page, 'No, a short one');
     await waiting(page).getByRole('button', { name: 'Stop and send' }).click();
     await answer(page, 'No, a short one').waitFor();
@@ -383,7 +386,7 @@ export const sentMeanwhile: Flow = {
     await page.getByText('(Stopped)').waitFor();
 
     // Stopped: it stays, and outlives the page
-    await send(page, 'The last list 長文 #slow');
+    await send(page, 'The last list 長文 #until');
     await sendMeanwhile(page, 'Keep this for me');
     await page.getByRole('button', { name: 'Stop', exact: true }).click();
     await waiting(page).getByText('Not sent yet').waitFor();

@@ -2,7 +2,7 @@
 // first imported) and writes a .glb with its GLTFExporter, gltf-transform inspects it, preview_3d shows it from its
 // sides, and the user turns it in the Files tab; all with the sandbox's network off
 import { readFileSync } from 'node:fs';
-import type { Locator } from 'playwright';
+import type { Locator, Page } from 'playwright';
 import { fieldsOf, listOf } from '../../../src/lib/parse.ts';
 import { everything, NOTES } from '../everything.ts';
 import { addVenice, entryName, type Flow, found, openFilesTab, openSettings, pickModel, previewLayer, send, sentMessages, settled, until } from './helpers.ts';
@@ -71,7 +71,7 @@ export const model3d: Flow = {
   name: 'model-3d',
   draws3d: true,
   label:
-    "with the sandbox's network on None: a node script imports three and its GLTFExporter by name and writes table.glb → gltf-transform inspect gives its numbers in meters and no warning → another imports glTF-Transform by name and what the app adds to it, places the table as a part in a scene, gives its wood KHR_materials_scatter and writes it as scene.gltf, which it reads back with the extension and the part's source → render draws it through its camera into a PNG, saying the table's legs go past the picture's bottom edge → preview_3d shows it from four sides, its card showing the views → a page imports three and an addon by the same names → ask_user shows the model (with a picture of its view) and the page side by side; the model opens in the pane beside the chat and is edited there (a sphere added), and the answer, which says the user changed it, chosen and typed goes back as its result → the next message tells the model what the user changed in the editor → opened from the Files tab it shows in a 3D view, turned by a drag and by its buttons, and its card then shows a picture of it",
+    "with the sandbox's network on None: a node script imports three and its GLTFExporter by name and writes table.glb → gltf-transform inspect gives its numbers in meters and no warning → another imports glTF-Transform by name and what the app adds to it, places the table as a part in a scene, gives its wood KHR_materials_scatter and writes it as scene.gltf, which it reads back with the extension and the part's source → render draws it through its camera into a PNG, saying the table's legs go past the picture's bottom edge → preview_3d shows it from four sides, its card showing the views, and lays the scene's lines over the picture render drew, through its camera and from 45° round and 30° up → a page imports three and an addon by the same names → ask_user shows the model (with a picture of its view) and the page side by side; the model opens in the pane beside the chat and is edited there (a sphere added), and the answer, which says the user changed it, chosen and typed goes back as its result → the next message tells the model what the user changed in the editor → opened from the Files tab it shows in a 3D view, turned by a drag and by its buttons, and its card then shows a picture of it",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -88,7 +88,7 @@ export const model3d: Flow = {
     await settled(page);
 
     // What the model is given: the next request to the provider holds the report whole
-    const sent = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('BOUNDS (meters'), { timeout: 30_000 });
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('BOUNDS (meters'));
     await send(page, bash('gltf-transform inspect table.glb'));
     const report = String(sentMessages(await sent).filter((m) => m.role === 'tool').at(-1)?.content ?? '');
     await settled(page);
@@ -121,11 +121,35 @@ export const model3d: Flow = {
     if (size[0] !== 768 || size[1] !== 768) throw new Error(`The views are ${size.join('×')} px, not four of 384 px in a square`);
     await shot('model views');
 
+    // Laid over a picture: what render drew through the scene's camera, by that camera and by degrees with one object
+    await send(page, `#call preview_3d ${JSON.stringify({ path: 'scene.gltf', views: ['Front', '45,30'], object: 'table', over: 'scene-Front.png', boxes: [[0, 0, 320, 240], [0, 0, 320, 240]] })}`);
+    const over = latest(page).getByRole('img', { name: 'table/scene.gltf seen from each side' }).first();
+    await over.waitFor({ timeout: 60_000 });
+    await settled(page);
+    const lines = await over.evaluate((img: HTMLImageElement) => {
+      const c = document.createElement('canvas');
+      [c.width, c.height] = [img.naturalWidth, img.naturalHeight];
+      const g = c.getContext('2d');
+      g?.drawImage(img, 0, 0);
+      let [left, right] = [0, 0];
+      const { data } = g?.getImageData(0, 0, c.width, c.height) ?? { data: [] };
+      for (let i = 0; i < data.length; i += 4) {
+        // Red, thinned by the picture's compression; not the table's wood, which is more green than blue
+        const [r = 0, green = 0, blue = 0] = data.slice(i, i + 3);
+        if (r < green + 60 || Math.abs(green - blue) > 40) continue;
+        if ((i / 4) % c.width < c.width / 2) left++;
+        else right++;
+      }
+      return { size: [c.width, c.height], red: [left, right] };
+    });
+    if (lines.size.join() !== '1280,640' || lines.red.some((n) => n < 300)) throw new Error(`The table's lines are not over the picture in both views: ${JSON.stringify(lines)}`);
+    await shot('model lines over a picture');
+
     // A page imports three by the same name, and gets the same library
     const PAGE = `<!doctype html><meta charset="utf-8"><title>Table</title><h1 id="r">…</h1><script type="module">import * as THREE from 'three';\nimport { OrbitControls } from 'three/addons/controls/OrbitControls.js';\ndocument.getElementById('r').textContent = 'three ' + THREE.REVISION + ' ' + typeof OrbitControls;</script>`;
     await send(page, `#call write_file ${JSON.stringify({ path: 'view.html', content: PAGE })}`);
     await settled(page);
-    const tried = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Text on the page'), { timeout: 30_000 });
+    const tried = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Text on the page'));
     await send(page, `#call preview_page ${JSON.stringify({ path: 'view.html' })}`);
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
     const shown = String(sentMessages(await tried).filter((m) => m.role === 'tool').at(-1)?.content ?? '');
@@ -143,16 +167,16 @@ export const model3d: Flow = {
       })}`
     );
     const asking = latest(page).getByRole('group', { name: 'Which one shows the table better?' });
-    await asking.waitFor({ timeout: 30_000 });
+    await asking.waitFor();
     // The model's card gets a picture of its view while the question waits
-    await until('the option to show a picture of the model', async () => (await asking.getByRole('button', { name: /The model/ }).locator('img').count()) > 0, 30_000);
+    await until('the option to show a picture of the model', async () => (await asking.getByRole('button', { name: /The model/ }).locator('img').count()) > 0);
     await a11y('question');
     await shot('question');
     // A file shown with an option opens in the pane beside the chat (on a phone, in a sheet over the input box), and the
     // question stays to be answered
     await asking.getByRole('button', { name: /^Open .*table\.glb$/ }).click();
     const pane = page.getByRole('complementary', { name: 'File' });
-    await pane.getByText('table.glb', { exact: true }).waitFor({ timeout: 30_000 });
+    await pane.getByText('table.glb', { exact: true }).waitFor();
     await a11y('pane');
     await shot('pane');
     // Edited there, the model is written back as the user changes it: the answer then says the user changed it
@@ -169,7 +193,7 @@ export const model3d: Flow = {
     await pane.waitFor({ state: 'detached' });
     await asking.getByRole('button', { name: /The model/ }).click();
     await latest(page).getByRole('textbox', { name: 'Answer "What wood should it be?" in your own words' }).fill('Pale ash');
-    const answered = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('The user answered'), { timeout: 30_000 });
+    const answered = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('The user answered'));
     await latest(page).getByRole('button', { name: 'Send answer' }).click();
     const told = String(sentMessages(await answered).filter((m) => m.role === 'tool').at(-1)?.content ?? '');
     if (!told.includes('1. "Which one shows the table better?" → "The model" (your recommendation)') || !told.includes('2. "What wood should it be?" → in their own words: "Pale ash"'))
@@ -177,7 +201,7 @@ export const model3d: Flow = {
     if (!told.includes('The user changed these files before answering; read them again before going on: table.glb')) throw new Error(`The answer did not say the user changed the model: ${told.slice(0, 400)}`);
     await settled(page);
     // The next message tells the model what the user changed in the editor, as the panels show it
-    const noted = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('The user changed table.glb in the editor'), { timeout: 30_000 });
+    const noted = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('The user changed table.glb in the editor'));
     await send(page, 'Thanks');
     const note = JSON.stringify(sentMessages(await noted).filter((m) => m.role === 'user').at(-1)?.content ?? '');
     if (!/- object \\"Sphere[^"\\]*\\": added/.test(note)) throw new Error(`The message did not say what the user changed: ${note.slice(0, 600)}`);
@@ -189,7 +213,7 @@ export const model3d: Flow = {
     const layer = previewLayer(page);
     const frame = layer.frameLocator('iframe[src*="/sandbox/"]');
     const canvas = frame.getByRole('img', { name: /^3D model\./ });
-    await canvas.waitFor({ timeout: 30_000 });
+    await canvas.waitFor();
     await layer.getByRole('button', { name: 'Front' }).click();
     // A drag turns the model: the camera moves, and the preview stays open
     const camera = () => frame.locator('canvas').evaluate((c: HTMLCanvasElement) => c.toDataURL().length);
@@ -206,7 +230,7 @@ export const model3d: Flow = {
     await shot('model 3D view');
     // Its card, behind the preview, gets a picture of the view a moment after it shows (later in WebKit)
     const card = page.locator('main [data-entry]', { hasText: 'table.glb' });
-    await until('the card to get a picture of the view', async () => (await card.locator('img').count()) > 0, 20_000);
+    await until('the card to get a picture of the view', async () => (await card.locator('img').count()) > 0);
     // The drag put the focus in the frame, whose keys turn the model: the preview closes by its button
     await layer.getByRole('button', { name: 'Close', exact: true }).click();
     await layer.waitFor({ state: 'detached' });
@@ -269,6 +293,9 @@ export const modelPictures: Flow = {
   name: 'model-pictures',
   draws3d: true,
   label: "a wall painted with a picture, red above and blue below, that a .glb holds, a .gltf names beside itself and another has as a data: URI: the scene editor, preview_3d, render and the 3D view of the Files tab each draw it, right way up; an editor whose WebGL the browser takes away says so, and draws again",
+  // It makes 27 WebGL contexts in half a minute, each view and picture its own. WebKit counts one until its memory is
+  // collected (scene-editor/viewport/renderers.ts) and allows 16: on a busy machine it takes the oldest away, a closed view's
+  expected: ['There are too many active WebGL contexts on this page', 'WebGL: INVALID_OPERATION: loseContext: context already lost'],
   async run({ page, url, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -359,7 +386,9 @@ export const modelPictures: Flow = {
     for (const file of FILES) {
       await main.getByText(file, { exact: true }).click();
       const frame = layer.frameLocator('iframe[src*="/sandbox/"]');
-      await frame.getByRole('img', { name: /^3D model\./ }).waitFor({ timeout: 30_000 });
+      await frame.getByRole('img', { name: /^3D model\./ }).waitFor();
+      // Its first frame fades in, and it turns to the side over a moment
+      await until('the view to be shown', () => frame.locator('canvas').evaluate((c) => getComputedStyle(c).opacity === '1'));
       await layer.getByRole('button', { name: 'Front' }).click();
       await page.waitForTimeout(500);
       await seen(`3D view ${file}`, frame.locator('canvas'));
@@ -527,7 +556,7 @@ export const sceneTogether: Flow = {
     const asked = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Make this bigger'));
     await send(page, 'Make this bigger');
     const text = JSON.stringify(sentMessages(await asked).at(-1)?.content);
-    if (!text.includes('[Selected in the 3D editor, meant by \\"this\\": object \\"Vase\\" in /user/room/scene.gltf]')) throw new Error(`The message did not say what "this" is: ${text.slice(0, 600)}`);
+    if (!text.includes('[Selected in the 3D view, meant by \\"this\\": object \\"Vase\\" in /user/room/scene.gltf]')) throw new Error(`The message did not say what "this" is: ${text.slice(0, 600)}`);
     await settled(page);
     // Gone from the input box, shown with the message sent
     if ((await chip.count()) !== 1) throw new Error('What was pointed at does not show once, with the message');
@@ -536,7 +565,7 @@ export const sceneTogether: Flow = {
     await write(ROOM_CHANGED);
     await settled(page);
     const changes = editor.getByRole('button', { name: 'AI changes: 4' });
-    await changes.waitFor({ timeout: 30_000 });
+    await changes.waitFor();
     await until('the marks in the view', () => editor.locator('[data-marks] p').evaluateAll((l) => l.filter((x) => x instanceof HTMLElement && x.style.visibility === 'visible').length >= 2));
     await a11y('model changed the scene');
     await shot('model changed the scene');
@@ -575,6 +604,32 @@ export const sceneTogether: Flow = {
   }
 };
 
+/**
+ * Each request of the answers from here on waits until it is let go, or stopped (in the key vault, which makes them:
+ * WebKit gives Playwright no request of a page with a Service Worker)
+ */
+async function holdAnswers(page: Page) {
+  const keyVault = found(page.frames().find((f) => new URL(f.url()).pathname.endsWith('/vault/')), 'the key vault');
+  const held = await keyVault.evaluateHandle(() => {
+    const real = window.fetch;
+    const requests: { sent: number; go: (() => void)[] } = { sent: 0, go: [] };
+    window.fetch = async (input, init) => {
+      if (String(input instanceof Request ? input.url : input).endsWith('/chat/completions')) {
+        requests.sent++;
+        await new Promise<void>((go) => {
+          requests.go.push(go);
+          init?.signal?.addEventListener('abort', () => go());
+        });
+      }
+      return real(input, init);
+    };
+    return requests;
+  });
+  const sent = () => held.evaluate((h) => h.sent);
+  const letGo = () => held.evaluate((h) => h.go.shift()?.());
+  return { sent, letGo };
+}
+
 export const sceneLocked: Flow = {
   name: 'scene-locked',
   draws3d: true,
@@ -605,26 +660,7 @@ export const sceneLocked: Flow = {
     const answer = page.getByRole('dialog', { name: 'Editing waits until the AI is done' });
     await choose('Table');
 
-    // Each request of the answers from here on waits until it is let go, or stopped (in the key vault, which
-    // makes them: WebKit gives Playwright no request of a page with a Service Worker)
-    const keyVault = found(page.frames().find((f) => new URL(f.url()).pathname.endsWith('/vault/')), 'the key vault');
-    const held = await keyVault.evaluateHandle(() => {
-      const real = window.fetch;
-      const requests: { sent: number; go: (() => void)[] } = { sent: 0, go: [] };
-      window.fetch = async (input, init) => {
-        if (String(input instanceof Request ? input.url : input).endsWith('/chat/completions')) {
-          requests.sent++;
-          await new Promise<void>((go) => {
-            requests.go.push(go);
-            init?.signal?.addEventListener('abort', () => go());
-          });
-        }
-        return real(input, init);
-      };
-      return requests;
-    });
-    const sent = () => held.evaluate((h) => h.sent);
-    const letGo = () => held.evaluate((h) => h.go.shift()?.());
+    const { sent, letGo } = await holdAnswers(page);
 
     // Typed as the model writes: kept, and then the lock
     await write(ROOM_CHANGED);
@@ -833,11 +869,11 @@ export const sceneVideo: Flow = {
     if (!(await page.evaluate(async () => typeof VideoEncoder !== 'undefined' && (await VideoEncoder.isConfigSupported({ codec: 'avc1.42e028', width: 160, height: 120 })).supported))) {
       // Said, and nothing is started
       await bash('render scene.gltf --frames 0-7 --size 160x120 -o fly.mp4 &');
-      await latest(page).getByText(/Not started: render scene\.gltf .* This browser cannot make an H\.264 video/).first().waitFor({ timeout: 30_000 });
+      await latest(page).getByText(/Not started: render scene\.gltf .* This browser cannot make an H\.264 video/).first().waitFor();
       return;
     }
     await bash('render scene.gltf --frames 0-11 --samples 2 --size 160x120 -o fly.mp4 &');
-    await latest(page).getByText(/\[Task 1 started: render scene\.gltf/).first().waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/\[Task 1 started: render scene\.gltf/).first().waitFor();
     await idle();
     await card('fly.mp4').getByRole('button', { name: 'Play the video' }).click({ timeout: 120_000 });
     const video = card('fly.mp4').locator('video');
@@ -853,7 +889,7 @@ export const sceneVideo: Flow = {
     // Long and large enough not to end before the reload, also where three.js draws them
     const long = (out: string) => `render scene.gltf --frames 0-2999 --fps 60 --samples 2 --size 1280x720 -o ${out} &`;
     await bash(`${long('long.mp4')} ${long('later.mp4')}`);
-    await line.filter({ hasText: '2 running' }).waitFor({ timeout: 30_000 });
+    await line.filter({ hasText: '2 running' }).waitFor();
     await idle();
     await until('the first to be under way', async () => /[1-9]% · /.test(await card('long.mp4').innerText()), 60_000);
     await shot('one runs and one waits');
@@ -863,7 +899,7 @@ export const sceneVideo: Flow = {
     if ((await list.getByRole('button', { name: /^Stop: / }).count()) !== 2) throw new Error('The list does not show both videos');
     await focus('running videos');
     await page.keyboard.press('Escape');
-    const listed = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Task 3 stopped'), { timeout: 30_000 });
+    const listed = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Task 3 stopped'));
     await bash('jobs; kill 3');
     const result = String(sentMessages(await listed).filter((m) => m.role === 'tool').at(-1)?.content ?? '');
     if (!/^\[2\] \d+% after .*long\.mp4 *\n\[3\] waiting .*later\.mp4\n/.test(result)) throw new Error(`jobs does not list the two: ${result}`);
@@ -1223,7 +1259,7 @@ export const keptLibraries: Flow = {
     const shown = page.frameLocator('iframe[src*="/sandbox/"]').getByText('three 187 function');
     const layer = previewLayer(page);
     await entryName(page, 'kept.html').click();
-    await shown.waitFor({ timeout: 30_000 });
+    await shown.waitFor();
     await page.keyboard.press('Escape');
     await layer.waitFor({ state: 'detached' });
     if (reached.length) throw new Error(`Kept files were fetched again: ${reached.join(', ')}`);
@@ -1236,7 +1272,7 @@ export const keptLibraries: Flow = {
     if ((await keptThree(page)).length) throw new Error('three.js is still kept after Remove');
     await settings.getByRole('button', { name: 'Close' }).click();
     await main.getByText('kept.html', { exact: true }).click();
-    await shown.waitFor({ timeout: 30_000 });
+    await shown.waitFor();
     if (!(await keptThree(page)).some((p) => p.endsWith('/build/three.module.js'))) throw new Error('three.js was not kept again once used');
   }
 };
@@ -1270,9 +1306,11 @@ const MOVING = withMore(BLOCKS, (json) => {
 export const modelViewer: Flow = {
   name: 'model-viewer',
   draws3d: true,
+  // What is not a model, as Chromium and WebKit say it
+  expected: ['is not valid JSON', 'JSON Parse error'],
   label:
-    "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and a plain background each change the picture → one with a light and a background of its own is seen in those → one with two clips that move different things plays both at once, pauses and shows one alone → none of it is written to a file → beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it",
-  async run({ page, url, a11y, focus, shot }) {
+    "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and its scenery each change the picture; the cube turns to a side, then to the one behind it; a picture of it is saved beside it; its numbers are told; Esc closes the tools and gives the focus back → one with a light and a background of its own is seen in those → one with two clips that move different things plays both at once, pauses, is put at a time and shows one alone → none of it is written to a file → beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it → a part pressed in the view, or chosen from its list, is named to the model with the next message → while an answer that wrote it goes on, its view says so, and only editing and going back wait; then it goes back to what an answer had made → a file that is no model says so → on a phone, the half sheet's tools raise it over the chat's header and closing them lowers it, the handle does the same by the keyboard, and its name's menu folds it",
+  async run({ page, url, a11y, focus, shot, newContext }) {
     await page.goto(url);
     await addVenice(page);
     await openFilesTab(page);
@@ -1302,13 +1340,16 @@ export const modelViewer: Flow = {
     };
     const open = async (name: string) => {
       await entryName(page, name).click();
-      await canvas.waitFor({ timeout: 30_000 });
+      await canvas.waitFor();
       // Until its first picture the canvas is empty
-      await until('the first picture', async () => ((await colours(page, await picture(), [[0.5, 0.05]]))[0] ?? []).some((c) => c > 0), 30_000);
+      await until('the first picture', async () => ((await colours(page, await picture(), [[0.5, 0.05]]))[0] ?? []).some((c) => c > 0));
     };
     const saved = async (on: Locator) => {
       const download = page.waitForEvent('download');
-      await on.getByRole('button', { name: 'Download', exact: true }).click();
+      // Beside the chat, in the menu of the file's name
+      const menu = on.getByRole('button', { name: 'blocks.gltf', exact: true, expanded: false });
+      if (on !== layer) await menu.click();
+      await (on === layer ? on.getByRole('button', { name: 'Download', exact: true }) : page.getByRole('menuitem', { name: 'Download' })).click();
       return readFileSync(await (await download).path(), 'utf8');
     };
     const unchanged = async (on: Locator, name: string, text: string) => {
@@ -1318,12 +1359,14 @@ export const modelViewer: Flow = {
       await layer.getByRole('button', { name: 'Close', exact: true }).click();
       await layer.waitFor({ state: 'detached' });
     };
-    const light = layer.getByRole('combobox', { name: 'Light', exact: true });
+    const tools = (on: Locator, tab: string) => on.getByRole('tab', { name: tab, exact: true }).click();
+    const lights = (on: Locator) => on.getByRole('group', { name: 'Light', exact: true });
+    const chosen = (on: Locator) => lights(on).locator('[aria-current]').textContent();
+    const choose = (on: Locator, name: string) => lights(on).getByRole('button', { name, exact: true }).click();
     const direction = layer.getByRole('slider', { name: 'Light direction' });
-    const plain = layer.getByRole('button', { name: 'Plain background' });
+    const views = layer.getByRole('group', { name: 'Views' });
 
     await open('blocks.gltf');
-    if ((await light.inputValue()) !== 'studio' || (await light.locator('option').count()) !== 4) throw new Error('A model without a light is not seen in the studio, or offers a light of its own');
     if (await layer.getByRole('button', { name: 'Play' }).count()) throw new Error('A model that does not move offers to play');
     await still();
     const drawn = await canvas.evaluate(async () => {
@@ -1338,11 +1381,16 @@ export const modelViewer: Flow = {
       return count;
     });
     if (drawn) throw new Error(`The view at rest drew ${drawn} times in half a second`);
+    await shot('viewer');
+    await layer.getByRole('button', { name: 'Light', exact: true }).click();
+    if ((await chosen(layer)) !== 'Studio' || (await lights(layer).getByRole('button').count()) !== 4) throw new Error('A model without a light is not seen in the studio, or offers a light of its own');
     await a11y('viewer');
+    // What says the files were added goes by itself
+    await page.getByText('Imported 3 files').waitFor({ state: 'detached' });
     await focus('viewer');
     await shot('viewer studio');
-    for (const name of ['sky', 'evening', 'room']) {
-      await changes(`the light ${name}`, () => light.selectOption(name));
+    for (const name of ['Sky', 'Evening', 'Dark room']) {
+      await changes(`the light ${name}`, () => choose(layer, name));
       await shot(`viewer ${name}`);
     }
     const from = await direction.getAttribute('aria-valuetext');
@@ -1355,33 +1403,60 @@ export const modelViewer: Flow = {
       await page.mouse.up();
     });
     if ((await direction.getAttribute('aria-valuetext')) === from) throw new Error('The dial does not tell where the light is');
-    await changes('a plain background', () => plain.click());
-    if ((await plain.getAttribute('aria-pressed')) !== 'true') throw new Error('The plain background is not marked as chosen');
-    await changes('the view from the back', () => layer.getByRole('button', { name: 'Back', exact: true }).click());
+    await changes("the light's scenery", () => layer.getByRole('tab', { name: 'Scenery' }).click());
+    await tools(layer, 'Info');
+    await layer.getByText('0.95 × 1.00 × 0.50 m').waitFor();
+    await a11y('viewer info');
+    await tools(layer, 'Views');
+    await changes('the view from the left', () => layer.getByRole('button', { name: 'Left', exact: true }).click());
+    await a11y('viewer views');
+    await tools(layer, 'Picture');
+    await layer.getByRole('tab', { name: 'Wide' }).click();
+    await layer.getByRole('button', { name: 'Make picture' }).click();
+    await layer.getByText('Saved in the same folder').waitFor({ timeout: 30_000 });
+    await a11y('viewer picture');
+    await shot('viewer picture');
+    await page.keyboard.press('Escape');
+    const opener = layer.getByRole('button', { name: 'Light', exact: true });
+    await until('the focus to go back to what opened the tools', () => opener.evaluate((el) => el === document.activeElement));
+    await changes('the front', () => views.getByRole('button', { name: 'Front', exact: true }).click());
+    await changes('the side behind it', () => views.getByRole('button', { name: 'Back', exact: true }).click());
     await unchanged(layer, 'blocks.gltf', BLOCKS);
+    await close();
+    await entryName(page, 'blocks.png').click();
+    const made = layer.getByRole('img', { name: 'Image' });
+    await made.waitFor();
+    const [wide, high] = await made.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight]);
+    if (wide !== 2048 || high !== 1152) throw new Error(`The picture is ${wide}×${high} px`);
     await close();
 
     await open('lit.gltf');
-    if ((await light.inputValue()) !== 'own') throw new Error('A model with a light of its own is not seen in it');
+    await layer.getByRole('button', { name: 'Light', exact: true }).click();
+    if ((await chosen(layer)) !== 'File') throw new Error('A model with a light of its own is not seen in it');
     await still();
     const [behind = []] = await colours(page, await picture(), [[0.5, 0.05]]);
     const [r = 0, , b = 0] = behind;
     if (b < r + 60) throw new Error(`The background is not the file's blue: ${behind.join(',')}`);
-    await changes('the studio', () => light.selectOption('studio'));
-    await changes("the file's light", () => light.selectOption('own'));
+    await changes('the studio', () => choose(layer, 'Studio'));
+    await changes("the file's light", () => choose(layer, 'File'));
     await unchanged(layer, 'lit.gltf', LIT);
     await close();
 
     await open('moving.gltf');
-    const clips = layer.getByRole('combobox', { name: 'Animation' });
-    if ((await clips.locator('option').allTextContents()).join() !== 'All,Slide,Rise' || (await clips.inputValue()) !== 'all') throw new Error('Clips that move different things do not start as one');
+    const clips = layer.getByRole('button', { name: /^Choose a motion/ });
+    const menu = page.getByRole('menu', { name: 'Choose a motion' });
+    if ((await clips.textContent()) !== 'All motions') throw new Error('Clips that move different things do not start as one');
     const first = await still();
     await layer.getByRole('button', { name: 'Play' }).click();
     await until('the clip to move', async () => (await picture()) !== first);
     await layer.getByRole('button', { name: 'Pause' }).click();
     await still();
+    await changes('another time', () => layer.getByRole('slider', { name: 'Playback position' }).fill('0.5'));
+    await clips.click();
+    if ((await menu.getByRole('menuitemcheckbox').allTextContents()).join() !== 'All motions,Slide,Rise') throw new Error('The clips are not offered by their names');
+    await a11y('viewer clips');
     await shot('viewer clips');
-    await changes('one clip alone', () => clips.selectOption({ label: 'Rise' }));
+    await changes('one clip alone', () => menu.getByText('Rise').click());
     await unchanged(layer, 'moving.gltf', MOVING);
     await close();
 
@@ -1393,7 +1468,12 @@ export const modelViewer: Flow = {
     await latest(page).getByRole('button', { name: 'Open room/blocks.gltf' }).click();
     const pane = page.getByRole('complementary', { name: 'File' });
     const editor = pane.getByRole('region', { name: '3D scene editor' });
-    const seenIn = pane.getByRole('combobox', { name: 'Light', exact: true });
+    const seenIn = pane.getByRole('button', { name: 'Light', exact: true });
+    /** The tools opened at the light, once its view shows */
+    const openLight = async () => {
+      await seenIn.click();
+      await lights(pane).waitFor();
+    };
     const edit = async () => {
       await pane.getByRole('button', { name: 'Edit', exact: true }).click();
       await editor.getByRole('application').waitFor({ timeout: 60_000 });
@@ -1407,7 +1487,8 @@ export const modelViewer: Flow = {
     await edit();
     if (await offer.count()) throw new Error('The editor offers a light nobody chose');
     await done();
-    await seenIn.selectOption('evening');
+    await openLight();
+    await choose(pane, 'Evening');
     await edit();
     await offer.waitFor();
     await a11y('editor offers the light');
@@ -1416,17 +1497,112 @@ export const modelViewer: Flow = {
     await page.waitForTimeout(1500);
     await done();
     await unchanged(pane, 'room/blocks.gltf', BLOCKS);
-    await seenIn.selectOption('evening');
+    await openLight();
+    await choose(pane, 'Evening');
     await edit();
     await offer.click();
     await offer.waitFor({ state: 'detached' });
     await done();
-    await until("the file's own light to be the one shown", async () => (await seenIn.inputValue()) === 'own');
+    await openLight();
+    await until("the file's own light to be the one shown", async () => (await chosen(pane)) === 'File');
     const text = await saved(pane);
     // The sun as it arrives, orange (its sky is a new scene's own, which goes without saying)
     const [sun] = listOf(fieldsOf(fieldsOf(fieldsOf(JSON.parse(text)).extensions).KHR_lights_punctual).lights).map(fieldsOf);
     const [red = 0, , blue = 0] = listOf(sun?.color).map(Number);
     if (sun?.type !== 'directional' || !(blue < red / 2)) throw new Error(`The evening's light was not written: ${JSON.stringify(sun)}`);
     await shot('viewer with the light written');
+    // A part pressed goes with the next message; the list of the parts does the same by the keyboard
+    await pane.getByRole('button', { name: 'Point', exact: true }).click();
+    const parts = pane.getByRole('group', { name: 'Part to ask about' });
+    const paneCanvas = pane.frameLocator('iframe[src*="/sandbox/"]').locator('canvas');
+    await parts.getByRole('button', { name: 'Tap a part to ask about' }).waitFor();
+    // The block stands left of the middle and below it
+    const seen = found(await paneCanvas.boundingBox(), "the view's box");
+    await until('a press on the block to point at it', async () => {
+      await page.mouse.click(seen.x + seen.width * 0.4, seen.y + seen.height * 0.5);
+      return (await page.getByText('This: Block').count()) > 0;
+    });
+    await shot('viewer pointing', { phone: false });
+    await parts.getByRole('button', { name: 'Block' }).press('Enter');
+    await page.getByRole('menuitemcheckbox', { name: 'Post' }).press('Enter');
+    await page.getByText('This: Post').waitFor();
+    const asked = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Make this taller'), { timeout: 30_000 });
+    await send(page, 'Make this taller');
+    const question = JSON.stringify(sentMessages(await asked).filter((m) => m.role === 'user').at(-1)?.content ?? '');
+    if (!question.includes('object \\"Post\\" in /user/room/blocks.gltf')) throw new Error(`The message did not say which part was pointed at: ${question.slice(0, 400)}`);
+    await settled(page);
+    await parts.getByRole('button', { name: 'Tap a part to ask about' }).waitFor();
+    await a11y('viewer pointing');
+    // The tools close with the pane that a11y() makes anew at a phone's width; in WebKit it does nothing
+    await seenIn.or(pane.getByRole('button', { name: 'Close tools' })).waitFor();
+    if (await seenIn.isVisible()) await seenIn.click();
+    await tools(pane, 'Style');
+    for (const style of ['See-through', 'Wireframe']) {
+      await pane.getByRole('group', { name: 'Style' }).getByRole('button', { name: style }).click();
+      await shot(`viewer ${style.toLowerCase()}`, { phone: false });
+    }
+    // While an answer that wrote it goes on, only what would write it waits
+    const { sent, letGo } = await holdAnswers(page);
+    await send(page, `#call write_file ${JSON.stringify({ path: '/user/room/blocks.gltf', content: `${BLOCKS}\n` })}`);
+    await until('the first request', async () => (await sent()) === 1);
+    await letGo();
+    await until("the request with the write's result", async () => (await sent()) === 2);
+    const working = pane.getByRole('status').getByText('Editing waits until the AI is done');
+    await working.waitFor();
+    await a11y('viewer while the AI works');
+    // On the answer that made it
+    const back = main.getByRole('button', { name: 'Go back to this point in room/blocks.gltf' }).first();
+    const waiting = [pane.getByRole('button', { name: 'Edit', exact: true }), back];
+    const changed = main.getByRole('button', { name: /^Files changed: / }).first();
+    if ((await changed.getAttribute('aria-expanded')) !== 'true') await changed.click();
+    await main.getByText('Going back waits until the AI is done').first().waitFor();
+    for (const button of waiting) if (!(await button.isDisabled())) throw new Error('The model can be written while the answer that wrote it goes on');
+    await shot('viewer while the AI works', { phone: false });
+    await letGo();
+    await settled(page);
+    await working.waitFor({ state: 'detached' });
+    for (const button of waiting) await until('editing and going back to wait no more', () => button.isEnabled());
+    await back.click();
+    await until('the version it made to be the current one', async () => (await saved(pane)) === BLOCKS);
+    await pane.getByRole('button', { name: 'Close', exact: true }).click();
+
+    await openFilesTab(page);
+    await main.locator('input[type="file"]').setInputFiles([{ name: 'broken.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from('not a model') }]);
+    await entryName(page, 'broken.glb').click();
+    await layer.getByRole('alert').getByText("This model can't be shown.").waitFor({ timeout: 30_000 });
+    await close();
+
+    // In the sheet of a phone
+    const phone = await (await newContext({ phone: true })).newPage();
+    await phone.goto(url);
+    await addVenice(phone);
+    await send(phone, `#call write_file ${JSON.stringify({ path: '/user/room/moving.gltf', content: MOVING })}`);
+    await settled(phone);
+    await latest(phone).getByRole('button', { name: 'Files changed: 1' }).click();
+    await latest(phone).getByRole('button', { name: 'Open room/moving.gltf' }).click();
+    const sheet = phone.getByRole('region', { name: 'File' });
+    await sheet.getByRole('button', { name: 'Play', exact: true }).and(phone.locator(':enabled')).waitFor({ timeout: 30_000 });
+    /** The share of the screen the sheet takes, once it holds still */
+    const share = async (what: string, fits: (share: number) => boolean) => {
+      const { height } = found(phone.viewportSize(), 'the size of the screen');
+      await until(what, async () => fits(((await sheet.boundingBox())?.height ?? 0) / height));
+    };
+    const half = (x: number) => x > 0.4 && x < 0.6;
+    const full = (x: number) => x > 0.75;
+    await share('the sheet to take half the screen', half);
+    await sheet.getByRole('button', { name: 'Open tools' }).click();
+    await tools(sheet, 'Light');
+    await lights(sheet).waitFor();
+    await share('the tools to raise the sheet', full);
+    await sheet.getByRole('button', { name: 'Close tools' }).click();
+    await share('the sheet to go back', half);
+    await sheet.getByRole('button', { name: 'Full screen' }).press('Enter');
+    await share('the handle to raise the sheet', full);
+    await sheet.getByRole('button', { name: 'Back to half' }).press('Enter');
+    await share('the handle to lower the sheet', half);
+    await sheet.getByRole('button', { name: 'moving.gltf', exact: true }).click();
+    await phone.getByRole('menuitem', { name: 'Fold', exact: true }).click();
+    await share('the sheet to fold', (x) => x < 0.2);
+    await phone.close();
   }
 };

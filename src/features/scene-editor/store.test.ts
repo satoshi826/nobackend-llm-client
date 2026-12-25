@@ -1,7 +1,7 @@
 import { Document, NodeIO } from '@gltf-transform/core';
 import { signal } from '@preact/signals';
 import { describe, expect, it } from 'vitest';
-import { readFileLight } from '../../lib/scene/gltf';
+import { readForLook } from '../../lib/scene/gltf';
 import { EMPTY_SCENE } from '../../lib/scene/model';
 import { EditorStore } from './store';
 
@@ -112,7 +112,7 @@ describe('EditorStore', () => {
       doc.createAnimation(name).addSampler(sampler).addChannel(doc.createAnimationChannel().setSampler(sampler).setTargetNode(node).setTargetPath('translation'));
     }
     const bytes = await new NodeIO().writeBinary(doc);
-    expect((await readFileLight(bytes)).together).toBe(true);
+    expect((await readForLook(bytes)).together).toBe(true);
     const store = new EditorStore();
     const open = async (file: Uint8Array) => (await store.open([new File([file.slice()], 'm.glb')]), store.state.animation.active);
     const saved = async () => new Uint8Array(await ((await store.save()) ?? new Blob()).arrayBuffer());

@@ -75,8 +75,8 @@ export class MemoryFs implements ShellFs {
     this.entries.set(p, { kind: 'file', data: all, mtime: this.clock++ });
   }
 
-  async fits() {
-    return true;
+  async problemOf(_sizes: ReadonlyMap<string, number>): Promise<string | undefined> {
+    return undefined;
   }
 
   async mkdir(p: string) {

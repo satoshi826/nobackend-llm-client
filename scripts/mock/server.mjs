@@ -11,7 +11,7 @@ import { local } from './local.mjs';
 import { openai } from './openai.mjs';
 import { openrouter } from './openrouter.mjs';
 import { together } from './together.mjs';
-import { veniceChat } from './venice-chat.mjs';
+import { chatEnds, veniceChat } from './venice-chat.mjs';
 import { venice } from './venice.mjs';
 import { web } from './web.mjs';
 
@@ -33,6 +33,7 @@ function route(url, path) {
   if (/^\/(ollama|lmstudio|local|local-nocors)\//.test(url.pathname)) return local;
   if (url.pathname === '/tavily/search' || url.pathname === '/relay' || url.pathname.startsWith('/jina/') || url.pathname.startsWith('/models-dev/')) return web;
   if (path === '/chat/completions') return veniceChat;
+  if (path === '/chat/ends') return chatEnds;
   return venice;
 }
 

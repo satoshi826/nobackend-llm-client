@@ -34,6 +34,23 @@ def _read_files(path):
     return out
 
 
+def _read_pictures():
+    """Gives the core the pictures that lie beside the .blend file it just opened: they are named from its folder (//)"""
+    import base64
+    import os
+
+    out = {}
+    names = call("pictures")
+    folder = os.path.dirname(call("context", "filepath"))
+    for name in names:
+        try:
+            with open(os.path.join(folder, name[2:].replace("\\", "/")) if name.startswith("//") else name, "rb") as f:
+                out[name] = base64.b64encode(f.read()).decode()
+        except OSError:
+            pass
+    call("pictures", out)
+
+
 class _Op:
     __slots__ = ("_id",)
 
@@ -47,6 +64,8 @@ class _Op:
         if self._id in _READS:
             kw = dict(kw, _files=_read_files(kw.get("filepath", "")))
         result = call("op", self._id, _floats(kw))
+        if self._id == "wm.open_mainfile":
+            _read_pictures()
         flush()
         return set(result)
 

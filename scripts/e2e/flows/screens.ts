@@ -11,7 +11,7 @@ const focusedName = (page: Page) =>
 
 /** Waits for the focus to be on an element whose name starts with name */
 const focusMovesTo = (page: Page, step: string, name: string) =>
-  until(`the focus on "${name}" after ${step}`, async () => (await focusedName(page)).startsWith(name), 2000).catch(async () => {
+  until(`the focus on "${name}" after ${step}`, async () => (await focusedName(page)).startsWith(name)).catch(async () => {
     throw new Error(`After ${step}, the focus is on "${await focusedName(page)}", not "${name}"`);
   });
 
@@ -130,7 +130,7 @@ export const keyboardSettingsSecond: Flow = {
         return `${el?.tagName.toLowerCase()} ${el?.getAttribute('aria-label') || el?.getAttribute('placeholder') || el?.textContent?.trim()}`;
       });
     const focusOn = async (step: string, name: string) => {
-      await until(`the focus on "${name}" after ${step}`, async () => (await focused()) === name, 2000).catch(async () => {
+      await until(`the focus on "${name}" after ${step}`, async () => (await focused()) === name).catch(async () => {
         throw new Error(`After ${step}, the focus is on "${await focused()}", not "${name}"`);
       });
     };

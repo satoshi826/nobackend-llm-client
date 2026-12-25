@@ -46,6 +46,8 @@ function connectSandbox(message: unknown, _target?: string | WindowPostMessageOp
       s.send({ type: 'evalResult', id: d.id, result: viewIn && JSON.stringify(viewIn(side('width'), side('height'))) });
       return;
     }
+    // (its own ticks are enough here)
+    if (d.type === 'ticks') return;
     s.got.push(d);
     if (d.type === 'render' && starts !== null) setTimeout(() => s.send({ type: 'started' }), starts);
     s.onMessage?.(d, s);
@@ -218,6 +220,23 @@ describe('showing a page in the sandbox', () => {
     renderInFrame(fake<HTMLIFrameElement>(frame()), '', never);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(never).toHaveBeenCalledOnce();
+    // Not while the browser had the app suspended for a minute
+    const asleep = vi.fn();
+    const g = frame();
+    const stopIt = renderInFrame(fake<HTMLIFrameElement>(g), '', asleep);
+    vi.setSystemTime(Date.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(1000);
+    announce(g);
+    await vi.waitFor(() => expect(sandboxes).toHaveLength(2));
+    sandboxes[1]!.onMessage = (m, s) => m.type === 'ping' && s.send({ type: 'pong', n: m.n });
+    await vi.advanceTimersByTimeAsync(1000);
+    vi.setSystemTime(Date.now() + 60_000);
+    for (let i = 0; i < 3; i++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      await flush();
+    }
+    expect(asleep).not.toHaveBeenCalled();
+    stopIt();
     // Closed before it loads: nothing more happens
     const closed = vi.fn();
     renderInFrame(fake<HTMLIFrameElement>(frame()), '', closed)();
@@ -352,6 +371,52 @@ describe('trying a page in the sandbox', () => {
     expect(closed).toBe(false);
     await vi.advanceTimersByTimeAsync(1000);
     expect(await busy).toMatchObject({ closed: { stuck: 'wait', at: 0 } });
+  });
+
+  it('leaves the time the browser had the app suspended out of its limits, and ends what hangs after it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    const { inspectPage, SCRIPT_MS, STUCK_MS } = await load();
+    let finish = () => {};
+    respond = (m, s) => {
+      if (m.type === 'ping') s.send({ type: 'pong', n: m.n });
+      if (m.type !== 'eval') return;
+      if (m.code === 'await drawn()') finish = () => s.send({ type: 'evalResult', id: m.id, result: 'drawn' });
+      else s.send({ type: 'evalResult', id: m.id, result: 'shown text' });
+    };
+    const passed = async (ms: number) => {
+      for (let at = 0; at < ms; at += 500) {
+        await vi.advanceTimersByTimeAsync(500);
+        await flush();
+      }
+    };
+    const drawing = inspectPage('<p>hi</p>', undefined, { waitMs: 0, script: 'await drawn()' });
+    while (!sandboxes[0]?.got.some((m) => m.type === 'eval')) await passed(500);
+    await passed(SCRIPT_MS / 2);
+    vi.setSystemTime(Date.now() + 60_000);
+    await passed(SCRIPT_MS / 4);
+    finish();
+    await passed(1000);
+    expect(await drawing).toMatchObject({ scriptResult: 'drawn', text: 'shown text' });
+    // Never done: ended by its limit; no longer answering: by that
+    for (const answering of [true, false]) {
+      const hung = inspectPage('<p>hi</p>', undefined, { waitMs: 0, script: 'await drawn()' });
+      const n = answering ? 1 : 2;
+      while (!sandboxes[n]?.got.some((m) => m.type === 'eval')) await passed(500);
+      if (!answering) sandboxes[n].onMessage = undefined;
+      vi.setSystemTime(Date.now() + 60_000);
+      await passed(answering ? SCRIPT_MS + 1500 : STUCK_MS + 2500);
+      expect(await hung).toMatchObject(answering ? { scriptTimedOut: true } : { closed: { stuck: 'script' } });
+    }
+    // With scriptAlone a busy page has all of the script's time
+    const busy = inspectPage('<p>hi</p>', undefined, { waitMs: 0, script: 'await drawn()', scriptMs: 4 * STUCK_MS, scriptAlone: true });
+    while (!sandboxes[3]?.got.some((m) => m.type === 'eval')) await passed(500);
+    const answers = sandboxes[3].onMessage;
+    sandboxes[3].onMessage = undefined;
+    await passed(3 * STUCK_MS);
+    sandboxes[3].onMessage = answers;
+    finish();
+    await passed(500);
+    expect(await busy).toMatchObject({ scriptResult: 'drawn' });
   });
 
   it('says the page did not start when its sandbox never announces itself, or never starts it, within the time limit', async () => {

@@ -1,5 +1,5 @@
 import { BALL, BALLS, EMITTER, FOG, HEADER, LIGHT_WORDS, MATERIAL, PUNCTUAL } from '../../layout.ts';
-import { CAUSTIC_BALLS, FEATURE_CAUSTIC_LAMPS, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TRANSMISSION } from '../../prepare.ts';
+import { CAUSTIC_BALLS, FEATURE_AIMS, FEATURE_CAUSTIC_LAMPS, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TRANSMISSION, FEATURE_WITHIN } from '../../prepare.ts';
 import { WAVELENGTHS } from '../../spectrum.ts';
 import { declared, LIGHT_GROUP } from './bindings.ts';
 import { GATHER_SLOTS, PHOTON, PHOTON_WORDS, SLOT, SLOT_WORDS } from './photons.ts';
@@ -53,7 +53,7 @@ fn leavePhoton(nth: u32, pos: vec3f, toLight: vec3f, ng: vec3f, flux: vec3f, lin
   atomicStore(&photonsOut[${plus('at', PHOTON.position)}], bitcast<u32>(pos.x));
   atomicStore(&photonsOut[${plus('at', PHOTON.position + 1)}], bitcast<u32>(pos.y));
   atomicStore(&photonsOut[${plus('at', PHOTON.position + 2)}], bitcast<u32>(pos.z));
-  atomicStore(&photonsOut[${plus('at', PHOTON.carried)}], lightWave | (links << 8u));
+  atomicStore(&photonsOut[${plus('at', PHOTON.carried)}], lightWave | (links << 8u) | (aimedAt << 16u));
   atomicStore(&photonsOut[${plus('at', PHOTON.flux)}], bitcast<u32>(flux.x));
   atomicStore(&photonsOut[${plus('at', PHOTON.flux + 1)}], bitcast<u32>(flux.y));
   atomicStore(&photonsOut[${plus('at', PHOTON.flux + 2)}], bitcast<u32>(flux.z));
@@ -61,9 +61,12 @@ fn leavePhoton(nth: u32, pos: vec3f, toLight: vec3f, ng: vec3f, flux: vec3f, lin
   atomicStore(&photonsOut[${plus('at', PHOTON.normal)}], octOf(ng));
 }
 
-// A direction from a point towards the links: a ball picked by the solid angle it fills and a direction in its cone,
-// each as likely as another. The direction's density is the number of cones it is in over the sum of their solid
-// angles; solid is 1 over that.
+// The ball the path is aimed at
+var<private> aimedAt: u32;
+
+// A direction from a point towards the links: a ball picked by the solid angle it fills times its share (aimShare)
+// and a direction in its cone, each as likely as another. The direction's density is aimDensity; solid is 1 over
+// that.
 struct Aimed {
   direction: vec3f,
   solid: f32,
@@ -74,21 +77,25 @@ fn aimFrom(start: vec3f, pick: f32, u1: f32, u2: f32) -> Aimed {
   var sum = 0.0;
   for (var i = 0u; i < balls.x; i++) {
     cones[i] = coneTo(start, ${vec4f('balls.y + i', BALL.centre)});
-    sum += cones[i].w;
+    sum += cones[i].w * aimShare(i);
   }
   var left = pick * sum;
   var picked = 0u;
   for (; picked + 1u < balls.x; picked++) {
-    if (left < cones[picked].w) { break; }
-    left -= cones[picked].w;
+    let part = cones[picked].w * aimShare(picked);
+    if (left < part) { break; }
+    left -= part;
   }
+  aimedAt = picked;
   let cone = cones[picked];
   let z = 1.0 - u1 * cone.w;
   let ring = sqrt(max(0.0, 1.0 - z * z));
   let direction = around(cone.xyz, vec3f(ring * cos(2.0 * PI * u2), ring * sin(2.0 * PI * u2), z));
-  var count = 0u;
-  for (var i = 0u; i < balls.x; i++) { count += u32(i == picked || inCone(direction, cones[i])); }
-  return Aimed(direction, 2.0 * PI * sum / f32(count));
+  var covered = 0.0;
+  for (var i = 0u; i < balls.x; i++) {
+    if (i == picked || inCone(direction, cones[i])) { covered += aimShare(i); }
+  }
+  return Aimed(direction, 2.0 * PI * sum / covered);
 }
 
 // A surface the path meets, for a ray that arrived along 'direction': its shading as the path's kernel would have it
@@ -125,31 +132,34 @@ fn splat(pixel: u32, value: vec3f, noise: u32) {
     let before = atomicAdd(&splats[${plus(`pixel * ${SUM_WORDS}u`, SUM.low)} + c], v);
     if (before + v < before) { atomicAdd(&splats[${plus(`pixel * ${SUM_WORDS}u`, SUM.high)} + c], 1u); }
   }
+  // What the pixel gets of it in a sample: the picture's pixels over the round's paths
+  if (${has(FEATURE_AIMS)}) { aimUsed(aimedAt, luminance(value) * f32(params.width * params.height) / f32(aim.paths), noise + 3u); }
 }
 
 // A line from outside the scene going 'direction' through the disc a links' ball shows it, the ball picked by its
-// area: where it starts (xyz), and the area over the number of the discs it passes through (w; 1 / sunDensity)
+// area times its share (aimShare): where it starts (xyz), and 1 / sunDensity (w)
 fn acrossBalls(direction: vec3f, pick: f32, u1: f32, u2: f32) -> vec4f {
   let balls = linkBalls();
   var area = 0.0;
-  for (var i = 0u; i < balls.x; i++) { area += ${f32('balls.y + i', BALL.radius)} * ${f32('balls.y + i', BALL.radius)}; }
+  for (var i = 0u; i < balls.x; i++) { area += ${f32('balls.y + i', BALL.radius)} * ${f32('balls.y + i', BALL.radius)} * aimShare(i); }
   var left = pick * area;
   var picked = 0u;
   for (; picked + 1u < balls.x; picked++) {
-    let r = ${f32('balls.y + picked', BALL.radius)};
-    if (left < r * r) { break; }
-    left -= r * r;
+    let part = ${f32('balls.y + picked', BALL.radius)} * ${f32('balls.y + picked', BALL.radius)} * aimShare(picked);
+    if (left < part) { break; }
+    left -= part;
   }
+  aimedAt = picked;
   let ball = ${vec4f('balls.y + picked', BALL.centre)};
   let r = ball.w * sqrt(u1);
   let on = ball.xyz + around(direction, vec3f(r * cos(2.0 * PI * u2), r * sin(2.0 * PI * u2), 0.0));
-  var count = 0u;
+  var covered = 0.0;
   for (var i = 0u; i < balls.x; i++) {
     let off = on - ${vec3f('balls.y + i', BALL.centre)};
     let across = off - direction * dot(off, direction);
-    count += u32(i == picked || dot(across, across) <= ${f32('balls.y + i', BALL.radius)} * ${f32('balls.y + i', BALL.radius)});
+    if (i == picked || dot(across, across) <= ${f32('balls.y + i', BALL.radius)} * ${f32('balls.y + i', BALL.radius)}) { covered += aimShare(i); }
   }
-  return vec4f(on - direction * (${f32('', HEADER.epsilon)} * 1.0e5 + ball.w), PI * area / f32(count));
+  return vec4f(on - direction * (${f32('', HEADER.extent)} + ball.w), PI * area / covered);
 }
 
 // The way from a point to the eye, joined there: to the camera's centre, or with a lens to a point of it (drawn at
@@ -244,12 +254,13 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
   let sample = round % block * aim.paths + nth % aim.paths;
   let aimAt = aimNumbers(nth % aim.paths, round, sequence);
   cutoffs = 0u;
+  aimedAt = 0u;
 
   // A lamp: a light without a size, the environment map's picture where it is one (SKY_LAMP_PEAK), or where those
   // are covered an emitting triangle (a rectangle of light is two)
   let lightCount = tableWord(${HEADER.lightCount}u);
   let lights = tableWord(${HEADER.lights}u) >> 2u;
-  let extent = ${f32('', HEADER.epsilon)} * 1.0e5;
+  let extent = ${f32('', HEADER.extent)};
   let triangleShare = ${f32('', HEADER.totalPower)} * (1.0 - ${f32('', HEADER.skyChance)});
   let trianglePower = select(0.0, PI * triangleShare, lightCount > 0u && ${has(FEATURE_CAUSTIC_LAMPS)});
   var pointPower = 0.0;
@@ -344,15 +355,19 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     var sides = 1u;
     if (${has(FEATURE_SIDES)}) { sides = ${u32('material', MATERIAL.emittingSides)}; }
     if ((sides & select(2u, 1u, cosine > 0.0)) == 0u) { return; }
-    origin = on + n * (sign(cosine) * ${f32('', HEADER.epsilon)});
+    origin = on;
     beta = radiance * (abs(cosine) * aimed.solid * triangleShare / luminance(${vec3f('lb', EMITTER.emission)}) * (total / trianglePower));
   }
   if (!(max(beta.x, max(beta.y, beta.z)) > 0.0)) { return; }
 
   var skipInstance = NONE;
   var skipTriangle = NONE;
+  // The solid the path is within (FEATURE_WITHIN): none at a lamp
+  var solid = 0u;
   let film = 4.0 * length(params.camRight) * length(params.camUp);
   let start = origin;
+  // How the first round's paths fall to the balls, each ball's share being 1 in it (AIMS)
+  if (${has(FEATURE_AIMS)} && round == 0u) { atomicAdd(&state.aims[${CAUSTIC_BALLS}u + aimedAt], 1u); }
   // Whether a ray of the path passed a surface with one side (sideAt): then the path is not in the picture
   var sided = false;
   // Whether the path has met only links so far
@@ -401,7 +416,7 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
         if (${has(FEATURE_SIDES)}) { sided = sided || sideAt < hit.t; }
       }
     }
-    if (${has(FEATURE_FOG)} && meet < gone + hit.t && !insideGlass(hit, direction)) {
+    if (${has(FEATURE_FOG)} && meet < gone + hit.t && solid == 0u && !insideGlass(hit, direction)) {
       // A scattering in the fog: a rough surface that sends light every way alike (1 / 4π for each unit of solid
       // angle) and passes on the fog's colour. Not where a surface with one side was passed before it, and a lamp's
       // light that scatters before any link is the path's kernel's alone.
@@ -446,7 +461,11 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     let toLight = -direction;
     let met = surfaceMet(hit, direction);
     var a = met.shading;
-    if (met.glass.w > 0.0 && !met.thin && !met.front) { beta *= exp(-met.glass.xyz * hit.t); }
+    if (solid != 0u) {
+      beta *= leftWithin(solid, hit.t);
+    } else if (met.glass.w > 0.0 && !met.thin && !met.front) {
+      beta *= exp(-met.glass.xyz * hit.t);
+    }
     let cosIn = max(abs(dot(toLight, a.ng)), 1e-4);
     if (links == 0u && point) {
       // As punctualAt has a point's light: none past its range, and no brighter than at 10 cm
@@ -471,6 +490,8 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
             let weight = causticWeight(eyeBits(pos, bsdf.pdf), density);
             var value = beta * bsdf.value * (abs(dot(way.we, c.ng)) * weight / (cosIn * way.dist * way.dist * way.cosine * way.cosine * way.cosine * film));
             value *= open;
+            // An eye on the side the light came to, within the same solid
+            if (solid != 0u && dot(way.we, a.ng) * dot(toLight, a.ng) > 0.0) { value *= leftWithin(solid, way.dist); }
             if (${has(FEATURE_FOG)}) { value *= fogThrough(pos, way.we, way.dist); }
             if (finite(value)) { splat(way.pixel, value, rayKey ^ 0x51ed27u); }
           }
@@ -509,6 +530,10 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
       let keep = clamp(max(beta.x, max(beta.y, beta.z)) / before, 0.05, 1.0);
       if (!(random(sequence, sample, dim + 3u) < keep)) { break; }
       beta /= keep;
+    }
+    if (${has(FEATURE_WITHIN)} && dot(wi, a.ng) * dot(toLight, a.ng) < 0.0) {
+      let material = materialAt(instanceAt(hit.instance), hit.triangle);
+      if (${u32('material', MATERIAL.thin)} == 0u) { solid = across(solid, material, met.front); }
     }
     origin = pos;
     direction = wi;

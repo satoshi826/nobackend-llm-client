@@ -9,8 +9,9 @@ import { runDiff } from './run-diff';
 import { askForSignal, findImports, fsOf, globalFunction, runForStrings, toPyDict, type PyFs } from './pyodide';
 import { isRecord, isStrings } from '../src/lib/parse';
 import { encodeJpeg } from './jpeg';
-import { BPY_FILES, PY_ENV, PYODIDE_FILES } from './shell-protocol';
-import { BPY_PATH, installBpy, isManifoldLib, type BpyParts, type ManifoldLib } from '../src/lib/bpy/index';
+import { BPY_CORE, BPY_FILES, PY_ENV, PYODIDE_FILES } from './shell-protocol';
+import * as core from '../src/lib/bpy/blend/core';
+import { BPY_PATH, installBpy, isBlendPart, isManifoldLib, type BlendPart, type BpyParts, type ManifoldLib } from '../src/lib/bpy/index';
 
 const BPY_MODULES = new Set(['bpy', 'bmesh', 'mathutils', 'bpy_extras']);
 
@@ -113,9 +114,10 @@ const enc = new TextEncoder();
 
 /**
  * The Python source a run starts with, what that runs in its turn, and the modules of their folders they import (and
- * theirs), as Pyodide's find_imports reads them: the top-level names they import
+ * theirs), as Pyodide's find_imports reads them: the top-level names they import; and whether they or the run's
+ * arguments name a .blend file
  */
-function importsOf(py: PyodideAPI, run: PyRun): string[] {
+function importsOf(py: PyodideAPI, run: PyRun): { imports: string[]; blend: boolean } {
   const imports = findImports(py);
   const { paths = [], codes = [] } = run.runs ?? {};
   // (a script that blender runs puts its own folder on sys.path when it imports from there)
@@ -126,7 +128,9 @@ function importsOf(py: PyodideAPI, run: PyRun): string[] {
   const sources = [run.main.kind === 'code' ? run.main.code : mainPath ? textAt(mainPath) : '', ...codes, ...paths.map(textAt)];
   const names = new Set<string>(run.main.kind === 'module' ? [topOf(run.main.module)] : []);
   const seen = new Set<string>([...(mainPath ? [mainPath] : []), ...paths]);
+  let blend = run.argv.some(namesBlend);
   for (let source = sources.pop(); source !== undefined; source = sources.pop()) {
+    blend ||= namesBlend(source);
     let found: string[] = [];
     try {
       const list = imports(source);
@@ -145,8 +149,9 @@ function importsOf(py: PyodideAPI, run: PyRun): string[] {
       }
     }
   }
-  return [...names].filter((n) => !local(n));
+  return { imports: [...names].filter((n) => !local(n)), blend };
 }
+const namesBlend = (text: string): boolean => /\.blend\b/i.test(text);
 
 /** Pyodide's lock file, as far as the runner reads it: each package by its normalized name */
 export interface Lock {
@@ -275,14 +280,32 @@ export async function loadManifold({ mjs, wasm }: { mjs: Blob; wasm: Blob }): Pr
   }
 }
 
+/**
+ * What reads and writes .blend files: a module of its own, which works on the classes of the bpy in this script
+ * (vite.config.ts leaves them out of it, as the global BPY_CORE). One that does not load leaves bpy without it: it says so
+ */
+export async function loadBlend(js: Blob | undefined): Promise<BlendPart | undefined> {
+  if (!js) return undefined;
+  Object.assign(globalThis, { [BPY_CORE]: core });
+  const url = URL.createObjectURL(js);
+  try {
+    const m: unknown = await import(/* @vite-ignore */ url);
+    return isBlendPart(m) ? m : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 /** What bpy uses, from the files the app ships for it */
 export async function bpyPartsFrom(file: (name: string) => Promise<Blob | undefined>): Promise<BpyParts> {
   const [mjs, wasm, letters] = await Promise.all([file(BPY_FILES.mjs), file(BPY_FILES.wasm), file(BPY_FILES.letters)]);
   return { manifold: mjs && wasm && (await loadManifold({ mjs, wasm })), font: await letters?.text(), jpeg: encodeJpeg };
 }
 
-/** bpyParts: what bpy uses, asked for only when the code imports bpy; loads: whether a script's URL still does (UntilNear) */
-export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages: LoadPackages, out?: (stream: 'stdout' | 'stderr', b: Uint8Array) => void, web = false, bpyParts?: () => Promise<BpyParts>, loads: (url: string) => boolean = () => false): Promise<PyResult> {
+/** bpyParts: what bpy uses, asked for only when the code imports bpy (blend: and names a .blend file); loads: whether a script's URL still does (UntilNear) */
+export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages: LoadPackages, out?: (stream: 'stdout' | 'stderr', b: Uint8Array) => void, web = false, bpyParts?: (blend: boolean) => Promise<BpyParts>, loads: (url: string) => boolean = () => false): Promise<PyResult> {
   const FS = fsOf(py);
   for (const d of [...run.dirs].sort()) FS.mkdirTree(d);
   for (const [path, data] of Object.entries(run.files)) {
@@ -305,7 +328,7 @@ export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages
     },
     isatty: false
   });
-  const imports = importsOf(py, run);
+  const { imports, blend } = importsOf(py, run);
   const patch = web && imports.some((i) => URLLIB_USERS.has(i));
   const fail = await packages([...packagesFor(lock, imports), ...(patch ? ['pyodide-http'] : [])].filter((n) => !(n in py.loadedPackages)));
   if (fail !== undefined) return { code: 1, stdout: new Uint8Array(), stderr: enc.encode(`${fail}\n`), edits: [] };
@@ -324,7 +347,7 @@ export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages
   if (patch) py.runPython('import pyodide_http\npyodide_http.patch_urllib()');
   // bpy, bmesh and mathutils (src/lib/bpy) when the code imports them: a fresh session, Blender's startup scene
   if (imports.some((i) => BPY_MODULES.has(i))) {
-    installBpy(py, (await bpyParts?.()) ?? {});
+    installBpy(py, (await bpyParts?.(blend)) ?? {});
     py.runPython(`import sys\nsys.path.insert(0, ${JSON.stringify(BPY_PATH)})`);
   }
   py.runPython(RUNNER);

@@ -663,7 +663,12 @@ class NodeGroup(ID, NodeTree):
 class NodeTreeInterface(bpy_struct):
     __slots__ = ()
     _colls = ("items_tree",)
-    _methods = ("new_socket", "clear")
+    _methods = ("new_socket", "new_panel", "copy", "remove", "move", "move_to_parent", "clear")
+
+
+class NodeTreeInterfacePanel(bpy_struct):
+    __slots__ = ()
+    _colls = ("interface_items",)
 
 
 class ShaderNode(bpy_struct):
@@ -715,6 +720,7 @@ _ARGS = {
         "NlaTrack.strips": ("name", "start", "action"),
         "nla_tracks": ("prev",),
         "constraints": ("type",),
+        "links": ("input", "output", "verify_limits", "handle_dynamic_sockets"),
     },
     "insert": ("frame", "value", "options", "keyframe_type"),
     "ensure": ("data_path", "index", "group_name"),
@@ -946,6 +952,7 @@ TYPES = {
     "NodeTree": NodeTree,
     "NodeGroup": NodeGroup,
     "NodeTreeInterface": NodeTreeInterface,
+    "NodeTreeInterfacePanel": NodeTreeInterfacePanel,
     "ShaderNode": ShaderNode,
     "ColorRamp": ColorRamp,
     "MeshUVLoopLayer": MeshUVLoopLayer,
@@ -955,7 +962,7 @@ for _t in ("Kinematic", "CopyLocation", "CopyRotation", "CopyScale", "CopyTransf
     TYPES[_t + "Constraint"] = Constraint
 # What has lists of elements: the first one brings in their classes (_bpy_elements.py)
 _WITH_ELEMENTS = ("Mesh", "MeshUVLoopLayer", "ColorAttribute", "ShapeKey")
-COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("Mesh", "attributes"): _Attributes, ("Mesh", "uv_layers"): _WithActive, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("NodeTree", "nodes"): _Nodes, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
+COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("Mesh", "attributes"): _Attributes, ("Mesh", "uv_layers"): _WithActive, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("NodeTree", "nodes"): _Nodes, ("NodeGroup", "nodes"): _Nodes, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
 KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "MetaBall": "metaballs", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Texture": "textures", "NodeGroup": "node_groups", "Collection": "collections", "Scene": "scenes"}
 
 

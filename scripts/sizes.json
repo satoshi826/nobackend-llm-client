@@ -1,35 +1,35 @@
 {
   "about": "Written by `npm run sizes -- --write`; npm run sizes (and, for the app's numbers, npm run e2e) fails when one moves by more than its margin (a size 1 KB, a count at all)",
   "precacheGzipBytes": {
-    "value": 2032234,
+    "value": 2038502,
     "what": "The Service Worker's install list (precache in sw.js): its files gzipped (level 9), summed"
   },
   "precacheFiles": {
-    "value": 114,
+    "value": 120,
     "what": "How many files that list holds"
   },
   "firstScreenJsGzipBytesJa": {
-    "value": 379655,
+    "value": 382699,
     "what": "The JS loaded before the first screen, UI in Japanese (scripts/perf/size.ts), gzipped"
   },
   "firstScreenJsGzipBytesEn": {
-    "value": 340524,
+    "value": 343476,
     "what": "The same, UI in English"
   },
   "firstScreenJsGzipBytesZh": {
-    "value": 377301,
+    "value": 380345,
     "what": "The same, UI in Chinese"
   },
   "editorOpenedGzipBytes": {
-    "value": 433360,
+    "value": 433600,
     "what": "What opening the scene editor loads (scripts/editor-size.ts), in the layout mode it opens in: its JS and CSS gzipped, without the path tracer, which only Render needs, nor the other modes, and without the UI text"
   },
   "editorWithPathTracerGzipBytes": {
-    "value": 596883,
+    "value": 597131,
     "what": "The same with everything it loads later: the path tracer, which the first Render loads, and the modes"
   },
   "editorAnimationModeGzipBytes": {
-    "value": 9346,
+    "value": 9347,
     "what": "What opening the animation mode adds to the editor opened: its timeline and the code that animates, gzipped"
   }
 }

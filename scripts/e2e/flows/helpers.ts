@@ -272,6 +272,17 @@ export async function pickFiles(page: Page, open: () => Promise<void>, files: Pa
   await (await chooser).setFiles(files);
 }
 
+/** Opens the dialog of a new folder where the Files tab is: from the end of what is there, or from the buttons of an empty folder */
+export async function askNewFolder(page: Page) {
+  const main = page.getByRole('main');
+  const first = main.getByRole('button', { name: 'New folder', exact: true });
+  const add = main.getByRole('button', { name: 'Add here' });
+  await first.or(add).waitFor();
+  if (await first.count()) return first.click();
+  await add.click();
+  await page.getByRole('menuitem', { name: 'New folder' }).click();
+}
+
 /** Imports a backup in Settings → Privacy and data */
 export async function importBackup(page: Page, file: string) {
   await pickFiles(page, () => page.getByRole('button', { name: 'Import', exact: true }).click(), file);

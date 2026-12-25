@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // A chat's working folder given by the user: to a chat that has none (yet, or since its folder was deleted), never to a
-// temporary chat, and taken off a new chat before it is sent; chosen among the Files tab's folders, the most recently
-// used first, or made new in the chooser; and a folder of the Files tab lists the chats working in it
+// temporary chat, and taken off a new chat before it is sent; chosen by looking through the Files tab's folders, those
+// used last at hand, or made new in the chooser; and a folder of the Files tab lists the chats working in it
 import 'fake-indexeddb/auto';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'preact';
@@ -14,7 +14,7 @@ import { conversations, newChat } from '../../state/conversations';
 import { currentId, isDraft, startNewChat } from '../../state/screen/open';
 import { loadLaterData } from '../../state/lifecycle';
 import { toast } from '../../state/toast';
-import { chatsInFolder, dropWorkDir, giveWorkDir, shownWorkDir, workDirChoices } from './state';
+import { chatsInFolder, dropWorkDir, giveWorkDir, refreshFiles, shownWorkDir, workDirChoices } from './state';
 import { FolderChooser, WorkDirControl } from './components/WorkDir';
 import { FolderChats } from './filer/FolderChats';
 
@@ -31,6 +31,12 @@ const box = document.createElement('div');
 document.body.append(box);
 /** Until what a press started has come to what is expected, however busy the machine */
 const until = (expected: () => void) => act(() => vi.waitFor(expected));
+/** Until what is expected is drawn: act draws as it ends, so there is one for each look */
+const drawn = (expected: () => void) =>
+  vi.waitFor(async () => {
+    await act(async () => {});
+    expected();
+  });
 
 class NoObserver {
   observe() {}
@@ -117,6 +123,10 @@ describe('giving a chat its working folder', () => {
 /** The chooser's rows: their names, in order */
 const rows = () => [...box.ownerDocument.querySelectorAll<HTMLButtonElement>('[role="dialog"] li button')].map((b) => b.querySelector('.truncate')?.textContent);
 const dialog = () => box.ownerDocument.querySelector<HTMLElement>('[role="dialog"]');
+/** The folder browser's folders and "New folder", in order: their names */
+const tiles = () => [...(dialog()?.querySelectorAll('section .grid button') ?? [])].map((b) => b.querySelector('.truncate')?.textContent);
+/** Its button of that name (the first, where the folders used last and the top's have the same) */
+const button = (name: string) => [...dialog()!.querySelectorAll('button')].find((b) => b.querySelector('.truncate')?.textContent === name)!;
 async function type(field: HTMLInputElement, value: string) {
   await act(() => {
     field.value = value;
@@ -125,7 +135,7 @@ async function type(field: HTMLInputElement, value: string) {
 }
 
 describe('the folder chooser', () => {
-  it('lists a new folder first, then the folders by path, the most recently used first (changed, or a chat in it was), searched by path', async () => {
+  it('shows the folders used last (changed, or a chat in it was) over those of the top, opens the one pressed, and gives the chat the open one; a search finds folders by path', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(1000);
     await makeFolder('archive/');
@@ -137,32 +147,42 @@ describe('the folder chooser', () => {
     await keep(conv('c'), conv('s', { workDirId: site, updatedAt: 5000 }));
     expect(workDirChoices.value.map((f) => f.path)).toEqual(['site/', 'archive/deep/', 'archive/']);
     const onClose = vi.fn();
+    await refreshFiles();
     await act(() => render(<FolderChooser conv={live('c')} onClose={onClose} />, box));
-    expect(rows()).toEqual(['新しいフォルダ', 'site', 'archive/deep', 'archive']);
+    await drawn(() => expect(tiles()).toEqual(['site', 'deep', 'archive', 'archive', 'site', '新しいフォルダ']));
+    // The top is no working folder
+    expect(button('使うフォルダを開いてください').disabled).toBe(true);
+    await act(() => button('archive').click());
+    expect(tiles()).toEqual(['deep', '新しいフォルダ']);
+    expect(button('「archive」を使う').disabled).toBe(false);
     await type(dialog()!.querySelector('input')!, 'DEEP');
-    expect(rows()).toEqual(['新しいフォルダ', 'archive/deep']);
-    // A folder picked is the chat's, and the chooser closes
-    await act(() => [...dialog()!.querySelectorAll<HTMLButtonElement>('li button')][1]!.click());
+    expect(tiles()).toEqual(['archive/deep']);
+    await act(() => button('archive/deep').click());
+    // The open folder taken is the chat's, and the chooser closes
+    await act(() => button('「deep」を使う').click());
     await until(() => expect(onClose).toHaveBeenCalled());
     expect(shownWorkDir(live('c'))).toEqual({ kind: 'folder', path: 'archive/deep/' });
   });
 
-  it('makes a new folder at the top of the Files tab from a name typed in place, and gives it to the chat; a name in use is refused as the Files tab refuses it', async () => {
+  it('makes a new folder in the open one from a name typed in place, and opens it to be given to the chat; a name in use is refused as the Files tab refuses it', async () => {
     await makeFolder('notes/');
     await keep(conv('c'));
     const onClose = vi.fn();
+    await refreshFiles();
     await act(() => render(<FolderChooser conv={live('c')} onClose={onClose} />, box));
-    // What was searched for is the name to start from
-    await type(dialog()!.querySelector('input')!, 'notes');
-    await act(() => dialog()!.querySelector<HTMLButtonElement>('li button')!.click());
+    await drawn(() => expect(tiles()).toEqual(['notes', 'notes', '新しいフォルダ']));
+    await act(() => button('新しいフォルダ').click());
     const name = dialog()!.querySelector<HTMLInputElement>('form input')!;
-    expect(name.value).toBe('notes');
+    await type(name, 'notes');
     await act(() => name.form!.requestSubmit());
     await until(() => expect(toast.value?.text).toBe('「notes/」はもうあります'));
-    expect(onClose).not.toHaveBeenCalled();
-    expect(live('c').workDirId).toBeUndefined();
+    expect(tiles()).toEqual(['notes', 'notes']);
     await type(name, 'travel');
     await act(() => name.form!.requestSubmit());
+    await drawn(() => expect(button('「travel」を使う')).toBeDefined());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(live('c').workDirId).toBeUndefined();
+    await act(() => button('「travel」を使う').click());
     await until(() => expect(onClose).toHaveBeenCalled());
     expect(shownWorkDir(live('c'))).toEqual({ kind: 'folder', path: 'travel/' });
   });

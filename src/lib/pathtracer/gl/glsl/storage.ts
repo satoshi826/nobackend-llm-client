@@ -23,8 +23,14 @@ export const LEFT_OUT = FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS | FEATURE_AIMS 
 // so what the test guards costs a scene without the feature nothing but the time to compile it.
 export const has = (feature: number): string => `((FEATURES & ${feature >>> 0}u) != 0u)`;
 
-/** The bits of RENDER: what a render adds to its scene's features. lens: the camera has one (Camera.lensRadius). */
-export const RENDER = { lens: 1 } as const;
+/**
+ * The bits of RENDER: what a render adds to its scene's features. lens: the camera has one (Camera.lensRadius).
+ * clear: this renderer's own, in place of the light that clear things gather (the paths from the lights, which it
+ * leaves out). The way from a surface to a sun, a point or a spot light goes straight on through smooth glass and
+ * the like, and what arrives is what their surfaces let through and their insides leave: a lighter shadow in their
+ * colour. A sun's disc that a path finds through such a thing after a rough surface is then not counted again.
+ */
+export const RENDER = { lens: 1, clear: 2 } as const;
 export const renders = (bit: number): string => `((RENDER & ${bit}u) != 0u)`;
 
 /** The samples' numbers are independent ones, not the Sobol sequence's (GlOptions.sampler) */
@@ -122,6 +128,8 @@ struct Shadow {
 // A path. status: in one word,
 //   bits 0 to 6    the surfaces the path has scattered at (scatterings)
 //   bit 15         whether it has only gone through glass since the camera (seesBackground; FEATURE_BACKGROUND)
+//   bits 16, 17    with RENDER.clear: whether it has scattered at a rough surface or in a medium (ROUGH), and
+//                  whether it left the last surface through it, a clear one (THROUGH)
 // instance, triangle: the triangle the path is leaving (NONE: none; PANE: the triangle then holds, as a float's
 // bits, how far along its ray the pane it crossed is). With FEATURE_WITHIN the instance has 24 bits (leaving), and above them is the solid the path
 // is within (media.ts within).
@@ -141,6 +149,8 @@ uint scatterings(uint status) { return status & 0x7fu; }
 bool seesBackground(uint status) { return (status & 0x8000u) != 0u; }
 uint pathStatus(uint scatterings, bool seesBackground) { return scatterings | (uint(seesBackground) << 15u); }
 uint seeingBackground(uint status) { return status | 0x8000u; }
+const uint ROUGH = 0x10000u;
+const uint THROUGH = 0x20000u;
 
 const uint NONE = 0xffffffffu;
 const float INF = 3.0e38;
@@ -160,6 +170,11 @@ bool allThere;
 float rayStart;
 bool passPanes;
 vec3 passed;
+// RENDER.clear: whether a way to a light goes on through clear things, and the sum over those of what their
+// insides take for each unit of length times the way's length inside (a surface it leaves by counts its distance,
+// one it enters by takes it off)
+bool passClear;
+vec3 passedDepth;
 // Whether the ray meets the hit the walk through the trees has kept from the front (SAME_PLACE)
 bool hitFront;
 `;

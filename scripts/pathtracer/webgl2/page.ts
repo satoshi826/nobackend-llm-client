@@ -183,7 +183,7 @@ function drawnByGl(name: string, width: number, height: number, bands = 1, id = 
   // (?memory=: the megabytes taken as what the device has for the scene and the picture)
   if (asked.has('memory')) renderer.memory = Number(asked.get('memory')) * 2 ** 20;
   if (renderer.block > 0 || asked.has('whole')) renderer.whole = true;
-  const built = renderer.build(prepared, first);
+  const built = renderer.build(prepared, first, { clear: true });
   const live = liveGl(renderer, { width, height, samples: 1, bounces: BOUNCES }, look, { target: 33, steps: [2, 3, 4], bands });
   const lacks = missing(prepared);
   return {

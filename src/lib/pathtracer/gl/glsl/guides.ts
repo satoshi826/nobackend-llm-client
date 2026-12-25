@@ -77,6 +77,8 @@ void main() {
   rayStart = 0.0;
   passPanes = false;
   passed = vec3(1.0);
+  passClear = false;
+  passedDepth = vec3(0.0);
   hitFront = false;
   vec3 origin = params.camPos;
   vec3 direction = normalize(params.camForward + params.camRight * (2.0 * film.x - 1.0) + params.camUp * (1.0 - 2.0 * film.y));

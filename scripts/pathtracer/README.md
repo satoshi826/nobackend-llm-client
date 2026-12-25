@@ -33,7 +33,9 @@ needs. `bench.ts --keep` in the same way for the time of a sample. They need `tr
 shader is the WebGPU one's modules in GLSL, function for function (`gl/glsl/`, beside `gpu/wgsl/`): a change to one is
 made to the other, and `check.ts beside` holds the two pictures together. It leaves out the paths from the lights
 (what mirrors and glass throw is found by the eye's paths alone), the colours glass bends apart, and the cache of
-light; a scene that asks for those is drawn without them.
+light; a scene that asks for those is drawn without them. In their place a live picture lets the light of a sun, a
+point or a spot light go straight on through clear things to the surfaces behind (`GlOptions.clear`): a lighter shadow
+in their colour, not the pattern they throw, and nothing for what a mirror or water reflects.
 
 A draw takes every pixel's path one segment further, and a pixel whose path has ended starts its next sample in the
 same draw: a pixel with short paths has more samples than one with long paths, unless the picture is given a count of

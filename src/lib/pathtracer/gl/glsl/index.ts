@@ -48,6 +48,8 @@ void main() {
   rayStart = 0.0;
   passPanes = false;
   passed = vec3(1.0);
+  passClear = false;
+  passedDepth = vec3(0.0);
   hitFront = false;
   vec4 light = vec4(0.0);
   vec4 firstColor = vec4(0.0);
@@ -137,6 +139,8 @@ void main() {
   rayStart = 0.0;
   passPanes = false;
   passed = vec3(1.0);
+  passClear = false;
+  passedDepth = vec3(0.0);
   hitFront = false;
   looking = false;
   Path path = Path(uintBitsToFloat(origin.xyz), origin.w, uintBitsToFloat(direction.xyz), uintBitsToFloat(direction.w), uintBitsToFloat(throughput.xyz), throughput.w, uintBitsToFloat(radiance.xyz), radiance.w);

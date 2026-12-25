@@ -2,7 +2,7 @@
 import { MAX_DEPTH, NODE } from '../../bvh.ts';
 import { INSTANCE, MATERIAL, TRIANGLE, TRIANGLE_WORDS } from '../../layout.ts';
 import { FEATURE_BLEND, FEATURE_PANES, FEATURE_SIDES, FEATURE_TRANSMISSION, ON_PLANE, ON_PLANE_NEAR, SAME_PLACE } from '../../prepare.ts';
-import { f32, has, u32, vec3f, vec4f } from './storage.ts';
+import { f32, has, RENDER, renders, u32, vec3f, vec4f } from './storage.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
 export const MAX_STEPS = 16384;
@@ -16,6 +16,12 @@ export const TRAVERSE = /* glsl */ `
 // ---- traversal (cpu/trace.ts)
 
 float dielectric(float cosine, float eta);
+
+// Whether a material is a clear thing, which a way to a light goes straight on through (RENDER.clear): smooth, and
+// letting most light through
+bool clearThing(uint material) {
+  return ${f32('material', MATERIAL.transmission)} > 0.5 && ${f32('material', MATERIAL.roughness)} < 0.1 && ${f32('material', MATERIAL.metallic)} < 0.5;
+}
 vec3 paneThrough(uint material, vec3 base, float cosine);
 
 struct Hit { float t; float u; float v; uint instance; uint triangle; };
@@ -149,6 +155,19 @@ void traverseMesh(uint instance, vec3 o, vec3 d, inout Hit hit, uint skipTriangl
           passed *= paneThrough(material, baseColorAt(material, triangle, u, v).rgb, abs(dot(normalize(cross(b - a, c - a)), normalize(dm))));
           continue;
         }
+        if (${renders(RENDER.clear)} && passClear && clearThing(material)) {
+          // A clear thing lets the way to a light go straight on (RENDER.clear): a thin wall as a pane does; a
+          // solid's surface what is not reflected where light enters it, in its colour, and its inside by its length
+          vec3 base = baseColorAt(material, triangle, u, v).rgb;
+          float cosine = abs(dot(normalize(cross(b - a, c - a)), normalize(dm)));
+          if (${u32('material', MATERIAL.thin)} != 0u) {
+            passed *= paneThrough(material, base, cosine);
+          } else {
+            passed *= base * ((1.0 - dielectric(cosine, ${f32('material', MATERIAL.ior)})) * ${f32('material', MATERIAL.transmission)});
+            passedDepth += ${vec3f('material', MATERIAL.attenuation)} * (det > 0.0 ? -t : t);
+          }
+          continue;
+        }
         hit.t = t;
         hit.u = u;
         hit.v = v;
@@ -239,13 +258,15 @@ bool occluded(vec3 o, vec3 d, float tMax, uint skipInstance, uint skipTriangle) 
   return hit.instance != NONE;
 }
 
-// What reaches tMax (FEATURE_PANES): nothing where a surface lies before, else what the panes on the way let through
+// What reaches tMax (FEATURE_PANES, RENDER.clear): nothing where a surface lies before, else what the panes and,
+// with passClear, the clear things on the way let through
 vec3 through(vec3 o, vec3 d, float tMax, uint skipInstance, uint skipTriangle) {
   passPanes = true;
   passed = vec3(1.0);
+  passedDepth = vec3(0.0);
   bool blocked = occluded(o, d, tMax, skipInstance, skipTriangle);
   passPanes = false;
-  return blocked ? vec3(0.0) : passed;
+  return blocked ? vec3(0.0) : passed * exp(-max(passedDepth, vec3(0.0)));
 }
 
 // What a pane lets through of the light that meets it at 'cosine', of the colour 'base': what its glass lets through

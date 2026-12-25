@@ -26,6 +26,12 @@ export interface GlOptions {
   /** How a pixel's samples are spread: independent numbers without it (the Sobol sequence takes an eighth more time here) */
   sampler?: 'sobol' | 'independent';
   /**
+   * Light without an area (a sun, a point or spot light) goes straight on through clear things to the surfaces
+   * behind them, tinted by them: a lighter shadow in place of the light they gather, which this renderer leaves out
+   * (glsl/storage.ts RENDER.clear)
+   */
+  clear?: boolean;
+  /**
    * With paths a segment at a time: the samples each pixel takes and no more, and read() draws until each has them
    * (a picture to compare with another). Without it a pixel takes a sample whenever its path has ended.
    */
@@ -275,8 +281,8 @@ export class GlRenderer {
   }
 
   /** The samples' shader for a scene, a camera and the samples' numbers: one for each set of features */
-  private sampling(scene: PreparedScene, camera: Camera, sampler: GlOptions['sampler']): [string, () => string] {
-    const render = (camera.lensRadius ?? 0) > 0 ? RENDER.lens : 0;
+  private sampling(scene: PreparedScene, camera: Camera, { sampler, clear }: Pick<GlOptions, 'sampler' | 'clear'>): [string, () => string] {
+    const render = ((camera.lensRadius ?? 0) > 0 ? RENDER.lens : 0) | (clear ? RENDER.clear : 0);
     const independent = sampler !== 'sobol';
     return [`${this.whole ? 'path' : 'segment'}-${scene.features >>> 0}-${render}-${independent ? 'independent' : 'sobol'}`, () => (this.whole ? path : segment)(scene.features, render, independent)];
   }
@@ -285,9 +291,9 @@ export class GlRenderer {
    * Builds the shaders a picture of the scene needs before its first sample, and gives the time that took, in ms
    * (the device may build them only when they are first drawn with: time the first sample too)
    */
-  build(scene: PreparedScene, camera: Camera, sampler: GlOptions['sampler'] = 'independent'): number {
+  build(scene: PreparedScene, camera: Camera, options: Pick<GlOptions, 'sampler' | 'clear'> = {}): number {
     const began = performance.now();
-    this.program(...this.sampling(scene, camera, sampler));
+    this.program(...this.sampling(scene, camera, options));
     this.program(`guides-${scene.features >>> 0}`, () => guides(scene.features));
     this.program('temporal', () => TEMPORAL);
     this.program('moments', () => MOMENTS);
@@ -534,7 +540,7 @@ export class GlRenderer {
     if (!on || !from || !to) return;
     // (a picture that is added to again stands)
     if (!this.whole && this.drawn > 0 && this.found < FOUND) this.find();
-    const uniform = this.use(...this.sampling(of.scene, camera, options.sampler));
+    const uniform = this.use(...this.sampling(of.scene, camera, options));
     this.looking(uniform, on, of.scene, camera, options);
     if (!this.whole) {
       this.taken += count;
@@ -808,7 +814,7 @@ export class GlRenderer {
       let least = asked;
       for (let i = 0; i < counts.length; i += 4) least = Math.min(least, counts[i] ?? 0);
       if (least >= asked) return;
-      const uniform = this.use(...this.sampling(of.scene, of.camera, of.options.sampler));
+      const uniform = this.use(...this.sampling(of.scene, of.camera, of.options));
       this.looking(uniform, held.scene.on, of.scene, of.camera, of.options);
       gl.uniform1ui(uniform('params.count'), asked);
       this.advance(uniform, 8);

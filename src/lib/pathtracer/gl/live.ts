@@ -39,7 +39,7 @@ const MOST = 16;
 export function live(renderer: GlRenderer, picture: Picture, look: GlLook, moving: { target: number; steps: number[]; bands?: number } = { target: FRAME_MS, steps: MOVING_STEPS }): GlLive {
   const { width, height } = picture;
   renderer.room(width, height);
-  const options = { width, height, maxBounces: picture.bounces, rrStart: RR_START, seed: SEED, frame: 0 };
+  const options = { width, height, maxBounces: picture.bounces, rrStart: RR_START, seed: SEED, frame: 0, clear: true };
   let of: { scene: PreparedScene; camera: string } | undefined;
   // The frames seen otherwise than the one before, so far (each has random numbers of its own), and those since
   let moves = 0;

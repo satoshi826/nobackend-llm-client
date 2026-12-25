@@ -3,7 +3,7 @@ import { EMITTER, FOG, HEADER, LIGHT_WORDS, MATERIAL, PUNCTUAL } from '../../lay
 import { FEATURE_WITHIN, FEATURE_AREA, FEATURE_BACKGROUND, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SCATTER, FEATURE_SIDES, FEATURE_TRANSMISSION } from '../../prepare.ts';
 import * as rng from '../../rng.ts';
 import { MEDIUM_EVENTS } from './media.ts';
-import { f32, has, u32, vec3f, vec4f, vec4u } from './storage.ts';
+import { RENDER, renders, f32, has, u32, vec3f, vec4f, vec4u } from './storage.ts';
 
 /** The most surfaces a path scatters at (RenderOptions.maxBounces): its count has 7 bits of the path's state */
 export const MAX_BOUNCES = 127;
@@ -152,6 +152,7 @@ bool advance(inout Path path, uint key, uint index, Hit hit, inout Shadow[2] lam
     path.lastPdf = phase;
     // A scattering: it counts against maxBounces; no longer seeing the background
     path.status = pathStatus(bounce + 1u, false);
+    if (${renders(RENDER.clear)}) { path.status |= ROUGH; }
     if (bounce + 1u >= params.rrStart) {
       vec3 t = path.throughput;
       float survive = min(sqrt(max(max(t.x, t.y), t.z)), 0.95);
@@ -179,7 +180,8 @@ bool advance(inout Path path, uint key, uint index, Hit hit, inout Shadow[2] lam
       looking = false;
     }
     path.radiance += path.throughput * arriving;
-    if (${has(FEATURE_PUNCTUAL)}) { path.radiance += path.throughput * sunsSeen(path.lastPdf, direction); }
+    // (RENDER.clear: not the sun that lit a rough surface through a clear thing, which the way from there has counted)
+    if (${has(FEATURE_PUNCTUAL)} && !(${renders(RENDER.clear)} && (path.status & (ROUGH | THROUGH)) == (ROUGH | THROUGH))) { path.radiance += path.throughput * sunsSeen(path.lastPdf, direction); }
     return false;
   }
   SurfacePoint sp = surfaceAt(hit, direction);
@@ -241,6 +243,7 @@ bool advance(inout Path path, uint key, uint index, Hit hit, inout Shadow[2] lam
         // Not a surface: the count of those stays (at least 1, since 0 is a path not started); no longer seeing the
         // background
         path.status = pathStatus(max(bounce, 1u), false);
+        if (${renders(RENDER.clear)}) { path.status |= ROUGH; }
         return true;
       }
       vec3 fall = exp(-sigma * hit.t);
@@ -373,7 +376,14 @@ bool advance(inout Path path, uint key, uint index, Hit hit, inout Shadow[2] lam
   path.throughput *= on.bsdf.value / on.bsdf.pdf;
   // A path that goes on through glass from the camera, or from glass it reached so, still sees the background
   bool sees = ${has(FEATURE_BACKGROUND)} && on.local.z < 0.0 && (bounce == 0u || seesBackground(path.status));
+  uint before = path.status;
   path.status = pathStatus(bounce + 1u, sees);
+  if (${renders(RENDER.clear)}) {
+    // Rough once the path has left a surface that is not a clear thing or a mirror; through, where it left this one through it
+    bool clear = clearThing(sp.material);
+    bool mirror = sp.metallic > 0.5 && sp.roughness < 0.1;
+    path.status |= (before & ROUGH) | ((clear || mirror) ? 0u : ROUGH) | ((clear && on.local.z < 0.0) ? THROUGH : 0u);
+  }
   if (bounce + 1u >= params.rrStart) {
     vec3 t = path.throughput;
     // Inside solid glass radiance is larger by the square of the index and the weight smaller: the roulette judges
@@ -401,12 +411,16 @@ void lit(inout Path path, Shadow[2] lamps) {
     vec3 brings = lamp.brings;
     if (${has(FEATURE_FOG)}) { brings *= fogThrough(path.origin, lamp.wi, lamp.dist); }
     vec3 open = vec3(1.0);
-    if (${has(FEATURE_PANES)}) {
+    // (RENDER.clear: the way to a light without an area goes on through clear things)
+    passClear = ${renders(RENDER.clear)} && way == 1u;
+    bool partly = ${has(FEATURE_PANES)} || passClear;
+    if (partly) {
       open = through(path.origin, lamp.wi, lamp.dist, leaving(path.instance), path.triangle);
     } else if (occluded(path.origin, lamp.wi, lamp.dist, leaving(path.instance), path.triangle)) {
       open = vec3(0.0);
     }
-    if (${has(FEATURE_PANES)}) { path.radiance += brings * open; } else if (open.x > 0.0) { path.radiance += brings; }
+    passClear = false;
+    if (partly) { path.radiance += brings * open; } else if (open.x > 0.0) { path.radiance += brings; }
   }
 }
 

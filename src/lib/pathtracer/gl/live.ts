@@ -2,7 +2,7 @@
 // frame before's takes its samples of a smaller picture, as many as its time allows, and is joined at the picture's
 // own size to the frames before, each pixel with what its surface had there (GlRenderer.carry), the noise filtered out. Once nothing changes, the picture is begun at its own size and every
 // frame adds samples to it: the filter fades as they add up, and the picture ends as the samples' own mean.
-import type { PreparedScene } from '../prepare.ts';
+import type { PlacedScene, PreparedScene } from '../prepare.ts';
 import type { Camera } from '../scene.ts';
 import { RR_START, SEED, type Picture } from '../shot.ts';
 import type { GlLook, GlRenderer } from './renderer.ts';
@@ -10,6 +10,8 @@ import type { GlLook, GlRenderer } from './renderer.ts';
 export interface GlLive {
   /** Draws the scene through the camera and shows it: what it gives is the samples the picture shown has at its own size (none while it moves) */
   frame(scene: PreparedScene, camera: Camera): Promise<number>;
+  /** The scene's things have moved, its lights or materials changed (GlRenderer.moved): the next frame is drawn as one that moves */
+  moved(scene: PreparedScene, placed: PlacedScene): void;
   /** What the last frames were drawn as: the pixels of the picture one pixel of a moving frame stands for, and the samples a frame takes */
   state(): { step: number; each: number };
 }
@@ -67,6 +69,10 @@ export function live(renderer: GlRenderer, picture: Picture, look: GlLook, movin
       await renderer.done();
       each.standing = fitted(each.standing, performance.now() - began);
       return renderer.samples;
+    },
+    moved(scene, placed) {
+      renderer.moved(scene, placed);
+      of = undefined;
     },
     state: () => ({ step: moving.steps[at] ?? 1, each: each.moving })
   };

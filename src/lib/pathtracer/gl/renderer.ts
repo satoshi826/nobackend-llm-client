@@ -3,7 +3,7 @@
 // time; the filter takes the noise out of what there is, and the canvas shows it.
 // A context can be lost at any time (a phone takes it back when memory is short or the page is hidden): what is on
 // the device is then made again from the prepared scene, and the picture starts over.
-import type { PreparedScene } from '../prepare.ts';
+import type { PlacedScene, PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera } from '../scene.ts';
 import { uploadScene, type GlScene } from './scene.ts';
 import { guides } from './glsl/guides.ts';
@@ -80,6 +80,8 @@ interface Held {
 const PASSES = 5;
 /** The most frames a pixel of a picture that moves is the mean of */
 const FRAMES = 24;
+/** The same where the scene has changed since the frame before: its light may be another at the same points */
+const FRAMES_CHANGED = 4;
 /**
  * The samples a picture carried over all those frames counts as, once the camera stands: enough that the picture
  * does not jump at the stop, few enough that the samples soon replace it (its edges are one ray a pixel, and its
@@ -104,6 +106,8 @@ export class GlRenderer {
    * The picture carried while the camera moves: its size, the camera of its last frame, which of the two histories
    * and guides hold it. shown: the frame on the canvas is its.
    */
+  /** Whether the scene has changed since the last frame carried (moved) */
+  private changed = false;
   private carried: { width: number; height: number; camera: Camera; at: number; shown: boolean } | undefined;
   /** Pixels in blocks of 2^block a side take the same path (0: each its own): only to measure what a device loses when neighbours go different ways */
   block = 0;
@@ -307,6 +311,28 @@ export class GlRenderer {
     gl.clear(gl.COLOR_BUFFER_BIT);
   }
 
+  /**
+   * The scene made the one whose things have moved, whose lights or materials have changed (prepare.ts placeScene,
+   * with the scene's own tables as what is kept: { bytes: scene.tables.byteLength, head: scene.head }). The scene's
+   * buffers are written over, so it is what a lost context is made again from; on the device only the tree over the
+   * instances and the tables' head are sent again, or all the tables where they are others. A picture begun is of
+   * the scene as it was: begin another.
+   */
+  moved(scene: PreparedScene, placed: PlacedScene): void {
+    new Uint8Array(scene.nodes).set(new Uint8Array(placed.nodes));
+    const head = placed.tables.byteLength === placed.head && placed.head === scene.head;
+    if (head) new Uint8Array(scene.tables).set(new Uint8Array(placed.tables));
+    else scene.tables = placed.tables;
+    scene.head = placed.head;
+    scene.features = placed.features;
+    scene.links = placed.links;
+    scene.tried = placed.tried;
+    if (placed.solids) scene.solids = placed.solids;
+    else delete scene.solids;
+    this.changed = true;
+    if (!this.lost && this.held.scene?.of === scene) this.held.scene.on.update(scene, placed.nodes.byteLength, head ? placed.head : 'all');
+  }
+
   /** The scene and the camera, as the shaders that send rays read them */
   private looking(uniform: (name: string) => WebGLUniformLocation | null, on: GlScene, scene: PreparedScene, camera: Camera, options: GlOptions): void {
     const { gl } = this;
@@ -420,7 +446,8 @@ export class GlRenderer {
     gl.uniform1i(join('uHistory'), this.bind(10, joinedBefore.light));
     gl.uniform1i(join('uHistoryMoments'), this.bind(11, joinedBefore.moments));
     gl.uniform1i(join('uWas'), this.bind(12, foundBefore.normal));
-    gl.uniform1f(join('uCap'), had ? FRAMES : 0);
+    gl.uniform1f(join('uCap'), had ? (this.changed ? FRAMES_CHANGED : FRAMES) : 0);
+    this.changed = false;
     const basis = (through: Camera): number[] => {
       const { position, forward, right, up } = cameraBasis(through, width, height);
       return [...position, ...forward, ...right, ...up];

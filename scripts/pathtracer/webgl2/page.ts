@@ -7,7 +7,7 @@ import { extractCamera, extractScene } from '../../../src/lib/pathtracer/extract
 import { live as liveGl, type GlLive } from '../../../src/lib/pathtracer/gl/live.ts';
 import { GlRenderer, type GlLook } from '../../../src/lib/pathtracer/gl/renderer.ts';
 import { missing } from '../../../src/lib/pathtracer/gl/scene.ts';
-import { FEATURE_AIMS, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_DISPERSION, prepareScene, type PreparedScene } from '../../../src/lib/pathtracer/prepare.ts';
+import { FEATURE_AIMS, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_DISPERSION, placeScene, prepareScene, sceneParts, type PlacedScene, type PreparedScene, type SceneParts } from '../../../src/lib/pathtracer/prepare.ts';
 import type { Camera, Scene } from '../../../src/lib/pathtracer/scene.ts';
 import { TRIANGLE_WORDS } from '../../../src/lib/pathtracer/layout.ts';
 import { RR_START, SEED } from '../../../src/lib/pathtracer/shot.ts';
@@ -54,6 +54,8 @@ interface Drawn {
   /** What the canvas shows now, as r, g, b, a bytes, rows from the top */
   shown(): Uint8ClampedArray;
   note(): string;
+  /** The scene's lights or materials have changed (sceneOf(name).scene is the new one): what placeScene made of it */
+  changed?(placed: PlacedScene): void;
   close(): void;
 }
 
@@ -66,6 +68,8 @@ function pixelsOf(canvas: HTMLCanvasElement): Uint8ClampedArray {
 
 interface Made {
   scene: Scene;
+  /** What of the scene stays when its things move, its lights or materials change */
+  parts: SceneParts;
   prepared: PreparedScene;
   camera: Camera;
   look: GlLook;
@@ -76,7 +80,8 @@ function sceneOf(name: string): Made {
   if (!one) {
     if (showcaseOf(name)) throw new Error(`The scene ${name} is not loaded yet`);
     const { scene, camera } = testScene(name);
-    one = { scene, prepared: prepareScene(scene), camera, look: { exposure: 1, neutral: true } };
+    const parts = sceneParts(scene);
+    one = { scene, parts, prepared: prepareScene(scene, parts), camera, look: { exposure: 1, neutral: true } };
     made.set(name, one);
   }
   return one;
@@ -127,7 +132,8 @@ async function load(name: string, lens = ''): Promise<Made> {
   // The point the camera turns about: the one it keeps sharp, else one three units ahead
   const far = sharp ?? 3;
   camera.target = [camera.position[0] + towards.x * far, camera.position[1] + towards.y * far, camera.position[2] + towards.z * far];
-  const one = { scene: taken, prepared: prepareScene(taken), camera, look: { exposure: (built.exposure ?? 1) * (numberOf(through.userData.light) ?? 1), neutral: true } };
+  const parts = sceneParts(taken);
+  const one = { scene: taken, parts, prepared: prepareScene(taken, parts), camera, look: { exposure: (built.exposure ?? 1) * (numberOf(through.userData.light) ?? 1), neutral: true } };
   made.set(name, one);
   return one;
 }
@@ -157,6 +163,7 @@ function drawnByGl(name: string, width: number, height: number, bands = 1, id = 
     renderer,
     live,
     frame: (camera) => live.frame(prepared, camera),
+    changed: (placed) => live.moved(prepared, placed),
     shown() {
       renderer.show(look);
       return pixelsOf(canvas);
@@ -168,7 +175,7 @@ function drawnByGl(name: string, width: number, height: number, bands = 1, id = 
 }
 
 async function drawnByGpu(name: string, width: number, height: number, id = 'picture'): Promise<Drawn> {
-  const { scene, look } = sceneOf(name);
+  const { look } = sceneOf(name);
   const canvas = canvasOf(width, height, id);
   const { Renderer, live } = await import('../../../src/lib/pathtracer/index.ts');
   const { loadDenoiser } = await import('oidn-webgpu');
@@ -190,7 +197,7 @@ async function drawnByGpu(name: string, width: number, height: number, id = 'pic
   );
   return {
     async frame(camera) {
-      const samples = await picture.frame(scene, camera);
+      const samples = await picture.frame(sceneOf(name).scene, camera);
       await renderer.device.queue.onSubmittedWorkDone();
       return samples;
     },
@@ -413,9 +420,11 @@ async function byHand(): Promise<void> {
   const bands = choice('Draws a frame (WebGL2)', ['1', '4', '16'], query.get('bands') ?? '1');
   const turning = document.createElement('button');
   turning.textContent = 'Turn';
+  const changing = document.createElement('button');
+  changing.textContent = 'Change the light';
   const losing = document.createElement('button');
   losing.textContent = 'Lose the context';
-  controls?.append(turning, losing);
+  controls?.append(turning, changing, losing);
   for (const select of [scene, size, by, bands]) {
     select.addEventListener('change', () => {
       location.search = new URLSearchParams({ scene: scene.value, size: size.value, by: by.value, bands: bands.value }).toString();
@@ -462,6 +471,25 @@ async function byHand(): Promise<void> {
     { passive: false }
   );
   turning.addEventListener('click', () => (auto = !auto));
+  // The first light turned about the upright axis, or without lights the first material darker and lighter: each
+  // frame another scene that differs by that alone
+  let [alter, altered, placing] = [false, 0, 0];
+  changing.addEventListener('click', () => (alter = !alter));
+  const first = sceneOf(scene.value).scene;
+  const change = (): void => {
+    altered++;
+    const one = sceneOf(scene.value);
+    const [c, z] = [Math.cos(altered * 0.02), Math.sin(altered * 0.02)];
+    const about = (v: readonly [number, number, number]): [number, number, number] => [c * v[0] + z * v[2], v[1], c * v[2] - z * v[0]];
+    const light = first.lights?.[0];
+    const material = first.materials[0];
+    if (light) one.scene = { ...first, lights: [light.kind === 'point' ? { ...light, position: about(light.position) } : { ...light, direction: about(light.direction) }, ...(first.lights ?? []).slice(1)] };
+    else if (material) one.scene = { ...first, materials: [{ ...material, baseColor: [material.baseColor[0] * (0.6 + 0.4 * c), material.baseColor[1] * (0.6 + 0.4 * c), material.baseColor[2] * (0.6 + 0.4 * c)] }, ...first.materials.slice(1)] };
+    const from = performance.now();
+    const placed = placeScene(one.scene, one.parts, { bytes: one.prepared.tables.byteLength, head: one.prepared.head });
+    placing = performance.now() - from;
+    for (const each of drawns) each.drawn.changed?.(placed);
+  };
   losing.addEventListener('click', () => {
     const extension = gl?.gl.getExtension('WEBGL_lose_context');
     extension?.loseContext();
@@ -475,6 +503,7 @@ async function byHand(): Promise<void> {
   };
   for (;;) {
     if (auto) yaw += 0.01;
+    if (alter) change();
     const through = turned(camera, yaw, pitch, zoom);
     for (const one of drawns) {
       const from = performance.now();
@@ -497,7 +526,7 @@ async function byHand(): Promise<void> {
         return line;
       })
     );
-    if (report) report.textContent = `${scene.value}: ${prepared.triangles.length / TRIANGLE_WORDS} triangles, ready in ${(ready / 1000).toFixed(2)} s; at most ${BOUNCES} bounces\n${navigator.userAgent}`;
+    if (report) report.textContent = `${scene.value}: ${prepared.triangles.length / TRIANGLE_WORDS} triangles, ready in ${(ready / 1000).toFixed(2)} s; at most ${BOUNCES} bounces${altered > 0 ? `; a changed light made ready in ${placing.toFixed(1)} ms` : ''}\n${navigator.userAgent}`;
     await frameShown();
   }
 }

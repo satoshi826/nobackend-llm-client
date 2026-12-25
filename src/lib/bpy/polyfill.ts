@@ -16,7 +16,7 @@ export function cutFace(vs: Vec3[], normal: () => Vec3): number[] {
 /** The same of a face of a mesh, as corners of the mesh */
 export const triangulate = (me: MeshData, f: number): number[] => cutFace(me.facePoints(f), () => me.faceNormal(f)).map((i) => at(me.loopStart, f) + i);
 
-type Flat = readonly [number, number];
+export type Flat = readonly [number, number];
 /** Corners in the plane of a normal, where the face runs counter-clockwise */
 export function flatten(vs: Vec3[], nrm: Vec3): Flat[] {
   const helper: Vec3 = Math.abs(nrm[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
@@ -35,7 +35,7 @@ function evenness(A: Flat, B: Flat, C: Flat): number {
  * What the triangles (a, b, d) and (b, c, d) gain in evenness when the edge b-d between them becomes a-c; not a number
  * when either way folds one
  */
-const gain = (a: Flat, b: Flat, c: Flat, d: Flat): number => evenness(a, b, c) + evenness(a, c, d) - (evenness(a, b, d) + evenness(b, c, d));
+export const turnGain = (a: Flat, b: Flat, c: Flat, d: Flat): number => evenness(a, b, c) + evenness(a, c, d) - (evenness(a, b, d) + evenness(b, c, d));
 
 /** The corners as seen from the side where they run counter-clockwise: BEAUTY does not ask for the face's own side */
 function fromAbove(p: Flat[]): Flat[] {
@@ -46,7 +46,7 @@ function fromAbove(p: Flat[]): Flat[] {
 /** Whether BEAUTY splits a quad from its first corner; it does where either way folds a triangle */
 export function firstCornerSplits(quad: Flat[]): boolean {
   const [a, b, c, d] = fromAbove(quad);
-  return a !== undefined && b !== undefined && c !== undefined && d !== undefined && !(gain(a, b, c, d) <= 1e-7);
+  return a !== undefined && b !== undefined && c !== undefined && d !== undefined && !(turnGain(a, b, c, d) <= 1e-7);
 }
 
 /**
@@ -68,7 +68,7 @@ export function beautify(corners: Flat[], ears: number[]): number[] {
       const j = side.get(at(from, at(next, i)) * p.length + b);
       if (j === undefined || j < i) return;
       const [A, B, C, D] = [p[at(from, triangle(i)[2])], p[b], p[at(from, triangle(j)[2])], p[at(from, j)]];
-      const g = A && B && C && D ? gain(A, B, C, D) : 0;
+      const g = A && B && C && D ? turnGain(A, B, C, D) : 0;
       if (!(g > best)) return;
       best = g;
       worst = [i, j];

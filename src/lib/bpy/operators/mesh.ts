@@ -1,7 +1,7 @@
 // bpy.ops.mesh and bpy.ops.uv
 import type { Session } from '../api';
 import { BMesh, BMFace, BMVert, deleteGeom, removeDoubles, SELECT_MODES, type BMElem, type SelectMode } from '../bmesh';
-import { closedLoops, copyUvs, fillLoops, fillVerts, joinFaces, loaded, write } from '../edit';
+import { contextualCreate, loaded, write } from '../edit';
 import { changeMode, flushMode } from '../select';
 import { extrudeEdges, extrudeFaceRegion } from '../extrude';
 import { add, identity, invert, length, normalize, normalMatrix, scale, transformDir, translation, UP, type Mat4, type Vec3 } from '../math';
@@ -99,38 +99,10 @@ export const MESH_OPS: Record<string, OpFn> = {
     deleteGeom(bm, bm[of].all.filter((x) => x.select), context);
   }),
   'mesh.edge_face_add': edit((bm) => {
-    const verts = bm.verts.all.filter((v) => v.select);
-    const open = bm.edges.all.filter((e) => e.select && bm.facesOfEdge(e).length < 2);
-    if (!open.length && verts.length === 2 && verts[0] && verts[1]) {
-      bm.newEdge(verts[0], verts[1], false).select = true;
-      return FINISHED;
-    }
-    const loops = open.length ? closedLoops(bm, open) : undefined;
-    // A loop around faces that have no other vertices is not filled: they become one
-    const around = loops?.some((l) => l.some((v) => v.faces.some((f) => f.verts.every((x) => l.includes(x)))));
-    const joined = !loops || around ? joinFaces(bm, bm.faces.all.filter((f) => f.select)) : undefined;
-    if (joined) {
-      joined.select = true;
-      return FINISHED;
-    }
-    const filled = loops && !around;
-    const made = filled ? fillLoops(bm, loops, 0, false) : [fillVerts(bm, verts)].flatMap((f) => f ?? []);
-    if (!made.length) return CANCELLED;
-    for (const f of made) {
-      f.select = true;
-      const beside = new Set(bm.faceEdges(f).flatMap((e) => bm.facesOfEdge(e)).filter((g) => g !== f));
-      // A filled loop looks as the first of the faces beside it; where there are none, it turns against its edges
-      const [next] = filled ? bm.faces.all.filter((g) => beside.has(g)) : beside;
-      if (next) {
-        f.smooth = next.smooth;
-        if (filled) f.materialIndex = next.materialIndex;
-      } else if (open.length) {
-        const [last, first, ...rest] = f.verts;
-        if (first && last) bm.setFaceVerts(f, [first, last, ...rest.reverse()]);
-      }
-      copyUvs(bm, f);
-    }
-    return FINISHED;
+    const chosen = <T extends BMElem>(of: readonly T[]) => of.filter((x) => x.select);
+    const made = contextualCreate(bm, { verts: chosen(bm.verts.all), edges: chosen(bm.edges.all), faces: chosen(bm.faces.all) }, 0, false).filter((x) => !x.select);
+    for (const x of made) x.select = true;
+    return made.length ? FINISHED : CANCELLED;
   }),
   'mesh.extrude_region': edit((bm, a, s) => {
     extrudeSelected(bm, a, s.blend.selectMode);

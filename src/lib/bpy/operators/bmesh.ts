@@ -1,20 +1,26 @@
 // bmesh.ops
 import type { Session } from '../api';
+import { beautifyFill, type BeautifyMethod } from '../beautify';
 import { bevel } from '../bevel';
 import { bisectPlane } from '../bisect';
 import { BMEdge, BMesh, BMFace, BMVert, deleteGeom, recalcFaceNormals, removeDoubles, weldVerts, type BMElem, type DeleteContext } from '../bmesh';
+import { bridgeLoops } from '../bridge';
 import { carry } from '../carry';
+import { connectVerts } from '../connect';
+import { dissolveLimited, type Delimit } from '../dissolve-limit';
 import { dissolveEdges, dissolveFaces, dissolveVerts, splitEdges } from '../dissolve';
-import { closedLoops, fillLoops } from '../edit';
+import { closedLoops, contextualCreate, fillLoops } from '../edit';
 import { duplicate, extrudeDiscrete, extrudeEdges, extrudeFaceRegion, mirrorGeom, solidify } from '../extrude';
+import { gridFill } from '../grid-fill';
 import { fillHoles } from '../holes';
 import { convexHull } from '../hull';
 import { CENTERS, insetIndividual, insetRegion, poke, type Inset } from '../inset';
-import { f32, invert, mul, normalize, scaling, translation, type Mat4 } from '../math';
+import { add, at, f32, f32v, invert, mul, normalize, scaling, translation, type Mat4, type Vec3 } from '../math';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, type Fill } from '../primitives';
 import { BpyError, unsupported } from '../scene';
 import { spin } from '../spin';
 import { subdivideEdges } from '../subdivide';
+import { symmetrize } from '../symmetrize';
 import { triangulateFaces, type NgonMethod, type QuadMethod } from '../triangulate';
 import { OpArgs } from './args';
 
@@ -122,6 +128,12 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     dissolveEdges(bm, a.elems('edges', BMEdge), verts);
     return { region: [] };
   },
+  dissolve_limit: (s, bm, a) => {
+    const [verts, edges] = [a.elems('verts', BMVert), a.elems('edges', BMEdge)];
+    // Left out it is not the empty set
+    const delimit = a.kw.delimit === undefined ? new Set<Delimit>(['NORMAL']) : a.flags<Delimit>('delimit', ['NORMAL', 'MATERIAL', 'SEAM', 'SHARP', 'UV']);
+    return { region: out(s, dissolveLimited(bm, verts, edges, a.num('angle_limit', 0), a.bool('use_dissolve_boundaries', false), delimit)) };
+  },
   dissolve_faces: (s, bm, a) => ({ region: out(s, dissolveFaces(bm, a.elems('faces', BMFace), a.bool('use_verts', false)).sort(inOrder)) }),
   split_edges: (s, bm, a) => {
     a.elems('verts', BMVert);
@@ -201,6 +213,44 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     for (const k of ['custom_patterns', 'edge_percents']) a.onlyDefault(k, {}, plain);
     const r = subdivideEdges(bm, edges, a.int('cuts', 0), a.bool('use_grid_fill', false));
     return { geom_inner: out(s, r.inner), geom_split: out(s, r.split), geom: out(s, r.geom) };
+  },
+  bridge_loops: (s, bm, a) => {
+    const r = bridgeLoops(bm, a.elems('edges', BMEdge), { pairs: a.bool('use_pairs', false), cyclic: a.bool('use_cyclic', false), merge: a.bool('use_merge', false) ? a.num('merge_factor', 0) : undefined, twist: a.int('twist_offset', 0) });
+    a.any('merge_factor');
+    return { faces: out(s, r.faces), edges: out(s, r.edges) };
+  },
+  grid_fill: (s, bm, a) => ({ faces: out(s, gridFill(bm, a.elems('edges', BMEdge), { material: a.int('mat_nr', 0), smooth: a.bool('use_smooth', false), simple: a.bool('use_interp_simple', false) })) }),
+  connect_verts: (s, bm, a) => ({ edges: out(s, connectVerts(bm, a.elems('verts', BMVert), new Set(a.elems('faces_exclude', BMFace)), a.bool('check_degenerate', false))) }),
+  beautify_fill: (s, bm, a) => {
+    if (a.bool('use_restrict_tag', false)) throw unsupported('bmesh.ops.beautify_fill(use_restrict_tag=True)', 'Give only the edges that may turn.');
+    const faces = new Set(a.elems('faces', BMFace));
+    const r = beautifyFill(bm, a.elems('edges', BMEdge).filter((e) => bm.facesOfEdge(e).every((f) => faces.has(f))), a.enum<BeautifyMethod>('method', ['AREA', 'ANGLE'], 'AREA'));
+    return { geom: out(s, [...r.edges.sort(inOrder), ...r.faces.sort(inOrder)]) };
+  },
+  smooth_vert: (_s, _bm, a) => {
+    const [factor, clip] = [a.num('factor', 0), a.num('clip_dist', 0)];
+    const axes = ['x', 'y', 'z'].map((k) => ({ on: a.bool(`use_axis_${k}`, false), mirror: a.bool(`mirror_clip_${k}`, false) }));
+    const moves = a.elems('verts', BMVert).map((v): [BMVert, number[]] => {
+      const n = v.edges.length;
+      const middle = v.edges.reduce<Vec3>((sum, e) => add(sum, e.other(v).co), [0, 0, 0]);
+      return [v, v.co.map((x, k) => {
+        const { on, mirror } = axes[k] ?? { on: false, mirror: false };
+        const to = n ? x + (at(middle, k) / n - x) * factor : x;
+        return !on ? x : mirror && Math.abs(x) <= clip ? 0 : to;
+      })];
+    });
+    for (const [v, [x = 0, y = 0, z = 0]] of moves) v.co = f32v([x, y, z]);
+    return {};
+  },
+  contextual_create: (s, bm, a) => {
+    const geom = a.geom('geom');
+    const of = <T extends BMElem>(kind: new (...x: never[]) => T) => geom.filter((x): x is T => x instanceof kind).sort(inOrder);
+    const made = contextualCreate(bm, { verts: of(BMVert), edges: of(BMEdge), faces: of(BMFace) }, a.int('mat_nr', 0), a.bool('use_smooth', false));
+    return { faces: out(s, made.filter((x) => x instanceof BMFace).sort(inOrder)), edges: out(s, made.filter((x) => x instanceof BMEdge)) };
+  },
+  symmetrize: (s, bm, a) => {
+    keysAlone(bm, a);
+    return { geom: out(s, symmetrize(bm, a.geom('input'), a.enum('direction', ['-X', '-Y', '-Z', 'X', 'Y', 'Z'], '-X'), a.num('dist', 0))) };
   },
   duplicate: (s, bm, a) => {
     const dest = a.take('dest');

@@ -78,6 +78,13 @@ export class OpArgs {
     if (!supported.includes(e)) throw unsupported(`${this.op}(${name}='${e}')`, `Supported: ${supported.map((x) => `'${x}'`).join(', ')}.`);
     return e;
   }
+  /** A set of an enum's values */
+  flags<T extends string>(name: string, items: readonly T[]): Set<T> {
+    const v = this.take(name);
+    if (v === undefined) return new Set();
+    if (!Array.isArray(v)) throw new BpyError('TypeError', `${this.what(name)} expected a set of strings`);
+    return new Set(v.map((x) => enumOf(x, items, this.what(name))));
+  }
   /** An argument Blender has that this takes only at its default */
   onlyDefault(name: string, d: unknown, hint: string): void {
     const v = this.take(name);

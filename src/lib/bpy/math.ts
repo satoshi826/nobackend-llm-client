@@ -43,11 +43,18 @@ export const cornerWeight = (a: Vec3, b: Vec3): number => {
   return d < 0 ? Math.PI - w : w;
 };
 
+/** 32-bit vectors' dot product */
+export const dot32 = (a: Vec3, b: Vec3): number => f32(f32(f32(a[0] * b[0]) + f32(a[1] * b[1])) + f32(a[2] * b[2]));
+/** The angle between two 32-bit unit vectors, by the length of what is between them */
+export const angle32 = (a: Vec3, b: Vec3): number => {
+  const apart = (d: Vec3): number => f32(2 * f32(Math.asin(Math.min(1, f32(f32(Math.sqrt(dot32(d, d))) / 2)))));
+  return dot32(a, b) >= 0 ? apart(f32v(sub(a, b))) : f32(f32(Math.PI) - apart(f32v([a[0] + b[0], a[1] + b[1], a[2] + b[2]])));
+};
 /** The length of a 32-bit vector, squared */
-const square = ([x, y, z]: Vec3): number => f32(f32(f32(x * x) + f32(y * y)) + f32(z * z));
+export const square = ([x, y, z]: Vec3): number => f32(f32(f32(x * x) + f32(y * y)) + f32(z * z));
 /** 32-bit vectors' difference and cross product */
 export const sub32 = (a: Vec3, b: Vec3): Vec3 => [f32(a[0] - b[0]), f32(a[1] - b[1]), f32(a[2] - b[2])];
-const cross32 = (a: Vec3, b: Vec3): Vec3 => [f32(f32(a[1] * b[2]) - f32(a[2] * b[1])), f32(f32(a[2] * b[0]) - f32(a[0] * b[2])), f32(f32(a[0] * b[1]) - f32(a[1] * b[0]))];
+export const cross32 = (a: Vec3, b: Vec3): Vec3 => [f32(f32(a[1] * b[2]) - f32(a[2] * b[1])), f32(f32(a[2] * b[0]) - f32(a[0] * b[2])), f32(f32(a[0] * b[1]) - f32(a[1] * b[0]))];
 
 /** Newell's sum over a polygon's corners: along its normal, twice its area long */
 export function newell(vs: Vec3[]): Vec3 {
@@ -83,12 +90,10 @@ export function polygonArea(vs: Vec3[]): number {
   const [a, b, c] = vs;
   return length32(vs.length === 3 && a && b && c ? cross32(sub32(a, b), sub32(b, c)) : newell(vs)) / 2;
 }
+/** 32-bit vectors added up, each times the same factor */
+export const sum32 = (vs: Vec3[], part: number): Vec3 => vs.reduce<Vec3>((c, v) => [f32(c[0] + f32(v[0] * part)), f32(c[1] + f32(v[1] * part)), f32(c[2] + f32(v[2] * part))], [0, 0, 0]);
 /** The mean of a polygon's corners */
-export function polygonCenter(vs: Vec3[]): Vec3 {
-  const n = vs.length;
-  const sum = (part: number) => vs.reduce<Vec3>((c, v) => [f32(c[0] + f32(v[0] * part)), f32(c[1] + f32(v[1] * part)), f32(c[2] + f32(v[2] * part))], [0, 0, 0]);
-  return n === 3 ? f32v(scale(sum(1), 1 / 3)) : sum(f32(1 / n));
-}
+export const polygonCenter = (vs: Vec3[]): Vec3 => (vs.length === 3 ? f32v(scale(sum32(vs, 1), 1 / 3)) : sum32(vs, f32(1 / vs.length)));
 
 export const identity = (): Mat4 => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 

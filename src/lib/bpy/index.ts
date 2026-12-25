@@ -7,6 +7,7 @@ import type { Forget } from './loans';
 import { isManifoldLib, setManifold, type ManifoldLib } from './mod-boolean';
 import { setZlib, type ZlibHost } from './png';
 import { setFont } from './text';
+import { setJpeg, type EncodeJpeg } from './image-file';
 import rt from './python/_bpy_rt.py?raw';
 import elements from './python/_bpy_elements.py?raw';
 import idprop from './python/_bpy_idprop.py?raw';
@@ -85,6 +86,8 @@ export interface BpyParts {
   manifold?: ManifoldLib;
   /** The letters of text objects (src/lib/sandbox/bpy-letters.json) */
   font?: string;
+  /** Makes a JPEG (sandbox/jpeg.ts) */
+  jpeg?: EncodeJpeg;
   /** Told what the core begins that may take long, and what it is back at after it: nothing can stop it within */
   doing?: (what: string | undefined) => void;
   /** The most bytes the files a script has bpy write may hold together (none: any) */
@@ -92,9 +95,10 @@ export interface BpyParts {
 }
 
 /** Installs the modules and a fresh session (Blender's startup scene); returns the session */
-export function installBpy(py: PyodideLike, { manifold, font, doing, writeMax }: BpyParts): Session {
+export function installBpy(py: PyodideLike, { manifold, font, jpeg, doing, writeMax }: BpyParts): Session {
   if (manifold) setManifold(manifold);
   setFont(font);
+  setJpeg(jpeg);
   setTell(doing);
   setZlib(py);
   const session = new Session(writeMax);

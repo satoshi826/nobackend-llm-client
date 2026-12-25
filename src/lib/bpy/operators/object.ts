@@ -14,7 +14,7 @@ import { addShape, removeShape } from '../shapes';
 import { parentPlace } from '../stands';
 import { voxelRemesh } from '../voxel-remesh';
 import { OpArgs } from './args';
-import { addObject, CANCELLED, FINISHED, pollFailed, type OpFn } from './operator';
+import { addObject, CANCELLED, FINISHED, PASS_THROUGH, pollFailed, type OpFn } from './operator';
 
 /** What an operator does to every selected mesh object */
 function selectedMeshes(s: Session, run: (o: Obj, me: Mesh) => void): string[] {
@@ -54,7 +54,8 @@ export const OBJECT_OPS: Record<string, OpFn> = {
   'object.select_all': (s, a) => {
     const action = a.enum('action', ['TOGGLE', 'SELECT', 'DESELECT', 'INVERT'], 'TOGGLE');
     const b = s.blend;
-    const objs = b.sceneObjects().filter((o) => !o.hidden && !o.hideViewport);
+    const objs = b.visibleObjects();
+    if (!objs.length) return PASS_THROUGH;
     const sel = b.viewLayer.selected;
     const mode = action === 'TOGGLE' ? (objs.some((o) => sel.has(o)) ? 'DESELECT' : 'SELECT') : action;
     for (const o of objs) {
@@ -284,6 +285,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     const o = s.blend.viewLayer.active;
     if (!o) throw pollFailed('object.mode_set');
     const want = toggle && mode === o.mode ? 'OBJECT' : mode === 'EDIT' || mode === 'POSE' ? mode : 'OBJECT';
+    if (want !== 'OBJECT' && o.hideViewport) throw new BpyError('RuntimeError', 'Operator bpy.ops.object.mode_set.poll() Cannot edit hidden object');
     if (want === 'EDIT' && !(o.data instanceof Armature)) {
       if (!(o.data instanceof Mesh)) throw unsupported(`Edit mode on a ${o.type.toLowerCase()} object`, 'Edit mode works on meshes and armatures here.');
       if (o.mode !== 'EDIT') flushSelect(o.data.data, s.blend.selectMode);

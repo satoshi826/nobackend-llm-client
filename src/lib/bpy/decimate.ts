@@ -47,6 +47,7 @@ export function decimate(me: MeshData, s: Settings): MeshData {
   out.addFaces(faces.map((f) => f.verts.map((v) => index.get(v) ?? 0)));
   out.uvLayers = me.uvLayers.map((l, k) => new UvLayer(l.name, faces.flatMap((f) => f.uv[k] ?? [])));
   out.activeUv = me.activeUv;
+  out.renderUv = me.renderUv;
   out.sharpFace = faces.map((f) => at(me.sharpFace, f.face));
   out.materialIndex = faces.map((f) => at(me.materialIndex, f.face));
   out.calcEdges();

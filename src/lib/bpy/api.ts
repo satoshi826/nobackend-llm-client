@@ -280,7 +280,7 @@ export class Session {
   private collection(ref: Ref, name: string, op: string, raw: unknown[]): unknown {
     const list = this.list(ref, name);
     const a = raw.map((x) => this.arg(x));
-    const every = Array.from({ length: op === 'all' || op === 'keys' ? list.size : 0 }, (_, i) => i);
+    const every = Array.from({ length: op === 'all' || op === 'keys' || op === 'find' ? list.size : 0 }, (_, i) => i);
     switch (op) {
       case 'len':
         return list.size;
@@ -304,7 +304,7 @@ export class Session {
         return i < 0 ? raw[1] : list.item(i);
       }
       case 'find':
-        return find(list, str(a[0], 'key'));
+        return every.map((i) => list.key?.(i)).indexOf(str(a[0], 'key'));
       case 'contains':
         // A name and the library it is linked from: only bpy.data has such keys, and nothing here is linked
         if (Array.isArray(a[0])) {
@@ -404,7 +404,7 @@ export class Session {
       case 'selected_objects':
         return b.selectedObjects().map((o) => this.id(o));
       case 'visible_objects':
-        return b.sceneObjects().filter((o) => !o.hidden && !o.hideViewport).map((o) => this.id(o));
+        return b.visibleObjects().map((o) => this.id(o));
       case 'scene':
         return this.id(b.scene);
       case 'collection':
@@ -449,7 +449,7 @@ const ofBmesh = (o: object): boolean => o instanceof BMVert || o instanceof BMFa
 
 /** By name, else by identifier (a node socket's) */
 function find(list: List, key: string): number {
-  for (const name of [list.key, list.alias]) for (let i = 0; name && i < list.size; i++) if (name(i) === key) return i;
+  for (const name of [list.key, list.alias]) for (let i = 0; name && i < list.size; i++) if (name(i) === key && (list.on?.(i) ?? true)) return i;
   return -1;
 }
 

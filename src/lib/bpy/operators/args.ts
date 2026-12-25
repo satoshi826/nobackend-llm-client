@@ -83,7 +83,9 @@ export class OpArgs {
     const v = this.take(name);
     if (v === undefined) return new Set();
     if (!Array.isArray(v)) throw new BpyError('TypeError', `${this.what(name)} expected a set of strings`);
-    return new Set(v.map((x) => enumOf(x, items, this.what(name))));
+    const given: unknown[] = v;
+    for (const x of given) if (typeof x === 'string' && !items.some((i) => i === x)) throw new BpyError('ValueError', `Converting py args to operator properties: enum "${x}" not found in (${items.map((i) => `'${i}'`).join(', ')})`);
+    return new Set(given.map((x) => enumOf(x, items, this.what(name))));
   }
   /** An argument Blender has that this takes only at its default */
   onlyDefault(name: string, d: unknown, hint: string): void {

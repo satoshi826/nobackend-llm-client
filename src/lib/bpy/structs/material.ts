@@ -1,10 +1,10 @@
 // Materials: their nodes, sockets and color ramps, with the images and textures
-import { pixelsOf } from '../image-file';
+import { channelsOf, encodePicture, jpegQuality, pixelsOf, readImage } from '../image-file';
 import { at, f32 } from '../math';
 import { missing, titled } from '../rna';
-import { BpyError, copyInto, ID, Image, linkedInput, Material, NODE_TYPES, NodeGroup, numbered, ShaderNode, unsupported, type Curve, type Mesh, type NodeLink, type RampStop, type SocketType, type SocketValue, type Texture, type World } from '../scene';
+import { BpyError, COLORSPACES, copyInto, ID, Image, linkedInput, Material, NODE_TYPES, NodeGroup, numbered, ShaderNode, unsupported, type Curve, type Mesh, type NodeLink, type RampStop, type SocketType, type SocketValue, type Texture, type World } from '../scene';
 import { textureAt } from '../texture';
-import { argument, ASSIGN, bool, decimal, enumOf, floats, fromBase64, int, mathValue, num, pointer, refOf, str, toBase64, vec3, type Ref } from '../values';
+import { argument, ASSIGN, bool, decimal, enumOf, floats, fromBase64, int, mathValue, num, pointer, pyType, refOf, str, toBase64, vec3, type Ref } from '../values';
 import { always, choice, color, datablock, fixed, flag, float, ids, integer, itemOf, nothing, objects, ofKind, onlyAs, places, text, type List, type Place, type Prop, type Props, type Struct } from './struct';
 
 const TEXTURES = ['NONE', 'BLEND', 'CLOUDS', 'DISTORTED_NOISE', 'IMAGE', 'MAGIC', 'MARBLE', 'MUSGRAVE', 'NOISE', 'STUCCI', 'VORONOI', 'WOOD'];
@@ -31,23 +31,10 @@ const socketRef = (p: Place, v: unknown): { node: ShaderNode; i: number; output:
   if (!r || !(node instanceof ShaderNode)) throw new BpyError('TypeError', 'NodeLinks.new(): error with argument 1, "input" - Function.input expected a NodeSocket type');
   return { node, i: r.i ?? 0, output: r.j === 1 };
 };
-/** Math operations of one number, and those of three */
-const UNARY = new Set('SQRT INVERSE_SQRT ABSOLUTE EXPONENT SIGN ROUND FLOOR CEIL TRUNC FRACT SINE COSINE TANGENT ARCSINE ARCCOSINE ARCTANGENT SINH COSH TANH RADIANS DEGREES'.split(' '));
-const TERNARY = new Set('MULTIPLY_ADD COMPARE SMOOTH_MIN SMOOTH_MAX WRAP'.split(' '));
-/** What a Mix node's sockets of each kind of data end in */
-const MIXED: Record<string, string> = { FLOAT: '_Float', VECTOR: '_Vector', RGBA: '_Color' };
-/** Whether a socket is there in what its node is set to do */
-function inUse({ idname, props }: ShaderNode, { id, off }: SocketType): boolean {
-  const operation = String(props.get('operation'));
-  if (idname === 'ShaderNodeMath') return id === 'Value' || (id === 'Value_001' ? !UNARY.has(operation) : TERNARY.has(operation));
-  if (idname !== 'ShaderNodeMix') return !off;
-  const kind = String(props.get('data_type'));
-  if (id.startsWith('Factor')) return id === (kind === 'VECTOR' && props.get('factor_mode') === 'NON_UNIFORM' ? 'Factor_Vector' : 'Factor_Float');
-  return id.endsWith(MIXED[kind] ?? '_Rotation');
-}
-
 const socket = (o: ShaderNode, { i = 0, j }: Pick<Ref, 'i' | 'j'>): SocketType | undefined => (j === 1 ? o.kind.outputs : o.kind.inputs)[i];
-const sockets = (p: Place, o: ShaderNode, list: SocketType[], j: number): List => ({ size: list.length, item: (i) => p.s.ref(o, 'NodeSocket', i, j), key: (i) => list[i]?.n ?? '', alias: (i) => list[i]?.id });
+/** Nodes whose sockets are not found by their identifiers */
+const BY_NAME = new Set(['ShaderNodeMix', 'ShaderNodeMapRange']);
+const sockets = (p: Place, o: ShaderNode, list: SocketType[], j: number): List => ({ size: list.length, item: (i) => p.s.ref(o, 'NodeSocket', i, j), key: (i) => list[i]?.n ?? '', alias: (i) => (BY_NAME.has(o.idname) ? undefined : list[i]?.id), on: (i) => !!list[i] && o.isOn(list[i]) });
 /** The material or world whose tree a node is in */
 const treeOf = (p: Place, n: ShaderNode): Material | World | undefined => [...p.s.blend.materials, ...p.s.blend.worlds].find((m) => m.nodes.includes(n));
 const isLinked = (p: Place, n: ShaderNode, id: string, output: boolean): boolean => {
@@ -61,7 +48,10 @@ const socketType = (k: SocketType | undefined): string => `NodeSocket${SOCKETS[k
 
 /** A value given to a socket, as the one it had is */
 const socketValue = (k: SocketType, old: SocketValue, v: unknown, p: Place): SocketValue =>
-  Array.isArray(old) ? floats(v, old.length, ASSIGN) : typeof old === 'boolean' ? bool(v, p.what, p.float) : typeof old === 'string' ? str(v, p.what) : k.t === 'INT' ? int(v, p.what, p.float) : f32(num(v, p.what));
+  Array.isArray(old) ? floats(v, old.length, ASSIGN).map((x) => (k.t === 'RGBA' ? Math.max(0, x) : x)) : typeof old === 'boolean' ? bool(v, p.what, p.float) : typeof old === 'string' ? str(v, p.what) : k.t === 'INT' ? int(v, p.what, p.float) : f32(num(v, p.what));
+
+/** A number kept between the least and the most a setting takes */
+const within = ({ min = -Infinity, max = Infinity }: { min?: number; max?: number }, v: number): number => Math.min(max, Math.max(min, v));
 
 /** The settings of every node type (shader-nodes.json): each node answers those of its own type */
 const nodeSettings: Props<ShaderNode> = Object.fromEntries(
@@ -76,7 +66,7 @@ const nodeSettings: Props<ShaderNode> = Object.fromEntries(
       set: (o, v, { what }) => {
         const p = o.kind.props[k];
         if (!p) throw missing(o.idname, k);
-        o.props.set(k, p.t === 'enum' ? enumOf(v, p.items ?? [], ASSIGN) : p.t === 'string' ? str(v, what) : p.t === 'image' ? pointer(v, Image, 'Image', what) : p.t === 'bool' ? bool(v, what) : p.t === 'int' ? int(v, what) : f32(num(v, what)));
+        o.props.set(k, p.t === 'enum' ? enumOf(v, p.items ?? [], ASSIGN) : p.t === 'string' ? str(v, what) : p.t === 'image' ? pointer(v, Image, 'Image', what) : p.t === 'boolean' ? bool(v, what) : p.t === 'int' ? within(p, int(v, what)) : within(p, f32(num(v, what))));
       }
     }
   ])
@@ -150,6 +140,15 @@ export const materialStructs = {
             const n = new ShaderNode(numbered(kind.name, (x) => o.nodes.some((y) => y.name === x)), type);
             o.nodes.push(n);
             return ref(n);
+          },
+          active: () => (o.activeNode && o.nodes.includes(o.activeNode) ? ref(o.activeNode) : null),
+          set: (a) => {
+            const node = a[1];
+            if (node !== null && !(node instanceof ShaderNode)) throw new BpyError('TypeError', `${ASSIGN} Nodes.active expected a Node type, not ${pyType(node)}`);
+            if (node && !o.nodes.includes(node)) throw new BpyError('RuntimeError', `Error: Node '${node.name}' not found in node tree`);
+            o.activeNode = node;
+            if (node) node.select = true;
+            if (node?.isTexture) o.activeTexture = node;
           },
           remove: (a) => {
             const n = a[0];
@@ -248,6 +247,7 @@ export const materialStructs = {
     props: {
       name: { get: (o) => o.name, set: (o, v, p) => (o.name = numbered(str(v, p.what), (n) => treeOf(p, o)?.nodes.some((x) => x !== o && x.name === n) ?? false)) },
       label: text('label'),
+      select: flag('select'),
       bl_idname: { get: (o) => o.idname },
       type: { get: (o) => o.kind.type },
       location: {
@@ -288,10 +288,16 @@ export const materialStructs = {
       enabled: {
         get: (o, p) => {
           const k = socket(o, p);
-          return k !== undefined && inUse(o, k);
+          return k !== undefined && o.isOn(k);
         }
       },
       is_output: { get: (_o, p) => p.j === 1 },
+      links: {
+        get: (o, p) => {
+          const id = socket(o, p)?.id;
+          return (treeOf(p, o)?.links ?? []).filter((l) => (p.j === 1 ? l.from === o && l.fromSocket === id : l.to === o && l.toSocket === id)).map((l) => p.s.ref(l, 'NodeLink'));
+        }
+      },
       is_linked: { get: (o, p) => isLinked(p, o, socket(o, p)?.id ?? '', p.j === 1) },
       type: { get: (o, p) => socket(o, p)?.t ?? '' },
       node: { get: (o, p) => p.s.ref(o, 'ShaderNode') },
@@ -370,10 +376,9 @@ export const materialStructs = {
       position: {
         get: (o, p) => o.ramp?.stops[p.i]?.position ?? 0,
         set: (o, v, p) => {
-          const stops = o.ramp?.stops ?? [];
-          const stop = stops[p.i];
+          // They are put in order when the next one is made
+          const stop = o.ramp?.stops[p.i];
           if (stop) stop.position = f32(Math.min(1, Math.max(0, num(v, p.what))));
-          sortStops(stops);
         }
       },
       color: {
@@ -397,12 +402,16 @@ export const materialStructs = {
     props: {
       size: { get: (o, p) => p.bound('Array', [o.width, o.height]) },
       channels: always(4),
-      depth: { get: (o) => o.file?.depth ?? (o.alpha ? 32 : 24) },
-      is_float: { get: (o) => (o.file?.depth ?? 0) > 32 },
+      depth: { get: (o) => o.file?.depth ?? (o.alpha ? 32 : 24) * (o.float ? 4 : 1) },
+      is_float: { get: (o) => o.float || (o.file?.depth ?? 0) > 32 },
       ...Object.fromEntries(['filepath', 'filepath_raw'].map((k): [string, Prop<Image>] => [k, {
         get: (o) => o.path,
-        set: (_o, v) => {
-          throw unsupported(`image.${k} = '${str(v, ASSIGN)}'`, 'Read a picture with bpy.data.images.load(path); export_scene.gltf writes the images its materials use into the file.');
+        set: (o, v, p) => {
+          if (o.file) throw unsupported(`image.${k} = '${str(v, ASSIGN)}' of an image that has a file`, 'Read another picture with bpy.data.images.load(path); save this one elsewhere with image.save(filepath=path).');
+          o.path = str(v, ASSIGN);
+          if (k === 'filepath_raw') return;
+          if (o.dirty) p.s.messages.push(`Warning: image.filepath = ... emptied "${o.name}", as in Blender: what was baked or drawn in it is gone. Set image.filepath_raw before image.save().`);
+          o.reload();
         }
       }])),
       has_data: always(true),
@@ -410,10 +419,11 @@ export const materialStructs = {
       source: { get: (o) => (o.packed || o.file ? 'FILE' : 'GENERATED') },
       type: { get: (o) => (o.packed || o.file ? 'IMAGE' : 'UV_TEST') },
       file_format: {
-        get: (o) => o.file?.format ?? 'PNG',
+        get: (o) => o.format ?? o.file?.format ?? 'PNG',
         set: (o, v) => {
           const f = str(v, ASSIGN);
-          if (f !== (o.file?.format ?? 'PNG')) throw unsupported(`image.file_format = '${f}'`, 'Leave it: a picture from a file goes into the glTF as it is, another as PNG.');
+          if (f !== 'PNG' && f !== 'JPEG') throw unsupported(`image.file_format = '${f}'`, "Use 'PNG' or 'JPEG'.");
+          o.format = f;
         }
       },
       alpha_mode: {
@@ -440,19 +450,30 @@ export const materialStructs = {
         }
         delete o.file;
         o.held = false;
-        o.packed = o.alpha ? o.pixels.slice() : o.pixels.map((x, i) => (i % 4 === 3 ? 255 : x));
+        o.packed = o.alpha ? o.pixels.slice() : o.pixels.map((x, i) => (i % 4 === 3 ? (o.float ? 1 : 255) : x));
         o.dirty = false;
       },
       update: nothing,
       // The pixels as bytes, whose floats Python has as an array
-      pixels_get: (o) => toBase64(new Uint8Array(Float32Array.from(pixelsOf(o), (x) => x / 255).buffer)),
+      pixels_get: (o) => toBase64(new Uint8Array((o.pixels instanceof Float32Array ? o.pixels.slice() : Float32Array.from(pixelsOf(o), (x) => x / 255)).buffer)),
       pixels_set: (o, a) => {
         const v = new Float32Array(fromBase64(str(a[0], 'pixels')).buffer);
-        o.pixels = Uint8Array.from(v, (x) => Math.round(f32(Math.min(1, Math.max(0, x)) * 255)));
+        o.pixels = o.float ? v : Uint8Array.from(v, (x) => Math.round(f32(Math.min(1, Math.max(0, x)) * 255)));
         o.dirty = true;
       },
-      ...Object.fromEntries(['save', 'save_render', 'reload', 'scale'].map((k) => [k, () => {
-        throw unsupported(`Image.${k}()`, k === 'scale' ? 'Make the image at the size it needs.' : 'export_scene.gltf writes the images its materials use into the file.');
+      save: (o, _a, { filepath, quality, save_copy }, { s }) => {
+        const path = filepath === undefined ? o.path : str(filepath, 'filepath');
+        if (!path) throw new BpyError('RuntimeError', `Error: Image '${o.name}' could not be saved to ''`);
+        const format = o.format ?? o.file?.format ?? 'PNG';
+        const { unchanged } = o;
+        const bytes = unchanged?.format === format ? unchanged.bytes : encodePicture(o.width, o.height, channelsOf(o), format === 'JPEG' ? { quality: jpegQuality(quality === undefined ? 0 : int(quality, 'quality')) } : undefined).bytes;
+        s.write([{ path: path.startsWith('//') ? s.mainfile.replace(/[^/]*$/, '') + path.slice(2) : path, bytes }]);
+        if (save_copy === true) return;
+        o.file = readImage(bytes)?.file;
+        o.dirty = false;
+      },
+      ...Object.fromEntries(['save_render', 'reload', 'scale'].map((k) => [k, () => {
+        throw unsupported(`Image.${k}()`, k === 'scale' ? 'Make the image at the size it needs.' : k === 'reload' ? 'Read the picture again with bpy.data.images.load(path).' : 'Use image.save(filepath=path).');
       }]))
     }
   }),
@@ -462,8 +483,9 @@ export const materialStructs = {
       name: {
         get: (o) => o.colorspace,
         set: (o, v) => {
-          if (v !== 'sRGB' && v !== 'Non-Color') throw unsupported(`colorspace_settings.name = ${JSON.stringify(v)}`, "Use 'sRGB' for colors and 'Non-Color' for data.");
-          o.colorspace = v;
+          const space = COLORSPACES.find((x) => x === v);
+          if (!space) throw unsupported(`colorspace_settings.name = ${JSON.stringify(v)}`, "Use 'sRGB' for colors and 'Non-Color' for data.");
+          o.colorspace = space;
           o.reload();
         }
       }

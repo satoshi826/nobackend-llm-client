@@ -7,14 +7,14 @@ import type { ColorAttribute } from './colors';
 import { curveToMesh } from './curve-mesh';
 import { animationsJson, DEFAULT_ANIMATION, type AnimationOptions, type Trs } from './gltf-animation';
 import { glb, range, Writer } from './gltf-buffer';
-import { materialJson, namesUvs, Textures, usedColors } from './gltf-material';
+import { materialJson, namesUvs, Textures, usedColors, type UvMaps } from './gltf-material';
 import { DEFAULT_SKIN, influences, Rig, rigOf, TO_GLTF, type SkinOptions } from './gltf-skin';
 import { arr, numOr, obj, type Json } from './gltfread';
 import { at, decompose, det3, f32, identity, invert, mul, mulQuat, normalize, normalizeQuat, normalMatrix, quatToMat, sub, transformDir, type Mat4, type Quat, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 import { evaluatedMesh, materialSlots } from './modifiers';
 import { triangulate } from './polyfill';
-import { Armature, Camera, Curve, ID, Light, Mesh, type Blend, type Material, type Obj } from './scene';
+import { Armature, Camera, copyInto, Curve, ID, Light, Material, Mesh, type Blend, type Image, type Obj } from './scene';
 import { openedAt, type ShapeKey } from './shapes';
 import { atOnce } from './stands';
 import { plain, toBase64 } from './values';
@@ -30,6 +30,8 @@ export interface ExportOptions {
   extras: boolean;
   copyright: string;
   materials: 'EXPORT' | 'PLACEHOLDER' | 'NONE';
+  /** AUTO: as their files are, the others as PNG. JPEG: those without alpha, at a quality from 0 to 1 */
+  images: { format: 'AUTO' | 'JPEG' | 'NONE'; quality: number };
   normals: boolean;
   texcoords: boolean;
   lighting: LightingMode;
@@ -67,6 +69,7 @@ export const DEFAULT_EXPORT: ExportOptions = {
   extras: false,
   copyright: '',
   materials: 'EXPORT',
+  images: { format: 'AUTO', quality: 0.75 },
   normals: true,
   texcoords: true,
   // Not Blender's default (SPEC): a sun of 3 would be 2049 lux, which viewers without exposure control show as white
@@ -102,13 +105,14 @@ export interface ExportedFile {
 }
 
 /** Exports the scene; the main file's name is given for the separate buffer's URI, and what evaluates an object's modifiers */
-export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, evaluate = evaluatedMesh): ExportedFile[] {
+export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, evaluate = evaluatedMesh, drawn = new Map<Image, number>()): ExportedFile[] {
   const w = new Writer();
   // A camera or light is left out when cameras or lights are not exported, as Blender's exporter does: its children
   // become roots
+  const shown = blend.visibleObjects();
   const objects = blend
     .sceneObjects()
-    .filter((o) => (!opt.useSelection || blend.viewLayer.selected.has(o)) && (!opt.useVisible || (!o.hidden && !o.hideViewport)))
+    .filter((o) => (!opt.useSelection || blend.viewLayer.selected.has(o)) && (!opt.useVisible || shown.includes(o)))
     .filter((o) => !(o.type === 'CAMERA' && !opt.cameras) && !(o.type === 'LIGHT' && !opt.lights));
   const exported = new Set(objects);
   const nodes: Json[] = [];
@@ -118,7 +122,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   const lights: Json[] = [];
   const used = new Set<string>();
   const materialIndex = new Map<string, number>();
-  const textures = new Textures((file) => w.bytes(file), used);
+  const textures = new Textures((file) => w.bytes(file), used, drawn, opt.images.format === 'JPEG' ? opt.images : undefined);
   const meshCache = new Map<string, number>();
   /** The ids of the shape keys a mesh of the file has as morph targets, by its index */
   const morphs = new Map<number, number[]>();
@@ -144,11 +148,13 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     return rig && o.parentType === 'BONE' ? rig.nearest(rig.armature.bones.find((b) => b.name === o.parentBone)) : undefined;
   };
 
-  const material = (m: Material, uvs: string[]): number => {
-    const key = `${blend.materials.indexOf(m)}|${namesUvs(m) ? uvs.join('\0') : ''}`;
+  const material = (m: Material, uvs: UvMaps): number => {
+    const key = `${blend.materials.indexOf(m)}|${uvs.shown}${namesUvs(m) ? uvs.names.join('\0') : ''}`;
     const have = materialIndex.get(key);
     if (have !== undefined) return have;
-    const json = materialJson(m, used, textures, uvs);
+    const plain = opt.images.format === 'NONE';
+    const json = materialJson(plain ? withoutImages(m) : m, used, textures, uvs);
+    if (plain && m.links.some((l) => l.from.idname === 'ShaderNodeTexImage' && l.toSocket === 'Alpha' && l.to === m.surfaceBsdf())) json.alphaMode ??= 'BLEND';
     addExtras(json, m, opt);
     materials.push(json);
     materialIndex.set(key, materials.length - 1);
@@ -367,7 +373,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
 const byName = (a: Obj, b: Obj) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 /** The mesh's primitives, one per material slot used, its corners shared where position, normal and UVs agree. Targets: the same mesh with its vertices where its shape keys have them */
-function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions, w: Writer, material: (m: Material, uvs: string[]) => number, skin: { joint: number; weight: number }[][] = [], targets: MeshData[] = []): Json[] {
+function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions, w: Writer, material: (m: Material, uvs: UvMaps) => number, skin: { joint: number; weight: number }[][] = [], targets: MeshData[] = []): Json[] {
   if (!me.faceCount) return [];
   const normals = opt.normals ? me.cornerNormals() : [];
   const uvLayers = opt.texcoords ? me.uvLayers : [];
@@ -469,7 +475,7 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
       const turn = turned[t];
       return { POSITION: w.changes(moved, opt.morph.sparse, range(moved, 3)), ...(turn && { NORMAL: w.changes(turn, opt.morph.sparse) }) };
     });
-    if (m) prim.material = material(m, me.uvLayers.map((l) => l.name));
+    if (m) prim.material = material(m, { names: me.uvLayers.map((l) => l.name), shown: me.renderUv });
     out.push(prim);
   }
   return out;
@@ -509,6 +515,18 @@ function cameraJson(c: Camera, blend: Blend, opt: ExportOptions): Json {
   }
   addExtras(json, c, opt);
   return json;
+}
+
+/** A material without its images, as the exporter has it: a color input has its own value, and a number is 1 */
+function withoutImages(m: Material): Material {
+  const plain = copyInto(m, new Material());
+  plain.name = m.name;
+  plain.links = plain.links.filter((l) => {
+    if (l.from.idname !== 'ShaderNodeTexImage') return true;
+    if (typeof l.to.inputs.get(l.toSocket) === 'number') l.to.inputs.set(l.toSocket, 1);
+    return false;
+  });
+  return plain;
 }
 
 /** The exporter's yfov_blender_to_gltf */

@@ -9,6 +9,7 @@ import type { PyProxy } from 'pyodide/ffi';
 
 const isPyProxy = (v: unknown): v is PyProxy & { set(k: string, v: unknown): void } => typeof v === 'object' && v !== null && 'destroy' in v;
 import Manifold from 'manifold-3d';
+import { encodeJpeg } from '../../sandbox/jpeg';
 import { fieldsOf } from '../../src/lib/parse';
 import inter from '../../src/lib/sandbox/bpy-letters.json?raw';
 import { BPY_PATH, installBpy, isManifoldLib, type BpyParts, type ManifoldLib } from '../../src/lib/bpy/index';
@@ -23,7 +24,7 @@ async function loadManifold(): Promise<ManifoldLib> {
 
 /** What the app gives bpy (src/lib/sandbox/python.ts) */
 export async function loadParts(): Promise<BpyParts> {
-  return { manifold: await loadManifold(), font: inter };
+  return { manifold: await loadManifold(), font: inter, jpeg: encodeJpeg };
 }
 
 export const BLENDER = process.env.BLENDER ?? join(homedir(), 'Applications/Blender-5.3.0.app/Contents/MacOS/Blender');

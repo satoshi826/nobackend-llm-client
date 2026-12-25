@@ -41,6 +41,7 @@ function transfer(me: MeshData, tree: TriTree, out: MeshData): void {
   };
   out.uvLayers = me.uvLayers.map((l) => new UvLayer(l.name, ofCorners(l.uv, 2)));
   out.activeUv = me.activeUv;
+  out.renderUv = me.renderUv;
   out.colors = me.colors.map((c) => {
     const held = heldColors(c);
     const v = c.domain === 'POINT' ? spots.flatMap((spot) => mixed(held, 4, spot, vertex)) : ofCorners(held, 4);

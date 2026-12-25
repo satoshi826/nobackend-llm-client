@@ -165,6 +165,7 @@ function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData, simple
   // The mesh's own UV maps, then those only the others have
   out.uvLayers = [...new Set([self, ...sources.map((x) => x.me)].flatMap((x) => x.uvLayers.map((l) => l.name)))].map((name) => new UvLayer(name));
   out.activeUv = self.activeUv;
+  out.renderUv = self.renderUv;
   // The triangles of each source face, in the order they come
   const groups = new Map<number, number[]>();
   for (let t = 0; t < m.numTri; t++) {

@@ -5,7 +5,7 @@ import type { Row } from '../columns';
 import { at, f32, type Mat4, type Vec3 } from '../math';
 import { turnMode, type Placed } from '../placed';
 import { blenderHas, missing } from '../rna';
-import { BpyError, copyInto, unsupported, type Blend, type ID } from '../scene';
+import { BpyError, copyInto, ID, unsupported, type Blend } from '../scene';
 import { ASSIGN, bool, enumOf, floats, int, isRecord, mathValue, matrix, num, refOf, str, vec3, vec4, type MathValue, type Ref } from '../values';
 
 /** What Python asks about: a property, method or collection of what a reference names */
@@ -55,6 +55,8 @@ export interface List {
   key?: (i: number) => string;
   /** Another name an item is found by, after every key */
   alias?: (i: number) => string | undefined;
+  /** Whether an item is there to look up: not a socket that is off */
+  on?: (i: number) => boolean;
   /** The arguments with references resolved, and as they came */
   ops?: Record<string, (a: unknown[], raw: unknown[]) => unknown>;
 }
@@ -77,7 +79,7 @@ export const always = (value: unknown): Prop<unknown> => ({ get: () => value });
 export const onlyAs = (name: string, value: string | number | boolean | null, hint: string): Prop<unknown> => ({
   get: () => value,
   set: (_o, v) => {
-    if (v !== value) throw unsupported(`${name} = ${JSON.stringify(v)}`, hint);
+    if (v !== value) throw unsupported(`${name} = ${JSON.stringify(v instanceof ID ? v.name : v)}`, hint);
   }
 });
 export const index: Prop<unknown> = { get: (_o, p) => p.i };

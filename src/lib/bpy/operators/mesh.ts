@@ -4,7 +4,7 @@ import { BMesh, BMFace, BMVert, deleteGeom, removeDoubles, SELECT_MODES, type BM
 import { contextualCreate, loaded, write } from '../edit';
 import { changeMode, flushMode } from '../select';
 import { extrudeEdges, extrudeFaceRegion } from '../extrude';
-import { add, identity, invert, length, normalize, normalMatrix, scale, transformDir, translation, UP, type Mat4, type Vec3 } from '../math';
+import { add, identity, invert, length, normalize, normalMatrix, scale, scaling, transformDir, translation, UP, type Mat4, type Vec3 } from '../math';
 import { unsupported } from '../scene';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, torusMesh, type Fill } from '../primitives';
 import { subdivideEdges } from '../subdivide';
@@ -148,9 +148,9 @@ export const MESH_OPS: Record<string, OpFn> = {
     return FINISHED;
   },
   'mesh.primitive_cube_add': (s, a) => primitive(s, a, 'Cube', (bm, m) => createCube(bm, m, a.num('size', 2, 0), a.bool('calc_uvs', true))),
-  'mesh.primitive_plane_add': (s, a) => primitive(s, a, 'Plane', (bm, m) => createGrid(bm, m, 1, 1, a.num('size', 2, 0) / 2, a.bool('calc_uvs', true))),
-  'mesh.primitive_grid_add': (s, a) => primitive(s, a, 'Grid', (bm, m) => createGrid(bm, m, a.int('x_subdivisions', 10, 1) , a.int('y_subdivisions', 10, 1), a.num('size', 2, 0) / 2, a.bool('calc_uvs', true))),
-  'mesh.primitive_circle_add': (s, a) => primitive(s, a, 'Circle', (bm, m) => createCircle(bm, m, a.int('vertices', 32, 3), a.num('radius', 1, 0), a.enum('fill_type', ['NOTHING', 'NGON', 'TRIFAN'], 'NOTHING'), a.bool('calc_uvs', true))),
+  'mesh.primitive_plane_add': (s, a) => primitive(s, a, 'Plane', (bm, m) => createGrid(bm, m, 1, 1, a.num('size', 2, 0) / 2, a.bool('calc_uvs', true)), true),
+  'mesh.primitive_grid_add': (s, a) => primitive(s, a, 'Grid', (bm, m) => createGrid(bm, m, a.int('x_subdivisions', 10, 1) , a.int('y_subdivisions', 10, 1), a.num('size', 2, 0) / 2, a.bool('calc_uvs', true)), true),
+  'mesh.primitive_circle_add': (s, a) => primitive(s, a, 'Circle', (bm, m) => createCircle(bm, m, a.int('vertices', 32, 3), a.num('radius', 1, 0), a.enum('fill_type', ['NOTHING', 'NGON', 'TRIFAN'], 'NOTHING'), a.bool('calc_uvs', true)), true),
   'mesh.primitive_cylinder_add': (s, a) =>
     primitive(s, a, 'Cylinder', (bm, m) => {
       const r = a.num('radius', 1, 0);
@@ -185,11 +185,14 @@ export const MESH_OPS: Record<string, OpFn> = {
   }
 };
 
-/** The primitive operators: the mesh built in a BMesh through the object's own space, then given to a new object */
-function primitive(s: Session, a: OpArgs, name: string, build: (bm: BMesh, m: Mat4) => unknown): unknown {
+/** The primitive operators: the mesh built in a BMesh, then given to a new object. The scale goes into the mesh, but for a flat one, of which Blender does not scale either */
+function primitive(s: Session, a: OpArgs, name: string, build: (bm: BMesh, m: Mat4) => unknown, flat = false): unknown {
   const bm = new BMesh();
   if (a.bool('calc_uvs', true)) bm.uvLayers.push('UVMap');
-  build(bm, identity());
+  const scale = a.vec('scale', [0, 0, 0]);
+  const given = scale.some(Boolean);
+  build(bm, given && !flat ? scaling(scale) : identity());
+  if (given && flat && scale.some((x) => x !== 1)) s.messages.push(`Warning: ${a.op} takes no notice of scale, as in Blender: set the object's scale.`);
   const me = s.blend.newMesh(name);
   me.data = bm.toMesh();
   me.data.sharpFace.fill(1);

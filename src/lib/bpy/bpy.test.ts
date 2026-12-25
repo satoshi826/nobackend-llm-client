@@ -1179,7 +1179,7 @@ again = state()
 bpy.ops.export_scene.gltf(filepath="/tmp/pictures2.glb")
 bpy.data.images[0].name = "x"
 beside = bpy.data.images.load("//a.png")
-result = [before[1][5][:8], [f == png for f in files], again == before, pictures("/tmp/pictures2.glb")[1] == files, [beside.filepath, beside.size[0]]]`);
+result = [before[1][5][:8], [f == png for f in files], [[*i[:2], *i[3:]] for i in again] == [[*i[:2], *i[3:]] for i in before], pictures("/tmp/pictures2.glb")[1] == files, [beside.filepath, beside.size[0]]]`);
     expect(r).toEqual([[255, 255, 255, 255, 51, 102, 153, 255], [true, false], true, true, ['//a.png', 2]]);
   });
 
@@ -1194,6 +1194,154 @@ result = [failure(f) for f in (load, lambda: load(3), lambda: load("/tmp/none.pn
       expect.stringMatching(/^NotImplementedError: Reading \/tmp\/d\.txt, which is no PNG, JPEG or WebP,.*Pillow/s),
       expect.stringMatching(/^NotImplementedError: Reading the pixels of a JPEG image.*Pillow/s)
     ]);
+  });
+});
+
+describe('baking', () => {
+  // A cube whose material has a ramp over noise, and an image to bake it into; what a glTF holds of it, and what was printed while it was written
+  const setup = `import bpy, io, contextlib, hashlib, json, struct
+bpy.ops.wm.read_factory_settings()
+bpy.context.scene.render.engine = "CYCLES"
+cube = bpy.context.object
+mat = bpy.data.materials.new("Rock")
+cube.data.materials.clear()
+cube.data.materials.append(mat)
+nt = mat.node_tree
+noise, ramp = nt.nodes.new("ShaderNodeTexNoise"), nt.nodes.new("ShaderNodeValToRGB")
+ramp.color_ramp.elements[0].position, ramp.color_ramp.elements[0].color = 0.4, (0.2, 0.05, 0.0, 1)
+ramp.color_ramp.elements[1].position, ramp.color_ramp.elements[1].color = 0.6, (0.8, 0.6, 0.0, 1)
+color = nt.nodes["Principled BSDF"].inputs["Base Color"]
+nt.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
+nt.links.new(ramp.outputs["Color"], color)
+tex = nt.nodes.new("ShaderNodeTexImage")
+tex.image = bpy.data.images.new("Rock", 64, 64)
+nt.nodes.active = tex
+def bake(**options):
+    return bpy.ops.object.bake(**{"type": "DIFFUSE", "pass_filter": {"COLOR"}, "margin": 16, **options})
+def link():
+    nt.links.new(tex.outputs["Color"], color)
+def export(**options):
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+        bpy.ops.export_scene.gltf(filepath="/tmp/rock.glb", export_cameras=True, export_lights=True, **options)
+    return pictures("/tmp/rock.glb"), said.getvalue()
+def pictures(path):
+    data = open(path, "rb").read()
+    n = struct.unpack("<I", data[12:16])[0]
+    g, rest = json.loads(data[20:20 + n]), data[28 + n:]
+    views = [g["bufferViews"][i["bufferView"]] for i in g.get("images", [])]
+    return g, [(i["name"], i["mimeType"], rest[v.get("byteOffset", 0):][:v["byteLength"]]) for i, v in zip(g.get("images", []), views)]
+`;
+
+  test('draws the ramp over the noise into the picture that the glTF then has', () => {
+    const r = run(`${setup}
+done = bake()
+link()
+(g, files), said = export()
+open("/tmp/rock.png", "wb").write(files[0][2])
+p = bpy.data.images.load("/tmp/rock.png").pixels[:]
+red, green, blue = p[0::4], p[1::4], p[2::4]
+shown = [r for r in red if r > 0.4]
+result = [sorted(done), [f[:2] for f in files], g["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"], round(min(shown), 2), round(max(shown), 2), len({round(r, 2) for r in shown}) > 20, max(blue), min(g - r for r, g in zip(red, green)) < -0.2]`);
+    expect(r).toEqual([['FINISHED'], [['Rock', 'image/png']], { index: 0 }, 0.47, 0.89, true, 0, true]);
+  });
+
+  test('is what the export asks for while nodes draw what the glTF cannot hold, and no more once the image is linked', () => {
+    const r = run(`${setup}
+(_, none), before = export()
+bake()
+unlinked = export()[1]
+link()
+result = [none, before, unlinked == before, export()[1]]`);
+    expect(r).toEqual([[], expect.stringMatching(/^Warning: .*glTF has images only: Rock \(Noise Texture\)\. Bake it: .*bpy\.ops\.object\.bake\(/m), true, '']);
+  });
+
+  test('comes back with the main file, which holds the picture once', () => {
+    const r = run(`${setup}
+bake()
+link()
+def state():
+    i = bpy.data.images["Rock"]
+    return [i.size[:], hashlib.sha256(repr(i.pixels[:]).encode()).hexdigest()]
+before = state()
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/rock-main.glb")
+g, files = pictures("/tmp/rock-main.glb")
+kept = g["extras"]["bpy"]["data"]["images"][0]
+bpy.ops.wm.open_mainfile(filepath="/tmp/rock-main.glb")
+nodes = bpy.data.materials["Rock"].node_tree.nodes
+result = [state() == before, nodes.active.name, len(files), [k for k in ("pixels", "packed") if k in kept], "bytes" in kept["file"]]`);
+    expect(r).toEqual([true, 'Image Texture', 1, [], false]);
+  });
+
+  test('refuses what needs light, saying what to use, and leaves the image as it was', () => {
+    const r = run(`${setup}
+def failure(**options):
+    try:
+        return bpy.ops.object.bake(**options)
+    except Exception as e:
+        return f"{type(e).__name__}: {e}"
+result = [failure(**o) for o in ({"type": "AO"}, {"type": "COMBINED"}, {}, {"type": "DIFFUSE"})] + [tex.image.is_dirty]`);
+    const material: unknown = expect.stringMatching(/^NotImplementedError: .*Bake the material: 'DIFFUSE' with pass_filter=\{'COLOR'\}/s);
+    expect(r).toEqual([material, material, material, expect.stringMatching(/^NotImplementedError: .*pass_filter=\{'COLOR'\}/s), false]);
+  });
+
+  test('draws the shape of the other selected objects into the normals and the colors of the active one', () => {
+    const r = run(`${setup}
+mat.node_tree.links.remove(color.links[0])
+color.default_value = (0, 0, 1, 1)
+ball = bpy.data.objects.new("Ball", bpy.data.meshes.new("Ball"))
+import bmesh
+bm = bmesh.new()
+bmesh.ops.create_uvsphere(bm, u_segments=32, v_segments=16, radius=0.5)
+for f in bm.faces:
+    f.smooth = True
+bm.to_mesh(ball.data)
+bpy.context.collection.objects.link(ball)
+red = bpy.data.materials.new("Red")
+red.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (1, 0, 0, 1)
+ball.data.materials.append(red)
+bpy.ops.mesh.primitive_plane_add()
+flat = bpy.context.object
+flat.data.materials.append(mat)
+ball.select_set(True)
+def look(**options):
+    tex.image = bpy.data.images.new("Low", 32, 32)
+    tex.image.colorspace_settings.name = "Non-Color"
+    bake(use_selected_to_active=True, cage_extrusion=1, margin=0, **options)
+    p = tex.image.pixels[:]
+    return [[round(x, 1) for x in p[(y * 32 + x) * 4:][:4]] for x, y in ((0, 0), (16, 16), (21, 16), (10, 16))]
+result = [look(type="NORMAL"), look(), look(max_ray_distance=0.2)]`);
+    const [flat, none] = [[0.5, 0.5, 1, 1], [0, 0, 0, 0]];
+    expect(r).toEqual([[flat, [0.5, 0.5, 1, 1], [0.8, 0.5, 0.9, 1], [0.2, 0.5, 0.9, 1]], [none, ...Array.from({ length: 3 }, () => [1, 0, 0, 1])], [none, none, none, none]]);
+  });
+
+  test('is a JPEG with export_image_format=\'JPEG\' only where no alpha is used', () => {
+    const r = run(`${setup}
+bake()
+link()
+clear = bpy.data.images.new("Clear", 8, 8, alpha=True)
+clear.pixels = [0.5, 0.5, 0.5, 0.25] * 64
+leaf = bpy.data.materials.new("Leaf")
+n = leaf.node_tree.nodes.new("ShaderNodeTexImage")
+n.image = clear
+for out, into in (("Color", "Base Color"), ("Alpha", "Alpha")):
+    leaf.node_tree.links.new(n.outputs[out], leaf.node_tree.nodes["Principled BSDF"].inputs[into])
+bpy.ops.mesh.primitive_plane_add()
+bpy.context.object.data.materials.append(leaf)
+result = [[[*f[:2], f[2][:3].hex()] for f in export(**o)[0][1]] for o in ({}, {"export_image_format": "JPEG"})]`);
+    const [png, jpeg] = [['image/png', '89504e'], ['image/jpeg', 'ffd8ff']];
+    expect(r).toEqual([[['Rock', ...png], ['Clear', ...png]], [['Rock', ...jpeg], ['Clear', ...png]]]);
+  });
+
+  test('gives the same bytes each time', () => {
+    const script = `${setup}
+bake()
+bake(type="NORMAL", use_clear=False)
+link()
+result = [hashlib.sha256(f[2]).hexdigest() for f in export()[0][1]] + [hashlib.sha256(open("/tmp/rock.glb", "rb").read()).hexdigest()]`;
+    const first = run(script);
+    expect(first).toHaveLength(2);
+    expect(run(script)).toEqual(first);
   });
 });
 

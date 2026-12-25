@@ -20,6 +20,7 @@ export function triangulateModifier(me: MeshData, s: Settings): MeshData {
   out.co = me.co;
   out.uvLayers = me.uvLayers.map((l) => new UvLayer(l.name));
   out.activeUv = me.activeUv;
+  out.renderUv = me.renderUv;
   const custom = me.hasCustomNormals ? me.cornerNormals() : undefined;
   const normals: Vec3[] = [];
   const push = (corners: number[], f: number) => {

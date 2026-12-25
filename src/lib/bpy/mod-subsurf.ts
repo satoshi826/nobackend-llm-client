@@ -210,6 +210,7 @@ export function subsurf(me: MeshData, s: Settings): MeshData {
   });
   out.uvLayers = me.uvLayers.map((l, i) => new UvLayer(l.name, (uvs[i]?.faces ?? []).flatMap((f) => f.flatMap((p) => (uvValues[i]?.[p] ?? [0, 0]).map(Math.fround)))));
   out.activeUv = me.activeUv;
+  out.renderUv = me.renderUv;
   out.calcEdges();
   out.sharpen(sharp);
   return out;

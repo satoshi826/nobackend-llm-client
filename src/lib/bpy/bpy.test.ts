@@ -957,6 +957,19 @@ result = [len(sphere), sphere[:3], sphere[-1], [[round(x, 3) for x in v.co] for 
     expect(r).toEqual([23, [[0, 0, 1], [0, 0.707, 0.707], [0, 0.707, -0.707]], [0, 1, 0], [[0.1, 0, 0], [5, 5, 5]]]);
   });
 
+  test("a small UV sphere's edges and faces come in Blender's order; that of a larger one's changes from run to run in Blender", () => {
+    const r = run(`
+import bmesh
+bm = bmesh.new()
+bmesh.ops.create_uvsphere(bm, u_segments=3, v_segments=3, radius=1)
+bm.verts.index_update()
+result = [[[v.index for v in e.verts] for e in bm.edges], [[v.index for v in f.verts] for f in bm.faces]]`);
+    expect(r).toEqual([
+      [[0, 1], [2, 3], [3, 4], [0, 4], [5, 6], [4, 6], [3, 5], [5, 7], [2, 7], [7, 0], [4, 1], [7, 3], [2, 5], [6, 1], [6, 0]],
+      [[1, 0, 4], [0, 7, 3, 4], [7, 2, 3], [1, 4, 6], [4, 3, 5, 6], [3, 2, 5], [1, 6, 0], [6, 5, 7, 0], [5, 2, 7]]
+    ]);
+  });
+
   test('a mirrored object joins with its faces and UVs as they are', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings()

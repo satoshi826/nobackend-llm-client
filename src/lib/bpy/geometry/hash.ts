@@ -32,3 +32,21 @@ export function hash3(x: number, y: number, z: number): number {
 }
 /** A hash as a number from 0 to 1 */
 export const unit = (h: number): number => h / 0xffffffff;
+
+/** The numbers from 0 to 1 a node draws one after another: the 48-bit generator of drand48, started from a hash */
+export function draws(seed: number): () => number {
+  // The state in two halves of 24 bits, for whole numbers to stay exact
+  let [hi, lo] = [seed >>> 8, ((seed & 0xff) << 16) | 0x330e];
+  return () => {
+    const low = lo * 0xece66d + 11;
+    hi = (Math.floor(low / 0x1000000) + hi * 0xece66d + lo * 0x5de) % 0x1000000;
+    lo = low % 0x1000000;
+    return Math.fround((hi * 128 + (lo >>> 17)) / 0x80000000);
+  };
+}
+const bits = new DataView(new ArrayBuffer(4));
+/** The bits of a float, which a hash takes in place of the number */
+export function bitsOf(x: number): number {
+  bits.setFloat32(0, x);
+  return bits.getUint32(0);
+}

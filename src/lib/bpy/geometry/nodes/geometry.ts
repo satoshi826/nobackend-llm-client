@@ -1,15 +1,15 @@
 // The nodes that join, move and change geometry as a whole, and keep values on it as attributes
 import { at, eulerToMat, f32, mul, quatToMat, scaling, translation, type Mat4, type Quat, type Vec3 } from '../../math';
-import { edgeKey, MeshData } from '../../mesh';
-import { Material } from '../../scene';
+import { MeshData } from '../../mesh';
+import { Material, type SocketType } from '../../scene';
 import { autoHandles } from '../curve-eval';
-import { attributeField, constant, ctxOf, each, full, pick, POSITION, selected } from '../field';
+import { attributeField, constant, ctxOf, each, full, INDEX, pick, POSITION, selected } from '../field';
 import type { NodeCall, NodeFn, Out } from '../node';
 import { adapted, joinGeos, movedGeo, realized } from '../ops';
 import { Cloud, Curves, domainsOf, Geo, GeoMesh, Instances, readAttr, sizeOf, writeAttr, type Comp, type Domain } from '../set';
 import { instancesOf } from '../shown';
 import { dataKind } from './input';
-import { changed, store, taken } from './util';
+import { changed, everywhere, store, taken } from './util';
 
 /** A matrix of a place, a rotation and a scale */
 export function composed(t: Vec3, q: Quat, s: Vec3): Mat4 {
@@ -64,74 +64,39 @@ export function meshPart(mesh: GeoMesh, keepVert: Uint8Array, keepEdge: Uint8Arr
   return new GeoMesh(me, new Map([...taken(mesh.attrs, 'POINT', verts), ...taken(mesh.attrs, 'EDGE', edges), ...taken(mesh.attrs, 'FACE', faces), ...taken(mesh.attrs, 'CORNER', corners)]));
 }
 
-/** The geometry with only the selected elements of a domain, or only the others */
-function separated(g: Geo, c: NodeCall, domain: Domain, invert: boolean, mode: string): Geo {
+/** The geometry with only the selected elements of a domain, or only the others. mode: whether vertices and edges go
+ * too (ALL), stay (ONLY_FACE), or only vertices stay (EDGE_FACE) */
+function separated(c: NodeCall, domain: Domain, invert: boolean, mode: string): Geo {
   const sel = c.field('Selection');
-  const flags = (comp: Comp, d: Domain): Uint8Array => {
-    const v = sel.at(ctxOf(comp, d));
-    return Uint8Array.from({ length: sizeOf(comp, d) }, (_, i) => Number((pick(v, i) !== 0) !== invert));
+  const part = (g: Geo): Geo => {
+    const out = g.with({});
+    for (const comp of g.comps) {
+      // A part without the domain is kept whole
+      if (!domainsOf(comp).includes(domain)) continue;
+      const v = sel.at(ctxOf(comp, domain));
+      const keep = Uint8Array.from({ length: sizeOf(comp, domain) }, (_, i) => Number((pick(v, i) !== 0) !== invert));
+      const which = Array.from(keep.keys()).filter((i) => keep[i]);
+      if (comp.k === 'POINTCLOUD') out.points = new Cloud(which.length, taken(comp.points.attrs, 'POINT', which));
+      else if (comp.k === 'INSTANCES') out.instances = new Instances(comp.instances.refs, which.length, taken(comp.instances.attrs, 'INSTANCE', which));
+      else if (comp.k === 'CURVE') out.curves = curvesPart(comp.curves, keep, domain);
+      else out.mesh = meshKept(comp.mesh, keep, domain, mode);
+    }
+    return out;
   };
-  const out = new Geo();
-  for (const comp of g.comps) {
-    if (!domainsOf(comp).includes(domain)) {
-      // A part without the domain is kept whole in what stays, and is not in what is taken out
-      if (invert) Object.assign(out, comp.k === 'MESH' ? { mesh: comp.mesh } : comp.k === 'POINTCLOUD' ? { points: comp.points } : comp.k === 'CURVE' ? { curves: comp.curves } : { instances: comp.instances });
-      continue;
-    }
-    const keep = flags(comp, domain);
-    const which = Array.from(keep.keys()).filter((i) => keep[i]);
-    if (comp.k === 'POINTCLOUD') out.points = new Cloud(which.length, taken(comp.points.attrs, 'POINT', which));
-    else if (comp.k === 'INSTANCES') out.instances = new Instances(comp.instances.refs, which.length, taken(comp.instances.attrs, 'INSTANCE', which));
-    else if (comp.k === 'CURVE') out.curves = curvesPart(comp.curves, keep, domain);
-    else {
-      const me = comp.mesh.me;
-      const all = (n: number) => new Uint8Array(n).fill(1);
-      let v: Uint8Array = all(me.vertCount);
-      let e: Uint8Array = all(me.edges.length / 2);
-      let f: Uint8Array = all(me.faceCount);
-      if (domain === 'POINT') v = keep;
-      else if (domain === 'EDGE') {
-        e = keep;
-        // A face goes with any of its edges; a vertex stays while an edge that stays uses it
-        f = Uint8Array.from(adapted(me, { t: 'BOOLEAN', domain: 'EDGE', a: keep }, 'FACE'));
-        if (mode === 'ALL') {
-          v = new Uint8Array(me.vertCount);
-          for (let i = 0; i < keep.length; i++) if (keep[i]) v[at(me.edges, i * 2)] = v[at(me.edges, i * 2 + 1)] = 1;
-        }
-      } else if (domain === 'FACE') {
-        f = keep;
-        if (mode === 'ALL') {
-          // Vertices and edges stay while a face that stays uses them
-          v = new Uint8Array(me.vertCount);
-          for (let i = 0; i < me.faceCount; i++) if (keep[i]) for (const x of me.faceVerts(i)) v[x] = 1;
-          e = Uint8Array.from({ length: me.edges.length / 2 }, (_, i) => Number(v[at(me.edges, i * 2)] && v[at(me.edges, i * 2 + 1)] && edgeUsed(me, keep).has(i)));
-        } else if (mode === 'EDGE_FACE') {
-          e = Uint8Array.from({ length: me.edges.length / 2 }, (_, i) => Number(edgeUsed(me, keep).has(i)));
-        }
-      }
-      out.mesh = meshPart(comp.mesh, v, e, f);
-    }
-  }
-  return out;
+  return domain === 'INSTANCE' ? part(c.geo('Geometry')) : everywhere(c, c.geo('Geometry'), part);
 }
-const used = new WeakMap<Uint8Array, Set<number>>();
-/** The edges that the kept faces use */
-function edgeUsed(me: MeshData, keepFace: Uint8Array): Set<number> {
-  const have = used.get(keepFace);
-  if (have) return have;
-  const byKey = new Map<number, number>();
-  for (let e = 0; e < me.edges.length / 2; e++) byKey.set(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), e);
-  const out = new Set<number>();
-  for (let f = 0; f < me.faceCount; f++) {
-    if (!keepFace[f]) continue;
-    const vs = me.faceVerts(f);
-    vs.forEach((v, i) => {
-      const e = byKey.get(edgeKey(v, at(vs, (i + 1) % vs.length)));
-      if (e !== undefined) out.add(e);
-    });
-  }
-  used.set(keepFace, out);
-  return out;
+
+/** A mesh with the elements of a domain that are flagged, without those that need one that is gone */
+function meshKept(mesh: GeoMesh, keep: Uint8Array, domain: Domain, mode: string): GeoMesh {
+  const { me } = mesh;
+  const all = (n: number) => new Uint8Array(n).fill(1);
+  const on = (d: Domain): Uint8Array => Uint8Array.from(adapted(me, { t: 'BOOLEAN', domain, a: keep }, d));
+  // An edge or a face goes with any of its vertices, a face with any of its edges; a vertex or an edge stays with any
+  // face or edge that uses it
+  const f = domain === 'FACE' ? keep : on('FACE');
+  const e = mode === 'ONLY_FACE' ? all(me.edges.length / 2) : domain === 'EDGE' ? keep : on('EDGE');
+  const v = mode !== 'ALL' ? all(me.vertCount) : domain === 'POINT' ? keep : on('POINT');
+  return meshPart(mesh, v, e, f);
 }
 
 /** Curves with only some points or some whole curves */
@@ -179,33 +144,43 @@ function setPosition(c: NodeCall): Geo {
   });
 }
 
+/** Changes the parts of the node's geometry, and of what its instances show */
+const within = (c: NodeCall, change: (comp: Comp) => void, kinds?: Comp['k'][]): Geo => everywhere(c, c.geo('Geometry'), (g) => changed(g, change, kinds));
+/** Changes the parts that have a domain: instances of their own domain only at the top */
+const onDomain = (c: NodeCall, domain: Domain, change: (comp: Comp) => void): Geo => {
+  const some = (comp: Comp): void => (domainsOf(comp).includes(domain) ? change(comp) : undefined);
+  return domain === 'INSTANCE' ? changed(c.geo('Geometry'), some) : within(c, some);
+};
+
 export const GEOMETRY_NODES: Record<string, NodeFn> = {
   GeometryNodeJoinGeometry: (c) => ({ Geometry: () => joinGeos(c.geos('Geometry')) }),
   GeometryNodeTransform: (c) => ({
     Geometry: () => {
-      const m = c.prop('mode') === 'MATRIX' ? c.values('Transform') : mul(mul(translation(c.vec('Translation')), eulerToMat(c.vec('Rotation'))), scaling(c.vec('Scale'))).map(f32);
+      const m = c.text('Mode') === 'Matrix' ? c.values('Transform') : mul(mul(translation(c.vec('Translation')), eulerToMat(c.vec('Rotation'))), scaling(c.vec('Scale'))).map(f32);
       return movedGeo(c.geo('Geometry'), m);
     }
   }),
   GeometryNodeSetPosition: (c) => ({ Geometry: () => setPosition(c) }),
-  GeometryNodeRealizeInstances: (c) => ({ Geometry: () => realized(c.geo('Geometry'), (r) => c.shown(r)) }),
+  GeometryNodeRealizeInstances: (c) => ({
+    Geometry: () => {
+      const g = c.geo('Geometry');
+      if (!g.instances) return g;
+      const ctx = ctxOf({ k: 'INSTANCES', instances: g.instances }, 'INSTANCE');
+      const [sel, all, depth] = [c.field('Selection').at(ctx), c.field('Realize All').at(ctx), c.field('Depth').at(ctx)];
+      return realized(g, (r) => c.shown(r), Array.from({ length: ctx.n }, (_, i) => (!pick(sel, i) ? 0 : pick(all, i) ? Infinity : pick(depth, i))));
+    }
+  }),
   GeometryNodeSetMaterial: (c) => ({
     Geometry: () => {
       const m = c.thing('Material');
       const material = m instanceof Material ? m : null;
       const sel = c.field('Selection');
-      return changed(
-        c.geo('Geometry'),
+      return within(
+        c,
         (comp) => {
           if (comp.k !== 'MESH') return;
           const me = comp.mesh.me;
           const which = selected(sel, comp, 'FACE');
-          // Every face: the material is the mesh's only one
-          if (which.length === me.faceCount) {
-            me.slots = [material];
-            me.materialIndex = new Int32Array(me.faceCount);
-            return;
-          }
           const slots = [...(me.slots ?? [])];
           let slot = slots.indexOf(material);
           if (slot < 0) slot = slots.push(material) - 1;
@@ -222,47 +197,44 @@ export const GEOMETRY_NODES: Record<string, NodeFn> = {
     Geometry: () => {
       const edge = c.prop('domain') === 'EDGE';
       const smooth = c.field('Shade Smooth');
-      return changed(c.geo('Geometry'), (comp) => store(comp, edge ? 'sharp_edge' : 'sharp_face', 'BOOLEAN', edge ? 'EDGE' : 'FACE', each('BOOLEAN', [smooth], (get, put) => put(0, Number(!get(0)))), c.field('Selection')), ['MESH']);
+      return within(c, (comp) => store(comp, edge ? 'sharp_edge' : 'sharp_face', 'BOOLEAN', edge ? 'EDGE' : 'FACE', each('BOOLEAN', [smooth], (get, put) => put(0, Number(!get(0)))), c.field('Selection')), ['MESH']);
     }
   }),
-  GeometryNodeSetID: (c) => ({ Geometry: () => changed(c.geo('Geometry'), (comp) => store(comp, 'id', 'INT', pointsOf(comp), c.field('ID'), c.field('Selection'))) }),
-  GeometryNodeSetPointRadius: (c) => ({ Points: () => changed(c.geo('Points'), (comp) => store(comp, 'radius', 'VALUE', 'POINT', c.field('Radius'), c.field('Selection')), ['POINTCLOUD']) }),
+  GeometryNodeSetID: (c) => ({ Geometry: () => changed(c.geo('Geometry'), (comp) => store(comp, 'id', 'INT', pointsOf(comp), c.linked('ID') ? c.field('ID') : INDEX, c.field('Selection'))) }),
+  GeometryNodeSetPointRadius: (c) => ({ Points: () => everywhere(c, c.geo('Points'), (g) => changed(g, (comp) => store(comp, 'radius', 'VALUE', 'POINT', c.field('Radius'), c.field('Selection')), ['POINTCLOUD'])) }),
   GeometryNodeStoreNamedAttribute: (c) => ({
     Geometry: () => {
       const name = c.text('Name');
       const domain = domainOf(c);
       const type = c.prop('data_type');
       if (!name) return c.geo('Geometry');
-      return changed(c.geo('Geometry'), (comp) => {
-        if (domainsOf(comp).includes(domain)) store(comp, name, dataKind(type), domain, c.field('Value', dataKind(type)), c.field('Selection'), type === 'FLOAT2' ? 'FLOAT2' : type === 'INT8' ? 'INT8' : type === 'BYTE_COLOR' ? 'BYTE_COLOR' : undefined);
+      return onDomain(c, domain, (comp) => {
+        store(comp, name, dataKind(type), domain, c.field('Value', dataKind(type)), c.field('Selection'), type === 'FLOAT2' ? 'FLOAT2' : type === 'INT8' ? 'INT8' : type === 'BYTE_COLOR' ? 'BYTE_COLOR' : undefined);
       });
     }
   }),
   GeometryNodeCaptureAttribute: (c) => {
     const domain = domainOf(c);
-    const items = c.node.kind.inputs.filter((s) => s.t !== 'GEOMETRY' && s.id !== '__extend__');
+    const own = (sockets: SocketType[]): SocketType[] => sockets.filter((s) => s.id !== 'Geometry' && s.id !== '__extend__');
+    const items = own(c.node.kind.inputs);
     const names = items.map(() => c.anonymous());
     let made: Geo | undefined;
     const geometry = (): Geo =>
-      (made ??= changed(c.geo('Geometry'), (comp) => {
-        if (!domainsOf(comp).includes(domain)) return;
+      (made ??= onDomain(c, domain, (comp) => {
         items.forEach((s, i) => {
           const f = c.field(s.id);
-          store(comp, names[i] ?? '', f.t, domain, f);
+          store(comp, names[i] ?? '', f.t, domain, f, c.field('Selection'));
         });
       }));
     const out: Record<string, Out> = { Geometry: geometry };
-    items.forEach((s, i) => {
-      const o = c.node.kind.outputs.find((x) => x.id === s.id) ?? c.node.kind.outputs[i + 1];
-      if (o) out[o.id] = attributeField(names[i] ?? '', dataKind(o.t));
-    });
+    own(c.node.kind.outputs).forEach((o, i) => (out[o.id] = attributeField(names[i] ?? '', dataKind(o.t))));
     return out;
   },
   GeometryNodeSeparateGeometry: (c) => ({
-    Selection: () => separated(c.geo('Geometry'), c, domainOf(c), false, 'ALL'),
-    Inverted: () => separated(c.geo('Geometry'), c, domainOf(c), true, 'ALL')
+    Selection: () => separated(c, domainOf(c), false, 'ALL'),
+    Inverted: () => separated(c, domainOf(c), true, 'ALL')
   }),
-  GeometryNodeDeleteGeometry: (c) => ({ Geometry: () => separated(c.geo('Geometry'), c, domainOf(c), true, c.prop('mode')) }),
+  GeometryNodeDeleteGeometry: (c) => ({ Geometry: () => separated(c, domainOf(c), true, c.prop('mode')) }),
   GeometryNodeSeparateComponents: (c) => {
     const g = (): Geo => c.geo('Geometry');
     return { Mesh: () => new Geo({ mesh: g().mesh }), Curve: () => new Geo({ curves: g().curves }), 'Point Cloud': () => new Geo({ points: g().points }), Instances: () => new Geo({ instances: g().instances }), 'Grease Pencil': new Geo(), Volume: new Geo() };

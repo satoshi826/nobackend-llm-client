@@ -200,6 +200,8 @@ function exportWarnings(s: Session, opt: ExportOptions, evaluate: (o: Obj, me: M
     const left = opt[`${what}s`] ? [] : objects.filter((o) => o.type === type);
     if (left.length) out.push(`Warning: the ${what}${left.length > 1 ? 's' : ''} ${names(left)} ${left.length > 1 ? 'are' : 'is'} not in the file. Pass export_${what}s=True to export ${left.length > 1 ? 'them' : 'it'}.`);
   }
+  const melted = objects.filter((o) => o.type === 'META');
+  if (melted.length) out.push(`Warning: the metaball${melted.length > 1 ? 's' : ''} ${names(melted)} ${melted.length > 1 ? 'are' : 'is'} not in the file, as in Blender. Convert ${melted.length > 1 ? 'them' : 'it'} first: select ${melted.length > 1 ? 'them' : 'it'} and call bpy.ops.object.convert(target='MESH').`);
   out.push(...rigWarnings(objects, opt));
   const now = s.blend.scene.frameCurrent;
   const elsewhere = opt.currentFrame || (opt.animation && opt.skin.rest) ? [] : objects.filter((o) => (!opt.skin.rest || !(o.data instanceof Armature)) && [o, ...(o.data instanceof Mesh ? [o.data] : [])].some((x) => movesBetween(x, 0, now)));
@@ -344,7 +346,7 @@ export function saveMain(s: Session, path: string): void {
   // Saving leaves the objects as the script has them
   const drawn = new Map<Image, number>();
   const restore = keepValues(s.blend.animated.filter((o) => everyCurve(o).length));
-  const out = exportGltf(s.blend, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, cameras: true, lights: true, extras: true, currentFrame: true, skin: { ...DEFAULT_EXPORT.skin, rest: false }, morph: { ...DEFAULT_EXPORT.morph, whole: true } }, `${base}.bin`, (o, me, posed) => {
+  const out = exportGltf(s.blend, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, metaballs: true, cameras: true, lights: true, extras: true, currentFrame: true, skin: { ...DEFAULT_EXPORT.skin, rest: false }, morph: { ...DEFAULT_EXPORT.morph, whole: true } }, `${base}.bin`, (o, me, posed) => {
     const data = evaluatedShapes(o, me, posed);
     if (!data) s.messages.push(`Warning: the shape keys of ${o.name} do not move in the saved file: its modifiers make another number of faces from some of them. Apply the modifiers before adding shape keys.`);
     return data ?? evaluatedMesh(o, me, posed);

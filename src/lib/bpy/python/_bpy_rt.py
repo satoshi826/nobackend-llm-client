@@ -548,6 +548,12 @@ class Curve(ID):
     _colls = ("splines", "materials")
 
 
+class MetaBall(ID):
+    __slots__ = ()
+    _colls = ("elements", "materials")
+    _methods = ("copy", "transform")
+
+
 class Spline(bpy_struct):
     __slots__ = ()
     _colls = ("bezier_points", "points")
@@ -702,6 +708,7 @@ _ARGS = {
         "color_attributes": ("name", "type", "domain"),
         "attributes": ("name", "type", "domain"),
         "splines": ("type",),
+        "MetaBall.elements": ("type",),
         "fcurves": ("data_path", "index", "group_name"),
         "slots": ("id_type", "name"),
         "strips": ("type",),
@@ -712,7 +719,7 @@ _ARGS = {
     "insert": ("frame", "value", "options", "keyframe_type"),
     "ensure": ("data_path", "index", "group_name"),
     "add": ("count",),
-    "remove": {"": ("object", "do_unlink", "do_id_user", "do_ui_user"), "edit_bones": ("bone",), "vertex_groups": ("group",), "nla_tracks": ("track",), "strips": ("strip",), "constraints": ("constraint",)},
+    "remove": {"": ("object", "do_unlink", "do_id_user", "do_ui_user"), "edit_bones": ("bone",), "vertex_groups": ("group",), "nla_tracks": ("track",), "strips": ("strip",), "MetaBall.elements": ("element",), "constraints": ("constraint",)},
     "new_from_object": ("object", "preserve_all_data_layers", "depsgraph"),
     "move": ("from_index", "to_index"),
     "link": ("object",),
@@ -908,6 +915,7 @@ TYPES = {
     "Object": Object,
     "Mesh": Mesh,
     "Curve": Curve,
+    "MetaBall": MetaBall,
     "Armature": Armature,
     "Bone": Bone,
     "EditBone": EditBone,
@@ -948,7 +956,7 @@ for _t in ("Kinematic", "CopyLocation", "CopyRotation", "CopyScale", "CopyTransf
 # What has lists of elements: the first one brings in their classes (_bpy_elements.py)
 _WITH_ELEMENTS = ("Mesh", "MeshUVLoopLayer", "ColorAttribute", "ShapeKey")
 COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("Mesh", "attributes"): _Attributes, ("Mesh", "uv_layers"): _WithActive, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("NodeTree", "nodes"): _Nodes, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
-KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Texture": "textures", "NodeGroup": "node_groups", "Collection": "collections", "Scene": "scenes"}
+KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "MetaBall": "metaballs", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Texture": "textures", "NodeGroup": "node_groups", "Collection": "collections", "Scene": "scenes"}
 
 
 def ensure_dir_of(path):

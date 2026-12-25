@@ -16,10 +16,10 @@ import { MeshData } from './mesh';
 import { placeAt } from './placed';
 import { crc32, deflate, inflate } from './png';
 import { fromBase64, toBase64 } from './values';
-import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, ID, Image, isObjectData, Light, Material, Mesh, NodeGroup, Obj, Scene, ShaderNode, TextCurve, Texture, World, type IdKind } from './scene';
+import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, ID, Image, isObjectData, Light, Material, Mesh, MetaBall, NodeGroup, Obj, Scene, ShaderNode, TextCurve, Texture, World, type IdKind } from './scene';
 
 export const MAINFILE_VERSION = 1;
-const KINDS: IdKind[] = ['images', 'meshes', 'curves', 'armatures', 'materials', 'cameras', 'lights', 'worlds', 'textures', 'node_groups', 'actions', 'collections', 'objects', 'scenes'];
+const KINDS: IdKind[] = ['images', 'meshes', 'curves', 'metaballs', 'armatures', 'materials', 'cameras', 'lights', 'worlds', 'textures', 'node_groups', 'actions', 'collections', 'objects', 'scenes'];
 
 // Writing -------------------------------------------------------------------------------------------------------
 
@@ -246,6 +246,7 @@ function restore(blend: Blend, data: Json): void {
       if (kind === 'images') id = new Image();
       else if (kind === 'meshes') id = new Mesh();
       else if (kind === 'curves') id = j.body === undefined ? new Curve() : new TextCurve();
+      else if (kind === 'metaballs') id = new MetaBall();
       else if (kind === 'armatures') id = new Armature();
       else if (kind === 'materials') id = new Material();
       else if (kind === 'cameras') id = new Camera();

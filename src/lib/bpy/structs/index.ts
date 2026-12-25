@@ -9,6 +9,7 @@ import { constraintStructs } from './constraint';
 import { curveStructs } from './curve';
 import { materialStructs } from './material';
 import { meshStructs } from './mesh';
+import { metaballStructs } from './metaball';
 import { modifierClass, modifierProps } from './modifier';
 import { objectStructs } from './object';
 import { sceneStructs } from './scene';
@@ -21,6 +22,7 @@ export const STRUCTS: Record<string, Struct<unknown> | undefined> = {
   ...attributeStructs,
   ...armatureStructs,
   ...curveStructs,
+  ...metaballStructs,
   ...materialStructs,
   ...animationStructs,
   ...bmeshStructs,

@@ -12,9 +12,10 @@ import { DEFAULT_SKIN, influences, Rig, rigOf, TO_GLTF, type SkinOptions } from 
 import { arr, numOr, obj, type Json } from './gltfread';
 import { at, decompose, det3, f32, identity, invert, mul, mulQuat, normalize, normalizeQuat, normalMatrix, quatToMat, sub, transformDir, type Mat4, type Quat, type Vec3 } from './math';
 import type { MeshData } from './mesh';
+import { metaMesh } from './metaball';
 import { evaluatedMesh, materialSlots } from './modifiers';
 import { triangulate } from './polyfill';
-import { Armature, Camera, copyInto, Curve, ID, Light, Material, Mesh, type Blend, type Image, type Obj } from './scene';
+import { Armature, Camera, copyInto, Curve, ID, Light, Material, Mesh, MetaBall, type Blend, type Image, type Obj } from './scene';
 import { openedAt, type ShapeKey } from './shapes';
 import { atOnce } from './stands';
 import { plain, toBase64 } from './values';
@@ -30,6 +31,8 @@ export interface ExportOptions {
   extras: boolean;
   copyright: string;
   materials: 'EXPORT' | 'PLACEHOLDER' | 'NONE';
+  /** Metaballs go out as the mesh they show, which Blender's exporter leaves out */
+  metaballs: boolean;
   /** AUTO: as their files are, the others as PNG. JPEG: those without alpha, at a quality from 0 to 1 */
   images: { format: 'AUTO' | 'JPEG' | 'NONE'; quality: number };
   normals: boolean;
@@ -64,6 +67,7 @@ export const DEFAULT_EXPORT: ExportOptions = {
   useVisible: false,
   applyModifiers: false,
   yUp: true,
+  metaballs: false,
   cameras: false,
   lights: false,
   extras: false,
@@ -275,9 +279,9 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
       if (mi !== undefined) node.mesh = mi;
     }
     // A curve goes out as the mesh it makes, named after the curve, as Blender's exporter does
-    if (o.data instanceof Curve) {
+    if (o.data instanceof Curve || (o.data instanceof MetaBall && opt.metaballs)) {
       const slots = Array.from({ length: Math.max(o.slotCount, 0) }, (_, i) => o.slotMaterialAt(i));
-      const prims = primitives(curveToMesh(o.data), slots, opt, w, material);
+      const prims = primitives(o.data instanceof Curve ? curveToMesh(o.data) : metaMesh(o, blend), slots, opt, w, material);
       if (prims.length) {
         meshes.push({ name: o.data.name, primitives: prims });
         node.mesh = meshes.length - 1;

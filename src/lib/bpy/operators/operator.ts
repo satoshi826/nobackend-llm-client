@@ -37,6 +37,6 @@ export function addObject(s: Session, name: string, data: ObjectData, args: OpAr
   args.enum('align', ['WORLD', 'VIEW', 'CURSOR'], 'WORLD', ['WORLD']);
   const edit = args.bool('enter_editmode', false);
   if (edit && data instanceof Armature) setMode(b, o, 'EDIT');
-  else if (edit) throw unsupported('enter_editmode=True', 'Edit the mesh with bmesh instead (bmesh.new(), bm.from_mesh(obj.data)).');
+  else if (edit) throw unsupported('enter_editmode=True', 'Change obj.data from object mode: a mesh with bmesh (bmesh.new(), bm.from_mesh(obj.data)).');
   return FINISHED;
 }

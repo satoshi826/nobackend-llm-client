@@ -721,6 +721,38 @@ except NotImplementedError as e:
     expect(r).toEqual([[3], [1], [1.25], [3], [1.25], [3], expect.stringContaining('Subdivision Surface modifier before it')]);
   });
 
+  test('metaballs of one family melt into the mesh of the first, which the main file shows and converting makes, and an export says they are not in it', () => {
+    const r = run(`import bpy, contextlib, io, json
+bpy.ops.wm.read_factory_settings(use_empty=True)
+for x in (0, 1):
+    bpy.ops.object.metaball_add(radius=1, location=(x, 0, 0))
+first, second = bpy.data.objects
+second.data.resolution = 0.2
+def shape(o):
+    e = o.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    n = len(e.to_mesh().vertices)
+    e.to_mesh_clear()
+    return [n, [round(x, 2) for x in o.dimensions]]
+result = [round(first.data.resolution, 2), shape(first), shape(second), len(first.to_mesh().vertices)]
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    bpy.ops.export_scene.gltf(filepath="a.glb")
+result.append("Mball, Mball.001 are not in the file" in said.getvalue())
+bpy.ops.wm.save_mainfile(filepath="a.gltf")
+result.append([[n["name"], "mesh" in n] for n in json.load(open("a.gltf"))["nodes"]])
+bpy.ops.wm.open_mainfile(filepath="a.gltf")
+first, second = bpy.data.objects
+result.append(shape(first))
+second.data.elements[0].use_negative = True
+result.append(shape(first))
+second.select_set(True)
+bpy.context.view_layer.objects.active = second
+bpy.ops.object.convert(target="MESH")
+result.append([[o.name, o.type, len(o.data.vertices)] for o in bpy.data.objects])`);
+    const both = [256, [2.12, 1.12, 1.12]];
+    expect(r).toEqual([0.2, both, [0, [0, 0, 0]], 0, true, [['Mball', true], ['Mball.001', false]], both, [136, [0.96, 1.12, 1.12]], [['Mball.002', 'MESH', 136]]]);
+  });
+
   test('a vertex group says how much a modifier moves each vertex, and a name no group has leaves it whole', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)

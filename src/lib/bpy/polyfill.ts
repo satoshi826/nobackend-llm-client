@@ -1,5 +1,5 @@
 // Faces cut into triangles as Blender cuts them (the exporter, the Triangulate modifier, the Boolean's input)
-import { at, cross, dot, f32v, normalize, sub, type Vec3 } from './math';
+import { at, cross, dot, f32v, normalize, polygonNormal, sub, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 
 /**
@@ -14,7 +14,12 @@ export function cutFace(vs: Vec3[], normal: () => Vec3): number[] {
   return dot(from(b), from(d)) > 0 ? [0, 1, 3, 1, 2, 3] : [0, 1, 2, 0, 2, 3];
 }
 /** The same of a face of a mesh, as corners of the mesh */
-export const triangulate = (me: MeshData, f: number): number[] => cutFace(me.facePoints(f), () => me.faceNormal(f)).map((i) => at(me.loopStart, f) + i);
+export function triangulate(me: MeshData, f: number): number[] {
+  const s = at(me.loopStart, f);
+  if (at(me.loopTotal, f) === 3) return [s, s + 1, s + 2];
+  const points = me.facePoints(f);
+  return cutFace(points, () => polygonNormal(points)).map((i) => s + i);
+}
 
 export type Flat = readonly [number, number];
 /** Corners in the plane of a normal, where the face runs counter-clockwise */

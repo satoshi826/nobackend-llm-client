@@ -240,12 +240,17 @@ function normalColor(p: Points, given: Columns | undefined, { space, axes, uv }:
   // Blender turns it into the object's space as a direction, so that a scale bends it
   const back = invert(base.on.world);
   const tangent = space === 'TANGENT' ? tangentSpace(base, uv) : undefined;
+  const ways = axes.map((a) => ({ axis: 'XYZ'.indexOf(a.slice(4)), sign: a.startsWith('NEG') ? -1 : 1 }));
+  /** A color of the direction v: how far it goes the way that color points */
+  const turned = (v: Vec3, color: number): number => {
+    const { axis = 0, sign = 1 } = ways[color] ?? {};
+    return ((v[axis] ?? 0) * sign + 1) / 2;
+  };
   return columns(p.n, (i) => {
     const sum: Vec3 = given ? vecAt(given, i) : [0, 0, 0];
     const n = sum.some(Boolean) ? normalize(sum) : vecAt(own, i);
     const v = tangent ? tangent.into(i, n) : normalize(transformDir(back, n));
-    const [r = 0, g = 0, b = 0] = axes.map((a) => ((v['XYZ'.indexOf(a.slice(4))] ?? 0) * (a.startsWith('NEG') ? -1 : 1) + 1) / 2);
-    return [r, g, b];
+    return [turned(v, 0), turned(v, 1), turned(v, 2)];
   });
 }
 

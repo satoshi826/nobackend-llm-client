@@ -7,13 +7,14 @@ const SIZE = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
 type Type = keyof typeof SIZE;
 
 /** The least and the most of each component, for an accessor that must tell them */
-export function range(data: number[], n: number): { min: number[]; max: number[] } {
+export function range(data: ArrayLike<number>, n: number): { min: number[]; max: number[] } {
   const min = Array.from({ length: n }, () => Infinity);
   const max = Array.from({ length: n }, () => -Infinity);
-  data.forEach((x, i) => {
-    min[i % n] = Math.min(at(min, i % n), x);
-    max[i % n] = Math.max(at(max, i % n), x);
-  });
+  for (let i = 0; i < data.length; i++) {
+    const x = data[i] ?? 0;
+    min[i % n] = Math.min(min[i % n] ?? 0, x);
+    max[i % n] = Math.max(max[i % n] ?? 0, x);
+  }
   return { min, max };
 }
 

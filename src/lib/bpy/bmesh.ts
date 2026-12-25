@@ -283,9 +283,16 @@ export class BMesh {
   }
   /** Works out a vertex's normal from its faces' normals as they are; without a face it is the direction of its place */
   vertNormalUpdate(v: BMVert): void {
-    let sum: Vec3 = [0, 0, 0];
-    for (const f of v.faces) sum = add(sum, scale(f.normal, cornerWeight(...cornerSides(f, f.verts.indexOf(v)))));
-    const n = normalize(sum);
+    let [x, y, z] = [0, 0, 0];
+    for (const { normal, verts } of v.faces) {
+      const i = verts.indexOf(v);
+      const [before, after] = [verts[i ? i - 1 : verts.length - 1] ?? v, verts[i + 1 === verts.length ? 0 : i + 1] ?? v];
+      const w = cornerWeight(sub(before.co, v.co), sub(after.co, v.co));
+      x += normal[0] * w;
+      y += normal[1] * w;
+      z += normal[2] * w;
+    }
+    const n = normalize([x, y, z]);
     v.normal = n.some(Boolean) ? [f32(n[0]), f32(n[1]), f32(n[2])] : normalize(v.co);
   }
 

@@ -15,6 +15,7 @@ import type { MeshData } from './mesh';
 import { metaMesh } from './metaball';
 import { evaluatedMesh, materialSlots } from './modifiers';
 import { triangulate } from './polyfill';
+import { Rows } from './rows';
 import { Armature, Camera, copyInto, Curve, ID, Light, Material, Mesh, MetaBall, type Blend, type Image, type Obj } from './scene';
 import { openedAt, type ShapeKey } from './shapes';
 import { atOnce } from './stands';
@@ -392,91 +393,64 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
     if (g) g.push(f);
     else groups.set(mi, [f]);
   }
-  // Each vertex's position as written, and the first vertex that has the same one: with targets each is its own, as they may part
-  const places: Vec3[] = [];
-  const firstAt = new Map<string, number>();
-  const same = Array.from({ length: me.vertCount }, (_, v) => {
-    const [x, y, z] = swizzle(me.vert(v), opt.yUp);
-    // Adding 0 makes −0 the 0 it equals
-    places.push([f32(x) + 0, f32(y) + 0, f32(z) + 0]);
-    if (targets.length) return v;
-    const key = places[v]?.join() ?? '';
-    const first = firstAt.get(key) ?? v;
-    firstAt.set(key, first);
-    return first;
-  });
   const out: Json[] = [];
   for (const [mi, faces] of [...groups].sort((a, b) => a[0] - b[0])) {
-    const pos: number[] = [];
-    const from: number[] = [];
-    const turned: number[][] = turns.map(() => []);
-    const nrm: number[] = [];
-    const uvs: number[][] = uvLayers.map(() => []);
-    const index: number[] = [];
     const m = opt.materials === 'EXPORT' ? slots[mi] : null;
     const shown = shownColors(me, m ?? null, opt);
-    const cols: number[][] = shown.list.map(() => []);
-    // The corners kept: what each has beside its position, and for each place the ones there
-    const kept: Float32Array[] = [];
-    const keptAt = new Map<number, number[]>();
-    // The joints that move a vertex, then how much each does
+    // The joints that move a vertex, and how much each does
     const width = skin[0]?.length ?? 0;
-    const joints: number[][] = Array.from({ length: width / 4 }, () => []);
-    const weights: number[][] = joints.map(() => []);
-    const row = new Float32Array((opt.normals ? 3 : 0) + uvLayers.length * 2 + shown.list.length * 4 + width * 2 + turns.length * 3);
+    // What a corner has, each different one once: its place, and with targets its vertex, as those of one place may part; its normal, UVs and colors, joints and how much each moves it, and the targets' turns
+    const sizes = [3, targets.length ? 1 : 0, opt.normals ? 3 : 0, uvLayers.length * 2, shown.list.length * 4, width * 2, turns.length * 3];
+    const [, , normalAt = 0, uvAt = 0, colorAt = 0, skinAt = 0, turnAt = 0, size = 0] = [0, ...sizes].map((_, i, all) => all.slice(0, i + 1).reduce((a, b) => a + b));
+    const rows = new Rows(size, faces.length);
+    const index: number[] = [];
     for (const f of faces) for (const l of triangulate(me, f)) {
       const v = at(me.loopVert, l);
-      const place = at(same, v);
-      const p = places[place] ?? [0, 0, 0];
-      let i = 0;
-      const n = normals[l] && swizzle(normals[l], opt.yUp);
-      if (n) for (const x of n) row[i++] = x + 0;
-      for (const u of uvLayers) {
-        row[i++] = at(u.uv, l * 2) + 0;
-        row[i++] = 1 - at(u.uv, l * 2 + 1);
+      const { floats, ints } = rows;
+      let i = rows.next;
+      const put = (p: Vec3): void => {
+        const [x, y, z] = swizzle(p, opt.yUp);
+        floats[i++] = x;
+        floats[i++] = y;
+        floats[i++] = z;
+      };
+      put(me.vert(v));
+      if (targets.length) ints[i++] = v;
+      if (opt.normals) put(normals[l] ?? [0, 0, 0]);
+      for (const { uv } of uvLayers) {
+        floats[i++] = uv[l * 2] ?? 0;
+        floats[i++] = 1 - (uv[l * 2 + 1] ?? 0);
       }
-      for (const a of shown.list) for (let c = 0; c < 4; c++) row[i++] = at(a.v, (a.domain === 'POINT' ? v : l) * 4 + c) + 0;
+      for (const a of shown.list) for (let c = 0; c < 4; c++) floats[i++] = a.v[(a.domain === 'POINT' ? v : l) * 4 + c] ?? 0;
       for (const x of skin[v] ?? []) {
-        row[i++] = x.joint;
-        row[i++] = x.weight;
+        floats[i++] = x.joint;
+        floats[i++] = x.weight;
       }
-      for (const t of turns) for (const x of swizzle(t[l] ?? [0, 0, 0], opt.yUp)) row[i++] = x + 0;
-      let here = keptAt.get(place);
-      if (!here) keptAt.set(place, (here = []));
-      let k = here.find((x) => kept[x]?.every((value, c) => value === row[c]));
-      if (k === undefined) {
-        k = kept.length;
-        here.push(k);
-        kept.push(row.slice());
-        pos.push(p[0], p[1], p[2]);
-        from.push(v);
-        if (n) nrm.push(at(row, 0), at(row, 1), at(row, 2));
-        let c = n ? 3 : 0;
-        for (const u of uvs) u.push(at(row, c++), at(row, c++));
-        for (const x of cols) x.push(at(row, c++), at(row, c++), at(row, c++), at(row, c++));
-        for (let j = 0; j < width; j++) {
-          joints[j >> 2]?.push(at(row, c++));
-          weights[j >> 2]?.push(at(row, c++));
-        }
-        for (const x of turned) x.push(at(row, c++), at(row, c++), at(row, c++));
-      }
-      index.push(k);
+      for (const t of turns) put(t[l] ?? [0, 0, 0]);
+      index.push(rows.keep());
     }
-    const attributes: Json = { POSITION: w.vertices(new Float32Array(pos), 'VEC3', range(pos, 3)) };
-    if (opt.normals) attributes.NORMAL = w.vertices(new Float32Array(nrm), 'VEC3');
-    uvs.forEach((u, i) => (attributes[`TEXCOORD_${i}`] = w.vertices(new Float32Array(u), 'VEC2')));
+    /** Some numbers of each row; adding 0 makes −0 the 0 it equals */
+    const part = (from: number, n: number): Float32Array => rows.part(from, n).map((x) => x + 0);
+    const pos = part(0, 3);
+    const attributes: Json = { POSITION: w.vertices(pos, 'VEC3', range(pos, 3)) };
+    if (opt.normals) attributes.NORMAL = w.vertices(part(normalAt, 3), 'VEC3');
+    uvLayers.forEach((_, i) => (attributes[`TEXCOORD_${i}`] = w.vertices(part(uvAt + i * 2, 2), 'VEC2')));
     // The color the material uses goes first and in full, white when it uses none; the rest follow with 16 bits
-    if (shown.first === 'white') attributes.COLOR_0 = w.vertices(new Uint8Array((pos.length / 3) * 4).fill(255), 'VEC4', { normalized: true });
-    cols.forEach((c, i) => {
+    if (shown.first === 'white') attributes.COLOR_0 = w.vertices(new Uint8Array(rows.count * 4).fill(255), 'VEC4', { normalized: true });
+    shown.list.forEach((_, i) => {
       const name = `COLOR_${i + (shown.first === 'white' || shown.first === 'missing' ? 1 : 0)}`;
-      attributes[name] = shown.first === 'rgb' && i === 0 ? w.vertices(Float32Array.from(c.filter((_, k) => k % 4 < 3)), 'VEC3') : w.vertices(Uint16Array.from(c, (x) => Math.round(Math.min(1, Math.max(0, x)) * 65535)), 'VEC4', { normalized: true });
+      attributes[name] = shown.first === 'rgb' && i === 0 ? w.vertices(part(colorAt, 3), 'VEC3') : w.vertices(Uint16Array.from(part(colorAt + i * 4, 4), (x) => Math.round(Math.min(1, Math.max(0, x)) * 65535)), 'VEC4', { normalized: true });
     });
-    joints.forEach((x, i) => (attributes[`JOINTS_${i}`] = w.vertices(x.some((k) => k > 255) ? new Uint16Array(x) : new Uint8Array(x), 'VEC4')));
-    weights.forEach((x, i) => (attributes[`WEIGHTS_${i}`] = w.vertices(new Float32Array(x), 'VEC4')));
-    const prim: Json = { attributes, indices: w.indices(pos.length / 3 < 65536 ? new Uint16Array(index) : new Uint32Array(index)) };
+    for (let i = 0; i < width / 4; i++) {
+      const pairs = part(skinAt + i * 8, 8);
+      const joints = pairs.filter((_, k) => k % 2 === 0);
+      attributes[`JOINTS_${i}`] = w.vertices(joints.some((k) => k > 255) ? Uint16Array.from(joints) : Uint8Array.from(joints), 'VEC4');
+      attributes[`WEIGHTS_${i}`] = w.vertices(pairs.filter((_, k) => k % 2), 'VEC4');
+    }
+    const prim: Json = { attributes, indices: w.indices(rows.count < 65536 ? new Uint16Array(index) : new Uint32Array(index)) };
     if (targets.length) prim.targets = moves.map((move, t) => {
-      const moved = from.flatMap((v) => swizzle([at(move, v * 3), at(move, v * 3 + 1), at(move, v * 3 + 2)], opt.yUp).map((x) => f32(x) + 0));
-      const turn = turned[t];
+      const moved = Array.from({ length: rows.count }, (_, row) => rows.ints[row * size + 3] ?? 0).flatMap((v) => swizzle([at(move, v * 3), at(move, v * 3 + 1), at(move, v * 3 + 2)], opt.yUp).map((x) => f32(x) + 0));
+      const turn = turns.length ? Array.from(part(turnAt + t * 3, 3)) : undefined;
       return { POSITION: w.changes(moved, opt.morph.sparse, range(moved, 3)), ...(turn && { NORMAL: w.changes(turn, opt.morph.sparse) }) };
     });
     if (m) prim.material = material(m, { names: me.uvLayers.map((l) => l.name), shown: me.renderUv });

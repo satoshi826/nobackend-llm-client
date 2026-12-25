@@ -5,6 +5,7 @@ import type { ColorAttribute } from './colors';
 import { Column, FLAGS, FLOATS, INTS, UvLayer } from './columns';
 import { add, angle32, at, cornerWeight, det3, dot32, f32, normalize, normalMatrix, newell, polygonCenter, polygonNormal, scale, sub, transformDir, transformPoint, unit32, type Mat4, type Vec3 } from './math';
 import { customNormals, shadedNormals } from './normals';
+import { Edges } from './rows';
 import type { Material } from './scene';
 import type { ShapeKey } from './shapes';
 
@@ -16,6 +17,16 @@ const together = (a: Float32Array, b: Float32Array): Float32Array => {
 };
 /** One number for the edge between two vertices, whichever comes first */
 export const edgeKey = (a: number, b: number): number => (a < b ? a * 0x4000000 + b : b * 0x4000000 + a);
+/** The normal of a face that shading goes by: Newell's sum for every face, up for one without area */
+function shadedNormal(points: Vec3[]): Vec3 {
+  const n = unit32(newell(points));
+  return n.some(Boolean) ? n : [0, 0, 1];
+}
+/** How much a corner of a face weighs in its vertex's normal, by the angle between its two edges */
+function weightAt(points: Vec3[], i: number): number {
+  const v = points[i] ?? [0, 0, 0];
+  return cornerWeight(sub(points[i ? i - 1 : points.length - 1] ?? v, v), sub(points[i + 1 === points.length ? 0 : i + 1] ?? v, v));
+}
 /** The two vertices of an edge key, the lower first */
 export const edgeEnds = (k: number): [number, number] => [Math.floor(k / 0x4000000), k % 0x4000000];
 
@@ -160,7 +171,8 @@ export class MeshData {
     return this.loopVert.length;
   }
   vert(i: number): Vec3 {
-    return [at(this.co, i * 3), at(this.co, i * 3 + 1), at(this.co, i * 3 + 2)];
+    const { co } = this;
+    return [co[i * 3] ?? 0, co[i * 3 + 1] ?? 0, co[i * 3 + 2] ?? 0];
   }
   setVert(i: number, v: Vec3): void {
     this.co.set(v, i * 3);
@@ -251,20 +263,23 @@ export class MeshData {
 
   /** The edges the faces need that are not there yet, added after the existing ones (Mesh.update(calc_edges=True)) */
   calcEdges(): void {
-    const have = new Set<number>();
-    for (let e = 0; e < this.edges.length; e += 2) have.add(edgeKey(at(this.edges, e), at(this.edges, e + 1)));
-    for (let f = 0; f < this.faceCount; f++) {
-      const vs = this.faceVerts(f);
-      for (let i = 0; i < vs.length; i++) {
-        const a = at(vs, (i + vs.length - 1) % vs.length);
-        const b = at(vs, i);
-        const k = edgeKey(a, b);
-        if (have.has(k)) continue;
-        have.add(k);
+    const { edges, loopVert, loopStart, loopTotal } = this;
+    const have = new Edges(edges.length / 2 + loopVert.length / 2);
+    for (let e = 0; e < edges.length; e += 2) have.of(edges[e] ?? 0, edges[e + 1] ?? 0);
+    const added: number[] = [];
+    for (let f = 0; f < loopStart.length; f++) {
+      const s = loopStart[f] ?? 0;
+      const end = s + (loopTotal[f] ?? 0);
+      for (let l = s; l < end; l++) {
+        const a = loopVert[l === s ? end - 1 : l - 1] ?? 0;
+        const b = loopVert[l] ?? 0;
+        const { count } = have;
         // Blender's mesh edges run from the lower vertex index to the higher
-        this.addEdge(Math.min(a, b), Math.max(a, b));
+        if (have.of(a, b) === count) added.push(Math.min(a, b), Math.max(a, b));
       }
     }
+    this.columns.edges.add(added);
+    this.fitEdges();
   }
 
   /** The edges that are sharp or creased, by their two vertices */
@@ -295,47 +310,46 @@ export class MeshData {
   }
   /** Where a face's corners are */
   facePoints(f: number): Vec3[] {
-    return this.faceVerts(f).map((v) => this.vert(v));
+    const { co, loopVert } = this;
+    const s = at(this.loopStart, f);
+    const n = at(this.loopTotal, f);
+    const out: Vec3[] = [];
+    for (let l = s; l < s + n; l++) {
+      const v = (loopVert[l] ?? 0) * 3;
+      out.push([co[v] ?? 0, co[v + 1] ?? 0, co[v + 2] ?? 0]);
+    }
+    return out;
   }
   faceNormal(f: number): Vec3 {
     return polygonNormal(this.facePoints(f));
   }
-  /** The normal of a face that shading goes by: Newell's sum for every face, up for one without area */
-  private shadedNormal(f: number): Vec3 {
-    const n = unit32(newell(this.facePoints(f)));
-    return n.some(Boolean) ? n : [0, 0, 1];
-  }
   faceNormals(): Vec3[] {
-    return Array.from({ length: this.faceCount }, (_, f) => this.shadedNormal(f));
+    return Array.from({ length: this.faceCount }, (_, f) => shadedNormal(this.facePoints(f)));
   }
   faceCenter(f: number): Vec3 {
     return polygonCenter(this.facePoints(f));
   }
 
-  /** The angle of each corner between its two edges */
-  private cornerWeight(f: number, i: number): number {
-    const vs = this.faceVerts(f);
-    const n = vs.length;
-    const p = this.vert(at(vs, (i + n - 1) % n));
-    const v = this.vert(at(vs, i));
-    const q = this.vert(at(vs, (i + 1) % n));
-    return cornerWeight(sub(p, v), sub(q, v));
-  }
-
   /** Each vertex's normal: its faces' normals, or the custom ones of its corners, weighted by the angles there */
   vertexNormals(): Vec3[] {
-    const sum: (Vec3 | undefined)[] = Array.from({ length: this.vertCount }, () => undefined);
+    const { loopStart, loopVert, vertCount } = this;
+    const sum = new Float64Array(vertCount * 3);
+    const used = new Uint8Array(vertCount);
     const own = this.hasCustomNormals ? customNormals(this) : undefined;
-    for (const [f, faceNormal] of this.faceNormals().entries()) {
-      const vs = this.faceVerts(f);
-      vs.forEach((v, i) => {
-        const w = this.cornerWeight(f, i);
-        const n = own?.[at(this.loopStart, f) + i] ?? faceNormal;
-        sum[v] = add(sum[v] ?? [0, 0, 0], [n[0] * w, n[1] * w, n[2] * w]);
-      });
+    for (let f = 0; f < loopStart.length; f++) {
+      const points = this.facePoints(f);
+      const faceNormal = shadedNormal(points);
+      const s = loopStart[f] ?? 0;
+      for (let i = 0; i < points.length; i++) {
+        const v = loopVert[s + i] ?? 0;
+        const w = weightAt(points, i);
+        const n = own?.[s + i] ?? faceNormal;
+        for (let k = 0; k < 3; k++) sum[v * 3 + k] = (sum[v * 3 + k] ?? 0) + (n[k] ?? 0) * w;
+        used[v] = 1;
+      }
     }
     // A vertex with no face takes its position's direction, as Blender does
-    return sum.map((s, v) => normalize(s ?? this.vert(v)));
+    return Array.from({ length: vertCount }, (_, v) => normalize(used[v] ? [sum[v * 3] ?? 0, sum[v * 3 + 1] ?? 0, sum[v * 3 + 2] ?? 0] : this.vert(v)));
   }
 
   /** The corners at each vertex, two numbers for each: a face and which of its corners */
@@ -347,7 +361,10 @@ export class MeshData {
   /** One of vertexNormals, by the corners at the vertex, in a mesh without custom normals */
   vertexNormal(v: number, corners: number[] = []): Vec3 {
     let sum: Vec3 = [0, 0, 0];
-    for (let k = 0; k < corners.length; k += 2) sum = add(sum, scale(this.shadedNormal(at(corners, k)), this.cornerWeight(at(corners, k), at(corners, k + 1))));
+    for (let k = 0; k < corners.length; k += 2) {
+      const points = this.facePoints(at(corners, k));
+      sum = add(sum, scale(shadedNormal(points), weightAt(points, at(corners, k + 1))));
+    }
     return normalize(corners.length ? sum : this.vert(v));
   }
 
@@ -394,13 +411,16 @@ export class MeshData {
 
   /** The faces at each edge */
   facesByEdge(): number[][] {
-    const found = new Map<number, number[]>();
-    for (let e = 0; e < this.edges.length; e += 2) found.set(edgeKey(at(this.edges, e), at(this.edges, e + 1)), []);
-    for (let f = 0; f < this.faceCount; f++) {
-      const vs = this.faceVerts(f);
-      vs.forEach((a, i) => found.get(edgeKey(a, at(vs, (i + 1) % vs.length)))?.push(f));
+    const { edges, loopVert, loopStart, loopTotal } = this;
+    const numbers = new Edges(edges.length / 2);
+    const found: number[][] = [];
+    const of = Array.from({ length: edges.length / 2 }, (_, e) => (found[numbers.of(edges[e * 2] ?? 0, edges[e * 2 + 1] ?? 0)] ??= []));
+    for (let f = 0; f < loopStart.length; f++) {
+      const s = loopStart[f] ?? 0;
+      const end = s + (loopTotal[f] ?? 0);
+      for (let l = s; l < end; l++) found[numbers.at(loopVert[l] ?? 0, loopVert[l + 1 === end ? s : l + 1] ?? 0)]?.push(f);
     }
-    return Array.from({ length: this.edges.length / 2 }, (_, e) => found.get(edgeKey(at(this.edges, e * 2), at(this.edges, e * 2 + 1))) ?? []);
+    return of;
   }
 
   /** Every vertex moved by the matrix, and its places in the shape keys unless they are to stay */

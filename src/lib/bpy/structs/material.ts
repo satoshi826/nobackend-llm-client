@@ -3,7 +3,7 @@ import { channelsOf, encodePicture, floatsOf, jpegQuality, readImage } from '../
 import { at, f32, f32v } from '../math';
 import { missing, titled } from '../rna';
 import { writeExr } from '../pictures/write-exr';
-import { BpyError, Collection, COLORSPACES, copyInto, ID, Image, leadsTo, linkedInput, Material, NODE_TYPES, NodeGroup, numbered, Obj, ShaderNode, socketClass, unsupported, type GroupPanel, type GroupSocket, type NodeLink, type NodeTree, type RampStop, type SocketType, type SocketValue, type Surfaced, type Texture, type World } from '../scene';
+import { BpyError, Collection, COLORSPACES, copyInto, ID, Image, leadsTo, linkedInput, Material, NODE_TYPES, NodeGroup, numbered, Obj, ShaderNode, socketClass, unsupported, type GroupPanel, type GroupSocket, type NodeLink, type NodeTree, type RampStop, type SocketType, type SocketValue, toByte, type Surfaced, type Texture, type World } from '../scene';
 import { textureAt } from '../texture';
 import { argument, ASSIGN, bool, decimal, enumOf, floats, fromBase64, int, mathValue, num, pointer, pyType, refOf, str, toBase64, vec3, type Ref } from '../values';
 import { always, choice, color, datablock, fixed, flag, float, ids, integer, itemOf, nothing, objects, ofKind, onlyAs, places, text, type List, type Place, type Prop, type Props, type Struct } from './struct';
@@ -763,7 +763,10 @@ export const materialStructs = {
       pixels_get: (o) => toBase64(new Uint8Array(floatsOf(o).buffer)),
       pixels_set: (o, a) => {
         const v = new Float32Array(fromBase64(str(a[0], 'pixels')).buffer);
-        o.pixels = o.float ? v : Uint8Array.from(v, (x) => Math.round(f32(Math.min(1, Math.max(0, x)) * 255)));
+        // A large image has millions: a loop is several times faster than Uint8Array.from
+        const bytes = new Uint8Array(o.float ? 0 : v.length);
+        for (let i = 0; i < bytes.length; i++) bytes[i] = toByte(v[i] ?? 0);
+        o.pixels = o.float ? v : bytes;
         o.dirty = true;
       },
       save: (o, _a, { filepath, quality, save_copy }, { s }) => {

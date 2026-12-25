@@ -42,7 +42,7 @@ def socket(s):
     if not s.enabled:
         out["off"] = True
     if getattr(s, "is_multi_input", False):
-        out["multi"] = True
+        out["many"] = True
     return out
 
 

@@ -9,6 +9,7 @@ import type { Constraint } from './constraints';
 import { f32, f32v, identity, invert, mul, translation, type Mat4, type Quat, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import { placeAt, placeOf, type Placed } from './placed';
+import GEOMETRY from './geometry-nodes.json';
 import NODES from './shader-nodes.json';
 import { parentMatrix, parentPlace, worldOf } from './stands';
 
@@ -269,6 +270,8 @@ export interface ShaderNodeType extends Sockets {
   props: Record<string, { t: string; d: unknown; items?: string[]; min?: number; max?: number }>;
   /** Which sockets are on: a 1 or 0 for each input, then each output, by the values of the settings that switch them */
   on?: { by: string[]; when: Record<string, string | undefined> };
+  /** The sockets it has instead, by the values of the same settings: a Random Value of vectors */
+  forms?: Record<string, Sockets | undefined>;
 }
 /** Where a new link makes a group a new socket in Blender's window */
 const EXTEND: SocketType = { n: '', id: '__extend__', t: 'CUSTOM' };
@@ -280,7 +283,9 @@ const COMMON_NODES: Record<string, ShaderNodeType> = {
   NodeReroute: { type: 'REROUTE', name: 'Reroute', world: false, ...passing('RGBA', [0, 0, 0, 1]), props: {} },
   NodeFrame: { type: 'FRAME', name: 'Frame', world: false, inputs: [], outputs: [], props: { shrink: { t: 'boolean', d: true }, label_size: { t: 'int', d: 20, min: 1, max: 32767 } } }
 };
-export const NODE_TYPES: Record<string, ShaderNodeType | undefined> = { ...NODES, ...COMMON_NODES };
+/** Those of geometry node trees (geometry-nodes.json, read from Blender); the ones shader trees have too are the same there */
+const GEOMETRY_NODES: Record<string, ShaderNodeType> = Object.fromEntries(Object.entries(GEOMETRY).map(([k, v]) => [k, { ...v, world: false }]));
+export const NODE_TYPES: Record<string, ShaderNodeType | undefined> = { ...GEOMETRY_NODES, ...NODES, ...COMMON_NODES };
 /** Whether nodes of a type show a group: what they are given is in `node_tree` */
 export const showsGroup = (idname: string): boolean => idname === 'ShaderNodeGroup' || idname === 'GeometryNodeGroup';
 
@@ -343,15 +348,20 @@ export class ShaderNode {
     if (shown instanceof NodeGroup) return { ...made, inputs: shown.inputs, outputs: shown.outputs };
     if (group && this.idname === 'NodeGroupInput') return { ...made, outputs: [...group.inputs, ...made.outputs] };
     if (group && this.idname === 'NodeGroupOutput') return { ...made, inputs: [...group.outputs, ...made.inputs] };
-    return this.sockets ? { ...made, ...this.sockets } : made;
+    const form = this.sockets ?? made.forms?.[this.setTo(made)];
+    return form ? { ...made, ...form } : made;
   }
   get isTexture(): boolean {
     return this.idname.startsWith('ShaderNodeTex') && this.idname !== 'ShaderNodeTexCoord';
   }
+  /** The values of the settings that say which sockets it has */
+  private setTo({ on }: ShaderNodeType): string {
+    return on ? on.by.map((k) => String(this.props.get(k))).join('|') : '';
+  }
   /** Whether a socket is there in what the node is set to do */
   isOn(socket: SocketType): boolean {
     const { inputs, outputs, on } = this.kind;
-    const now = on?.when[on.by.map((k) => String(this.props.get(k))).join('|')];
+    const now = on?.when[this.setTo(this.kind)];
     return now ? now[[...inputs, ...outputs].indexOf(socket)] === '1' : !socket.off;
   }
   /** Gives the inputs that have no value yet the one they start with */

@@ -10,10 +10,10 @@ import { socketValue, evaluateTree } from '../../src/lib/bpy/geometry/evaluate';
 import type { Value } from '../../src/lib/bpy/geometry/node';
 import { objectGeo } from '../../src/lib/bpy/geometry/scene';
 import { Geo, isAnonymous, WIDTH, type Attrs, type Kind } from '../../src/lib/bpy/geometry/set';
-import type { Env, GeoNode, GeoSocket, GeoTree } from '../../src/lib/bpy/geometry/tree';
+import type { Env } from '../../src/lib/bpy/geometry/tree';
 import { MeshData } from '../../src/lib/bpy/mesh';
 import { evaluatedMesh, materialSlots } from '../../src/lib/bpy/modifiers';
-import { Blend, Collection, Curve, Mesh, newBezierPoint, newSpline, newSplinePoint, Obj, type HandleType, type Material } from '../../src/lib/bpy/scene';
+import { Blend, Collection, Curve, ID, Mesh, newBezierPoint, newSpline, newSplinePoint, NodeGroup, Obj, ShaderNode, type HandleType, type Material, type SocketType, type SocketValue } from '../../src/lib/bpy/scene';
 import { fieldsOf, listOf, numberOf, stringOf } from '../../src/lib/parse';
 import { BLENDER, startBlender } from './run';
 
@@ -122,20 +122,32 @@ export function sceneOf(dump: unknown): { blend: Blend; objects: Map<string, Obj
   return { blend, objects, collections };
 }
 
-/** The node groups of a dump as trees: what a socket or a setting names (an object, a material) is the scene's */
-export function treesOf(dump: unknown, scene: ReturnType<typeof sceneOf>): Map<string, GeoTree> {
-  const trees = new Map<string, GeoTree>();
+/** The node groups of a dump as the scene's groups: what a socket or a setting names (an object, a material) is the scene's */
+export function treesOf(dump: unknown, scene: ReturnType<typeof sceneOf>): Map<string, NodeGroup> {
+  const trees = new Map<string, NodeGroup>();
   const named = (v: unknown): unknown => {
     const { ref, name } = fieldsOf(v);
     if (typeof ref !== 'string' || typeof name !== 'string') return v;
     return ref === 'object' ? (scene.objects.get(name) ?? null) : ref === 'collection' ? (scene.collections.get(name) ?? null) : ref === 'material' ? (scene.blend.materials.find((m) => m.name === name) ?? scene.blend.newMaterial(name)) : ref === 'group' ? (trees.get(name) ?? null) : null;
   };
-  const socket = (v: unknown): GeoSocket => {
-    const f = fieldsOf(v);
-    return { id: String(f.id), name: String(f.n), t: String(f.t), v: named(f.v), ...(f.off === true ? { off: true } : {}), ...(f.multi === true ? { multi: true } : {}) };
+  const value = (v: unknown): SocketValue | undefined => {
+    const x = named(v);
+    return typeof x === 'number' || typeof x === 'boolean' || typeof x === 'string' || x instanceof ID || x === null ? x : Array.isArray(x) ? numbers(x) : undefined;
   };
+  const socket = (v: unknown): SocketType => {
+    const f = fieldsOf(v);
+    const d = value(f.v);
+    return { id: String(f.id), n: String(f.n), t: String(f.t), ...(d !== undefined && { d }), ...(f.off === true && { off: true }), ...(f.many === true && { many: true }) };
+  };
+  const same = (a: SocketType[], b: SocketType[]): boolean => a.length === b.length && a.every((x, i) => x.id === b[i]?.id && x.t === b[i]?.t);
   const groups = fieldsOf(fieldsOf(dump).groups);
-  for (const name of Object.keys(groups)) trees.set(name, { name, nodes: [], links: [], sockets: [] });
+  for (const name of Object.keys(groups)) {
+    const g = new NodeGroup();
+    g.name = name;
+    g.idname = 'GeometryNodeTree';
+    scene.blend.node_groups.push(g);
+    trees.set(name, g);
+  }
   for (const [name, g] of Object.entries(groups)) {
     const tree = trees.get(name);
     if (!tree) continue;
@@ -144,28 +156,37 @@ export function treesOf(dump: unknown, scene: ReturnType<typeof sceneOf>): Map<s
     tree.sockets = listOf(f.interface).map((s) => {
       const i = fieldsOf(s);
       const kind = /^NodeSocket([A-Z][a-z]+)/.exec(String(i.c))?.[1] ?? '';
-      return { id: String(i.id), name: String(i.n), t: KIND[kind] ?? 'VALUE', output: i.io === 'OUTPUT', v: named(i.v) };
+      const d = value(i.v);
+      return { id: String(i.id), n: String(i.n), t: KIND[kind] ?? 'VALUE', out: i.io === 'OUTPUT', props: new Map(), ...(d !== undefined && { d }) };
     });
-    const nodes = new Map<string, GeoNode>();
+    tree.arrange();
+  }
+  for (const [name, g] of Object.entries(groups)) {
+    const tree = trees.get(name);
+    if (!tree) continue;
+    const f = fieldsOf(g);
+    const nodes = new Map<string, ShaderNode>();
     for (const nv of listOf(f.nodes)) {
       const n = fieldsOf(nv);
+      const node = new ShaderNode(String(n.name), String(n.idname));
+      node.group = tree;
+      for (const [k, v] of Object.entries(fieldsOf(n.props))) node.props.set(k, named(v));
+      // Where the table of node types has other sockets than Blender gave this node, it has its own: a node with items
+      const [inputs, outputs] = [listOf(n.inputs).map(socket), listOf(n.outputs).map(socket)];
+      if (!same(inputs, node.kind.inputs) || !same(outputs, node.kind.outputs)) node.sockets = { inputs, outputs };
+      for (const s of inputs) if (s.d !== undefined) node.inputs.set(s.id, s.d);
+      for (const s of outputs) if (s.d !== undefined) node.outputs.set(s.id, s.d);
+      node.mute = n.mute === true;
       const ramp = fieldsOf(n.ramp);
-      const node: GeoNode = {
-        name: String(n.name),
-        idname: String(n.idname),
-        props: new Map(Object.entries(fieldsOf(n.props)).map(([k, v]) => [k, named(v)])),
-        inputs: listOf(n.inputs).map(socket),
-        outputs: listOf(n.outputs).map(socket),
-        ...(n.mute === true ? { mute: true } : {}),
-        ...(n.ramp ? { ramp: { interpolation: String(ramp.interpolation), colorMode: String(ramp.colorMode), stops: listOf(ramp.stops).map((s) => ({ position: numberOf(fieldsOf(s).position) ?? 0, color: numbers(fieldsOf(s).color) })) } } : {})
-      };
+      if (n.ramp) node.ramp = { interpolation: String(ramp.interpolation), colorMode: String(ramp.colorMode), stops: listOf(ramp.stops).map((s) => ({ position: numberOf(fieldsOf(s).position) ?? 0, color: numbers(fieldsOf(s).color) })) };
       nodes.set(node.name, node);
       tree.nodes.push(node);
     }
-    for (const lv of listOf(f.links)) {
-      const l = fieldsOf(lv);
+    // The links into an input that takes several are in the order Blender counts them
+    const links = listOf(f.links).map(fieldsOf).sort((x, y) => (numberOf(x.order) ?? 0) - (numberOf(y.order) ?? 0));
+    for (const l of links) {
       const [from, to] = [nodes.get(String(l.from)), nodes.get(String(l.to))];
-      if (from && to && l.mute !== true) tree.links.push({ from, fromSocket: String(l.fromSocket), to, toSocket: String(l.toSocket), order: numberOf(l.order) ?? 0 });
+      if (from && to) tree.links.push({ from, fromSocket: String(l.fromSocket), to, toSocket: String(l.toSocket), ...(l.mute === true && { mute: true }) });
     }
   }
   return trees;
@@ -190,7 +211,7 @@ export function evaluateDump(dump: unknown): Map<string, Geo> {
       if (!tree) continue;
       const values = new Map<string, Value>();
       for (const [id, given] of Object.entries(fieldsOf(fieldsOf(m).inputs))) {
-        const s = tree.sockets.find((x) => !x.output && x.id === id);
+        const s = tree.inputs.find((x) => x.id === id);
         const raw = fieldsOf(given).v;
         const { ref, name: refName } = fieldsOf(raw);
         const thing = ref === 'object' ? scene.objects.get(String(refName)) : ref === 'collection' ? scene.collections.get(String(refName)) : ref === 'material' ? scene.blend.materials.find((x) => x.name === refName) : raw;

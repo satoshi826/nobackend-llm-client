@@ -2,7 +2,8 @@
 import type { Collection, Image, Material, Obj } from '../scene';
 import type { Field } from './field';
 import type { Geo, InstanceRef, Kind } from './set';
-import type { Env, GeoNode } from './tree';
+import type { ShaderNode } from '../scene';
+import type { Env } from './tree';
 
 /** A value that is neither a geometry nor a field: a text, a material, an object, a collection, an image, or nothing */
 export class Thing {
@@ -19,7 +20,7 @@ export type NodeFn = (c: NodeCall) => Record<string, Out>;
 /** One node being worked out: its inputs as the kind asked for, its settings, and the scene. An input is named by its
  * identifier, or by its name where several of a name differ by which is on */
 export interface NodeCall {
-  readonly node: GeoNode;
+  readonly node: ShaderNode;
   readonly env: Env;
   has(id: string): boolean;
   linked(id: string): boolean;

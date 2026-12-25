@@ -154,7 +154,7 @@ export const FUNCTION_NODES: Record<string, NodeFn> = {
     };
   },
   GeometryNodeSwitch: (c) => ({ Output: switched(c, c.field('Switch', 'INT'), ['False', 'True']) }),
-  GeometryNodeIndexSwitch: (c) => ({ Output: switched(c, c.field('Index', 'INT'), c.node.inputs.filter((s) => s.id !== 'Index' && s.id !== '__extend__').map((s) => s.id)) }),
+  GeometryNodeIndexSwitch: (c) => ({ Output: switched(c, c.field('Index', 'INT'), c.node.kind.inputs.filter((s) => s.id !== 'Index' && s.id !== '__extend__').map((s) => s.id)) }),
 
   FunctionNodeEulerToRotation: (c) => ({ Rotation: each('ROTATION', [c.field('Euler', 'VECTOR')], (get, put) => eulerToQuat(vec(get, 0)).forEach((x, k) => put(k, x))) }),
   FunctionNodeRotationToEuler: (c) => ({ Euler: each('VECTOR', [c.field('Rotation')], (get, put) => matToEuler(quatToMat(quat(get, 0))).forEach((x, k) => put(k, x))) }),

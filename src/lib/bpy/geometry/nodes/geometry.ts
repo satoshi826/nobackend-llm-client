@@ -240,7 +240,7 @@ export const GEOMETRY_NODES: Record<string, NodeFn> = {
   }),
   GeometryNodeCaptureAttribute: (c) => {
     const domain = domainOf(c);
-    const items = c.node.inputs.filter((s) => s.t !== 'GEOMETRY' && s.id !== '__extend__');
+    const items = c.node.kind.inputs.filter((s) => s.t !== 'GEOMETRY' && s.id !== '__extend__');
     const names = items.map(() => c.anonymous());
     let made: Geo | undefined;
     const geometry = (): Geo =>
@@ -253,7 +253,7 @@ export const GEOMETRY_NODES: Record<string, NodeFn> = {
       }));
     const out: Record<string, Out> = { Geometry: geometry };
     items.forEach((s, i) => {
-      const o = c.node.outputs.find((x) => x.id === s.id) ?? c.node.outputs[i + 1];
+      const o = c.node.kind.outputs.find((x) => x.id === s.id) ?? c.node.kind.outputs[i + 1];
       if (o) out[o.id] = attributeField(names[i] ?? '', dataKind(o.t));
     });
     return out;

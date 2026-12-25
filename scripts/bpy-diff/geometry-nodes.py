@@ -39,7 +39,7 @@ def socket(s):
     if not s.enabled:
         out["off"] = True
     if getattr(s, "is_multi_input", False):
-        out["multi"] = True
+        out["many"] = True
     # A number's unit and limits, which the socket's class holds
     if s.bl_idname not in ("NodeSocket" + s.type.title(), "NodeSocketFloat", "NodeSocketColor", "NodeSocketBool", "NodeSocketGeometry"):
         out["c"] = s.bl_idname
@@ -115,8 +115,12 @@ def switched(n, props):
     return {"on": {"by": by, "when": when}, **({"forms": forms} if forms else {})}
 
 
+# Those every kind of tree has are bpy's own, and Blender itself puts the conversions in
+OWN = {"NodeReroute", "NodeGroupInput", "NodeGroupOutput", "NodeFrame", "NodeImplicitConversion"}
 table = {}
 for idname in sorted(i for i in dir(bpy.types) if isinstance(getattr(bpy.types, i), type) and issubclass(getattr(bpy.types, i), bpy.types.Node)):
+    if idname in OWN:
+        continue
     try:
         n = tree.nodes.new(idname)
     except RuntimeError:

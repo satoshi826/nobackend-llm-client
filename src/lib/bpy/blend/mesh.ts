@@ -47,6 +47,7 @@ export function writeMesh(w: BlendWriter, m: Mesh, id: Fields): Rec {
   put('.corner_edge', 'INT', 'CORNER', cornerEdges(me));
   if (marked('sharp_face', me.sharpFace)) put('sharp_face', 'BOOLEAN', 'FACE', me.sharpFace);
   if (marked('sharp_edge', me.sharpEdge)) put('sharp_edge', 'BOOLEAN', 'EDGE', me.sharpEdge);
+  if (marked('crease_edge', me.crease)) put('crease_edge', 'FLOAT', 'EDGE', me.crease);
   if (marked('material_index', me.materialIndex)) put('material_index', 'INT', 'FACE', me.materialIndex);
   for (const [part, domain, n] of [['vert', 'POINT', me.vertCount], ['edge', 'EDGE', me.edges.length / 2], ['poly', 'FACE', me.faceCount]] as const) {
     const on = me.select?.[part === 'poly' ? 'face' : part];
@@ -152,6 +153,7 @@ export function readMesh(r: Rec, m: Mesh): string[] {
     else if (name === '.corner_vert') me.loopVert = v;
     else if (name === 'sharp_face') me.sharpFace = v;
     else if (name === 'sharp_edge') me.sharpEdge = v;
+    else if (name === 'crease_edge' && type === 'FLOAT' && domain === 'EDGE') me.crease = v;
     else if (name === 'material_index') me.materialIndex = v;
     else if (name === '.select_vert') select.vert = Array.from(v, Boolean);
     else if (name === '.select_edge') select.edge = Array.from(v, Boolean);
@@ -174,6 +176,7 @@ export function readMesh(r: Rec, m: Mesh): string[] {
   me.columns.sharpFace.fit(count.FACE);
   me.columns.materialIndex.fit(count.FACE);
   me.columns.sharpEdge.fit(count.EDGE);
+  me.columns.crease.fit(count.EDGE);
   if (![select.vert, select.edge, select.face].every((x) => x.every(Boolean))) me.select = select;
   if (encoded) me.customNormals = fromShares(me, encoded).flat();
   if (me.customNormals.length) me.customCo = [...me.co];

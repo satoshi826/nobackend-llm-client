@@ -1,5 +1,5 @@
 // A .blend file as bpy.data: the IDs bpy has kinds for, in the order of their names
-import { Action, Armature, Blend, Camera, Collection, Curve, f32v, Image, Light, Material, Mesh, NodeGroup, Obj, Scene, SELECT_MODES, TextCurve, Texture, World, type ID } from './core';
+import { Action, Armature, Blend, Camera, Collection, Curve, f32v, Image, Light, Material, Mesh, MetaBall, NodeGroup, Obj, Scene, SELECT_MODES, TextCurve, Texture, World, type ID } from './core';
 import { readAction, readAnimation } from './action';
 import { readArmature } from './armature';
 import { BrokenFile } from './bytes';
@@ -7,6 +7,7 @@ import { isText, readCurve } from './curve';
 import { readBlend } from './file';
 import { readPicture } from './image';
 import { readKeys, readMesh } from './mesh';
+import { readMetaBall } from './metaball';
 import { readGroup, readTree, type Reading } from './nodes';
 import { materialOf, readObject } from './object';
 import { readProps } from './props';
@@ -24,13 +25,14 @@ const FAKE_USER = 512;
 const RENDERED = 5;
 
 /** What bpy has no kind for and a person made: the rest of a file is Blender's window, its brushes and the like */
-const UNKNOWN: Record<string, string | undefined> = { NT: 'the group of nodes', ID: 'from another file,', LT: 'the lattice', MB: 'the metaball', GD: 'the drawing', GP: 'the drawing', CV: 'the hair', PT: 'the point cloud', VO: 'the volume', PA: 'the particles', SK: 'the speaker', LP: 'the light probe', TX: 'the text', SO: 'the sound', MC: 'the movie clip', MS: 'the mask' };
+const UNKNOWN: Record<string, string | undefined> = { NT: 'the group of nodes', ID: 'from another file,', LT: 'the lattice', GD: 'the drawing', GP: 'the drawing', CV: 'the hair', PT: 'the point cloud', VO: 'the volume', PA: 'the particles', SK: 'the speaker', LP: 'the light probe', TX: 'the text', SO: 'the sound', MC: 'the movie clip', MS: 'the mask' };
 const newOf = (code: string, r: Rec): ID | undefined => {
   switch (code) {
     case 'OB': return new Obj(null);
     case 'AC': return new Action();
     case 'IM': return r.num('source') === RENDERED ? undefined : new Image();
     case 'ME': return new Mesh();
+    case 'MB': return new MetaBall();
     case 'CU': return isText(r) ? new TextCurve() : new Curve();
     case 'AR': return new Armature();
     case 'MA': return new Material();
@@ -98,6 +100,9 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
       }
     } else if (id instanceof Curve) {
       readCurve(r, id, idOf);
+      id.materials = r.ids('mat').map((m) => materialOf(idOf(m)));
+    } else if (id instanceof MetaBall) {
+      readMetaBall(r, id);
       id.materials = r.ids('mat').map((m) => materialOf(idOf(m)));
     } else if (id instanceof Obj) readObject(r, id, idOf, left);
     else if (id instanceof Material || id instanceof World) {

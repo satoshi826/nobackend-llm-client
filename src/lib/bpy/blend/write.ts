@@ -1,12 +1,13 @@
 // bpy.data as a .blend file, as Blender 5.3 writes one: the IDs, and the scene with its collections and view layer. It
 // holds no windows: Blender keeps those it has open
-import { Camera, Curve, Light, Material, SELECT_MODES, ShaderNode, TextCurve, type Blend, type Collection, type ID, type IdKind, type Mesh, type Scene, type SelectMode, type Texture, type World } from './core';
+import { Camera, Curve, Light, Material, SELECT_MODES, ShaderNode, TextCurve, type Blend, type Collection, type ID, type IdKind, type Mesh, type MetaBall, type Scene, type SelectMode, type Texture, type World } from './core';
 import { writeAction, writeAnimation } from './action';
 import type { Block, BlendFile } from './file';
 import { writeArmature } from './armature';
 import { writeCurve, writeFont } from './curve';
 import { writeImage } from './image';
 import { writeKeys, writeMesh } from './mesh';
+import { writeMetaBall } from './metaball';
 import { EMBEDDED, writeGroup, writeTree } from './nodes';
 import { writeObject } from './object';
 import { writeProps } from './props';
@@ -66,8 +67,7 @@ export function writeBlendFile(b: Blend, known?: Known): Written {
   for (const m of b.meshes.filter((x) => x.data.shapes.length)) w.id('KE', writeKeys(w, m, { name: `KE${m.keyName}` }, writeAnimation(w, m.animation, 'shapes')), w.keysOf(m));
   put(b.curves, (c, id) => writeCurve(w, c, id).set(slots(w, c)));
   if (b.curves.some((c) => c instanceof TextCurve)) w.id('VF', writeFont(w), w.font);
-  for (const m of b.metaballs) left.add(`the metaball ${m.name}`);
-  for (const m of b.meshes) if (m.data.crease.some(Boolean)) left.add(`the creases of the edges of ${m.name}`);
+  put(b.metaballs, (m, id) => writeMetaBall(w, m, id).set(slots(w, m)));
   put(b.armatures, (a, id) => writeArmature(w, a, id));
   put(b.materials, (m, id) => {
     const [r, g, bl, a] = m.diffuseColor;
@@ -96,7 +96,7 @@ export function writeBlendFile(b: Blend, known?: Known): Written {
   return { file, known: { ...w.now(), taken: takenIn(file.blocks) }, left: [...left] };
 }
 export const takenIn = (blocks: Block[]): Set<bigint> => new Set(blocks.map((b) => b.address));
-const slots = (w: BlendWriter, { materials }: Mesh | Curve): Fields => ({ mat: w.pointers(materials.map(w.of)), totcol: materials.length });
+const slots = (w: BlendWriter, { materials }: Mesh | Curve | MetaBall): Fields => ({ mat: w.pointers(materials.map(w.of)), totcol: materials.length });
 
 function writeWorld(w: BlendWriter, o: World, id: Fields, left: Set<string>): Rec {
   const [horr, horg, horb] = o.color;

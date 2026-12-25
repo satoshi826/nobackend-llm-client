@@ -7,8 +7,7 @@ import { readSmooth, writeSmooth } from './smooth';
 import { constraintKind, constraintType, getProps, modifierKind, modifierType, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';
 
-// A metaball's data is not written yet, so its object is an empty
-const TYPES: Record<ObjectType, number> = { EMPTY: 0, MESH: 1, CURVE: 2, FONT: 4, META: 0, LIGHT: 10, CAMERA: 11, ARMATURE: 25 };
+const TYPES: Record<ObjectType, number> = { EMPTY: 0, MESH: 1, CURVE: 2, FONT: 4, META: 5, LIGHT: 10, CAMERA: 11, ARMATURE: 25 };
 /** What looks along its own -Z with Y up, for the constraints that track */
 const LOOKING: ObjectType[] = ['CAMERA', 'LIGHT'];
 const placeProps = (o: Obj): [string, unknown][] => [
@@ -21,7 +20,7 @@ export function writeObject(w: BlendWriter, o: Obj, id: Fields, left: Set<string
   const [angle, ...axis] = o.rotationAxisAngle;
   const slots = Array.from({ length: o.slotCount }, (_, i) => i);
   const rec = w.one('Object', {
-    id, type: TYPES[o.type], ...(LOOKING.includes(o.type) && { trackflag: 5, upflag: 1 }), ...(o.type === 'EMPTY' && { ima_ofs: [-0.5, -0.5] }), adt: writeAnimation(w, o.animation, 'object'), data: o.data instanceof MetaBall ? 0n : w.of(o.data), parent: w.of(o.parent), parsubstr: o.parentBone, rotAxis: axis, rotAngle: angle, parentinv: columns(o.matrixParentInverse), shapenr: o.activeShape + (o.data instanceof Mesh && o.data.data.shapes.length ? 1 : 0),
+    id, type: TYPES[o.type], ...(LOOKING.includes(o.type) && { trackflag: 5, upflag: 1 }), ...(o.type === 'EMPTY' && { ima_ofs: [-0.5, -0.5] }), adt: writeAnimation(w, o.animation, 'object'), data: w.of(o.data), parent: w.of(o.parent), parsubstr: o.parentBone, rotAxis: axis, rotAngle: angle, parentinv: columns(o.matrixParentInverse), shapenr: o.activeShape + (o.data instanceof Mesh && o.data.data.shapes.length ? 1 : 0),
     mat: w.pointers(slots.map((i) => (o.slotLink[i] === 'OBJECT' ? w.of(o.slotMaterial[i]) : 0n))), matbits: w.raw(Uint8Array.from(slots, (i) => Number(o.slotLink[i] === 'OBJECT'))), totcol: slots.length, actcol: slots.length ? o.activeMaterialIndex + 1 : 0,
     modifiers: w.list(o.modifiers.flatMap((m, i) => writeModifier(w, m, i + 1, left) ?? [])), constraints: constraintList(w, o.constraints.filter((c) => c.bone === undefined))
   });
@@ -96,7 +95,7 @@ export function readObject(r: Rec, o: Obj, idOf: (r: Rec | undefined) => ID | nu
   o.matrixParentInverse = fromColumns(r.nums('parentinv'));
   o.activeShape = Math.max(0, r.num('shapenr') - 1);
   o.activeMaterialIndex = Math.max(0, r.num('actcol') - 1);
-  if (o.data instanceof Mesh || o.data instanceof Curve) {
+  if (o.data instanceof Mesh || o.data instanceof Curve || o.data instanceof MetaBall) {
     const own = r.raw('matbits');
     if (own.some(Boolean)) {
       o.slotLink = Array.from(own, (x) => (x ? 'OBJECT' : 'DATA'));

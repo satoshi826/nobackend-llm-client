@@ -650,6 +650,10 @@ export class GlRenderer {
     gl.uniform1i(uniform('uNormal'), this.bind(7, normal));
     gl.uniform1f(uniform('uSamples'), samples);
     gl.uniform1f(uniform('uCount'), this.whole ? this.taken : Math.max(1, this.counted));
+    // (an integer texture in any case: a sampler must have one of its kind)
+    const counts = this.held.paths?.[this.pathsAt]?.textures[4] ?? this.held.scene?.on.nodes;
+    if (counts) gl.uniform1i(uniform('uCounts'), this.bind(13, counts));
+    gl.uniform1i(uniform('uCounted'), this.whole ? 0 : 1);
     gl.uniform2i(uniform('uSize'), width, height);
   }
 

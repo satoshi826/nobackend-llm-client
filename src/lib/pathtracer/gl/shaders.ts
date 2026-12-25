@@ -43,6 +43,10 @@ out vec4 oLight;
 
 float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
+// Each pixel's finished samples (the paths' state), read where uCounted
+uniform highp usampler2D uCounts;
+uniform bool uCounted;
+
 void main() {
   ivec2 here = ivec2(gl_FragCoord.xy);
   // The samples of the pixels around count as this pixel's: one pixel's few samples say little of how they vary
@@ -59,17 +63,19 @@ void main() {
     }
   }
   float count = 9.0 * uSamples;
-  float variance = max(second / count - (first / count) * (first / count), 0.0) / uCount;
+  // The samples this pixel's light is the mean of: its own count where pixels differ (paths a segment at a time)
+  float own = uCounted ? max(float(texelFetch(uCounts, here, 0).x), 1.0) : uCount;
+  float variance = max(second / count - (first / count) * (first / count), 0.0) / own;
   vec3 colour = colourAt(here);
   float scale = luminance(colour);
   vec3 light = texelFetch(uLight, here, 0).rgb / uSamples / colour;
   float bright = luminance(light);
-  float limit = 4.0 * most * (1.0 + uCount / 8.0) + 1e-3;
+  float limit = 4.0 * most * (1.0 + own / 8.0) + 1e-3;
   if (bright > limit) light *= limit / bright;
   variance /= scale * scale;
   if (uWorth > 0.0) {
     vec4 carried = texelFetch(uHistory, here, 0);
-    float share = uCount / (carried.a * uWorth + uCount);
+    float share = own / (carried.a * uWorth + own);
     light = mix(carried.rgb, light, share);
     variance *= share * share;
   }

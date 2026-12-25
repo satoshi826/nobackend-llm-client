@@ -1,0 +1,135 @@
+// bpy.data as a .blend file, as Blender 5.3 writes one: the IDs, and the scene with its collections and view layer. It
+// holds no windows: Blender keeps those it has open
+import { Camera, Curve, Light, Material, ShaderNode, TextCurve, type Blend, type Collection, type ID, type IdKind, type Mesh, type Scene, type Texture, type World } from '../scene';
+import { writeAction, writeAnimation } from './action';
+import { writeArmature } from './armature';
+import { writeCurve, writeFont } from './curve';
+import { writeImage } from './image';
+import { writeKeys, writeMesh } from './mesh';
+import { EMBEDDED, writeGroup, writeTree } from './nodes';
+import { writeObject } from './object';
+import { writeProps } from './props';
+import type { Fields, Rec } from './rec';
+import { blenderDna, rnaPlaces, setProps, VERSION } from './tables';
+import { BlendWriter, listOf, type Known } from './writer';
+
+/** The two letters each kind of ID goes by in a file */
+export const CODES: Record<IdKind, string> = { objects: 'OB', actions: 'AC', images: 'IM', meshes: 'ME', curves: 'CU', armatures: 'AR', materials: 'MA', cameras: 'CA', lights: 'LA', worlds: 'WO', textures: 'TE', node_groups: 'NT', collections: 'GR', scenes: 'SC' };
+const FAKE_USER = 512;
+const FILE_CODE = 'GLOB';
+export const BASE = { selected: 1, shown: 214, hidden: 448 };
+
+/** Fields by their names in Blender's interface */
+export const CAMERA: [keyof Camera, string][] = [
+  ['type', 'type'], ['lens', 'lens'], ['sensorWidth', 'sensor_width'], ['sensorHeight', 'sensor_height'], ['sensorFit', 'sensor_fit'], ['clipStart', 'clip_start'], ['clipEnd', 'clip_end'], ['orthoScale', 'ortho_scale'], ['shiftX', 'shift_x'], ['shiftY', 'shift_y'], ['lensUnit', 'lens_unit']
+];
+export const LIGHT: [keyof Light, string][] = [['type', 'type'], ['energy', 'energy'], ['shape', 'shape'], ['size', 'size'], ['sizeY', 'size_y'], ['useCustomDistance', 'use_custom_distance'], ['cutoffDistance', 'cutoff_distance'], ['exposure', 'exposure'], ['normalize', 'normalize']];
+export const LIGHT_PARTS = [['PointLight', [['shadowSoftSize', 'shadow_soft_size']]], ['SpotLight', [['spotSize', 'spot_size'], ['spotBlend', 'spot_blend']]], ['SunLight', [['angle', 'angle']]]] as const;
+export const MATERIAL: [keyof Material, string][] = [['metallic', 'metallic'], ['roughness', 'roughness'], ['useBackfaceCulling', 'use_backface_culling'], ['surfaceRenderMethod', 'surface_render_method']];
+export const TEXTURE: [keyof Texture, string][] = [['type', 'type'], ['noiseScale', 'noise_scale'], ['noiseDepth', 'noise_depth'], ['noiseType', 'noise_type'], ['noiseIntensity', 'noise_intensity'], ['intensity', 'intensity'], ['contrast', 'contrast']];
+export const SCENE: ['Scene' | 'RenderSettings' | 'UnitSettings', [keyof Scene, string][]][] = [
+  ['Scene', [['frameStart', 'frame_start'], ['frameEnd', 'frame_end'], ['frameStep', 'frame_step']]],
+  ['RenderSettings', [['resolutionX', 'resolution_x'], ['resolutionY', 'resolution_y'], ['resolutionPercentage', 'resolution_percentage'], ['pixelAspectX', 'pixel_aspect_x'], ['pixelAspectY', 'pixel_aspect_y'], ['fps', 'fps'], ['fpsBase', 'fps_base']]],
+  ['UnitSettings', [['unitSystem', 'system'], ['unitScale', 'scale_length'], ['unitRotation', 'system_rotation'], ['lengthUnit', 'length_unit'], ['massUnit', 'mass_unit'], ['unitSeparate', 'use_separate']]]
+];
+/** The numbers of the unit systems, whose units change with them in Blender */
+export const UNIT_SYSTEMS = ['NONE', 'METRIC', 'IMPERIAL'];
+const propsOf = <T extends object>(o: T, table: readonly (readonly [keyof T, string])[]): [string, unknown][] => table.map(([k, name]) => [name, o[k]]);
+
+/** known: where the IDs were in the file they came from (keep.ts). left: what the file does not have, for the script's output */
+export function writeBlendFile(b: Blend, known?: Known): { bytes: Uint8Array; left: string[] } {
+  const w = new BlendWriter(blenderDna(), known);
+  const left = new Set<string>();
+  const head = (id: ID, code: string): Fields => ({ name: code + id.name, flag: id.useFakeUser ? FAKE_USER : 0, properties: writeProps(w, id.props) });
+  const layers = new Map(b.scenes.map((s) => [s, w.address()]));
+  w.id(FILE_CODE, w.one('FileGlobal', { curscene: w.of(b.scene), cur_view_layer: layers.get(b.scene) ?? 0n }));
+  const put = <T extends ID>(all: T[], make: (id: T, head: Fields) => Rec) => {
+    for (const id of all) {
+      const code = CODES[id.kind];
+      const rec = make(id, head(id, code));
+      w.id(code, rec, w.of(id));
+    }
+  };
+  put(b.scenes, (s, id) => writeScene(w, b, s, id, layers.get(s) ?? 0n));
+  put(b.collections, (c, id) => writeCollection(w, c, { id }));
+  put(b.objects, (o, id) => writeObject(w, o, id, left));
+  put(b.meshes, (m, id) => writeMesh(w, m, id).set(slots(w, m)));
+  for (const m of b.meshes.filter((x) => x.data.shapes.length)) w.id('KE', writeKeys(w, m, { name: `KE${m.keyName}` }, writeAnimation(w, m.animation)), w.keysOf(m));
+  put(b.curves, (c, id) => writeCurve(w, c, id).set(slots(w, c)));
+  if (b.curves.some((c) => c instanceof TextCurve)) w.id('VF', writeFont(w), w.font);
+  put(b.armatures, (a, id) => writeArmature(w, a, id));
+  put(b.materials, (m, id) => {
+    const [r, g, bl, a] = m.diffuseColor;
+    const rec = w.one('Material', { id, r, g, b: bl, a, nodetree: writeTree(w, m, m, 'Shader Nodetree') });
+    setProps([rec], rnaPlaces('Material'), propsOf(m, MATERIAL));
+    return rec;
+  });
+  put(b.worlds, (o, id) => writeWorld(w, o, id));
+  put(b.cameras, (c, id) => {
+    const rec = w.one('Camera', { id });
+    setProps([rec], rnaPlaces('Camera'), propsOf(c, CAMERA));
+    return rec;
+  });
+  put(b.lights, (l, id) => writeLight(w, l, id));
+  put(b.images, (i, id) => writeImage(w, i, id));
+  put(b.textures, (t, id) => {
+    const rec = w.one('Tex', { id });
+    setProps([rec], rnaPlaces('Clouds'), propsOf(t, TEXTURE));
+    setProps([rec], rnaPlaces('Voronoi'), [...propsOf(t, TEXTURE), ...t.weights.map((x, i): [string, unknown] => [`weight_${i + 1}`, x])]);
+    return rec;
+  });
+  put(b.node_groups, (g, id) => writeGroup(w, g, id));
+  put(b.actions, (a, id) => writeAction(w, a, id));
+  return { bytes: w.file(VERSION), left: [...left] };
+}
+const slots = (w: BlendWriter, { materials }: Mesh | Curve): Fields => ({ mat: w.pointers(materials.map(w.of)), totcol: materials.length });
+
+function writeWorld(w: BlendWriter, o: World, id: Fields): Rec {
+  const [horr, horg, horb] = o.color;
+  return w.one('World', { id, horr, horg, horb, nodetree: writeTree(w, o, o, 'World Nodetree') });
+}
+/** With the nodes Blender gives a new light: bpy has none */
+function writeLight(w: BlendWriter, l: Light, id: Fields): Rec {
+  const [r, g, b] = l.color;
+  const [from, to] = [new ShaderNode('Emission', 'ShaderNodeEmission'), new ShaderNode('Light Output', 'ShaderNodeOutputLight')];
+  from.inputs.set('Color', [1, 1, 1, 1]);
+  from.location = [-200, 100];
+  to.location = [200, 100];
+  const rec = w.one('Lamp', { id, r, g, b, nodetree: writeTree(w, { nodes: [from, to], links: [{ from, fromSocket: 'Emission', to, toSocket: 'Surface' }] }, l, 'Shader Nodetree') });
+  setProps([rec], rnaPlaces('Light'), propsOf(l, LIGHT));
+  for (const [part, table] of LIGHT_PARTS) setProps([rec], rnaPlaces(part), propsOf<Light>(l, table));
+  return rec;
+}
+
+const writeCollection = (w: BlendWriter, c: Collection, fields: Fields): Rec => {
+  const rec = w.one('Collection', { ...fields, gobject: w.listed('CollectionObject', c.objects.map((o) => ({ ob: w.of(o) }))), children: w.listed('CollectionChild', c.children.map((x) => ({ collection: w.of(x) }))) });
+  setProps([rec], rnaPlaces('Collection'), [['hide_viewport', c.hideViewport], ['hide_render', c.hideRender]]);
+  return rec;
+};
+
+function writeScene(w: BlendWriter, b: Blend, s: Scene, id: Fields, layer: bigint): Rec {
+  const master = w.of(s.collection);
+  w.data([writeCollection(w, s.collection, { id: { name: 'GRScene Collection', flag: EMBEDDED }, owner_id: w.of(s) })], [], master);
+  const tree = (c: Collection): Fields => w.listed('LayerCollection', c.children.map((x) => ({ collection: w.of(x), layer_collections: tree(x) })), c.children.map((x) => layerOf(x)));
+  // A collection may be in several others: the active one is shown where it is met last
+  const shown = new Map<Collection, bigint>();
+  const layerOf = (c: Collection) => {
+    const a = w.address();
+    shown.set(c, a);
+    return a;
+  };
+  const objects = s.collection.allObjects();
+  const bases = objects.map(() => w.address());
+  const current = s === b.scene;
+  const root = w.data('LayerCollection', { collection: master, layer_collections: tree(s.collection) }, layerOf(s.collection));
+  const view = current ? b.viewLayer : undefined;
+  w.data('ViewLayer', {
+    name: b.viewLayer.name,
+    object_bases: w.listed('Base', objects.map((object) => ({ object: w.of(object), flag: (object.hidden ? BASE.hidden : BASE.shown) | (view?.selected.has(object) ? BASE.selected : 0) })), bases),
+    basact: view?.active ? (bases[objects.indexOf(view.active)] ?? 0n) : 0n, layer_collections: listOf([root]), active_collection: (current ? shown.get(b.activeCollection) : undefined) ?? root
+  }, layer);
+  const rec = w.one('Scene').set({ id, camera: w.of(s.camera), world: w.of(s.world), master_collection: master, view_layers: listOf([layer]), r: { cfra: s.frameCurrent, subframe: s.subframe, engine: s.engine }, cursor: { location: current ? b.cursor : [0, 0, 0] } });
+  for (const [type, table] of SCENE) setProps([rec], rnaPlaces(type), propsOf(s, table));
+  rec.inner('unit').set({ system: UNIT_SYSTEMS.indexOf(s.unitSystem) });
+  return rec;
+}

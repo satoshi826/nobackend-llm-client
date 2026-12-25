@@ -1,0 +1,218 @@
+// A mesh as a .blend file has it: attributes by name, with the weights and the Skin modifier's radii beside them, and
+// its shape keys as an ID of their own
+import { isDomain, isOwn, isType, SIZES, type Domain } from '../attributes';
+import { keptColor, toSrgb } from '../colors';
+import { UvLayer } from '../columns';
+import { at } from '../math';
+import { edgeKey, MeshData, type VertexGroup } from '../mesh';
+import { fromShares, toShares } from '../normals';
+import type { Mesh } from '../scene';
+import type { Fields, Rec } from './rec';
+import { getProps, rnaPlaces, setProps } from './tables';
+import type { BlendWriter } from './writer';
+
+/** Blender's numbers for the types and the domains of attributes */
+const TYPES = { BOOLEAN: 0, INT8: 1, INT16_2D: 2, INT: 3, INT32_2D: 4, FLOAT: 5, FLOAT2: 6, FLOAT_VECTOR: 7, BYTE_COLOR: 9, FLOAT_COLOR: 10 } as const;
+type FileType = keyof typeof TYPES;
+const DOMAIN_NUMBERS: Record<Domain, number> = { POINT: 0, EDGE: 1, FACE: 2, CORNER: 3 };
+const WIDTH: Record<FileType, number> = { ...SIZES, INT16_2D: 2, BYTE_COLOR: 4, FLOAT_COLOR: 4 };
+/** Of the layers beside the attributes: weights, and the radii of the Skin modifier */
+const LAYERS = { weights: 2, skin: 36 };
+const MULTI = { single: 1 };
+
+const rowOf = (type: FileType, v: ArrayLike<number>): ArrayBufferView => {
+  if (type === 'BOOLEAN' || type === 'BYTE_COLOR') return Uint8Array.from(v);
+  if (type === 'INT8') return Int8Array.from(v);
+  if (type === 'INT16_2D') return Int16Array.from(v);
+  return type.startsWith('INT') ? Int32Array.from(v) : Float32Array.from(v);
+};
+/** The edge from each corner to the next */
+function cornerEdges(me: MeshData): Int32Array {
+  const edges = new Map<number, number>();
+  for (let e = 0; e < me.edges.length / 2; e++) edges.set(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), e);
+  const out = new Int32Array(me.loopCount);
+  me.loopStart.forEach((s, f) => {
+    const n = at(me.loopTotal, f);
+    for (let i = 0; i < n; i++) out[s + i] = edges.get(edgeKey(at(me.loopVert, s + i), at(me.loopVert, s + ((i + 1) % n)))) ?? 0;
+  });
+  return out;
+}
+
+export function writeMesh(w: BlendWriter, m: Mesh, id: Fields): Rec {
+  const me = m.data;
+  const all: Fields[] = [];
+  // An empty mesh has none of its own
+  const put = (name: string, type: FileType, domain: Domain, v: ArrayLike<number>) =>
+    (v.length || !name.startsWith('.')) &&
+    all.push({ name: w.raw(name), data_type: TYPES[type], domain: DOMAIN_NUMBERS[domain], storage_type: 0, data: w.data('AttributeArray', { data: w.raw(rowOf(type, v)), size: v.length / WIDTH[type] }) });
+  const marked = (name: string, v: ArrayLike<number>) => Array.prototype.some.call(v, Boolean) || me.attributes.some((a) => a.name === name);
+  put('position', 'FLOAT_VECTOR', 'POINT', me.co);
+  put('.edge_verts', 'INT32_2D', 'EDGE', me.edges);
+  put('.corner_vert', 'INT', 'CORNER', me.loopVert);
+  put('.corner_edge', 'INT', 'CORNER', cornerEdges(me));
+  if (marked('sharp_face', me.sharpFace)) put('sharp_face', 'BOOLEAN', 'FACE', me.sharpFace);
+  if (marked('sharp_edge', me.sharpEdge)) put('sharp_edge', 'BOOLEAN', 'EDGE', me.sharpEdge);
+  if (marked('material_index', me.materialIndex)) put('material_index', 'INT', 'FACE', me.materialIndex);
+  for (const [part, domain, n] of [['vert', 'POINT', me.vertCount], ['edge', 'EDGE', me.edges.length / 2], ['poly', 'FACE', me.faceCount]] as const) {
+    const on = me.select?.[part === 'poly' ? 'face' : part];
+    if (!on || on.some(Boolean)) put(`.select_${part}`, 'BOOLEAN', domain, Array.from({ length: n }, (_, i) => Number(on?.[i] ?? !on)));
+  }
+  for (const { name, uv } of me.uvLayers) put(name, 'FLOAT2', 'CORNER', uv);
+  for (const { name, type, domain, v } of me.colors) put(name, type, domain, type === 'BYTE_COLOR' ? v.map((x, i) => Math.round((i % 4 === 3 ? x : toSrgb(x)) * 255)) : v);
+  for (const { name, type, domain, v } of me.attributes.filter(isOwn)) put(name, type, domain, v);
+  if (me.hasCustomNormals && me.loopCount) put('custom_normal', 'INT16_2D', 'CORNER', toShares(me, me.cornerNormals()));
+
+  const layers: Fields[] = [];
+  const { groups } = me;
+  if (groups.length) layers.push({ type: LAYERS.weights, data: w.data(weightsOf(w, me)) });
+  if (me.skin) layers.push({ type: LAYERS.skin, data: w.data('MVertSkin', me.skin.map((v) => ({ radius: [...v.radius, 0], flag: Number(v.root) }))) });
+  const named = groups.filter((g) => g.name !== undefined);
+  const names = ({ name }: { name?: string } = {}) => (name === undefined ? 0n : w.raw(name));
+  const rec = w.one('Mesh', {
+    id,
+    totvert: me.vertCount,
+    totedge: me.edges.length / 2,
+    totpoly: me.faceCount,
+    totloop: me.loopCount,
+    poly_offset_indices: me.faceCount ? w.raw(Int32Array.from([...me.loopStart, me.loopCount])) : 0n,
+    attribute_storage: { dna_attributes: w.data('Attribute', all), dna_attributes_num: all.length },
+    vdata: { layers: w.data('CustomDataLayer', layers), totlayer: layers.length, maxlayer: layers.length },
+    vertex_group_names: w.listed('bDeformGroup', named.map(({ name = '' }) => ({ name }))),
+    vertex_group_active_index: 1 + Math.max(0, named.findIndex((g) => g.id === me.activeGroup)),
+    active_uv_map_attribute: names(me.uvLayers[me.activeUv]),
+    default_uv_map_attribute: names(me.uvLayers[0]),
+    active_color_attribute: names(me.colors[me.activeColor]),
+    default_color_attribute: names(me.colors[me.renderColor]),
+    key: me.shapes.length ? w.keysOf(m) : 0n
+  });
+  setProps([rec], rnaPlaces('Mesh'), [['remesh_voxel_size', m.remesh.size], ['use_remesh_preserve_volume', m.remesh.volume], ['use_remesh_preserve_attributes', m.remesh.attributes]]);
+  return rec;
+}
+function weightsOf(w: BlendWriter, me: MeshData): Rec[] {
+  return w.make('MDeformVert', Array.from({ length: me.vertCount }, (_, v): Fields => {
+    const of = me.groups.flatMap((g, i): Fields[] => (at(g.w, v) >= 0 ? [{ def_nr: i, weight: at(g.w, v) }] : []));
+    return of.length ? { dw: w.data('MDeformWeight', of), totweight: of.length } : {};
+  }));
+}
+
+/** The shape keys of a mesh, an ID of their own */
+export function writeKeys(w: BlendWriter, m: Mesh, id: Fields, adt: bigint): Rec {
+  const { shapes } = m.data;
+  const recs = shapes.map((k, i) => {
+    const r = w.one('KeyBlock', {
+      name: k.name, pos: i / 10, curval: k.value, slidermin: k.sliderMin, slidermax: k.sliderMax, relative: Math.max(0, shapes.findIndex((x) => x.id === k.relative)),
+      totelem: k.co.length / 3, uid: k.id, data: w.raw(k.co)
+    });
+    setProps([r], rnaPlaces('ShapeKey'), [['mute', k.mute], ['lock_shape', k.lockShape], ['vertex_group', k.vertexGroup]]);
+    return r;
+  });
+  const places = recs.map(() => w.address());
+  return w.one('Key', { id, adt, refkey: places[0], block: w.list(recs, places), from: w.of(m), totkey: recs.length, uidgen: Math.max(0, ...shapes.map((k) => k.id)) + 1 });
+}
+
+// Reading ----------------------------------------------------------------------------------------------------------
+
+const numbers = (bytes: Uint8Array, type: FileType): ArrayLike<number> => {
+  if (type === 'BOOLEAN' || type === 'BYTE_COLOR') return bytes;
+  // A block may start anywhere in the file: numbers of more bytes need one that starts evenly
+  const own = bytes.slice().buffer;
+  if (type === 'INT8') return new Int8Array(own);
+  if (type === 'INT16_2D') return new Int16Array(own);
+  return type.startsWith('INT') ? new Int32Array(own) : new Float32Array(own);
+};
+const typeOf = (n: number): FileType | undefined => {
+  for (const [name, x] of Object.entries(TYPES)) if (x === n && name in TYPES) return Object.keys(TYPES).find((t): t is FileType => t === name);
+  return undefined;
+};
+
+/** Fills a mesh from its record; gives the names of the attributes left out */
+export function readMesh(r: Rec, m: Mesh): string[] {
+  const me = new MeshData();
+  const left: string[] = [];
+  const count: Record<Domain, number> = { POINT: r.num('totvert'), EDGE: r.num('totedge'), FACE: r.num('totpoly'), CORNER: r.num('totloop') };
+  const storage = r.inner('attribute_storage');
+  const select = { vert: allOf(count.POINT, false), edge: allOf(count.EDGE, false), face: allOf(count.FACE, false) };
+  let encoded: ArrayLike<number> | undefined;
+  for (const a of storage.many('dna_attributes')) {
+    const name = a.line('name');
+    const type = typeOf(a.num('data_type'));
+    const domain = Object.entries(DOMAIN_NUMBERS).find(([, n]) => n === a.num('domain'))?.[0];
+    if (!type || !isDomain(domain)) {
+      left.push(name);
+      continue;
+    }
+    const one = numbers(a.to('data')?.raw('data') ?? new Uint8Array(), type);
+    // One value for all of them is kept once
+    const v = a.num('storage_type') === MULTI.single ? Array.from({ length: count[domain] * WIDTH[type] }, (_, i) => at(one, i % WIDTH[type])) : one;
+    if (name === 'position') me.co = v;
+    else if (name === '.edge_verts') me.edges = v;
+    else if (name === '.corner_vert') me.loopVert = v;
+    else if (name === 'sharp_face') me.sharpFace = v;
+    else if (name === 'sharp_edge') me.sharpEdge = v;
+    else if (name === 'material_index') me.materialIndex = v;
+    else if (name === '.select_vert') select.vert = Array.from(v, Boolean);
+    else if (name === '.select_edge') select.edge = Array.from(v, Boolean);
+    else if (name === '.select_poly') select.face = Array.from(v, Boolean);
+    else if (name === 'custom_normal' && domain === 'CORNER') {
+      if (type === 'FLOAT_VECTOR') me.customNormals = Array.from(v);
+      else encoded = v;
+    } else if (name.startsWith('.')) continue;
+    else if (type === 'FLOAT2' && domain === 'CORNER') me.uvLayers.push(new UvLayer(name, v));
+    else if ((type === 'FLOAT_COLOR' || type === 'BYTE_COLOR') && (domain === 'POINT' || domain === 'CORNER')) {
+      const c = Array.from(v);
+      me.colors.push({ name, type, domain, v: type === 'BYTE_COLOR' ? quads(c.map((x) => x / 255), (q) => keptColor(type, q, true)) : c });
+    } else if (isType(type)) me.attributes.push({ name, type, domain, v: Array.from(v) });
+    else left.push(name);
+  }
+  const starts = numbers(r.raw('poly_offset_indices'), 'INT');
+  me.loopStart = Array.from({ length: count.FACE }, (_, i) => at(starts, i));
+  me.loopTotal = Array.from({ length: count.FACE }, (_, i) => at(starts, i + 1) - at(starts, i));
+  me.columns.sharpFace.fit(count.FACE);
+  me.columns.materialIndex.fit(count.FACE);
+  me.columns.sharpEdge.fit(count.EDGE);
+  if (![select.vert, select.edge, select.face].every((x) => x.every(Boolean))) me.select = select;
+  if (encoded) me.customNormals = fromShares(me, encoded).flat();
+  if (me.customNormals.length) me.customCo = [...me.co];
+  for (const layer of r.inner('vdata').many('layers')) {
+    if (layer.num('type') === LAYERS.weights) readWeights(layer.many('data'), me, r);
+    else if (layer.num('type') === LAYERS.skin) me.skin = layer.many('data').map((v) => ({ radius: [v.num('radius'), v.num('radius', 1)], root: v.num('flag') !== 0 }));
+  }
+  const place = (field: string, list: { name: string }[]) => Math.max(0, list.findIndex((x) => x.name === r.line(field)));
+  me.activeUv = place('active_uv_map_attribute', me.uvLayers);
+  me.activeColor = place('active_color_attribute', me.colors);
+  me.renderColor = place('default_color_attribute', me.colors);
+  const props = getProps([r], rnaPlaces('Mesh'));
+  m.remesh = { size: Number(props.get('remesh_voxel_size')), volume: props.get('use_remesh_preserve_volume') === true, attributes: props.get('use_remesh_preserve_attributes') === true };
+  m.data = me;
+  return left;
+}
+const allOf = <T>(length: number, v: T): T[] => Array.from({ length }, () => v);
+const quads = (v: number[], f: (q: number[]) => number[]): number[] => Array.from({ length: v.length / 4 }, (_, i) => f(v.slice(i * 4, i * 4 + 4))).flat();
+
+function readWeights(verts: Rec[], me: MeshData, r: Rec): void {
+  const names = r.list('vertex_group_names').map((g) => g.text('name'));
+  const groups: VertexGroup[] = names.map((name, i) => ({ id: i + 1, name, w: allOf(verts.length, -1) }));
+  verts.forEach((v, i) => {
+    for (const d of v.many('dw')) {
+      const n = d.num('def_nr');
+      while (groups.length <= n) groups.push({ id: groups.length + 1, w: allOf(verts.length, -1) });
+      const g = groups[n];
+      if (g) g.w[i] = d.num('weight');
+    }
+  });
+  me.groups = groups;
+  me.activeGroup = r.num('vertex_group_active_index');
+}
+
+/** The shape keys of a mesh, from its Key */
+export function readKeys(key: Rec, m: Mesh): void {
+  m.keyName = key.inner('id').text('name').slice(2);
+  const blocks = key.list('block');
+  m.data.shapes = blocks.map((k, i) => {
+    const props = getProps([k], rnaPlaces('ShapeKey'));
+    return {
+      id: i + 1, name: k.text('name'), co: Float32Array.from(numbers(k.raw('data'), 'FLOAT_VECTOR')), value: k.num('curval'), sliderMin: k.num('slidermin'), sliderMax: k.num('slidermax'),
+      mute: props.get('mute') === true, lockShape: props.get('lock_shape') === true, vertexGroup: k.text('vgroup'), relative: k.num('relative') + 1
+    };
+  });
+}

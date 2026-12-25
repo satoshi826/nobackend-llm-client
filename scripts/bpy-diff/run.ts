@@ -10,6 +10,7 @@ import type { PyProxy } from 'pyodide/ffi';
 const isPyProxy = (v: unknown): v is PyProxy & { set(k: string, v: unknown): void } => typeof v === 'object' && v !== null && 'destroy' in v;
 import Manifold from 'manifold-3d';
 import { fieldsOf } from '../../src/lib/parse';
+import type { Blend } from '../../src/lib/bpy/scene';
 import inter from '../../src/lib/sandbox/bpy-letters.json?raw';
 import { BPY_PATH, installBpy, isManifoldLib, type BpyParts, type ManifoldLib } from '../../src/lib/bpy/index';
 
@@ -37,9 +38,13 @@ export interface Run {
   error?: string;
   out: string;
 }
+/** What a script left in this bpy, besides */
+export interface OurRun extends Run {
+  blend: Blend;
+}
 
 /** Runs a script in this bpy: a fresh session and fresh modules each time */
-export async function runOurs(script: string): Promise<Run> {
+export async function runOurs(script: string): Promise<OurRun> {
   // numpy, for the scripts that import it: kept here once downloaded
   py ??= await loadPyodide({ packageCacheDir: resolve('tmp/pyodide-packages') });
   parts ??= await loadParts();
@@ -47,7 +52,7 @@ export async function runOurs(script: string): Promise<Run> {
   let out = '';
   p.setStdout({ batched: (s) => (out += `${s}\n`) });
   p.setStderr({ batched: (s) => (out += `${s}\n`) });
-  installBpy(p, parts);
+  const session = installBpy(p, parts);
   p.runPython(`
 import sys, shutil, os
 for m in [m for m in sys.modules if m.split('.')[0] in ('bpy', 'bmesh', 'mathutils', 'bpy_extras', '_bpy_rt', '_bpy_elements', '_bpy_idprop', '_bpy_core')]:
@@ -85,7 +90,7 @@ for f in _glb_files():
     const bytes: unknown = typeof read === 'function' ? Reflect.apply(read, fs, [path]) : undefined;
     if (typeof path === 'string' && bytes instanceof Uint8Array) files.set(path, bytes);
   }
-  return { files, error, out };
+  return { files, error, out, blend: session.blend };
 }
 
 /** The .glb/.gltf paths a script names: where both runs are looked for */

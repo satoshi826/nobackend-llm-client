@@ -293,8 +293,8 @@ class Parser {
 
   /** time [-p] [--] and what it times: a whole pipeline, or nothing */
   time(): Node {
-    const posix = this.keyword('-p');
-    this.keyword('--');
+    // (bash takes the -- alone for a -p too)
+    const posix = [this.keyword('-p'), this.keyword('--')].includes(true);
     const op = this.op();
     if (op === ';' || op === '\n' || this.i >= this.s.length) return { t: 'time', body: null, posix };
     const body = this.pipeline();

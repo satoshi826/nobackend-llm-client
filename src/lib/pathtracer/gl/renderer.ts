@@ -1,12 +1,15 @@
 // The path tracer on WebGL2, for a browser without WebGPU: the same prepared scene (prepare.ts), drawn by fragment
-// shaders (shaders.ts). A picture is begun for a scene, a camera and a size; samples are added to it, a few at a
+// shaders (glsl/index.ts, shaders.ts). A picture is begun for a scene, a camera and a size; samples are added to it, a few at a
 // time; the filter takes the noise out of what there is, and the canvas shows it.
 // A context can be lost at any time (a phone takes it back when memory is short or the page is hidden): what is on
 // the device is then made again from the prepared scene, and the picture starts over.
 import type { PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera } from '../scene.ts';
 import { uploadScene, type GlScene } from './scene.ts';
-import { CORNER, FILTER, MOMENTS, path, SHOW } from './shaders.ts';
+import { path } from './glsl/index.ts';
+import { MAX_BOUNCES } from './glsl/path.ts';
+import { RENDER } from './glsl/storage.ts';
+import { CORNER, FILTER, MOMENTS, SHOW } from './shaders.ts';
 
 /** What a picture is drawn with (RenderOptions' part that this renderer has) */
 export interface GlOptions {
@@ -66,6 +69,8 @@ export class GlRenderer {
   private of: { scene: PreparedScene; camera: Camera; options: GlOptions } | undefined;
   private taken = 0;
   private current = 0;
+  /** Pixels in blocks of 2^block a side take the same path (0: each its own): only to measure what a device loses when neighbours go different ways */
+  block = 0;
   /** How often the context was lost */
   losses = 0;
   private gone = false;
@@ -136,10 +141,20 @@ export class GlRenderer {
     return made;
   }
 
-  /** Builds the shaders a picture needs before its first sample, and gives the time that took, in ms */
-  build(sampler: GlOptions['sampler'] = 'independent'): number {
+  /** The samples' shader for a scene, a camera and the samples' numbers: one for each set of features */
+  private sampling(scene: PreparedScene, camera: Camera, sampler: GlOptions['sampler']): [string, () => string] {
+    const render = (camera.lensRadius ?? 0) > 0 ? RENDER.lens : 0;
+    const independent = sampler !== 'sobol';
+    return [`path-${scene.features >>> 0}-${render}-${independent ? 'independent' : 'sobol'}`, () => path(scene.features, render, independent)];
+  }
+
+  /**
+   * Builds the shaders a picture of the scene needs before its first sample, and gives the time that took, in ms
+   * (the device may build them only when they are first drawn with: time the first sample too)
+   */
+  build(scene: PreparedScene, camera: Camera, sampler: GlOptions['sampler'] = 'independent'): number {
     const began = performance.now();
-    this.program(`path-${sampler}`, () => path(sampler === 'sobol'));
+    this.program(...this.sampling(scene, camera, sampler));
     this.program('moments', () => MOMENTS);
     this.program('filter', () => FILTER);
     this.program('show', () => SHOW);
@@ -239,7 +254,7 @@ export class GlRenderer {
     const from = this.held.sums?.[this.current];
     const to = this.held.sums?.[1 - this.current];
     if (!on || !from || !to) return;
-    const uniform = this.use(`path-${options.sampler ?? 'independent'}`, () => path(options.sampler === 'sobol'));
+    const uniform = this.use(...this.sampling(of.scene, camera, options.sampler));
     gl.uniform1i(uniform('uNodes'), this.bind(0, on.nodes));
     gl.uniform1i(uniform('uTriangles'), this.bind(1, on.triangles));
     gl.uniform1i(uniform('uAttributes'), this.bind(2, on.attributes));
@@ -248,18 +263,27 @@ export class GlRenderer {
     gl.uniform1i(uniform('uLight'), this.bind(5, from.light));
     gl.uniform1i(uniform('uAlbedo'), this.bind(6, from.albedo));
     gl.uniform1i(uniform('uNormal'), this.bind(7, from.normal));
-    gl.uniform4ui(uniform('uTablesAt'), ...on.tablesAt);
-    gl.uniform4ui(uniform('uMore'), ...on.more);
-    gl.uniform4f(uniform('uEnvironment'), ...on.environment);
+    gl.uniform1i(uniform('uBlock'), this.block);
     const basis = cameraBasis(camera, options.width, options.height);
-    gl.uniform3f(uniform('uPosition'), ...basis.position);
-    gl.uniform3f(uniform('uForward'), ...basis.forward);
-    gl.uniform3f(uniform('uRight'), ...basis.right);
-    gl.uniform3f(uniform('uUp'), ...basis.up);
-    gl.uniform2f(uniform('uLens'), basis.lens, basis.focus);
-    gl.uniform2i(uniform('uSize'), options.width, options.height);
-    gl.uniform4ui(uniform('uRun'), options.seed >>> 0, options.frame >>> 0, this.taken, count);
-    gl.uniform2i(uniform('uBounces'), options.maxBounces, options.rrStart);
+    gl.uniform3f(uniform('params.camPos'), ...basis.position);
+    gl.uniform3f(uniform('params.camForward'), ...basis.forward);
+    gl.uniform3f(uniform('params.camRight'), ...basis.right);
+    gl.uniform3f(uniform('params.camUp'), ...basis.up);
+    gl.uniform1f(uniform('params.lens'), basis.lens);
+    gl.uniform1f(uniform('params.focus'), basis.focus);
+    gl.uniform1ui(uniform('params.width'), options.width);
+    gl.uniform1ui(uniform('params.height'), options.height);
+    gl.uniform1ui(uniform('params.maxBounces'), Math.min(options.maxBounces, MAX_BOUNCES));
+    gl.uniform1ui(uniform('params.rrStart'), options.rrStart);
+    gl.uniform1ui(uniform('params.seed'), options.seed >>> 0);
+    gl.uniform1ui(uniform('params.frame'), options.frame >>> 0);
+    gl.uniform1ui(uniform('params.first'), this.taken);
+    gl.uniform1ui(uniform('params.count'), count);
+    // Only a camera in the box around the solids (its lens too) can be within one
+    const { solids } = of.scene;
+    const reach = camera.lensRadius ?? 0;
+    const inside = solids?.every((edge, k) => (k < 3 ? (camera.position[k] ?? 0) + reach >= edge : (camera.position[k - 3] ?? 0) - reach <= edge));
+    gl.uniform1ui(uniform('params.submerged'), inside ? 1 : 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, to.frame);
     gl.viewport(0, 0, options.width, options.height);
     gl.enable(gl.SCISSOR_TEST);

@@ -1,8 +1,10 @@
 // The WebGL2 path tracer in a real browser on this machine's GPU, section by section:
 //
-//   node --no-warnings=ExperimentalWarning scripts/pathtracer/webgl2/check.ts [against] [speed] [settle] [lose] [--scene=cornell] [--size=640x360]
+//   node --no-warnings=ExperimentalWarning scripts/pathtracer/webgl2/check.ts [against] [speed] [settle] [lose] [--scene=cornell] [--size=640x360] [--bounces=12]
 //
 //   against  its picture against the CPU reference's, with the same random numbers (small pictures of each scene)
+//   beside   its picture beside the WebGPU renderer's without what this one leaves out, with the same random numbers
+//            (only when named: the scenes with glass, a sky, lamps, fog, which the CPU reference does not draw)
 //   speed    the time a sample takes beside the WebGPU renderer's, at the same size
 //   settle   a live picture while the camera turns and then stands, beside the WebGPU renderer's with its denoiser:
 //            the time a frame takes, and how far the picture shown is from the samples' mean after so many seconds
@@ -28,7 +30,7 @@ page.on('console', (message) => {
   if (message.type() === 'error' || message.type() === 'warning') console.log(`[page ${message.type()}] ${message.text().slice(0, 600)}`);
 });
 page.on('pageerror', (error) => console.log(`[page] ${error.message}`));
-await page.goto(`http://127.0.0.1:${port}/?check`);
+await page.goto(`http://127.0.0.1:${port}/?check&bounces=${option('bounces', '12')}`);
 await page.waitForFunction(() => 'webgl2' in window);
 console.log(await page.evaluate(() => {
   const gl = document.createElement('canvas').getContext('webgl2');
@@ -39,6 +41,9 @@ console.log(await page.evaluate(() => {
 try {
   if (wanted('against')) {
     for (const scene of scenes) console.log('against', scene, JSON.stringify(await page.evaluate(([name]) => window.webgl2.against(name ?? '', 48, 64), [scene])));
+  }
+  if (sections.includes('beside')) {
+    for (const scene of scenes) console.log('beside', scene, JSON.stringify(await page.evaluate(([name]) => window.webgl2.beside(name ?? '', 48, 64), [scene])));
   }
   if (wanted('speed')) {
     for (const scene of scenes) {

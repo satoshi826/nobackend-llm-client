@@ -17,7 +17,8 @@ const SIZES: [number, number][] = [
   [480, 270],
   [320, 180]
 ];
-const BOUNCES = 12;
+/** The most surfaces a path scatters at (?bounces=) */
+const BOUNCES = Number(new URLSearchParams(location.search).get('bounces') ?? 12);
 const LOOK: GlLook = { exposure: 1, neutral: true };
 
 /** The camera turned about its target (radians), and nearer or further (zoom times as far) */
@@ -78,10 +79,10 @@ function canvasOf(width: number, height: number): HTMLCanvasElement {
 let gl: GlRenderer | undefined;
 
 function drawnByGl(name: string, width: number, height: number, bands = 1): Drawn & { renderer: GlRenderer; live: GlLive } {
-  const { prepared } = sceneOf(name);
+  const { prepared, camera: first } = sceneOf(name);
   const renderer = GlRenderer.create(canvasOf(width, height));
   gl = renderer;
-  const built = renderer.build();
+  const built = renderer.build(prepared, first);
   const live = liveGl(renderer, { width, height, samples: 1, bounces: BOUNCES }, LOOK, { target: 33, steps: [2, 3, 4], bands });
   const lacks = missing(prepared);
   return {
@@ -141,7 +142,8 @@ function against(name: string, size: number, samples: number): { gl: number; cpu
   const options = { width: size, height: size, samples, maxBounces: BOUNCES, rrStart: RR_START, seed: SEED, frame: 0, sampler: 'independent' } as const;
   const renderer = GlRenderer.create(canvasOf(size, size));
   renderer.begin(prepared, camera, options);
-  renderer.add(samples);
+  // (a few at a time: a device ends a draw that takes too long)
+  for (let k = 0; k < samples; k += 4) renderer.add(Math.min(4, samples - k));
   const ours = renderer.read();
   renderer.close();
   const { pixels } = renderCpu(prepared, camera, options);
@@ -157,6 +159,40 @@ function against(name: string, size: number, samples: number): { gl: number; cpu
   const count = (ours.length / 4) * 3;
   // (apart: the root of the mean square difference over the reference's mean)
   return { gl: a / count, cpu: b / count, apart: Math.sqrt(square / count) / (b / count), worst };
+}
+
+/**
+ * The WebGL2 renderer's picture of a scene beside the WebGPU renderer's without what this one leaves out (the light's
+ * own paths, the cache of light, the colours glass bends apart), with the same random numbers
+ */
+async function beside(name: string, size: number, samples: number): Promise<{ gl: number; gpu: number; apart: number; worst: number; lost: number }> {
+  const { scene, prepared, camera } = sceneOf(name);
+  const options = { width: size, height: size, samples, maxBounces: BOUNCES, rrStart: RR_START, seed: SEED, frame: 0, sampler: 'independent' } as const;
+  const renderer = GlRenderer.create(canvasOf(size, size));
+  renderer.begin(prepared, camera, options);
+  for (let k = 0; k < samples; k += 4) {
+    renderer.add(Math.min(4, samples - k));
+    await renderer.done();
+  }
+  const lost = renderer.losses;
+  const ours = lost > 0 ? new Float32Array(size * size * 4) : renderer.read();
+  renderer.close();
+  const { Renderer } = await import('../../../src/lib/pathtracer/index.ts');
+  const other = await Renderer.create();
+  await other.render(scene, camera, { ...options, caustics: false, cache: false, dispersion: false });
+  const pixels = await other.read();
+  other.device.destroy();
+  let [a, b, square, worst] = [0, 0, 0, 0];
+  for (let i = 0; i < ours.length; i++) {
+    if (i % 4 === 3) continue;
+    const [x, y] = [ours[i] ?? 0, pixels[i] ?? 0];
+    a += x;
+    b += y;
+    square += (x - y) * (x - y);
+    worst = Math.max(worst, Math.abs(x - y));
+  }
+  const count = (ours.length / 4) * 3;
+  return { gl: a / count, gpu: b / count, apart: Math.sqrt(square / count) / (b / count), worst, lost };
 }
 
 /** The time one sample of every pixel takes, in ms: the median of some runs of so many samples */
@@ -279,7 +315,7 @@ async function picture(name: string, width: number, height: number, standing: nu
   drawn.shown();
 }
 
-const api = { against, speed, reference, settle, lose, picture };
+const api = { against, beside, speed, reference, settle, lose, picture };
 declare global {
   interface Window {
     webgl2: typeof api;

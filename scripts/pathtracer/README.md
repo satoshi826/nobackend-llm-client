@@ -29,14 +29,16 @@ needs. `bench.ts --keep` in the same way for the time of a sample. They need `tr
 
 ## On WebGL2
 
-`src/lib/pathtracer/gl/` draws the same prepared scene with fragment shaders, for a browser without WebGPU. So far:
-opaque surfaces lit by triangles that emit, under one colour of sky (what the CPU reference draws); a scene with more
-is refused by its features.
+`src/lib/pathtracer/gl/` draws the same prepared scene with fragment shaders, for a browser without WebGPU. Its
+shader is the WebGPU one's modules in GLSL, function for function (`gl/glsl/`, beside `gpu/wgsl/`): a change to one is
+made to the other, and `check.ts beside` holds the two pictures together. It leaves out the paths from the lights
+(what mirrors and glass throw is found by the eye's paths alone), the colours glass bends apart, and the cache of
+light; a scene that asks for those is drawn without them.
 
 | Path | What it is |
 |---|---|
 | `webgl2/serve.ts` | Serves `webgl2/index.html`, the page that tries it by hand: a test scene turned by dragging, by WebGL2 or by WebGPU (`?by=webgpu`). `--phone` for a phone on the same network, over plain http (WebGL2 needs no secure page) |
-| `webgl2/check.ts` | In a real browser on this machine's GPU: its picture against the CPU reference's with the same random numbers (`against`), the time a sample takes beside the WebGPU renderer's (`speed`), a live picture that turns and then stands beside the WebGPU one (`settle`), the context lost and given back (`lose`), pictures to look at (`shots`) |
+| `webgl2/check.ts` | In a real browser on this machine's GPU: its picture against the CPU reference's with the same random numbers (`against`), beside the WebGPU renderer's without what this one leaves out (`beside`, for the scenes the CPU reference does not draw), the time a sample takes beside the WebGPU renderer's (`speed`), a live picture that turns and then stands beside the WebGPU one (`settle`), the context lost and given back (`lose`), pictures to look at (`shots`) |
 
 ## The same bits
 

@@ -1,14 +1,11 @@
 // A prepared scene (prepare.ts) in a WebGL2 context: each of its buffers as a texture of 32-bit integers, four words
-// a texel (shaders.ts reads them), and its textures' pixels as an array texture. The buffers are the WebGPU
+// a texel (glsl/storage.ts reads them), and its textures' pixels as an array texture. The buffers are the WebGPU
 // renderer's own, as they are.
-import { FEATURE_COLORS, FEATURE_LIGHT_HOLES, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_SPECULAR, FEATURE_UV2, FEATURE_UV_TRANSFORM, readTables, type PreparedScene } from '../prepare.ts';
-import { DATA_WIDTH } from './shaders.ts';
+import type { PreparedScene } from '../prepare.ts';
+import { DATA_WIDTH, LEFT_OUT } from './glsl/storage.ts';
 
-/** What of a scene this renderer draws (the FEATURE_ bits): the rest is refused by name (missing) */
-const DRAWN = FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_UV_TRANSFORM | FEATURE_UV2 | FEATURE_COLORS | FEATURE_LIGHT_HOLES;
-
-/** The FEATURE_ bits a scene uses that this renderer does not draw yet */
-export const missing = (scene: PreparedScene): number => (scene.features & ~DRAWN) >>> 0;
+/** The FEATURE_ bits a scene uses that this renderer leaves out: the scene is drawn without them */
+export const missing = (scene: PreparedScene): number => (scene.features & LEFT_OUT) >>> 0;
 
 export interface GlScene {
   nodes: WebGLTexture;
@@ -16,12 +13,6 @@ export interface GlScene {
   attributes: WebGLTexture;
   tables: WebGLTexture;
   pixels: WebGLTexture;
-  /** Where the instances, the materials, the lights and the textures start in the tables, in texels */
-  tablesAt: [number, number, number, number];
-  /** The microfacets' table and the triangles' extras (0: none), in texels; the number of lights; 1 with FEATURE_NORMALS */
-  more: [number, number, number, number];
-  /** The environment's radiance, and the lights' power */
-  environment: [number, number, number, number];
   /** The bytes it holds on the device */
   bytes: number;
   destroy(): void;
@@ -71,9 +62,6 @@ export function uploadScene(gl: WebGL2RenderingContext, scene: PreparedScene): G
     for (const texture of textures) gl.deleteTexture(texture);
   };
   try {
-    const tables = readTables(scene.tables);
-    const starts = [tables.instances, tables.materials, tables.lights, tables.textures, tables.albedo, tables.extras];
-    if (starts.some((start) => start % 4 !== 0)) throw new Error('A table that does not start at a texel');
     const { width, height, layers } = scene.textures;
     if (width > most || height > most) throw new Error(`Too large for this device: a texture of ${width} × ${height}, and a side is at most ${most}`);
     const mostLayers = limit(gl, gl.MAX_ARRAY_TEXTURE_LAYERS);
@@ -83,9 +71,6 @@ export function uploadScene(gl: WebGL2RenderingContext, scene: PreparedScene): G
       triangles: data('the triangles', scene.triangles),
       attributes: data("the triangles' attributes", scene.attributes),
       tables: data('the tables', scene.tables),
-      tablesAt: [tables.instances / 4, tables.materials / 4, tables.lights / 4, tables.textures / 4],
-      more: [tables.albedo / 4, tables.extras / 4, tables.lightCount, (scene.features & FEATURE_NORMALS) !== 0 ? 1 : 0],
-      environment: [...tables.environment, tables.totalPower],
       destroy
     };
     const pixels = made(gl);

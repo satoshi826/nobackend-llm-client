@@ -2,6 +2,7 @@
 // view layer (which holds what is selected and the active object) and the mode. Values are stored as Blender stores
 // them (32-bit floats), so what a script reads back is what Blender would give it
 import type { SelectMode } from './bmesh';
+import { toSrgb } from './colors';
 import { Column } from './columns';
 import type { Bone, PoseBone } from './bones';
 import type { Constraint } from './constraints';
@@ -166,7 +167,6 @@ export class Armature extends ID {
   displayType = 'OCTAHEDRAL';
 }
 
-/** A picture made by the script: 8 bits a channel, the bottom row first, red, green, blue and alpha */
 /** The file of a picture, whose first bytes say what it is */
 export interface ImageFile {
   format: 'PNG' | 'JPEG' | 'WEBP';
@@ -176,6 +176,11 @@ export interface ImageFile {
   /** Tells it from another file a script wrote to the same path */
   crc: number;
 }
+export const COLORSPACES = ['sRGB', 'Non-Color', 'Linear Rec.709'] as const;
+/** A channel from 0 to 1 as a byte */
+export const toByte = (x: number): number => Math.round(f32(Math.min(1, Math.max(0, x)) * 255));
+
+/** A picture: the bottom row first, red, green, blue and alpha */
 export class Image extends ID {
   readonly kind = 'images';
   width = 0;
@@ -183,17 +188,21 @@ export class Image extends ID {
   /** The file it was read from, and the path a script gave for it */
   file?: ImageFile;
   path = '';
+  /** What save() writes, when a script says it */
+  format?: 'PNG' | 'JPEG';
   /** Whether its alpha is written to the file */
   alpha = false;
-  /** The pixels a script gave it; of a file that is as it was, its own count */
-  pixels = new Uint8Array();
-  colorspace: 'sRGB' | 'Non-Color' = 'sRGB';
+  /** Whether it keeps numbers of any size, not 8 bits a channel */
+  float = false;
+  /** The pixels a script or a bake gave it, 0 to 255 or, with float, 0 to 1 and beyond; of a file that is as it was, its own count */
+  pixels: Uint8Array | Float32Array = new Uint8Array();
+  colorspace: (typeof COLORSPACES)[number] = 'sRGB';
   /** Whether its alpha says how much of the color shows, or is a channel of its own: glTF has the pixels alike */
   alphaMode: 'STRAIGHT' | 'CHANNEL_PACKED' = 'STRAIGHT';
   /** Whether its file is in the scene, not beside it */
   held = false;
   /** The pixels as pack() keeps them */
-  packed?: Uint8Array;
+  packed?: Uint8Array | Float32Array;
   /** Whether they were written after that */
   dirty = false;
 
@@ -205,13 +214,25 @@ export class Image extends ID {
   /** Reads its pixels again, as Blender does for a copy or another color space: what is not packed is lost */
   reload(): void {
     this.dirty = false;
-    this.pixels = this.file ? new Uint8Array() : this.packed?.slice() ?? new Uint8Array(this.width * this.height * 4).map((_, i) => (i % 4 === 3 ? 255 : 0));
+    this.pixels = this.file ? new Uint8Array() : this.packed?.slice() ?? this.blank();
+  }
+
+  /** Black pixels, which nothing shows through */
+  blank(): Uint8Array | Float32Array {
+    const n = this.width * this.height * 4;
+    return this.float ? new Float32Array(n).map((_, i) => (i % 4 === 3 ? 1 : 0)) : new Uint8Array(n).map((_, i) => (i % 4 === 3 ? 255 : 0));
   }
 
   /** The pixels as Blender's exporter writes them to a file: without alpha, those not packed are darkened by theirs */
   written(): Uint8Array {
-    if (this.packed && !this.dirty) return this.packed;
-    return this.alpha ? this.pixels : this.pixels.map((x, i) => Math.floor((x * (this.pixels[i | 3] ?? 255)) / 255));
+    const { pixels } = this;
+    // A file has colors as a screen shows them
+    const linear = this.colorspace === 'Linear Rec.709';
+    const shown = (x: number, i: number): number => (linear && i % 4 < 3 ? toSrgb(x) : x);
+    if (pixels instanceof Float32Array) return Uint8Array.from(pixels, (x, i) => toByte(i % 4 < 3 ? shown(x, i) / (pixels[i | 3] || 1) : x));
+    if (this.packed instanceof Uint8Array && !this.dirty) return this.packed;
+    const bytes = linear ? pixels.map((x, i) => toByte(shown(x / 255, i))) : pixels;
+    return this.alpha ? bytes : bytes.map((x, i) => Math.floor((x * (bytes[i | 3] ?? 255)) / 255));
   }
 }
 
@@ -232,7 +253,9 @@ export interface ShaderNodeType {
   world: boolean;
   inputs: SocketType[];
   outputs: SocketType[];
-  props: Record<string, { t: string; d: unknown; items?: string[] }>;
+  props: Record<string, { t: string; d: unknown; items?: string[]; min?: number; max?: number }>;
+  /** Which sockets are on: a 1 or 0 for each input, then each output, by the values of the settings that switch them */
+  on?: { by: string[]; when: Record<string, string | undefined> };
 }
 export const NODE_TYPES: Record<string, ShaderNodeType | undefined> = NODES;
 
@@ -252,6 +275,7 @@ export class ShaderNode {
   ramp: { stops: RampStop[]; interpolation: string; colorMode: string } | undefined;
   location: [number, number] = [0, 0];
   label = '';
+  select = true;
   name: string;
   readonly idname: string;
   private readonly made: ShaderNodeType;
@@ -270,6 +294,15 @@ export class ShaderNode {
   get kind(): ShaderNodeType {
     const group = this.props.get('node_tree');
     return group instanceof NodeGroup ? { ...this.made, inputs: group.sockets } : this.made;
+  }
+  get isTexture(): boolean {
+    return this.idname.startsWith('ShaderNodeTex') && this.idname !== 'ShaderNodeTexCoord';
+  }
+  /** Whether a socket is there in what the node is set to do */
+  isOn(socket: SocketType): boolean {
+    const { inputs, outputs, on } = this.kind;
+    const now = on?.when[on.by.map((k) => String(this.props.get(k))).join('|')];
+    return now ? now[[...inputs, ...outputs].indexOf(socket)] === '1' : !socket.off;
   }
   /** Gives the inputs that have no value yet the one they start with */
   fillInputs(): void {
@@ -295,6 +328,10 @@ export class NodeGroup extends ID {
 export interface NodeTree {
   nodes: ShaderNode[];
   links: NodeLink[];
+  /** The one of its nodes that is active */
+  activeNode: ShaderNode | null;
+  /** The texture node that was active last: a bake goes into its image */
+  activeTexture: ShaderNode | null;
 }
 
 /** Whether an input of a node has a link into it */
@@ -312,6 +349,8 @@ export class Material extends ID {
   nodes: ShaderNode[] = [];
   /** The links of the tree: so far only the default BSDF → Material Output */
   links: NodeLink[] = [];
+  activeNode: ShaderNode | null;
+  activeTexture: ShaderNode | null = null;
   constructor() {
     super();
     const bsdf = new ShaderNode('Principled BSDF', 'ShaderNodeBsdfPrincipled');
@@ -320,6 +359,7 @@ export class Material extends ID {
     output.location = [300, 300];
     this.nodes = [bsdf, output];
     this.links = [{ from: bsdf, fromSocket: 'BSDF', to: output, toSocket: 'Surface' }];
+    this.activeNode = output;
   }
   /** The Principled BSDF that feeds the output's surface, as the glTF exporter finds it */
   surfaceBsdf(): ShaderNode | undefined {
@@ -397,6 +437,8 @@ export class World extends ID {
   color = f32v([0.05, 0.05, 0.05]);
   nodes: ShaderNode[] = [];
   links: NodeLink[] = [];
+  activeNode: ShaderNode | null;
+  activeTexture: ShaderNode | null = null;
   constructor() {
     super();
     const bg = new ShaderNode('Background', 'ShaderNodeBackground');
@@ -406,6 +448,7 @@ export class World extends ID {
     output.location = [200, 100];
     this.nodes = [bg, output];
     this.links = [{ from: bg, fromSocket: 'Background', to: output, toSocket: 'Surface' }];
+    this.activeNode = output;
   }
 }
 
@@ -556,6 +599,7 @@ export class Obj extends ID implements Placed {
   activeMaterialIndex = 0;
   /** What the viewport shows it in when asked to; an export has no place for it */
   color = [1, 1, 1, 1];
+  passIndex = 0;
   displayType = 'TEXTURED';
   emptyDisplayType: (typeof EMPTY_TYPES)[number] = 'PLAIN_AXES';
   emptyDisplaySize = 1;
@@ -627,6 +671,10 @@ export class Scene extends ID {
   fps = 24;
   fpsBase = 1;
   engine = 'BLENDER_EEVEE';
+  /** The settings of Cycles and of baking a script changed (render-rna.json has them all) */
+  cycles = new Map<string, unknown>();
+  bake = new Map<string, unknown>();
+  bakeCage: Obj | null = null;
   unitScale = 1;
   unitSystem = 'METRIC';
   unitRotation = 'DEGREES';
@@ -639,8 +687,8 @@ export class Scene extends ID {
   }
 }
 
-/** What a copy of an ID does not take from it: its name, its fake user, whether it is hidden in the view layer, and that it is being edited */
-const OWN = new Set(['name', 'useFakeUser', 'hidden', 'mode', 'editBones']);
+/** What a copy of an ID does not take from it: its name, its fake user, whether it is hidden in the view layer, that it is being edited, and its active node */
+const OWN = new Set(['name', 'useFakeUser', 'hidden', 'mode', 'editBones', 'activeNode', 'activeTexture']);
 
 /** A name without its .001 suffix */
 const baseOf = (name: string): string => /^(.*)\.\d{3,}$/.exec(name)?.[1] ?? name;
@@ -857,6 +905,18 @@ export class Blend {
     return [...seen];
   }
 
+  /** Those that show: not hidden, and in a collection that is not */
+  visibleObjects(): Obj[] {
+    const shown = new Set<Obj>();
+    const walk = (c: Collection): void => {
+      if (c.hideViewport) return;
+      for (const o of c.objects) if (!o.hidden && !o.hideViewport) shown.add(o);
+      c.children.forEach(walk);
+    };
+    walk(this.scene.collection);
+    return this.sceneObjects().filter((o) => shown.has(o));
+  }
+
   inViewLayer(o: Obj): boolean {
     return this.sceneCollections().some((c) => c.objects.includes(o));
   }
@@ -881,8 +941,13 @@ export class Blend {
 
   select(o: Obj, state: boolean): void {
     if (state && !this.inViewLayer(o)) throw new BpyError('RuntimeError', `Object '${o.name}' can't be selected because it is not in View Layer '${this.viewLayer.name}'!`);
-    if (state) this.viewLayer.selected.add(o);
-    else this.viewLayer.selected.delete(o);
+    if (!state) this.viewLayer.selected.delete(o);
+    else if (this.visibleObjects().includes(o)) this.viewLayer.selected.add(o);
+  }
+  /** What is hidden is not selected any more, also when it shows again */
+  dropHidden(): void {
+    const shown = new Set(this.visibleObjects());
+    for (const o of this.viewLayer.selected) if (!shown.has(o)) this.viewLayer.selected.delete(o);
   }
   selectedObjects(): Obj[] {
     return this.sceneObjects().filter((o) => this.viewLayer.selected.has(o));
@@ -906,6 +971,7 @@ export class Blend {
       this.viewLayer.selected.delete(id);
       if (this.viewLayer.active === id) this.viewLayer.active = null;
       if (this.scene.camera === id) this.scene.camera = null;
+      if (this.scene.bakeCage === id) this.scene.bakeCage = null;
       for (const o of this.objects) if (o.parent === id) o.setParent(null);
       for (const c of this.curves) {
         if (c.bevelObject === id) c.bevelObject = null;

@@ -19,6 +19,7 @@ export function write(me: MeshData, bm: BMesh): void {
   const m = bm.toMesh();
   settleShapes(m, me.shapes, bm.openedAt);
   m.activeUv = me.activeUv;
+  m.renderUv = me.renderUv;
   m.activeColor = me.activeColor;
   m.renderColor = me.renderColor;
   Object.assign(me, m);

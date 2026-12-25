@@ -327,10 +327,21 @@ export const meshStructs = {
               const src = data.uvLayers[data.activeUv];
               const filled = bool(a[1] ?? true, 'do_init');
               data.uvLayers.push(new UvLayer(name, !filled ? new Float32Array(data.loopCount * 2) : (src?.uv ?? [...data.loopTotal].flatMap(wholeImage))));
-              if (data.uvLayers.length === 1) data.activeUv = 0;
+              if (data.uvLayers.length === 1) data.activeUv = data.renderUv = 0;
               return p.s.ref(o, 'MeshUVLoopLayer', data.uvLayers.length - 1);
             },
-            active: () => (data.uvLayers.length ? p.s.ref(o, 'MeshUVLoopLayer', data.activeUv) : null),
+            active: () => (data.uvLayers[data.activeUv] ? p.s.ref(o, 'MeshUVLoopLayer', data.activeUv) : null),
+            active_index: () => (data.uvLayers.length ? data.activeUv : 0),
+            set: (a, raw) => {
+              const last = data.uvLayers.length - 1;
+              if (a[0] === 'active_index') {
+                const i = int(a[1], 'UVLoopLayers.active_index');
+                data.activeUv = i < 0 ? last : Math.min(i, last);
+              } else {
+                data.activeUv = itemOf(raw[1], 'MeshUVLoopLayer');
+                if (data.activeUv < 0 && raw[1] !== null) throw new BpyError('TypeError', `BPy_PropertyRNA - Attribute (setattr): UVLoopLayers.active expected a MeshUVLoopLayer type, not ${pyType(raw[1])}`);
+              }
+            },
             remove: (_a, raw) => {
               const i = itemOf(raw[0], 'MeshUVLoopLayer');
               if (i < 0 || i >= data.uvLayers.length) throw new BpyError('ValueError', 'Unable to remove UV layer');
@@ -585,7 +596,13 @@ export const meshStructs = {
           if (bool(v, p.what, p.float)) o.data.activeUv = p.i;
         }
       },
-      active_render: { get: (_o, p) => p.i === 0 }
+      active_render: {
+        get: (o, p) => o.data.renderUv === p.i,
+        set: (o, v, p) => {
+          if (bool(v, p.what, p.float)) o.data.renderUv = p.i;
+        }
+      },
+      active_clone: { get: () => false }
     },
     lists: {
       data: (o, p) => corners(o, p, 'MeshUVLoop', 'uv'),

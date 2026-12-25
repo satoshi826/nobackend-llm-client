@@ -67,6 +67,7 @@ export function solidify(me: MeshData, s: Settings): MeshData {
   if (rim) for (let v = 0; v < n; v++) if (rimVerts.has(v)) out.addEdge(v, v + n);
   out.uvLayers = me.uvLayers.map((l) => new UvLayer(l.name, l.uv));
   out.activeUv = me.activeUv;
+  out.renderUv = me.renderUv;
   out.loopStart = me.loopStart;
   out.loopTotal = me.loopTotal;
   out.loopVert = me.loopVert;

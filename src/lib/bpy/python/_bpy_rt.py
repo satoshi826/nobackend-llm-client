@@ -473,12 +473,16 @@ def _float_bytes(values):
 
 class Image(ID):
     __slots__ = ()
-    _methods = ("copy", "pack", "update", "save", "save_render", "reload", "scale")
+    _methods = ("copy", "pack", "update", "save_render", "reload", "scale")
 
     def __getattr__(self, name):
         if name == "pixels":
             return _Pixels(self._r)
         return ID.__getattr__(self, name)
+
+    def save(self, *, filepath="", quality=0, save_copy=False):
+        call("call", self._r, "save", [], {**({"filepath": filepath} if filepath else {}), "quality": quality, "save_copy": save_copy})
+        flush()
 
     def __setattr__(self, name, value):
         if name != "pixels":
@@ -836,7 +840,7 @@ class _LayerObjects(bpy_prop_collection):
 
 
 class _WithActive(bpy_prop_collection):
-    """Bones or vertex groups, with the active one"""
+    """Bones, vertex groups or nodes, with the active one"""
 
     __slots__ = ()
     _OWN = ("active", "active_index")
@@ -849,6 +853,11 @@ class _WithActive(bpy_prop_collection):
             self._op("set", name, value)
         else:
             object.__setattr__(self, name, value)
+
+
+class _Nodes(_WithActive):
+    __slots__ = ()
+    _OWN = ("active",)
 
 
 class _ColorAttributes(_WithActive):
@@ -938,7 +947,7 @@ for _t in ("Kinematic", "CopyLocation", "CopyRotation", "CopyScale", "CopyTransf
     TYPES[_t + "Constraint"] = Constraint
 # What has lists of elements: the first one brings in their classes (_bpy_elements.py)
 _WITH_ELEMENTS = ("Mesh", "MeshUVLoopLayer", "ColorAttribute", "ShapeKey")
-COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("Mesh", "attributes"): _Attributes, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
+COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("Mesh", "attributes"): _Attributes, ("Mesh", "uv_layers"): _WithActive, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("NodeTree", "nodes"): _Nodes, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
 KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Texture": "textures", "NodeGroup": "node_groups", "Collection": "collections", "Scene": "scenes"}
 
 

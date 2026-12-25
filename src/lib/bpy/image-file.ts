@@ -1,7 +1,7 @@
-// A picture's file: what its first bytes say of it, and the pixels of a PNG. The glTF takes the file as it is
+// A picture's file: what its first bytes say of it, the pixels of a PNG, and a file made of pixels
 import { at } from './math';
-import { crc32, inflate } from './png';
-import { unsupported, type Image, type ImageFile } from './scene';
+import { crc32, inflate, png } from './png';
+import { toByte, unsupported, type Image, type ImageFile } from './scene';
 
 const text = (b: Uint8Array, from: number, to: number): string => String.fromCharCode(...b.subarray(from, to));
 const view = (b: Uint8Array): DataView => new DataView(b.buffer, b.byteOffset, b.byteLength);
@@ -50,7 +50,11 @@ function pngParts(bytes: Uint8Array): { channels: number; bits: number; palette?
 
 const decoded = new WeakMap<Uint8Array, Uint8Array>();
 /** An image's pixels, read from its file when that is as it was: four bytes each, the bottom row first */
-export const pixelsOf = (image: Image): Uint8Array => (image.unchanged ? pixelsIn(image.unchanged) : image.pixels);
+export function pixelsOf(image: Image): Uint8Array {
+  const { pixels, file } = image;
+  if (file && !pixels.length) return pixelsIn(file);
+  return pixels instanceof Float32Array ? Uint8Array.from(pixels, toByte) : pixels;
+}
 function pixelsIn({ format, bytes }: ImageFile): Uint8Array {
   const have = decoded.get(bytes);
   if (have) return have;
@@ -103,3 +107,42 @@ function pixelsIn({ format, bytes }: ImageFile): Uint8Array {
     return parts < 3 ? [shown(0), shown(0), shown(0), parts === 2 ? shown(1) : gone ? 0 : 255] : [shown(0), shown(1), shown(2), parts === 4 ? shown(3) : gone ? 0 : 255];
   }
 }
+
+/** Makes a JPEG from RGBA rows asked for from the top (sandbox/jpeg.ts); quality: 0 to 1. subsample: the color kept at half the size */
+export type EncodeJpeg = (read: (y: number, rows: number) => Uint8ClampedArray, width: number, height: number, quality: number, subsample: boolean) => Uint8Array;
+let encodeJpeg: EncodeJpeg | undefined;
+export function setJpeg(encode: EncodeJpeg | undefined): void {
+  encodeJpeg = encode;
+}
+
+/** A channel of a file to be made: which one of what pixels, the bottom row first; without pixels it is full */
+interface Channel {
+  pixels?: Uint8Array;
+  from: number;
+}
+/** A PNG of three or four channels, or a JPEG of the first three */
+export function encodePicture(width: number, height: number, channels: Channel[], jpeg?: { quality: number }): { format: 'PNG' | 'JPEG'; bytes: Uint8Array } {
+  /** Rows from the top, so many numbers a pixel */
+  const rows = <T extends Uint8Array | Uint8ClampedArray>(out: T, y0: number, size: number): T => {
+    out.fill(255);
+    channels.forEach(({ pixels, from }, c) => {
+      if (pixels) for (let i = 0; i < out.length / size; i++) out[i * size + c] = pixels[((height - 1 - y0 - Math.floor(i / width)) * width + (i % width)) * 4 + from] ?? 0;
+    });
+    return out;
+  };
+  if (jpeg) {
+    channels = channels.slice(0, 3);
+    if (!encodeJpeg) throw unsupported('Writing a JPEG', "Write a PNG: export_image_format='AUTO', image.file_format = 'PNG'.");
+    // Blender keeps the color at half the size whatever the quality
+    return { format: 'JPEG', bytes: encodeJpeg((y, n) => rows(new Uint8ClampedArray(n * width * 4), y, 4), width, height, jpeg.quality, true) };
+  }
+  const size = channels.length === 4 ? 4 : 3;
+  return { format: 'PNG', bytes: png(width, height, size, rows(new Uint8Array(width * height * size), 0, size)) };
+}
+/** An image's channels as Blender writes them to a file */
+export function channelsOf(image: Image): Channel[] {
+  const pixels = image.pixels.length ? image.written() : pixelsOf(image);
+  return Array.from({ length: image.alpha ? 4 : 3 }, (_, from) => ({ pixels, from }));
+}
+/** Blender's quality of a JPEG, up to 100, as 0 to 1: below 2 it takes 90 */
+export const jpegQuality = (quality: number): number => (quality < 2 ? 90 : quality) / 100;

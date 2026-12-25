@@ -8,6 +8,7 @@ import type { PyResult, PyRun } from './python-run';
 import { runDiff } from './run-diff';
 import { askForSignal, findImports, fsOf, globalFunction, runForStrings, toPyDict, type PyFs } from './pyodide';
 import { isRecord, isStrings } from '../src/lib/parse';
+import { encodeJpeg } from './jpeg';
 import { BPY_CORE, BPY_FILES, PY_ENV, PYODIDE_FILES } from './shell-protocol';
 import * as core from '../src/lib/bpy/blend/core';
 import { BPY_PATH, installBpy, isBlendPart, isManifoldLib, type BlendPart, type BpyParts, type ManifoldLib } from '../src/lib/bpy/index';
@@ -300,7 +301,7 @@ export async function loadBlend(js: Blob | undefined): Promise<BlendPart | undef
 /** What bpy uses, from the files the app ships for it */
 export async function bpyPartsFrom(file: (name: string) => Promise<Blob | undefined>): Promise<BpyParts> {
   const [mjs, wasm, letters] = await Promise.all([file(BPY_FILES.mjs), file(BPY_FILES.wasm), file(BPY_FILES.letters)]);
-  return { manifold: mjs && wasm && (await loadManifold({ mjs, wasm })), font: await letters?.text() };
+  return { manifold: mjs && wasm && (await loadManifold({ mjs, wasm })), font: await letters?.text(), jpeg: encodeJpeg };
 }
 
 /** bpyParts: what bpy uses, asked for only when the code imports bpy (blend: and names a .blend file); loads: whether a script's URL still does (UntilNear) */

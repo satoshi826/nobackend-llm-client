@@ -106,7 +106,7 @@ function writeLight(w: BlendWriter, l: Light, id: Fields): Rec {
   from.inputs.set('Color', [1, 1, 1, 1]);
   from.location = [-200, 100];
   to.location = [200, 100];
-  const rec = w.one('Lamp', { id, r, g, b, nodetree: writeTree(w, { nodes: [from, to], links: [{ from, fromSocket: 'Emission', to, toSocket: 'Surface' }] }, l, 'Shader Nodetree') });
+  const rec = w.one('Lamp', { id, r, g, b, nodetree: writeTree(w, { nodes: [from, to], links: [{ from, fromSocket: 'Emission', to, toSocket: 'Surface' }], activeNode: null, activeTexture: null }, l, 'Shader Nodetree') });
   setProps([rec], rnaPlaces('Light'), propsOf(l, LIGHT));
   for (const [part, table] of LIGHT_PARTS) setProps([rec], rnaPlaces(part), propsOf<Light>(l, table));
   return rec;

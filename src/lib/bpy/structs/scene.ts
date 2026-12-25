@@ -3,13 +3,15 @@ import type { Session } from '../api';
 import { readImage } from '../image-file';
 import { SELECT_MODES } from '../bmesh';
 import { f32 } from '../math';
+import { RENDER_RNA } from '../render-settings';
 import { titled } from '../rna';
 import { Blend, BpyError, Camera, Collection, ID, ID_TYPES, isIdKind, isObjectData, Obj, unsupported, World, type IdKind, type Light, type LightType, type Scene, type ViewLayer } from '../scene';
 import { argument, ASSIGN, bool, enumOf, fromBase64, int, num, pointer, pyType, sequence, str, vec3 } from '../values';
 import { animated } from './animation';
 import { textureType } from './material';
+import { settingProp } from './modifier';
 import { fillMesh, meshed } from './object';
-import { choice, color, datablock, fixed, flag, float, ids, integer, objects, ofKind, type List, type Place, type Struct } from './struct';
+import { choice, color, datablock, fixed, flag, float, ids, integer, objects, ofKind, type List, type Place, type Prop, type Props, type Struct } from './struct';
 
 /** What bpy.data.<kind>.new gives */
 const newData = (b: Blend, kind: IdKind, a: unknown[]): ID => {
@@ -32,12 +34,13 @@ const newData = (b: Blend, kind: IdKind, a: unknown[]): ID => {
     case 'images': {
       for (const [i, k] of ['width', 'height'].entries()) if (a[i + 1] === undefined || a[i + 1] === null) throw new BpyError('TypeError', `BlendDataImages.new(): required parameter "${k}" not specified`);
       const [alpha, float, stereo, isData, tiled] = a.slice(3).map((x) => x === true || x === 1);
-      if (float || stereo || tiled) throw unsupported(`bpy.data.images.new(${float ? 'float_buffer' : stereo ? 'stereo3d' : 'tiled'}=True)`, 'Leave it out: the image has 8 bits a channel.');
+      if (stereo || tiled) throw unsupported(`bpy.data.images.new(${stereo ? 'stereo3d' : 'tiled'}=True)`, 'Leave it out.');
       const image = b.newImage(name);
       image.width = Math.max(1, int(a[1], 'width'));
       image.height = Math.max(1, int(a[2], 'height'));
       image.alpha = !!alpha;
-      image.colorspace = isData ? 'Non-Color' : 'sRGB';
+      image.float = !!float;
+      image.colorspace = isData ? 'Non-Color' : float ? 'Linear Rec.709' : 'sRGB';
       image.reload();
       return image;
     }
@@ -101,6 +104,15 @@ const blendData = (p: Place, kind: IdKind): List => {
 const lightClass = (o: Light): string => `${titled(o.type)}Light`;
 const ofLight = ofKind(lightClass);
 
+/** The settings of Cycles or of baking: what a script did not change is Blender's default */
+const renderSettings = (kept: 'cycles' | 'bake', type: 'CyclesRenderSettings' | 'BakeSettings'): Props<Scene> =>
+  Object.fromEntries(
+    Object.entries(RENDER_RNA[type] ?? {}).map(([k, rna]): [string, Prop<Scene>] => {
+      const setting = settingProp(k, rna, type);
+      return [k, { get: (o) => (o[kept].has(k) ? o[kept].get(k) : rna.d), set: (o, v, p) => setting.set?.({ settings: o[kept] }, v, p) }];
+    })
+  );
+
 export const sceneStructs = {
   BlendData: { lists: { shape_keys: (_o: unknown, p: Place) => objects(p.s.blend.meshes.filter((m) => m.data.shapes.length).sort((a, b) => (a.keyName < b.keyName ? -1 : 1)), (m) => p.s.ref(m, 'Key'), (m) => m.keyName, {}), ...Object.fromEntries(Object.keys(ID_TYPES).filter(isIdKind).map((kind) => [kind, (_o: unknown, p: Place) => blendData(p, kind)])) } },
 
@@ -157,7 +169,10 @@ export const sceneStructs = {
   }),
 
   Collection: datablock<Collection>((b, name) => b.newCollection(name), {
-    props: { hide_viewport: flag('hideViewport'), hide_render: flag('hideRender'), all_objects: { get: (o, p) => o.allObjects().map((x) => p.s.id(x)) } },
+    props: { hide_viewport: { get: (o) => o.hideViewport, set: (o, v, p) => {
+          o.hideViewport = bool(v, p.what, p.float);
+          p.s.blend.dropHidden();
+        } }, hide_render: flag('hideRender'), all_objects: { get: (o, p) => o.allObjects().map((x) => p.s.id(x)) } },
     lists: {
       objects: (o, p) => ids(p, o.objects, { link: (a) => p.s.blend.link(o, argument(a[0], Obj, 'Object', 'CollectionObjects.link()', 'object')), unlink: (a) => p.s.blend.unlink(o, argument(a[0], Obj, 'Object', 'CollectionObjects.unlink()', 'object')) }),
       children: (o, p) =>
@@ -186,6 +201,7 @@ export const sceneStructs = {
         set: (o, v, p) => (o.world = pointer(v, World, 'World', p.what))
       },
       render: { get: (o, p) => p.s.ref(o, 'RenderSettings') },
+      cycles: { get: (o, p) => p.s.ref(o, 'CyclesRenderSettings') },
       cursor: { get: (o, p) => p.s.ref(o, 'View3DCursor') },
       unit_settings: { get: (o, p) => p.s.ref(o, 'UnitSettings') },
       tool_settings: { get: (o, p) => p.s.ref(o, 'ToolSettings') },
@@ -227,9 +243,19 @@ export const sceneStructs = {
       resolution_percentage: integer('resolutionPercentage'),
       pixel_aspect_x: float('pixelAspectX', 1),
       pixel_aspect_y: float('pixelAspectY', 1),
+      bake: { get: (o, p) => p.s.ref(o, 'BakeSettings') },
       fps: integer('fps', 1, 32767),
       fps_base: float('fpsBase', 1e-5, 1e6),
       engine: choice('engine', ['BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'])
+    }
+  } satisfies Struct<Scene>,
+
+  // What a bake reads of them: how many samples a pixel has. The rest says how Blender's own rendering goes
+  CyclesRenderSettings: { props: renderSettings('cycles', 'CyclesRenderSettings') } satisfies Struct<Scene>,
+  BakeSettings: {
+    props: {
+      ...renderSettings('bake', 'BakeSettings'),
+      cage_object: { get: (o, p) => p.s.id(o.bakeCage), set: (o, v, p) => (o.bakeCage = pointer(v, Obj, 'Object', p.what)) }
     }
   } satisfies Struct<Scene>,
 

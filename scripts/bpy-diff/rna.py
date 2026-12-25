@@ -26,7 +26,7 @@ MeshVertices MeshEdges MeshPolygons MeshLoops UVLoopLayers IDMaterials ObjectMod
 CollectionObjects CollectionChildren SceneObjects LayerObjects Nodes NodeLinks ColorRampElements CurveSplines
 SplineBezierPoints SplinePoints ObjectConstraints PoseBoneConstraints Constraint KinematicConstraint CopyLocationConstraint CopyRotationConstraint CopyScaleConstraint
 CopyTransformsConstraint LimitLocationConstraint LimitRotationConstraint LimitScaleConstraint DampedTrackConstraint TrackToConstraint LockedTrackConstraint StretchToConstraint
-ChildOfConstraint""".split()
+ChildOfConstraint BakeSettings CyclesRenderSettings""".split()
 # The modules of operators a script that makes things calls: a wrong name in the others is said to be unsupported
 OPS = "armature constraint curve export_scene font import_scene material mball mesh nla object pose transform uv wm".split()
 
@@ -43,7 +43,7 @@ def words(names):
 
 types = {}
 for name in TYPES:
-    cls = getattr(bpy.types, name)
+    cls = type(bpy.context.scene.cycles) if name == "CyclesRenderSettings" else getattr(bpy.types, name)
     names = own(cls)
     if name == "Context":
         names |= {n for n in dir(bpy.context) if not n.startswith("_")}

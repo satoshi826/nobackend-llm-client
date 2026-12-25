@@ -17,7 +17,9 @@ export const attributeName = (data: MeshData, name: string): string => {
 
 export function removeUv(data: MeshData, i: number): void {
   data.uvLayers.splice(i, 1);
-  if (data.activeUv >= i && data.activeUv > 0) data.activeUv--;
+  const moved = (now: number): number => (now > i ? now - 1 : Math.min(now, data.uvLayers.length - 1));
+  data.activeUv = moved(data.activeUv);
+  data.renderUv = Math.max(0, moved(data.renderUv));
 }
 
 /** What Blender calls a type's attributes, and the property of an element that holds its value */

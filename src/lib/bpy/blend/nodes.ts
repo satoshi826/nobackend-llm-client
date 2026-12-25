@@ -138,7 +138,7 @@ export function readTree(tree: Rec, idOf: (r: Rec | undefined) => ID | null, lef
     const [fromSocket, toSocket] = [from?.sockets.get(l.pointer('fromsock')), to?.sockets.get(l.pointer('tosock'))];
     return from && to && fromSocket !== undefined && toSocket !== undefined ? [{ from: from.node, fromSocket, to: to.node, toSocket }] : [];
   });
-  return { nodes, links };
+  return { nodes, links, activeNode: null, activeTexture: null };
 }
 /** What pointers to the members of a list hold */
 const addresses = (r: Rec, list: string, members: Rec[]): bigint[] => [r.inner(list).pointer('first'), ...members.map((m) => m.pointer('next'))];

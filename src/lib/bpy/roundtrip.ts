@@ -7,28 +7,27 @@ import type { Constraint } from './constraints';
 import { settled } from './bones';
 import type { AnimationOptions } from './gltf-animation';
 import { DEFAULT_EXPORT, exportGltf, LIGHTING_MODES, type ExportOptions } from './gltf';
+import { lost } from './gltf-material';
 import { readGltf } from './gltfread';
 import { glb as packGlb } from './gltf-buffer';
 import { addSnapshot } from './mainfile';
+import { jpegQuality } from './image-file';
 import { evalNotes } from './eval-notes';
 import { at, cross, dot, transformPoint } from './math';
 import { edgeKey, type MeshData } from './mesh';
 import { evaluatedMesh, evaluatedShapes, materialSlots } from './modifiers';
 import { placeOf } from './placed';
-import { Armature, Mesh, type Modifier, Obj, unsupported } from './scene';
+import { Armature, type Image, Mesh, type Modifier, Obj, unsupported } from './scene';
 import { skinBones } from './skin';
 
-/** Blender's exporter arguments that change nothing this bpy writes (UI state, kinds of data it does not have, how fast Blender goes): taken in silence */
-const SILENT = ['check_existing', 'filter_glob', 'ui_tab', 'will_save_settings', 'gltf_export_id', 'export_loglevel', 'use_active_scene', 'export_gn_mesh', 'export_pointclouds', 'export_nla_strips', 'export_optimize_disable_viewport'];
+/** Blender's exporter arguments that change nothing this bpy writes (UI state, kinds of data it does not have, how fast Blender goes, or nothing in Blender 5.3 either): taken in silence */
+const SILENT = ['check_existing', 'filter_glob', 'ui_tab', 'will_save_settings', 'gltf_export_id', 'export_loglevel', 'use_active_scene', 'export_gn_mesh', 'export_pointclouds', 'export_nla_strips', 'export_optimize_disable_viewport', 'export_jpeg_quality'];
 
 /** Blender's exporter arguments that would change the file but this bpy does not do: taken, with a line saying so when set */
 const NOTED: [name: string, plain: unknown][] = [
   ['use_renderable', false],
   ['collection_center_mode', 'WORLD_ORIGIN'],
   ['collection_center_object', ''],
-  ['export_image_format', 'AUTO'],
-  ['export_image_quality', 75],
-  ['export_jpeg_quality', 75],
   ['export_image_add_compressed_images', false],
   ['export_compressed_images_type', 'WEBP'],
   ['export_compressed_images_fallback', false],
@@ -114,6 +113,8 @@ export function exportOp(s: Session, a: OpArgs): string[] {
   const ignored: string[] = [];
   const materials = a.enum('export_materials', ['EXPORT', 'PLACEHOLDER', 'VIEWPORT', 'NONE'], 'EXPORT');
   if (materials === 'PLACEHOLDER' || materials === 'VIEWPORT') ignored.push(`export_materials='${materials}' (written as 'EXPORT')`);
+  const images = a.enum('export_image_format', ['AUTO', 'JPEG', 'WEBP', 'NONE'], 'AUTO');
+  if (images === 'WEBP') ignored.push("export_image_format='WEBP' (written as 'JPEG', and as PNG with alpha)");
   const opt: ExportOptions = {
     ...DEFAULT_EXPORT,
     format,
@@ -126,6 +127,7 @@ export function exportOp(s: Session, a: OpArgs): string[] {
     extras: a.bool('export_extras', false),
     copyright: a.str('export_copyright', ''),
     materials: materials === 'NONE' ? 'NONE' : 'EXPORT',
+    images: { format: images === 'WEBP' ? 'JPEG' : images, quality: jpegQuality(a.int('export_image_quality', 75, 0, 100)) },
     normals: a.bool('export_normals', true),
     texcoords: a.bool('export_texcoords', true),
     lighting: a.enum('export_import_convert_lighting_mode', LIGHTING_MODES, DEFAULT_EXPORT.lighting),
@@ -185,7 +187,8 @@ const goes = (o: Obj, seen = new Set<Obj>()): boolean => {
  * all is well. Not Blender's: it is there so the model sees the mistake in the run's output.
  */
 function exportWarnings(s: Session, opt: ExportOptions, evaluate: (o: Obj, me: Mesh) => MeshData): string[] {
-  const objects = s.blend.sceneObjects().filter((o) => (!opt.useSelection || s.blend.viewLayer.selected.has(o)) && (!opt.useVisible || (!o.hidden && !o.hideViewport)));
+  const shown = s.blend.visibleObjects();
+  const objects = s.blend.sceneObjects().filter((o) => (!opt.useSelection || s.blend.viewLayer.selected.has(o)) && (!opt.useVisible || shown.includes(o)));
   const meshes = objects.filter((o) => o.data instanceof Mesh);
   const names = (os: Obj[]): string => os.slice(0, 5).map((o) => o.name).join(', ') + (os.length > 5 ? ` and ${os.length - 5} more` : '');
   const out: string[] = [];
@@ -236,11 +239,23 @@ function exportWarnings(s: Session, opt: ExportOptions, evaluate: (o: Obj, me: M
     }
     if (lo < -1e-4 && hi > 0 && -lo < 0.1 * (hi - lo)) out.push(`Warning: ${o.name} sinks ${+(-lo).toFixed(4)} below the ground (z = 0).`);
   }
+  if (opt.materials !== 'NONE') out.push(...drawnByNodes(meshes));
   if (shape.unused.length) out.push(`Warning: ${names(shape.unused)}: the faces use an empty material slot, not the slot that has a material. A Boolean gives a mesh without material an empty slot 0: append the material before it, or set data.materials[0].`);
   if (shape.flipped.length) out.push(`Warning: ${names(shape.flipped)}: some faces point the other way from their neighbours. bmesh.ops.recalc_face_normals fixes them.`);
   if (shape.inward.length) out.push(`Warning: ${names(shape.inward)}: the faces point inward. bmesh.ops.recalc_face_normals or reverse_faces fixes them.`);
   if (shape.fan.length) out.push(`Warning: ${names(shape.fan)}: edges shared by more than two faces (overlapping or doubled faces).`);
   return out;
+}
+
+/** The materials whose nodes draw what a glTF cannot hold */
+function drawnByNodes(objects: Obj[]): string[] {
+  const drawn = [...new Set(objects.flatMap((o) => (o.data instanceof Mesh ? materialSlots(o, o.data.data) : [])))].flatMap((m) => {
+    const nodes = m ? lost(m) : [];
+    return m && nodes.length ? [`${m.name} (${nodes.join(', ')})`] : [];
+  });
+  if (!drawn.length) return [];
+  const names = drawn.slice(0, 5).join(', ') + (drawn.length > 5 ? ` and ${drawn.length - 5} more` : '');
+  return [`Warning: what the nodes of these materials draw is not in the file, as in Blender, since glTF has images only: ${names}. Bake it: give the mesh UVs and the material an Image Texture node with a new image, make it nodes.active, bpy.ops.object.bake(type='DIFFUSE', pass_filter={'COLOR'}) with scene.render.engine = 'CYCLES' ('ROUGHNESS' and 'NORMAL' into Non-Color images), then link the images in place of the nodes.`];
 }
 
 /** What of armatures and the meshes they move is not in the file, though it was made */
@@ -327,16 +342,18 @@ export function saveMain(s: Session, path: string): void {
   // Bones being edited are saved as they are now, and go on being edited
   for (const a of s.blend.armatures) if (a.editBones) a.bones = settled(a.editBones);
   // Saving leaves the objects as the script has them
+  const drawn = new Map<Image, number>();
   const restore = keepValues(s.blend.animated.filter((o) => everyCurve(o).length));
   const out = exportGltf(s.blend, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, cameras: true, lights: true, extras: true, currentFrame: true, skin: { ...DEFAULT_EXPORT.skin, rest: false }, morph: { ...DEFAULT_EXPORT.morph, whole: true } }, `${base}.bin`, (o, me, posed) => {
     const data = evaluatedShapes(o, me, posed);
     if (!data) s.messages.push(`Warning: the shape keys of ${o.name} do not move in the saved file: its modifiers make another number of faces from some of them. Apply the modifiers before adding shape keys.`);
     return data ?? evaluatedMesh(o, me, posed);
-  });
+  }, drawn);
   restore();
+  s.messages.push(...drawnByNodes(s.blend.sceneObjects()));
   const files = new Map(out.map((f) => [f.suffix ? `/${base}${f.suffix}` : '/main', f.bytes]));
   const file = readGltf('/main', files);
-  addSnapshot(s.blend, file.json, file);
+  addSnapshot(s.blend, file.json, file, drawn);
   const bin = files.get(`/${base}.bin`) ?? binChunk(out[0]?.bytes);
   const json = new TextEncoder().encode(JSON.stringify(file.json));
   const written = glb ? [{ suffix: '', bytes: packGlb(json, bin) }] : [{ suffix: '', bytes: json }, ...(bin ? [{ suffix: '.bin', bytes: bin }] : [])];

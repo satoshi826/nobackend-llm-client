@@ -8,6 +8,7 @@ import type { OpArgs } from './args';
 export type OpFn = (s: Session, a: OpArgs) => unknown;
 export const FINISHED = ['FINISHED'];
 export const CANCELLED = ['CANCELLED'];
+export const PASS_THROUGH = ['PASS_THROUGH'];
 
 export const pollFailed = (op: string): BpyError => new BpyError('RuntimeError', `Operator bpy.ops.${op}.poll() failed, context is incorrect`);
 
@@ -31,9 +32,8 @@ export function addObject(s: Session, name: string, data: ObjectData, args: OpAr
   b.viewLayer.active = o;
   o.location = f32v(args.vec('location', b.cursor));
   o.rotationEuler = f32v(args.vec('rotation', [0, 0, 0]));
-  const sc = args.vec('scale', [0, 0, 0]);
-  // Blender takes no notice of it for other objects
-  if (data instanceof Mesh && (sc[0] || sc[1] || sc[2])) o.scale = f32v(sc);
+  // Blender takes no notice of it but for a mesh, which has it in its vertices
+  args.any('scale');
   args.enum('align', ['WORLD', 'VIEW', 'CURSOR'], 'WORLD', ['WORLD']);
   const edit = args.bool('enter_editmode', false);
   if (edit && data instanceof Armature) setMode(b, o, 'EDIT');

@@ -12,7 +12,7 @@ export interface ColorAttribute {
 }
 
 export const toSrgb = (x: number): number => (x <= 0.0031308 ? x * 12.92 : 1.055 * x ** (1 / 2.4) - 0.055);
-const toLinear = (x: number): number => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+export const toLinear = (x: number): number => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
 
 /** A color as an attribute of this type keeps it; srgb: it is given in sRGB */
 export function keptColor(type: ColorAttribute['type'], color: number[], srgb = false): number[] {

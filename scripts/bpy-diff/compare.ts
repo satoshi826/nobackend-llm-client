@@ -120,6 +120,11 @@ function close(a: unknown, b: unknown, path: string, out: string[], tol = 1e-5):
     else a.forEach((x, i) => close(x, b[i], `${path}[${i}]`, out, tol));
     return;
   }
+  if (a instanceof Picture && b instanceof Picture) {
+    const apart = a.apart(b);
+    if (apart) out.push(`${path}: ${apart}`);
+    return;
+  }
   if (isRecord(a) && isRecord(b)) {
     for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) close(a[k], b[k], `${path}.${k}`, out, tol);
     return;
@@ -230,27 +235,77 @@ function samePolygons(a: number[][], b: number[][]): boolean {
   return true;
 }
 
+/** How far apart the pixels of two pictures may be, of 255: the mean of each channel, and the most of any */
+export interface Room {
+  mean: number;
+  most: number;
+}
+
 /** A material with what each of its textures shows in place of the texture's index: the picture and how it is sampled */
-function withTextures(g: Gltf, m: unknown): unknown {
-  if (Array.isArray(m)) return m.map((x) => withTextures(g, x));
+function withTextures(g: Gltf, m: unknown, room?: Room): unknown {
+  if (Array.isArray(m)) return m.map((x) => withTextures(g, x, room));
   if (!isRecord(m)) return m;
   return Object.fromEntries(
     Object.entries(m).map(([k, v]) => {
-      if (!k.endsWith('Texture') || !isRecord(v)) return [k, withTextures(g, v)];
+      if (!k.endsWith('Texture') || !isRecord(v)) return [k, withTextures(g, v, room)];
       const { index, ...info } = v;
       const t = rec(arr(g.json.textures)[Number(index)]);
       const image = rec(arr(g.json.images)[Number(t.source)]);
       const view = rec(arr(g.json.bufferViews)[Number(image.bufferView)]);
       const start = Number(view.byteOffset ?? 0);
-      return [k, { ...info, sampler: arr(g.json.samplers)[Number(t.sampler)], name: image.name, mimeType: image.mimeType, picture: picture(g.bin.subarray(start, start + Number(view.byteLength))) }];
+      return [k, { ...info, sampler: arr(g.json.samplers)[Number(t.sampler)], name: image.name, mimeType: image.mimeType, picture: new Picture(g.bin.subarray(start, start + Number(view.byteLength)), room) }];
     })
   );
 }
 
-/** A PNG's size and pixels as RGBA, 0 to 255, as one text; another file by its bytes */
-function picture(file: Uint8Array): string {
+/** A picture's file. Without room ours must have the same pixels (of a JPEG, the same bytes); with room they may be apart by that, and of a JPEG only the size counts */
+class Picture {
+  private readonly file: Uint8Array;
+  private readonly room?: Room;
+  constructor(file: Uint8Array, room?: Room) {
+    this.file = file;
+    this.room = room;
+  }
+
+  /** What is not the same in ours, if anything */
+  apart(ours: Picture): string | undefined {
+    if (Buffer.compare(this.file, ours.file) === 0) return undefined;
+    const [a, b] = [pixels(this.file), pixels(ours.file)];
+    if (!a || !b) {
+      if (!this.room) return 'other bytes';
+      const [x, y] = [jpegSize(this.file), jpegSize(ours.file)];
+      return x && x === y ? undefined : `blender ${x ?? 'no JPEG'}, ours ${y ?? 'no JPEG'}`;
+    }
+    if (a.width !== b.width || a.height !== b.height) return `blender ${a.width}x${a.height}, ours ${b.width}x${b.height}`;
+    const { mean, most } = this.room ?? { mean: 0, most: 0 };
+    const n = a.width * a.height;
+    const sums = [0, 0, 0, 0];
+    const far: { p: number; by: number }[] = [];
+    for (let p = 0; p < n; p++) {
+      const apart = sums.map((_, k) => Math.abs((a.rgba[p * 4 + k] ?? 0) - (b.rgba[p * 4 + k] ?? 0)));
+      apart.forEach((d, k) => (sums[k] = (sums[k] ?? 0) + d));
+      const by = Math.max(...apart);
+      if (by > most) far.push({ p, by });
+    }
+    const middle = Math.max(...sums) / n;
+    if (middle <= mean && !far.length) return undefined;
+    const at = ({ p }: { p: number }) => `(${p % a.width}, ${Math.floor(p / a.width)}) blender ${a.rgba.slice(p * 4, p * 4 + 4).join()}, ours ${b.rgba.slice(p * 4, p * 4 + 4).join()}`;
+    return `pixels apart by ${middle.toFixed(3)} in the mean, ${far.length} of ${n} by more than ${most}; the farthest, from the top left: ${far.sort((x, y) => y.by - x.by).slice(0, 4).map(at).join('; ')}`;
+  }
+}
+
+/** The size a JPEG says it has */
+function jpegSize(file: Uint8Array): string | undefined {
   const dv = new DataView(file.buffer, file.byteOffset, file.byteLength);
-  if (dv.getUint32(0) !== 0x89504e47) return Buffer.from(file).toString('base64');
+  if (dv.getUint16(0) !== 0xffd8) return undefined;
+  for (let o = 2; o + 9 < file.length; o += 2 + dv.getUint16(o + 2)) if (dv.getUint8(o + 1) >= 0xc0 && dv.getUint8(o + 1) <= 0xc2) return `JPEG ${dv.getUint16(o + 7)}x${dv.getUint16(o + 5)}`;
+  return undefined;
+}
+
+/** A PNG's pixels as RGBA, 0 to 255, the top row first; nothing for another file */
+function pixels(file: Uint8Array): { width: number; height: number; rgba: number[] } | undefined {
+  const dv = new DataView(file.buffer, file.byteOffset, file.byteLength);
+  if (dv.getUint32(0) !== 0x89504e47) return undefined;
   const [w, h, depth, type] = [dv.getUint32(16), dv.getUint32(20), dv.getUint8(24), dv.getUint8(25)];
   const parts: Uint8Array[] = [];
   for (let o = 8; o < file.length; o += 12 + dv.getUint32(o)) if (dv.getUint32(o + 4) === 0x49444154) parts.push(file.subarray(o + 8, o + 8 + dv.getUint32(o)));
@@ -272,7 +327,7 @@ function picture(file: Uint8Array): string {
     for (let x = 0; x < w; x++) for (let k = 0; k < 4; k++) out.push(k === 3 && channels !== 4 ? 255 : (row[x * bpp + (k * depth) / 8] ?? 0));
     above = row;
   }
-  return `${w}x${h} ${out.join(' ')}`;
+  return { width: w, height: h, rgba: out };
 }
 
 /** Every animation's channels, by node and what they move: the times and the values there */
@@ -304,8 +359,8 @@ function animations(g: Gltf): Json {
   );
 }
 
-/** `near`: how far apart places may be, where a script says so */
-export function compareGltf(blender: Gltf, ours: Gltf, near?: number): string[] {
+/** `near`: how far apart places may be, and `room` pixels, where a script says so */
+export function compareGltf(blender: Gltf, ours: Gltf, near?: number, room?: Room): string[] {
   const out: string[] = [];
   const bn = arr(blender.json.nodes);
   const on = arr(ours.json.nodes);
@@ -452,7 +507,7 @@ export function compareGltf(blender: Gltf, ours: Gltf, near?: number): string[] 
     }
   }
   for (const name of om.keys()) if (!bm.has(name)) out.push(`mesh ${name}: only in ours`);
-  const materials = (g: Gltf) => byName(arr(g.json.materials).map((m) => withTextures(g, m)));
+  const materials = (g: Gltf) => byName(arr(g.json.materials).map((m) => withTextures(g, m, room)));
   const bmat = materials(blender);
   const omat = materials(ours);
   for (const [name, b] of bmat) close(b, omat.get(name), `material ${name}`, out);

@@ -13,7 +13,7 @@ import { deleteKeys, insertKeys } from './animation';
 import { constraintList } from './constraint';
 import { groupAt, shapeAt } from './mesh';
 import { modifierClass } from './modifier';
-import { choice, color, datablock, fixed, flag, float, matrixProp, nothing, objects, onlyAs, placed, places, text, vector, type Struct } from './struct';
+import { choice, color, datablock, fixed, flag, float, integer, matrixProp, nothing, objects, onlyAs, placed, places, text, vector, type Struct } from './struct';
 
 // Evaluated objects (evaluated_get), each with the object it came from
 const originals = new WeakMap<Obj, Obj>();
@@ -133,11 +133,15 @@ export const objectStructs = {
       ),
       matrix_parent_inverse: matrixProp((o) => o.matrixParentInverse, (o, m) => (o.matrixParentInverse = m.map(f32))),
       animation_data: { get: (o, p) => (o.animation ? p.s.ref(o, 'AnimData') : null) },
-      hide_viewport: flag('hideViewport'),
+      hide_viewport: { get: (o) => o.hideViewport, set: (o, v, p) => {
+          o.hideViewport = bool(v, p.what, p.float);
+          p.s.blend.dropHidden();
+        } },
       hide_render: flag('hideRender'),
       display_type: choice('displayType', ['BOUNDS', 'WIRE', 'SOLID', 'TEXTURED']),
       show_in_front: fixed(false, bool),
       color: color('color', 4),
+      pass_index: integer('passIndex', 0, 32767),
       show_name: fixed(false, bool),
       show_wire: fixed(false, bool),
       empty_display_type: choice('emptyDisplayType', EMPTY_TYPES),
@@ -200,11 +204,12 @@ export const objectStructs = {
       },
       select_set: (o, a, kw, p) => p.s.blend.select(o, bool(a[0] ?? kw.state, 'state')),
       select_get: (o, _a, _kw, p) => p.s.blend.inViewLayer(o) && p.s.blend.viewLayer.selected.has(o),
-      hide_set: (o, a, kw) => {
+      hide_set: (o, a, kw, p) => {
         o.hidden = bool(a[0] ?? kw.state, 'state');
+        p.s.blend.dropHidden();
       },
       hide_get: (o) => o.hidden,
-      visible_get: (o, _a, _kw, p) => p.s.blend.inViewLayer(o) && !o.hidden && !o.hideViewport,
+      visible_get: (o, _a, _kw, p) => p.s.blend.visibleObjects().includes(o),
       copy: (o, _a, _kw, p) => {
         const c = copyInto(o, p.s.blend.newObject(o.name, o.data));
         // A copy of a selected object is selected once it is linked, as in Blender

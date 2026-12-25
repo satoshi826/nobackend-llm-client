@@ -48,6 +48,8 @@ export class MeshData {
   };
   uvLayers: UvLayer[] = [];
   activeUv = 0;
+  /** The one renders, bakes and textures take when none is named */
+  renderUv = 0;
   colors: ColorAttribute[] = [];
   activeColor = 0;
   renderColor = 0;
@@ -182,6 +184,7 @@ export class MeshData {
     m.sharpEdge = this.sharpEdge;
     m.uvLayers = this.uvLayers.map((l) => new UvLayer(l.name, l.uv));
     m.activeUv = this.activeUv;
+    m.renderUv = this.renderUv;
     m.colors = this.colors.map((c) => ({ ...c, v: [...c.v] }));
     m.attributes = this.attributes.map((a) => ({ ...a, v: [...a.v] }));
     m.activeAttribute = this.activeAttribute;

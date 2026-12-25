@@ -10,6 +10,7 @@ import type { PyProxy } from 'pyodide/ffi';
 
 const isPyProxy = (v: unknown): v is PyProxy & { set(k: string, v: unknown): void } => typeof v === 'object' && v !== null && 'destroy' in v;
 import Manifold from 'manifold-3d';
+import { encodeJpeg } from '../../sandbox/jpeg';
 import { fieldsOf } from '../../src/lib/parse';
 import { openBlend, saveBlend } from '../../src/lib/bpy/blend/index';
 import type { Blend } from '../../src/lib/bpy/scene';
@@ -37,12 +38,12 @@ const saveChecked: typeof saveBlend = (blend, o) => {
 
 /** What the app gives bpy (src/lib/sandbox/python.ts) */
 export async function loadParts(): Promise<BpyParts> {
-  return { manifold: await loadManifold(), font: inter, blend: { openBlend, saveBlend: saveChecked } };
+  return { manifold: await loadManifold(), font: inter, jpeg: encodeJpeg, blend: { openBlend, saveBlend: saveChecked } };
 }
 
 export const BLENDER = process.env.BLENDER ?? join(homedir(), 'Applications/Blender-5.3.0.app/Contents/MacOS/Blender');
 
-const DIR = process.env.BPY_DIFF_DIR ?? 'scripts/bpy-diff/cases';
+const DIR = process.env.BPY_DIFF_DIR ?? join(import.meta.dirname, 'cases');
 const ONLY = process.env.BPY_DIFF_ONLY ?? '';
 /** The scripts of BPY_DIFF_DIR by their names (`01.py`), and whether BPY_DIFF_ONLY, a part of a name, asks for each */
 export function scripts(): { name: string; file: string; asked: boolean }[] {

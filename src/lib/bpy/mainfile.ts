@@ -24,8 +24,8 @@ const KINDS: IdKind[] = ['images', 'meshes', 'curves', 'armatures', 'materials',
 // Writing -------------------------------------------------------------------------------------------------------
 
 /** Adds extras.bpy to an exported main file's JSON: the data, and fingerprints of the glTF parts as written */
-export function addSnapshot(blend: Blend, json: Json, file: GltfFile): void {
-  json.extras = { ...obj(json.extras), bpy: { version: MAINFILE_VERSION, data: snapshot(blend, file), written: fingerprints(file) } };
+export function addSnapshot(blend: Blend, json: Json, file: GltfFile, drawn: Map<Image, number>): void {
+  json.extras = { ...obj(json.extras), bpy: { version: MAINFILE_VERSION, data: snapshot(blend, file, drawn), written: fingerprints(file) } };
 }
 
 /** What each glTF part was, by name: node transforms, mesh geometry, materials */
@@ -77,12 +77,20 @@ function pictures(file: GltfFile): Map<number, Uint8Array> {
 }
 
 /** bpy.data as JSON: every ID's fields, IDs referred to by kind and name */
-function snapshot(blend: Blend, file: GltfFile): Json {
+function snapshot(blend: Blend, file: GltfFile, drawn: Map<Image, number>): Json {
   const out: Json = {};
   for (const kind of KINDS) out[kind] = blend.list(kind).map((id) => ({ name: id.name, ...fieldsOf(blend, id) }));
   // A picture that a texture of the glTF has is not written again
   const textures = pictures(file);
-  for (const i of arr(out.images).map(obj)) if (textures.has(numOr(obj(i.file).crc, -1))) delete obj(i.file).bytes;
+  arr(out.images).map(obj).forEach((i, k) => {
+    const image = blend.images[k];
+    const crc = image && drawn.get(image);
+    // One that was drawn is the texture's file from then on
+    if (crc !== undefined && textures.has(crc)) Object.assign(i, { file: { format: 'PNG', depth: image?.alpha ? 32 : 24, crc }, held: true, dirty: false });
+    if (textures.has(numOr(obj(i.file).crc, -1))) delete obj(i.file).bytes;
+    // What its file has as well
+    if (i.file && !i.dirty) for (const field of ['pixels', 'packed']) delete i[field];
+  });
   out.sceneCollection = fieldsOf(blend, blend.scene.collection);
   out.view = {
     selected: [...blend.viewLayer.selected].map((o) => o.name),
@@ -98,9 +106,10 @@ function fieldsOf(blend: Blend, o: object): Json {
   const out: Json = {};
   for (const [k, v] of Object.entries(o)) {
     // A file opens in object mode
-    if (k === 'kind' || k === 'name' || k === 'removed' || k === 'mode' || k === 'editBones') continue;
+    if (k === 'activeNode' || k === 'activeTexture' || k === 'kind' || k === 'name' || k === 'removed' || k === 'mode' || k === 'editBones') continue;
     if ((o instanceof Material || o instanceof World) && k === 'links') {
       const nodes = o.nodes;
+      for (const a of ['activeNode', 'activeTexture'] as const) out[a] = o[a] && nodes.indexOf(o[a]);
       out.links = o.links.map((l) => ({ from: nodes.indexOf(l.from), fromSocket: l.fromSocket, to: nodes.indexOf(l.to), toSocket: l.toSocket }));
       continue;
     }
@@ -117,8 +126,9 @@ function encode(blend: Blend, v: unknown): unknown {
   if (v === null || typeof v !== 'object') return v;
   if (v instanceof ID) return ref(blend, v);
   if (v instanceof Uint8Array) return { $bytes: toBase64(deflate(v)) };
+  if (v instanceof Float32Array) return { $floats: toBase64(deflate(new Uint8Array(v.buffer, v.byteOffset, v.byteLength))) };
   if (v instanceof MeshData) return { $mesh: encodeMesh(v) };
-  if (v instanceof ShaderNode) return { $node: { name: v.name, idname: v.idname, location: v.location, label: v.label, inputs: [...v.inputs], props: [...v.props].map(([k, x]) => [k, encode(blend, x)]), ...(v.outputs.size && { outputs: [...v.outputs] }), ...(v.ramp ? { ramp: v.ramp } : {}) } };
+  if (v instanceof ShaderNode) return { $node: { name: v.name, idname: v.idname, location: v.location, label: v.label, ...(!v.select && { select: false }), inputs: [...v.inputs], props: [...v.props].map(([k, x]) => [k, encode(blend, x)]), ...(v.outputs.size && { outputs: [...v.outputs] }), ...(v.ramp ? { ramp: v.ramp } : {}) } };
   if (v instanceof Map) {
     const entries: [unknown, unknown][] = [...v.entries()];
     return { $map: entries.map(([k, x]) => [k, encode(blend, x)]) };
@@ -154,6 +164,7 @@ function encodeMesh(m: MeshData): Json {
     sharpEdge: toBase64(m.sharpEdge),
     uvLayers: m.uvLayers.map((l) => ({ name: l.name, uv: f32b(l.uv) })),
     activeUv: m.activeUv,
+    ...(m.renderUv && { renderUv: m.renderUv }),
     ...(m.colors.length && { colors: m.colors.map((c) => ({ ...c, v: f32b(c.v) })), activeColor: m.activeColor, renderColor: m.renderColor }),
     ...(m.attributes.length && { attributes: m.attributes.map((a) => ({ ...a, v: a.type.startsWith('INT') ? i32b(a.v) : packed(a.v) })) }),
     ...(m.groups.length && { groups: m.groups.map((g) => ({ ...g, w: packed(g.w) })), activeGroup: m.activeGroup }),
@@ -175,6 +186,7 @@ function decodeMesh(j: Json): MeshData {
   m.sharpEdge = u8a(j.sharpEdge);
   m.uvLayers = arr(j.uvLayers).map((l) => new UvLayer(String(obj(l).name), f32a(obj(l).uv)));
   m.activeUv = numOr(j.activeUv, 0);
+  m.renderUv = numOr(j.renderUv, 0);
   m.colors = arr(j.colors).map(obj).map((c) => ({ name: String(c.name), type: c.type === 'BYTE_COLOR' ? 'BYTE_COLOR' : 'FLOAT_COLOR', domain: c.domain === 'CORNER' ? 'CORNER' : 'POINT', v: f32a(c.v) }));
   m.activeColor = numOr(j.activeColor, 0);
   m.renderColor = numOr(j.renderColor, 0);
@@ -257,6 +269,7 @@ function restore(blend: Blend, data: Json): void {
     const j = obj(v);
     if (j.$id !== undefined) return lookup(j);
     if (typeof j.$bytes === 'string') return inflate(fromBase64(j.$bytes));
+    if (typeof j.$floats === 'string') return new Float32Array(inflate(fromBase64(j.$floats)).slice().buffer);
     if (j.$mesh !== undefined) return decodeMesh(obj(j.$mesh));
     if (j.$node !== undefined) {
       const n = obj(j.$node);
@@ -264,6 +277,7 @@ function restore(blend: Blend, data: Json): void {
       const loc = arr(n.location).map((x) => numOr(x, 0));
       node.location = [loc[0] ?? 0, loc[1] ?? 0];
       node.label = typeof n.label === 'string' ? n.label : '';
+      node.select = n.select !== false;
       for (const [saved, values] of [[n.inputs, node.inputs], [n.outputs, node.outputs]] as const) for (const e of arr(saved)) {
         const [k, x] = arr(e);
         if (typeof k === 'string' && (typeof x === 'number' || typeof x === 'boolean' || typeof x === 'string' || Array.isArray(x))) values.set(k, Array.isArray(x) ? x.map((y) => numOr(y, 0)) : x);
@@ -290,11 +304,12 @@ function restore(blend: Blend, data: Json): void {
   };
   const assign = (target: object, fields: Json) => {
     for (const [k, v] of Object.entries(fields)) {
-      if (k === 'name' || k === 'type' || k === 'links') continue;
+      if (k === 'name' || k === 'type' || k === 'links' || k === 'activeNode' || k === 'activeTexture') continue;
       Reflect.set(target, k, decode(v));
     }
     if ((target instanceof Material || target instanceof World) && Array.isArray(fields.links)) {
       const nodes = target.nodes;
+      for (const a of ['activeNode', 'activeTexture'] as const) target[a] = nodes[numOr(fields[a], -1)] ?? null;
       target.links = fields.links.flatMap((l) => {
         const j = obj(l);
         const from = nodes[numOr(j.from, -1)];

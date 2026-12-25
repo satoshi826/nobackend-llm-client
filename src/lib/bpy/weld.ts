@@ -53,6 +53,7 @@ export function weld(me: MeshData, map: number[]): MeshData {
   }
   out.uvLayers = me.uvLayers.map((l) => new UvLayer(l.name));
   out.activeUv = me.activeUv;
+  out.renderUv = me.renderUv;
   const faces = new Set<string>();
   const own = me.hasCustomNormals ? me.cornerNormals() : undefined;
   const normals: Vec3[] = [];

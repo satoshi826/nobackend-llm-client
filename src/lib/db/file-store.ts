@@ -21,9 +21,16 @@ export const tooLargeToOpen = (f: Pick<FileNode, 'bytes' | 'current'>): boolean 
 /** Why a file's content was not read (tooLargeToOpen) */
 export const tooLargeError = (path: string) => new TranslatedError(() => t('files.tooLarge', { path }));
 
+/** The paths a message names at most; past that, how many there are */
+const NAMED = 3;
+
+/** Files as an error names them: every one, or the first few and how many in all */
+export const namedPaths = (paths: readonly string[]): string =>
+  paths.length > NAMED ? t('files.andMore', { paths: paths.slice(0, NAMED).join(', '), count: formatNumber(paths.length) }) : paths.join(', ');
+
 /** Why files too large to open were not deleted: the trash would have to keep a content the app does not read */
 export const tooLargeForTrash = (paths: readonly string[]) =>
-  new TranslatedError(() => t('files.tooLargeForTrash', { paths: paths.slice(0, 3).join(', '), count: formatNumber(paths.length) }));
+  new TranslatedError(() => t('files.tooLargeForTrash', { paths: namedPaths(paths) }));
 
 /** Whether the app may use the picked folder now: none (no folder), allowed, or waiting for the user's leave */
 export type FolderAccess = 'none' | 'allowed' | 'needed';

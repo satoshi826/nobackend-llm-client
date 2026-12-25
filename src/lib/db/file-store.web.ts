@@ -7,8 +7,8 @@ import { contentRows } from './contents';
 import { dbStore, storedFiles } from './file-store.db';
 import { folderStore } from './folder-store';
 import { canPickFolder, isFolderHandle, pickedDisk, pickFolder } from './picked-folder';
-import { FOLDER_SETTING, tooLargeToOpen, type FolderAccess, type FolderChoice } from './file-store';
-import { formatNumber, TranslatedError } from '../i18n';
+import { FOLDER_SETTING, namedPaths, tooLargeToOpen, type FolderAccess, type FolderChoice } from './file-store';
+import { TranslatedError } from '../i18n';
 import { t } from './messages';
 import type { Store } from '../vfs/store';
 import { Tree } from '../vfs/tree';
@@ -56,7 +56,7 @@ export const fileStore: Store = {
 };
 
 /** Stops when the files cannot be moved as they are: what is missing, as an error the user reads */
-const moveRefused = (paths: string[]) => new TranslatedError(() => t('files.folderTaken', { paths: paths.slice(0, 3).join(', '), count: formatNumber(paths.length) }));
+const moveRefused = (paths: string[]) => new TranslatedError(() => t('files.folderTaken', { paths: namedPaths(paths) }));
 
 /**
  * Keeps the files in a folder the user picked, from the next start: each file's current content is written there

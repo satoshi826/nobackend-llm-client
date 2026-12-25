@@ -42,7 +42,7 @@ export function builtFor(own: number, camera: Camera, options: RenderOptions): B
   const features = options.features === 'all' ? ALL_FEATURES | (own & caustics) : own;
   return {
     features: options.caustics === false ? features & ~caustics : features,
-    render: (options.cache === false ? 0 : RENDER.cache) | (options.cache === 'live' ? RENDER.live : 0) | ((camera.lensRadius ?? 0) > 0 ? RENDER.lens : 0) | (options.dispersion === false ? RENDER.whole : 0),
+    render: (options.cache === false ? 0 : RENDER.cache) | (options.cache === 'live' ? RENDER.live : 0) | ((camera.lensRadius ?? 0) > 0 ? RENDER.lens : 0) | (options.dispersion === false ? RENDER.whole : 0) | (options.panes === 'both' ? RENDER.twice : 0),
     comparing: (options.surface === 'mitsuba' ? COMPARING.mitsuba : 0) | (options.sampler === 'independent' ? COMPARING.independent : 0)
   };
 }

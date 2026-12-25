@@ -11,7 +11,7 @@ export const WORK_BYTES = 96;
  * through the trees for the paths' rays (trace), the surfaces (shade), the walk for the ways to a light (shadow).
  * Before them in a pass, plan gives each group of threads without work its next block of pixels. Each invocation
  * owns one pixel of its group's block. A path that ends is added to the pixel's sum and the pixel's next sample
- * starts in the same slot, so a pixel's samples are added in their order whichever group has its block and however
+ * (or the sample's second path: RENDER.twice) starts in the same slot, so a pixel's samples are added in their order whichever group has its block and however
  * large the pool or the slice is: the image does not depend on how the work is cut up.
  *
  * In a step of one sample (params.lined) the first two kernels go along a line of the slots with work, not over
@@ -145,7 +145,13 @@ fn settle(slot: u32, pixel: u32, path: Path) {
       cacheTurn = cacheTurnOf(pixel);
       cacheSample(slot, pixel, index, path.radiance, sum);
     }
-    sum.w += 1.0;
+    if (${renders(RENDER.twice)}) {
+      // A path that crossed the first pane it met leaves half a sample: its twin, which the pane reflects, is the
+      // other half
+      sum.w = floor(sum.w) + select(1.0, 0.5, u32(fract(sum.w) * 4.0 + 0.5) == 1u);
+    } else {
+      sum.w += 1.0;
+    }
     accum[pixel] = sum;
   } else {
     state.paths[slot].radiance = path.radiance;
@@ -171,12 +177,17 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   }
   let segments = scatterings(path.status) + 1u;
   if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) { sideAt = work[slot].between.x; }
+  // How far the pixel's sample is where a path goes both ways at a pane (path.ts paneStage): the quarters of its count
+  var stage = 0u;
+  if (${renders(RENDER.twice)}) { stage = u32(fract(accum[pixel].w) * 4.0 + 0.5); }
+  paneStage = stage;
   let ended = !advance(&path, key, index, work[slot].hit, &lamps, &kept);
+  if (paneStage != stage) { accum[pixel].w = f32(index) + 0.25 * f32(paneStage); }
   if (ended) { path.status = 0u; }
   if (${renders(RENDER.cache)}) { cacheCarry(slot, index, kept, ended, segments); }
   state.paths[slot] = path;
-  // A slot whose path goes on, or whose pixel has a sample of the step left, is in the next pass's line
-  if (params.lined != 0u && (!ended || index + 1u < params.samples)) { state.lines[lineStart(1u) + atomicAdd(&state.lineNext, 1u)] = slot; }
+  // A slot whose path goes on, or whose pixel has a sample of the step left or a twin to follow, is in the next pass's line
+  if (params.lined != 0u && (!ended || index + 1u < params.samples || paneStage == 1u)) { state.lines[lineStart(1u) + atomicAdd(&state.lineNext, 1u)] = slot; }
   // Only the paths with a way to a light to follow are left for the third kernel, in a line: its groups of threads
   // are full of work or have none
   if (lamps[0].key == 0u && lamps[1].key == 0u) {

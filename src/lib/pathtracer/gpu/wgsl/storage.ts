@@ -100,8 +100,9 @@ export const has = (feature: number): string => `(FEATURES & ${feature}u) != 0u`
  * cache: the render keeps the light that leaves rough surfaces, cell by cell of space, and a path that has scattered
  * widely ends at such a surface with the cell's light (RenderOptions.cache). live: its cells go on from render to
  * render. whole: the eye's paths keep all colours through glass that bends them apart (RenderOptions.dispersion).
+ * twice: a sample whose path meets a pane first is two paths, one each way (RenderOptions.panes).
  */
-export const RENDER = { lens: 1, cache: 2, live: 4, whole: 8 } as const;
+export const RENDER = { lens: 1, cache: 2, live: 4, whole: 8, twice: 16 } as const;
 /** The test of one. RENDER is set when the pipeline is made, as FEATURES is */
 export const renders = (bit: number): string => `(RENDER & ${bit}u) != 0u`;
 

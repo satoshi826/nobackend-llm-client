@@ -444,7 +444,7 @@ export class Renderer {
     const uploaded = await this.upload(scene);
     const built = builtFor(uploaded.features, camera, options);
     // (the first surface has nothing of the light's kernel's nor of the cache of light's: one kernel with or without them)
-    const pipeline = await kernels.guides({ ...built, features: built.features & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS | FEATURE_AIMS), render: built.render & ~(RENDER.cache | RENDER.live) });
+    const pipeline = await kernels.guides({ ...built, features: built.features & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS | FEATURE_AIMS), render: built.render & ~(RENDER.cache | RENDER.live | RENDER.twice) });
     const both = storageBuffer(device, 'the guides', pixels * 32);
     // The layout's path buffer: the guides keep no paths, only its counters
     const paths = storageBuffer(device, 'the counters', PATH_HEADER_BYTES + PATH_BYTES);
@@ -472,7 +472,7 @@ export class Renderer {
     const pixels = options.width * options.height;
     const uploaded = await this.upload(scene);
     const built = builtFor(uploaded.features, camera, options);
-    const pipeline = await kernels.surfaces({ ...built, features: built.features & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS), render: built.render & ~(RENDER.cache | RENDER.live | RENDER.lens) });
+    const pipeline = await kernels.surfaces({ ...built, features: built.features & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS), render: built.render & ~(RENDER.cache | RENDER.live | RENDER.lens | RENDER.twice) });
     const out = storageBuffer(device, 'the surfaces', pixels * 16);
     const paths = storageBuffer(device, 'the counters', PATH_HEADER_BYTES + PATH_BYTES);
     await kernels.inSlices(pipeline, [kernels.sceneBindings(uploaded, paths, out), kernels.restBindings(uploaded)], paramsBlock(uploaded, camera, options), pixels, this.pace.slicePaths);

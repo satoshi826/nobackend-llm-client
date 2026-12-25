@@ -69,7 +69,7 @@ describe('a live picture', () => {
     expect(await made.frame(scene, camera)).toBe(4);
     expect(await made.frame(scene, elsewhere)).toBe(2);
     expect(samples).toEqual([2, 2, 4, 2]);
-    expect(asked.map(({ frame, cache }) => [frame, cache])).toEqual([[1, 'live'], [0, undefined], [0, undefined], [2, 'live']]);
+    expect(asked.map(({ frame, cache, panes }) => [frame, cache, panes])).toEqual([[1, 'live', 'both'], [0, undefined, undefined], [0, undefined, undefined], [2, 'live', 'both']]);
   });
 
   it('joins a frame seen otherwise by its surfaces, the first that stands with what that left, and the next with the same', async () => {

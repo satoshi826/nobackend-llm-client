@@ -221,8 +221,9 @@ export function liveWith<B, S>(renderer: Drawing<B, S>, picture: Picture, denois
       }
       samples = stood <= 1 ? each : samples + each;
       // (without the light's own paths while it moves, where asked: the picture that stands has them;
-      // and the eye's paths through glass with all their colours: RenderOptions.dispersion)
-      const options: RenderOptions = moved ? { ...shot, frame: moves, cache, dispersion: false, ...(caustics ? {} : { caustics: false }) } : shot;
+      // the eye's paths through glass with all their colours: RenderOptions.dispersion; and both ways at a window,
+      // which else shows what it reflects only once the picture stands: RenderOptions.panes)
+      const options: RenderOptions = moved ? { ...shot, frame: moves, cache, dispersion: false, panes: 'both', ...(caustics ? {} : { caustics: false }) } : shot;
       if (moved && coarse) {
         const began = coarse.now();
         // The size for the time the frames take: larger pixels where they take longer than they may, smaller ones

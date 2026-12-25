@@ -388,6 +388,14 @@ export interface RenderOptions {
    */
   dispersion?: false;
   /**
+   * 'both' (GPU renderer): a sample whose path meets a pane (thin, clear, flat glass: a window) before any other
+   * surface is two paths, one that crosses it and one that it reflects, each with all it carries. Without it one
+   * path, which the pane reflects with the chance of what it reflects, about one in twenty: where samples are few
+   * (a live picture's frames that move: live.ts) a window then shows nothing of the room at night. The mean is the
+   * same; the pixels behind a pane take up to twice the paths.
+   */
+  panes?: 'both';
+  /**
    * The cache of light (GPU renderer): the light that leaves rough surfaces is kept in cells of space, and a path
    * that has scattered widely and meets such a surface ends there with the cell's light. Where light comes by many
    * bounces between rough surfaces (a room) the same image takes about half the time; light is blurred within a

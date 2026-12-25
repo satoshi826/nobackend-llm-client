@@ -11,6 +11,11 @@ import { RENDER, f32, has, renders, u32, vec3f, vec4f } from './storage.ts';
 export const MAX_BOUNCES = 127;
 
 export const PATH = /* wgsl */ `
+// Where a path that meets a pane first goes both ways (RENDER.twice), how far its pixel's sample is: 0, no such pane
+// met yet; 1, the path has crossed one, and its twin is to follow; 2, the path is the twin, which starts as the
+// first did; 3, the twin has met the pane and was reflected. shade (kernels.ts) keeps it between the kernels, in
+// quarters of the pixel's count of samples.
+var<private> paneStage: u32 = 0u;
 // Takes the path over the surface its ray has hit. lamps: the ways to a light from there (lit() looks along them):
 // to a point on a light, in the sky or on an emitting triangle, and to a light without a size. False when the path
 // has ended; what lit() finds along the ways still joins its radiance.
@@ -254,14 +259,23 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   if (${has(FEATURE_PANES)} && ${u32('sp.material', MATERIAL.thin)} == 2u) {
     let cosine = abs(dot(direction, ng));
     let chance = paneThrough(sp.material, vec3f(1.0), cosine).x;
-    if (independent(hash32(key ^ hash32(hit.triangle + hit.instance * 0x9e3779b9u)), index, bounce) < chance) {
-      (*path).throughput *= paneThrough(sp.material, sp.base, cosine) / chance;
+    var crosses = independent(hash32(key ^ hash32(hit.triangle + hit.instance * 0x9e3779b9u)), index, bounce) < chance;
+    var share = select(1.0 - chance, chance, crosses);
+    // The first pane a camera's ray meets is crossed by the sample's first path and reflects its twin, each with
+    // all it carries (RENDER.twice): the choice by chance gives what a window reflects one sample in twenty
+    if (${renders(RENDER.twice)} && bounce == 0u && (paneStage & 1u) == 0u) {
+      crosses = paneStage == 0u;
+      share = 1.0;
+      paneStage += 1u;
+    }
+    if (crosses) {
+      (*path).throughput *= paneThrough(sp.material, sp.base, cosine) / share;
       (*path).instance = leavingWithin(PANE, solid);
       (*path).triangle = bitcast<u32>(hit.t);
       if (bounce == 0u) { (*path).status = seeingBackground((*path).status); }
       return true;
     }
-    (*path).throughput /= 1.0 - chance;
+    (*path).throughput /= share;
     pane = true;
   }
   if (${has(FEATURE_DISPERSION)} && !(${renders(RENDER.whole)})) {

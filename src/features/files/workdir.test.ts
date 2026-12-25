@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createFile, getFile, listFiles, makeFolder, newFile, readText, storeBytes, type NewBytes, setText } from '../../lib/db/files';
+import { createFile, getFile, listFiles, listVersions, makeFolder, newFile, readText, readVersion, storeBytes, type NewBytes, setText } from '../../lib/db/files';
 import { atPath, resetCatalog } from '../../lib/db/catalog';
 import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
 import { putConversation } from '../../lib/db/repo';
@@ -409,5 +409,29 @@ describe('pages\' own files (the page API)', () => {
     for (const agents of ['AGENTS.md', 'docs/agents.md', 'AGENTS']) await expect(api.write(agents, 'x')).rejects.toThrow(/AGENTS\.md/);
     await expect(api.read('../other/secret.txt')).rejects.toThrow();
     expect(await api.read('nothing.txt')).toBeNull();
+  });
+
+  it('amends its own version only: what the user or a model wrote stays to go back to', async () => {
+    await make({ id: 'p', path: 'site/index.html', origin: { kind: 'made' }, text: '<p>hi</p>', by: 'user' });
+    await refreshFiles();
+    const page = (await getFile('p'))!;
+    // Its localStorage's file and one it writes with the page API are written the same way
+    for (const path of ['site/localStorage.json', 'site/data.json']) {
+      const save = (text: string) => writeAsPage(path, text, page);
+      const kept = async () => Promise.all((await listVersions(atPath(path)!.id)).map(async (v) => [v.by, await readVersion(v.fileId, v.at)]));
+      await save('1');
+      await save('2');
+      expect(await kept()).toEqual([['page', '2']]);
+      await setText(atPath(path)!.id, 'mine', 'user');
+      await save('3');
+      await save('4');
+      expect(await kept()).toEqual([['page', '4'], ['user', 'mine'], ['page', '2']]);
+      // However often a page and a model then write in turn, the user's own stays
+      for (const text of ['a', 'b', 'c']) {
+        await setText(atPath(path)!.id, text, 'model');
+        await save(`${text}, by the page`);
+      }
+      expect(await kept()).toEqual([['page', 'c, by the page'], ['model', 'c'], ['page', 'b, by the page'], ['user', 'mine']]);
+    }
   });
 });

@@ -2,8 +2,8 @@
 // user brought in, data a page saved; and the folders they are in. A file's record holds what lists show; its contents
 // are apart: the current one, and a thumbnail for images, videos and HTML pages (a picture of the page, of the version
 // thumbOf names); its earlier versions apart again (the filesystem keeps them: vfs/versions.ts), each named by its
-// stamp's time: the latest few (versionsKept), the one before its last change among them, for undo, and the latest no
-// model wrote. A text is kept as text, anything else as bytes. These functions take and give files by path, over the filesystem of /user (catalog.ts userFs): a file is a
+// stamp's time: the latest few (versionsKept), the one before its last change among them, for undo, and the latest that
+// is the user's own. A text is kept as text, anything else as bytes. These functions take and give files by path, over the filesystem of /user (catalog.ts userFs): a file is a
 // node in a folder, and a path's folders are made as a file is put there. Lists and path checks read the catalog, which
 // the filesystem keeps up to date; a content is read only when it is needed. A deleted file goes into the trash
 // (trash.ts), from which it can be restored. The files of temporary chats are held in memory only.
@@ -322,7 +322,7 @@ export async function readThumb(id: string): Promise<Blob | null> {
 
 /**
  * Save a new current text. The one it replaces becomes the version before, unless amend (appending to a file being
- * written, a page saving its data): then the current version is amended, and the one before stays as it was. now: its
+ * written, a page saving its data again): then the current version is amended, and the one before stays as it was. now: its
  * time, when the caller must know it before the change is heard of (after the current version's, or that one's next)
  */
 export async function setText(id: string, text: string, by: SavedBy, amend = false, now = Date.now()): Promise<TextEntry> {
@@ -651,7 +651,7 @@ export function cleanFiles(raw: unknown, entries: ReadonlyMap<string, Blob>): Ex
     const text = isTextMime(mime);
     const version = (v: unknown): ExportedVersion | undefined => {
       if (!isRecord(v)) return undefined;
-      const stamp: Stamp = { at: at(v.at), by: isOneOf(['user', 'upload', 'outside'], v.by) ? v.by : 'model' };
+      const stamp: Stamp = { at: at(v.at), by: isOneOf(['user', 'page', 'upload', 'outside'], v.by) ? v.by : 'model' };
       if (text) return typeof v.text === 'string' ? { ...stamp, text: v.text.slice(0, MAX_FILE_CHARS) } : undefined;
       const data = isRecord(v.data) && typeof v.data.file === 'string' ? entries.get(v.data.file) : undefined;
       return data ? { ...stamp, data: data.slice(0, data.size, mime) } : undefined;

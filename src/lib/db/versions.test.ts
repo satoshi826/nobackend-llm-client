@@ -1,5 +1,5 @@
 // Every write keeps a version: a file keeps its latest few (three unless the user chose otherwise) and
-// the latest no model wrote, each content once by its key; lowering the number lets the older ones go, a file purged
+// the latest that is the user's own, each content once by its key; lowering the number lets the older ones go, a file purged
 // takes its own with it.
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -43,7 +43,7 @@ describe('versions of a file', () => {
     expect(await db().versionData.count()).toBe(1);
   });
 
-  it('keeps the latest version no model wrote, beyond the number kept, however often a model writes after it', async () => {
+  it('keeps the latest version that is the user\'s own, beyond the number kept, however often a model writes after it', async () => {
     await note();
     await setText('n', 'mine', 'user');
     for (const text of ['a', 'b', 'c', 'd']) await setText('n', text, 'model');

@@ -49,8 +49,9 @@ const ownWrite = (path: string, f: FileEntry) => {
 const storageItems = new Map<string, Record<string, string> | null>();
 
 /**
- * Write a text file of a site as its pages do (made when missing, amending its current version). false when the path is
- * taken by a file that is not text, or by a folder
+ * Write a text file of a site as its pages do: made when missing, amending the current version when a page wrote it, else
+ * as a new one (what the user or a model wrote stays to go back to). false when the path is taken by a file that is not
+ * text, or by a folder
  */
 export async function writeAsPage(path: string, text: string, page: FileEntry): Promise<boolean> {
   return withTakenPaths(async (space) => {
@@ -63,11 +64,11 @@ export async function writeAsPage(path: string, text: string, page: FileEntry): 
       const now = Math.max(Date.now(), at.current.at + 1);
       w.stamps.add(now);
       ownWrites.set(k, w);
-      await fdb.setText(at.id, text, 'user', true, now);
+      await fdb.setText(at.id, text, 'page', at.current.by === 'page', now);
       return true;
     }
     if (at || !pathFree(path, space)) return false;
-    const f = fdb.newFile({ id: newId(), path, origin: { kind: 'made' }, text, by: 'user', conversationId: page.conversationId });
+    const f = fdb.newFile({ id: newId(), path, origin: { kind: 'made' }, text, by: 'page', conversationId: page.conversationId });
     w.before = null;
     w.stamps.add(f.updatedAt);
     ownWrites.set(k, w);

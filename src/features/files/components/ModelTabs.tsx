@@ -219,7 +219,7 @@ function CompareTab({ f, viewing, onChange, comparedFailed }: ModelTools) {
             <Choice chosen={v === chosen} onClick={() => choose(v.at)} picture={<FileThumb fileId={f.id} at={v.at} />}>
               {t('compare.back', { n: i + 1 })}
               <span class="block truncate text-[11px] text-muted">
-                {formatChanged(v.at)} · {t(v.by === 'user' ? 'compare.byUser' : 'compare.byModel')}
+                {formatChanged(v.at)} · {t(v.by === 'model' ? 'compare.byModel' : 'compare.byUser')}
               </span>
             </Choice>
           </div>

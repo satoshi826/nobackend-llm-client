@@ -1,5 +1,7 @@
 // A bevel's UVs, as Blender gives them: each corner of a new face reads one face of the original, and where
-// the faces around a vertex are joined in the UV map, the corners of a new vertex are evened out
+// the faces around a vertex are joined in the UV map, the corners of a new vertex are evened out. The weights of
+// its vertex groups come from one of the faces
+import { groupOf } from './carry';
 import { UvLayer } from './columns';
 import { add, at, dot, f32, scale, sub, type Vec3 } from './math';
 import { edgeEnds, type MeshData } from './mesh';
@@ -77,10 +79,11 @@ export const uvJoined = (me: MeshData, layer: number, f: number, g: number, vert
 });
 
 /**
- * Fills the new mesh's UV maps. rings: for each new vertex at a beveled one, that vertex and the faces around it, each
- * beside the next
+ * Fills the new mesh's UV maps, and the layers that carry its vertex groups. rings: for each new vertex at a beveled one,
+ * that vertex and the faces around it, each beside the next. kept: the new index of each vertex that stays. reads: the
+ * face some new vertices take their weights from; the others take them as the last corner made of them reads
  */
-export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rings: Map<number, { v: number; faces: number[] }>): void {
+export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rings: Map<number, { v: number; faces: number[] }>, kept: number[], reads: Map<number, number>): void {
   out.activeUv = me.activeUv;
   out.renderUv = me.renderUv;
   const planes = new Map<number, Plane>();
@@ -89,7 +92,32 @@ export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rin
     planes.set(f, have);
     return have;
   };
+  const weights = (from: UvLayer): UvLayer => {
+    const w = new Map<number, [number, number]>();
+    me.loopVert.forEach((v, l) => {
+      const to = kept[v];
+      if (to !== undefined) w.set(to, [at(from.uv, l * 2), at(from.uv, l * 2 + 1)]);
+    });
+    const read = new Map<number, UvSource>();
+    for (let f = 0; f < out.faceCount; f++) {
+      const vs = out.faceVerts(f);
+      const made = vs.some((v) => rings.has(v));
+      vs.forEach((v, i) => {
+        const source = sources[f]?.[i];
+        if (rings.has(v) && source) read.set(v, source);
+        // A weight of 0 beside what is beveled takes the vertex out of the group
+        else if (made && w.get(v)?.[0] === 0) w.set(v, [0, 0]);
+      });
+    }
+    for (const [v, { face, onto }] of read) {
+      const [x] = interpolateUv(me, plane(reads.get(v) ?? face), from.uv, out.vert(v), onto, true);
+      // One under 0, from outside the face, is kept as 0
+      w.set(v, Math.abs(x) > 1e-6 ? [Math.max(0, x), 1] : [0, 0]);
+    }
+    return new UvLayer(from.name, Array.from(out.loopVert, (v) => w.get(v) ?? [0, 0]).flat());
+  };
   out.uvLayers = me.uvLayers.map((from, layer) => {
+    if (groupOf(from.name) !== undefined) return weights(from);
     const uv: number[] = [];
     const corners = new Map<number, { face: number; loop: number }[]>();
     for (let f = 0; f < out.faceCount; f++) {
@@ -104,9 +132,9 @@ export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rin
       const { v, faces } = rings.get(vertex) ?? { v: 0, faces: [] };
       // The faces around the vertex in groups that have it at one place of the UV map
       const group = faces.map((f) => faces.findIndex((g) => uvJoined(me, layer, f, g, [v])));
-      const groupOf = (face: number) => at(group, faces.indexOf(face));
-      for (const g of new Set(list.map((x) => groupOf(x.face)))) {
-        const same = list.filter((x) => groupOf(x.face) === g);
+      const setOf = (face: number) => at(group, faces.indexOf(face));
+      for (const g of new Set(list.map((x) => setOf(x.face)))) {
+        const same = list.filter((x) => setOf(x.face) === g);
         for (const axis of [0, 1]) {
           const mean = f32(same.reduce((sum, x) => sum + at(uv, x.loop * 2 + axis), 0) / same.length);
           for (const x of same) uv[x.loop * 2 + axis] = mean;
@@ -131,9 +159,9 @@ const planeOf = (me: MeshData, f: number): Plane => ({ places: Float64Array.from
 
 /**
  * A point's UV in a face of the original mesh, by mean value coordinates in the face's plane. The point is first moved
- * onto the edge given, whose line may leave the face; without one, a point outside the face goes to its border
+ * onto the edge given, whose line may leave the face; without one, a point outside the face goes to its border, unless it is free
  */
-function interpolateUv(me: MeshData, { places, normal: n, first }: Plane, uv: ArrayLike<number>, point: Vec3, onto: [number, number] | undefined): [number, number] {
+function interpolateUv(me: MeshData, { places, normal: n, first }: Plane, uv: ArrayLike<number>, point: Vec3, onto: [number, number] | undefined, free = false): [number, number] {
   if (!uv.length) return [0, 0];
   let p = point;
   if (onto) {
@@ -142,7 +170,7 @@ function interpolateUv(me: MeshData, { places, normal: n, first }: Plane, uv: Ar
     p = add(from, scale(along, dot(sub(point, from), along) / dot(along, along)));
   }
   let q = sub(p, scale(n, dot(sub(p, [at(places, 0), at(places, 1), at(places, 2)]), n)));
-  if (!onto) q = inFace(places, n, q);
+  if (!onto && !free) q = inFace(places, n, q);
   const ws = meanValue(places, q, n);
   let u = 0, v = 0;
   for (let i = 0; i < ws.length; i++) {

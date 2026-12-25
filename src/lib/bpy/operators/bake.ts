@@ -79,7 +79,7 @@ function bake(s: Session, a: OpArgs): string[] {
   const objects = blend.selectedObjects();
   if (!objects.length) throw failed('No valid selected objects');
   const from = toActive ? objects.filter((o) => o !== active).map((object): Shown => {
-    const me = shownMesh(object);
+    const me = shownMesh(blend, object);
     if (!me) throw failed(`Object "${object.name}" is not a mesh or cannot be converted to a mesh (Curve, Text, Surface or Metaball)`);
     return { object, me, slots: materialSlots(object, me) };
   }) : [];

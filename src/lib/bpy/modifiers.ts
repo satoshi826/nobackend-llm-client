@@ -16,6 +16,7 @@ import { boolean } from './mod-boolean';
 import { bevelModifier } from './bevel';
 import { decimate } from './decimate';
 import { skin } from './mod-skin';
+import { shrinkwrap } from './mod-shrinkwrap';
 import { subsurf } from './mod-subsurf';
 import { displace, edgeSplit, simpleDeform, smooth, triangulateModifier, weldModifier } from './mod-other';
 import { weightedNormal } from './mod-weighted';
@@ -31,6 +32,8 @@ export const MODIFIER_RNA = settingsRna(RNA);
 export interface EvalContext {
   /** Another object's evaluated mesh, moved into the space of the object being evaluated, with its slots (null for no mesh) */
   meshOf(other: Obj): MeshData | null;
+  /** The same in its own space */
+  ownMeshOf(other: Obj): MeshData | null;
   /** The materials of the object being evaluated, slot by slot, at this mesh of its stack */
   slotsOf(me: MeshData): (Material | null)[];
 }
@@ -38,13 +41,14 @@ export interface EvalContext {
 export interface ModifierType {
   /** Settings that must keep Blender's default, each with what to do instead */
   fixed: Record<string, string>;
-  /** It moves the vertices and nothing else, so it takes the mesh with its groups and colors on it */
-  moves?: true;
+  /** It takes the mesh with its groups and colors on it, and leaves them there; others take a mesh that carries them */
+  whole?: true;
   /** It gives new corners colors in Blender's own way, so it takes no color attribute, or one of a single color */
   colors?: 'none' | 'single';
   /** It takes no mesh with vertices in groups */
   groups?: 'none';
-  apply(me: MeshData, s: Settings, ctx: EvalContext, o: Obj): MeshData;
+  /** given: the mesh as it came. For one that is not whole, me has its groups and attributes as layers of its corners */
+  apply(me: MeshData, s: Settings, ctx: EvalContext, o: Obj, given: MeshData): MeshData;
 }
 
 /** A modifier's settings, read by name */
@@ -80,22 +84,22 @@ export class Settings {
 /** Blender's type of the modifier bpy.ops.object.shade_auto_smooth adds: here it is the only one of geometry nodes */
 export const SMOOTH_BY_ANGLE = 'NODES';
 
-const VG = 'Vertex groups only move a mesh with its armature here: leave it empty.';
 export const MODIFIERS = new Map<string, ModifierType>([
   ['MIRROR', { fixed: { use_bisect_axis: 'Cut the mesh with bmesh.ops.bisect_plane first.', use_bisect_flip_axis: 'Cut the mesh with bmesh.ops.bisect_plane first.', mirror_object: 'Mirror about the object\'s own origin: place the object there.', use_mirror_u: 'Leave UVs as they are.', use_mirror_v: 'Leave UVs as they are.', use_mirror_udim: 'Leave UVs as they are.', mirror_offset_u: 'Leave UVs as they are.', mirror_offset_v: 'Leave UVs as they are.', offset_u: 'Leave UVs as they are.', offset_v: 'Leave UVs as they are.' }, apply: mirror }],
   ['ARRAY', { fixed: { fit_type: 'Set count instead.', use_object_offset: 'Use constant or relative offsets.', offset_object: 'Use constant or relative offsets.', start_cap: 'Join the cap objects with bpy.ops.object.join after applying.', end_cap: 'Join the cap objects with bpy.ops.object.join after applying.', use_merge_vertices_cap: 'Merge the ends with a Weld modifier.', offset_u: 'Leave UVs as they are.', offset_v: 'Leave UVs as they are.', curve: 'Set count instead.' }, apply: array }],
-  ['SOLIDIFY', { fixed: { solidify_mode: 'Use the EXTRUDE mode.', thickness_clamp: 'Leave it 0.', use_thickness_angle_clamp: 'Leave it off.', use_quality_normals: 'Leave it off.', use_rim_only: 'Leave it off.', use_flat_faces: 'Leave it off.', vertex_group: VG, shell_vertex_group: VG, rim_vertex_group: VG, edge_crease_inner: 'Leave it 0.', edge_crease_outer: 'Leave it 0.', edge_crease_rim: 'Leave it 0.', bevel_convex: 'Leave it 0.' }, apply: solidify }],
+  ['SOLIDIFY', { fixed: { solidify_mode: 'Use the EXTRUDE mode.', thickness_clamp: 'Leave it 0.', use_thickness_angle_clamp: 'Leave it off.', use_quality_normals: 'Leave it off.', use_rim_only: 'Leave it off.', use_flat_faces: 'Leave it off.', bevel_convex: 'Leave it 0.' }, apply: solidify }],
   ['BOOLEAN', { fixed: { use_self: 'Leave it off.', use_hole_tolerant: 'Leave it off.', debug_options: 'Leave it empty.' }, colors: 'single', apply: boolean }],
-  ['BEVEL', { fixed: { affect: 'Bevel edges.', vertex_group: VG, offset_type: 'Use OFFSET.', profile_type: 'Use SUPERELLIPSE.', profile: 'Leave it 0.5.', mark_seam: 'Leave it off.', mark_sharp: 'Leave it off.', face_strength_mode: 'Leave it FSTR_NONE.', miter_outer: 'Leave it MITER_SHARP.', miter_inner: 'Leave it MITER_SHARP.', vmesh_method: 'Leave it ADJ.' }, colors: 'single', apply: bevelModifier }],
+  ['BEVEL', { fixed: { affect: 'Bevel edges.', offset_type: 'Use OFFSET.', profile_type: 'Use SUPERELLIPSE.', profile: 'Leave it 0.5.', mark_seam: 'Leave it off.', mark_sharp: 'Leave it off.', face_strength_mode: 'Leave it FSTR_NONE.', miter_outer: 'Leave it MITER_SHARP.', miter_inner: 'Leave it MITER_SHARP.', vmesh_method: 'Leave it ADJ.' }, colors: 'single', apply: bevelModifier }],
   ['TRIANGULATE', { fixed: {}, apply: triangulateModifier }],
-  ['WELD', { fixed: { vertex_group: VG, mode: 'Use ALL.', loose_edges: 'Leave it off.' }, apply: weldModifier }],
-  ['DISPLACE', { fixed: { vertex_group: VG, texture_coords_object: 'Use LOCAL or GLOBAL texture_coords.' }, apply: displace }],
-  ['SIMPLE_DEFORM', { fixed: { origin: 'Place the object at the deform origin.', vertex_group: VG, lock_x: 'Leave it off.', lock_y: 'Leave it off.', lock_z: 'Leave it off.' }, apply: simpleDeform }],
-  ['SMOOTH', { fixed: { vertex_group: VG }, apply: smooth }],
+  ['WELD', { fixed: { mode: 'Use ALL.', loose_edges: 'Leave it off.' }, whole: true, apply: weldModifier }],
+  ['DISPLACE', { fixed: { texture_coords_object: 'Use LOCAL or GLOBAL texture_coords.' }, whole: true, apply: displace }],
+  ['SIMPLE_DEFORM', { fixed: { origin: 'Place the object at the deform origin.', lock_x: 'Leave it off.', lock_y: 'Leave it off.', lock_z: 'Leave it off.' }, whole: true, apply: simpleDeform }],
+  ['SMOOTH', { fixed: {}, whole: true, apply: smooth }],
   ['SUBSURF', { fixed: { use_custom_normals: 'Leave it off.', use_adaptive_subdivision: 'Leave it off.' }, apply: subsurf }],
+  ['SHRINKWRAP', { fixed: { subsurf_levels: 'Put a Subdivision Surface modifier before it.' }, whole: true, apply: shrinkwrap }],
   ['REMESH', { fixed: { mode: 'Use VOXEL with voxel_size.', adaptivity: 'Leave it 0; a larger voxel_size gives fewer faces.' }, apply: remesh }],
-  ['DECIMATE', { fixed: { decimate_type: 'Use COLLAPSE with ratio.', vertex_group: VG, use_symmetry: 'Leave it off, and put a Mirror modifier after it on half of the mesh.' }, apply: decimate }],
-  ['WEIGHTED_NORMAL', { fixed: {}, moves: true, apply: weightedNormal }],
+  ['DECIMATE', { fixed: { decimate_type: 'Use COLLAPSE with ratio.', use_symmetry: 'Leave it off, and put a Mirror modifier after it on half of the mesh.' }, apply: decimate }],
+  ['WEIGHTED_NORMAL', { fixed: {}, whole: true, apply: weightedNormal }],
   ['EDGE_SPLIT', { fixed: {}, apply: edgeSplit }],
   [SMOOTH_BY_ANGLE, {
     fixed: {},
@@ -105,7 +109,7 @@ export const MODIFIERS = new Map<string, ModifierType>([
     }
   }],
   ['SKIN', { fixed: { branch_smoothing: 'Leave it 0; a Subdivision Surface modifier after the skin rounds the branches.' }, groups: 'none', apply: skin }],
-  ['ARMATURE', { fixed: { use_bone_envelopes: 'Give the vertices to groups named after the bones.', use_deform_preserve_volume: 'Leave it off: glTF has no such skinning.', use_multi_modifier: 'Use one Armature modifier.', vertex_group: VG, invert_vertex_group: VG }, moves: true, apply: deform }],
+  ['ARMATURE', { fixed: { use_bone_envelopes: 'Give the vertices to groups named after the bones.', use_deform_preserve_volume: 'Leave it off: glTF has no such skinning.', use_multi_modifier: 'Use one Armature modifier.' }, whole: true, apply: deform }],
   ['SCREW', { fixed: { object: 'Turn about the object\'s own axis.', use_object_screw_offset: 'Leave it off.', use_stretch_u: 'Leave it off.', use_stretch_v: 'Leave it off.' }, colors: 'none', groups: 'none', apply: screw }]
 ]);
 
@@ -155,10 +159,9 @@ function modified(data: MeshData, mod: Modifier, o: Obj, ctx: EvalContext): Mesh
   const refuse = (what: string, then: string) => unsupported(`The ${MODIFIER_NAMES[mod.type]} modifier on a mesh with ${what}`, `Apply the modifier first (bpy.ops.object.modifier_apply), then ${then}.`);
   if (t.colors && data.colors.some((c) => t.colors === 'none' || c.v.some((x, i) => x !== c.v[i % 4]))) throw refuse('several vertex colors', 'add the colors');
   if (t.groups && data.groups.some((g) => g.w.some((w) => w >= 0))) throw refuse('vertex groups', 'make the groups');
-  if (t.moves) return t.apply(data, new Settings(mod.settings), ctx, o);
-  const { me, restore } = carry(data);
+  const { me, restore } = t.whole ? { me: data, restore: (out: MeshData) => out } : carry(data);
   me.slots = data.slots;
-  const out = restore(t.apply(me, new Settings(mod.settings), ctx, o));
+  const out = restore(t.apply(me, new Settings(mod.settings), ctx, o, data));
   out.slots ??= data.slots;
   return out;
 }
@@ -167,10 +170,14 @@ function modified(data: MeshData, mod: Modifier, o: Obj, ctx: EvalContext): Mesh
 export function evalContext(self: Obj, busy = new Set<Obj>()): EvalContext {
   return {
     slotsOf: (me) => materialSlots(self, me),
-    meshOf(other) {
+    ownMeshOf(other) {
       if (!(other.data instanceof MeshID)) return null;
       if (busy.has(other) || other === self) throw new BpyError('RuntimeError', `Modifier dependency cycle through "${other.name}"`);
-      const m = evaluatedMesh(other, other.data, true, new Set([...busy, self]));
+      return evaluatedMesh(other, other.data, true, new Set([...busy, self]));
+    },
+    meshOf(other) {
+      const m = this.ownMeshOf(other);
+      if (!m) return null;
       const t = mul(invert(self.matrixWorld), other.matrixWorld);
       m.transform(t);
       if (det3(t) < 0) m.flipFaces();

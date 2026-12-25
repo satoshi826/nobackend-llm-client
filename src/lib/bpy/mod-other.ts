@@ -1,8 +1,12 @@
 // The smaller modifiers: Triangulate, Weld, Displace, Simple Deform, Smooth, Edge Split and Screw, as
 // Blender 5.3 computes them
+import { SIZES } from './attributes';
+import { carry, kept } from './carry';
+import { heldColors, shownColors } from './colors';
 import { UvLayer } from './columns';
-import { at, dot, f32, length, sub, transformPoint, UP, type Vec3 } from './math';
-import { edgeKey, MeshData } from './mesh';
+import { influence, taken } from './influence';
+import { add, at, dot, f32, length, scale, sub, transformPoint, UP, type Vec3 } from './math';
+import { edgeKey, MeshData, type EdgeMark } from './mesh';
 import type { Settings } from './modifiers';
 import { Texture, unsupported, type Obj } from './scene';
 import { textureAt } from './texture';
@@ -40,22 +44,55 @@ export function triangulateModifier(me: MeshData, s: Settings): MeshData {
     for (let i = 0; i < corners.length; i += 3) push(corners.slice(i, i + 3).map((c) => s0 + c), f);
   }
   out.calcEdges();
-  out.sharpen(me.sharpPairs());
+  out.markEdges(me.edgeMarks());
   if (custom) out.setNormals(normals);
   return out;
 }
 
-/** Weld (ALL): each vertex nearer than the threshold to an earlier one merges into the earliest of them */
+/** The mesh with the vertices of each set in one place, their middle, and with the mean of their values */
+function averaged(me: MeshData, sets: number[][]): MeshData {
+  const out = me.copy();
+  const mean = (v: ArrayLike<number> & { [i: number]: number }, n: number, kept = (x: number): number => x): void => {
+    for (const set of sets) for (let k = 0; k < n; k++) {
+      const x = kept(set.reduce((sum, i) => sum + at(v, i * n + k), 0) / set.length);
+      for (const i of set) v[i * n + k] = x;
+    }
+  };
+  mean(out.co, 3);
+  for (const { w } of out.groups) for (const set of sets) if (set.some((v) => at(w, v) >= 0)) {
+    const x = f32(set.reduce((sum, v) => sum + Math.max(0, at(w, v)), 0) / set.length);
+    for (const v of set) w[v] = x;
+  }
+  for (const a of out.attributes) if (a.domain === 'POINT') mean(a.v, SIZES[a.type], (x) => (a.type === 'BOOLEAN' ? Number(x > 0) : kept(a.type, x)));
+  for (const c of out.colors) if (c.domain === 'POINT') {
+    const held = [...heldColors(c)];
+    // Whole bytes, rounded down
+    mean(held, 4, (x) => (c.type === 'BYTE_COLOR' ? Math.floor(x * 255 + 1e-3) / 255 : x));
+    c.v = shownColors(c.type, held);
+  }
+  return out;
+}
+
+/** Weld (ALL): each vertex nearer than the threshold to an earlier one merges into the earliest of them, in the middle of all that do */
 export function weldModifier(me: MeshData, s: Settings): MeshData {
   const thr = s.num('merge_threshold');
   const map = Array.from({ length: me.vertCount }, (_, i) => i);
   const near = nearX(me, thr);
+  const takes = taken(me.groups, s);
+  const merged = new Map<number, number[]>();
   for (let v = 0; v < me.vertCount; v++) {
-    if (map[v] !== v) continue;
+    if (map[v] !== v || !takes(v)) continue;
     const p = me.vert(v);
-    for (const u of near(p[0])) if (u > v && map[u] === u && length(sub(p, me.vert(u))) <= thr) map[u] = v;
+    for (const u of near(p[0])) {
+      if (u <= v || map[u] !== u || !takes(u) || length(sub(p, me.vert(u))) > thr) continue;
+      map[u] = v;
+      const set = merged.get(v);
+      if (set) set.push(u);
+      else merged.set(v, [v, u]);
+    }
   }
-  return weld(me, map);
+  const { me: carried, restore } = carry(averaged(me, [...merged.values()]));
+  return restore(weld(carried, map));
 }
 
 /** Displace: every vertex moves by (texture − mid level) · strength, along its normal or an axis; without a texture, as by one of 1 everywhere */
@@ -70,9 +107,10 @@ export function displace(me: MeshData, s: Settings, _: unknown, o: Obj): MeshDat
   const out = me.copy();
   const normals = dir === 'NORMAL' ? me.vertexNormals() : [];
   const axis = 'XYZ'.indexOf(dir);
+  const share = influence(me.groups, s);
   for (let v = 0; v < me.vertCount; v++) {
     const p = me.vert(v);
-    const d = ((texture instanceof Texture ? textureAt(texture, world ? transformPoint(world, p) : p) : 1) - s.num('mid_level')) * s.num('strength');
+    const d = ((texture instanceof Texture ? textureAt(texture, world ? transformPoint(world, p) : p) : 1) - s.num('mid_level')) * s.num('strength') * share(v);
     if (axis >= 0) p[axis] = at(p, axis) + d;
     else {
       const n = normals[v] ?? [0, 0, 0];
@@ -101,6 +139,7 @@ export function simpleDeform(me: MeshData, s: Settings): MeshData {
   const factor = f32(s.num(bend || mode === 'TWIST' ? 'angle' : 'factor') / Math.max(1.1920929e-7, hi - lo));
   if (bend && Math.abs(factor) < 1e-6) return me;
   const out = me.copy();
+  const share = influence(me.groups, s);
   for (let v = 0; v < me.vertCount; v++) {
     const src = me.vert(v);
     // The deform axis taken to Z (bend keeps its own axes)
@@ -131,7 +170,8 @@ export function simpleDeform(me: MeshData, s: Settings): MeshData {
       else co = [-(y - r) * sn + cs * dcut[0], (y - r) * cs + r + sn * dcut[0], z + dcut[2]];
     }
     const back: Vec3 = bend || axis === 2 ? co : axis === 0 ? [co[2], co[0], co[1]] : [co[1], co[2], co[0]];
-    out.setVert(v, back);
+    const w = share(v);
+    out.setVert(v, w === 1 ? back : add(src, scale(sub(back, src), w)));
   }
   return out;
 }
@@ -139,6 +179,7 @@ export function simpleDeform(me: MeshData, s: Settings): MeshData {
 /** Smooth: each step moves every vertex toward the mean of its edges' midpoints by the factor, on the chosen axes */
 export function smooth(me: MeshData, s: Settings): MeshData {
   const fac = s.num('factor');
+  const share = influence(me.groups, s);
   const axes = [s.bool('use_x'), s.bool('use_y'), s.bool('use_z')];
   const out = me.copy();
   for (let it = 0; it < Math.round(s.num('iterations')); it++) {
@@ -158,10 +199,10 @@ export function smooth(me: MeshData, s: Settings): MeshData {
     }
     for (let v = 0; v < me.vertCount; v++) {
       const k = at(num, v);
-      if (!k) continue;
       const p = out.vert(v);
-      // The mean of the edges' midpoints
-      for (let i = 0; i < 3; i++) if (axes[i]) p[i] = ((at(sum, v * 3 + i) + k * at(p, i)) / (2 * k)) * fac + at(p, i) * (1 - fac);
+      const f = fac * share(v);
+      // The mean of the edges' midpoints, and the origin where there are none
+      for (let i = 0; i < 3; i++) if (axes[i]) p[i] = ((at(sum, v * 3 + i) + k * at(p, i)) / (2 * k || 1)) * f + at(p, i) * (1 - f);
       out.setVert(v, p);
     }
   }
@@ -184,12 +225,11 @@ export function edgeSplit(me: MeshData, s: Settings): MeshData {
       else edgeFaces.set(k, [f]);
     });
   }
-  const sharpKeys = new Set<number>();
-  for (let e = 0; e < me.edges.length / 2; e++) if (me.sharpEdge[e]) sharpKeys.add(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)));
+  const marks = me.edgeMarks();
   const split = (k: number) => {
     const fs = edgeFaces.get(k) ?? [];
     if (fs.length !== 2) return true;
-    if (bySharp && sharpKeys.has(k)) return true;
+    if (bySharp && marks.get(k)?.sharp) return true;
     if (!byAngle) return false;
     const [a, b] = fs.map((f): Vec3 => normals[f] ?? [0, 0, 0]);
     return a !== undefined && b !== undefined && dot(a, b) < cosLimit;
@@ -243,13 +283,18 @@ export function edgeSplit(me: MeshData, s: Settings): MeshData {
   const loose = Array.from({ length: me.edges.length / 2 }, (_, e) => e).filter((e) => !used.has(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1))));
   out.edges = loose.flatMap((e) => [at(me.edges, e * 2), at(me.edges, e * 2 + 1)]);
   out.sharpEdge = loose.map((e) => at(me.sharpEdge, e));
+  out.crease = loose.map((e) => at(me.crease, e));
   out.calcEdges();
-  out.sharpen(
-    [...me.loopTotal].flatMap((n, f) => {
-      const s0 = at(me.loopStart, f);
-      return Array.from({ length: n }, (_, i): [number, number] => [s0 + i, s0 + ((i + 1) % n)]).filter(([a, b]) => sharpKeys.has(edgeKey(at(me.loopVert, a), at(me.loopVert, b)))).map(([a, b]): [number, number] => [at(out.loopVert, a), at(out.loopVert, b)]);
-    })
-  );
+  const copied = new Map<number, EdgeMark>();
+  if (marks.size) me.loopTotal.forEach((n, f) => {
+    const s0 = at(me.loopStart, f);
+    for (let i = 0; i < n; i++) {
+      const [a, b] = [s0 + i, s0 + ((i + 1) % n)];
+      const mark = marks.get(edgeKey(at(me.loopVert, a), at(me.loopVert, b)));
+      if (mark) copied.set(edgeKey(at(out.loopVert, a), at(out.loopVert, b)), mark);
+    }
+  });
+  out.markEdges(copied);
   if (me.hasCustomNormals) out.setNormals(me.cornerNormals());
   return out;
 }

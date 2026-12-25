@@ -16,10 +16,10 @@ import { MeshData } from './mesh';
 import { placeAt } from './placed';
 import { crc32, deflate, inflate } from './png';
 import { fromBase64, isRecord, toBase64 } from './values';
-import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, hasNodes, ID, Image, isObjectData, Light, Material, Mesh, NodeGroup, Obj, Scene, ShaderNode, TextCurve, Texture, World, type IdKind, type SocketType, type SocketValue } from './scene';
+import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, hasNodes, ID, Image, isObjectData, Light, Material, Mesh, MetaBall, NodeGroup, Obj, Scene, ShaderNode, TextCurve, Texture, World, type IdKind, type SocketType, type SocketValue } from './scene';
 
 export const MAINFILE_VERSION = 1;
-const KINDS: IdKind[] = ['images', 'meshes', 'curves', 'armatures', 'materials', 'cameras', 'lights', 'worlds', 'textures', 'node_groups', 'actions', 'collections', 'objects', 'scenes'];
+const KINDS: IdKind[] = ['images', 'meshes', 'curves', 'metaballs', 'armatures', 'materials', 'cameras', 'lights', 'worlds', 'textures', 'node_groups', 'actions', 'collections', 'objects', 'scenes'];
 
 // Writing -------------------------------------------------------------------------------------------------------
 
@@ -163,6 +163,7 @@ function encodeMesh(m: MeshData): Json {
     sharpFace: toBase64(m.sharpFace),
     materialIndex: i32b(m.materialIndex),
     sharpEdge: toBase64(m.sharpEdge),
+    ...(m.crease.some(Boolean) && { crease: packed([...m.crease]) }),
     uvLayers: m.uvLayers.map((l) => ({ name: l.name, uv: f32b(l.uv) })),
     activeUv: m.activeUv,
     ...(m.renderUv && { renderUv: m.renderUv }),
@@ -185,6 +186,7 @@ function decodeMesh(j: Json): MeshData {
   m.sharpFace = u8a(j.sharpFace);
   m.materialIndex = i32a(j.materialIndex);
   m.sharpEdge = u8a(j.sharpEdge);
+  if (j.crease !== undefined) m.crease = unpacked(j.crease);
   m.uvLayers = arr(j.uvLayers).map((l) => new UvLayer(String(obj(l).name), f32a(obj(l).uv)));
   m.activeUv = numOr(j.activeUv, 0);
   m.renderUv = numOr(j.renderUv, 0);
@@ -245,6 +247,7 @@ function restore(blend: Blend, data: Json): void {
       if (kind === 'images') id = new Image();
       else if (kind === 'meshes') id = new Mesh();
       else if (kind === 'curves') id = j.body === undefined ? new Curve() : new TextCurve();
+      else if (kind === 'metaballs') id = new MetaBall();
       else if (kind === 'armatures') id = new Armature();
       else if (kind === 'materials') id = new Material();
       else if (kind === 'cameras') id = new Camera();

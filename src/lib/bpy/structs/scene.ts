@@ -10,7 +10,7 @@ import { argument, ASSIGN, bool, enumOf, fromBase64, int, num, pointer, pyType, 
 import { animated } from './animation';
 import { textureType } from './material';
 import { settingProp } from './modifier';
-import { fillMesh, meshed } from './object';
+import { fillMesh, meshName } from './object';
 import { choice, color, datablock, fixed, flag, float, ids, integer, objects, ofKind, type List, type Place, type Prop, type Props, type Struct } from './struct';
 
 /** What bpy.data.<kind>.new gives */
@@ -20,7 +20,7 @@ const newData = (b: Blend, kind: IdKind, a: unknown[]): ID => {
     case 'objects': {
       const d = a[1] ?? null;
       if (d === null || isObjectData(d)) return b.newObject(name, d);
-      throw d instanceof ID ? unsupported(`An object with data of type ${ID_TYPES[d.kind]}`, 'Use a mesh, curve, armature, camera or light, or None for an empty.') : new BpyError('TypeError', `BlendDataObjects.new(): error with argument 2, "object_data" -  Function.object_data expected a ID type, not ${pyType(d)}`);
+      throw d instanceof ID ? unsupported(`An object with data of type ${ID_TYPES[d.kind]}`, 'Use a mesh, curve, metaball, armature, camera or light, or None for an empty.') : new BpyError('TypeError', `BlendDataObjects.new(): error with argument 2, "object_data" -  Function.object_data expected a ID type, not ${pyType(d)}`);
     }
     case 'meshes':
       return b.newMesh(name);
@@ -31,6 +31,8 @@ const newData = (b: Blend, kind: IdKind, a: unknown[]): ID => {
       if (type === 'SURFACE') throw unsupported("bpy.data.curves.new(type='SURFACE')", "Use type='CURVE', or build the surface as a mesh.");
       return b.newCurve(name, type);
     }
+    case 'metaballs':
+      return b.newMetaBall(name);
     case 'images': {
       for (const [i, k] of ['width', 'height'].entries()) if (a[i + 1] === undefined || a[i + 1] === null) throw new BpyError('TypeError', `BlendDataImages.new(): required parameter "${k}" not specified`);
       const [alpha, float, stereo, isData, tiled] = a.slice(3).map((x) => x === true || x === 1);
@@ -78,7 +80,7 @@ const blendData = (p: Place, kind: IdKind): List => {
     ...(kind === 'meshes' && {
       new_from_object: (a: unknown[]) => {
         const obj = argument(a[0], Obj, 'Object', `${type}.new_from_object()`, 'object');
-        const me = fillMesh(meshed(obj), p.s.blend.newMesh(meshed(obj).name));
+        const me = fillMesh(p.s.blend, obj, p.s.blend.newMesh(meshName(obj)));
         me.data.shapes = [];
         return p.s.id(me);
       }

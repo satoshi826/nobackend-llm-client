@@ -8,7 +8,7 @@ import { BpyError, Mesh, Obj, unsupported } from '../scene';
 import { flushMode, flushSelect, setSelect } from '../select';
 import { openedAt, settleShapes } from '../shapes';
 import { ASSIGN, bool, decimal, int, mathValue, matrix, str, vec3 } from '../values';
-import { deformMethods, layerMethods, skinMethods, valueMethods } from './bmesh-layers';
+import { deformMethods, edgeValueMethods, layerMethods, skinMethods, valueMethods } from './bmesh-layers';
 import { checkDepsgraph } from './object';
 import { always, flag, integer, uv, vector, type Place, type Method, type Prop, type Props, type Struct } from './struct';
 
@@ -255,6 +255,7 @@ export const bmeshStructs = {
       }
     },
     methods: {
+      ...edgeValueMethods,
       ...elemMethods,
       link_faces: (o, _a, _kw, p) => elems(p, o.bm.loopsOfEdge(o).map((l) => l.face)),
       link_loops: (o, _a, _kw, p) => loops(p, o.bm.loopsOfEdge(o)),

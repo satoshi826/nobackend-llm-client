@@ -57,7 +57,6 @@ const INSTEAD: Record<string, string | undefined> = {
   'TextCurve.font': 'Leave it out: text is drawn in the one font here, Inter.',
   'TextCurve.text_boxes': 'Break the lines with \\n in curve.body.',
   'TextCurve.body_format': 'Make a text object for each part that looks different.',
-  'BlendData.metaballs': 'Join spheres with a Boolean union, or shape one mesh with a Subdivision Surface modifier.',
   'BlendData.lattices': 'Move the vertices with bmesh.',
   'BlendData.libraries': 'Open glTF files with bpy.ops.import_scene.gltf.'
 };
@@ -77,7 +76,7 @@ const COLLECTIONS: Record<string, string | undefined> = {
   'Curve.materials': 'IDMaterials', 'Curve.splines': 'CurveSplines', 'Spline.bezier_points': 'SplineBezierPoints', 'Spline.points': 'SplinePoints',
   'Object.modifiers': 'ObjectModifiers', 'Object.constraints': 'ObjectConstraints', 'PoseBone.constraints': 'PoseBoneConstraints', 'Collection.objects': 'CollectionObjects', 'Collection.children': 'CollectionChildren', 'Scene.objects': 'SceneObjects', 'ViewLayer.objects': 'LayerObjects',
   'NodeTree.nodes': 'Nodes', 'NodeTree.links': 'NodeLinks', 'NodeGroup.nodes': 'Nodes', 'NodeGroup.links': 'NodeLinks', 'ColorRamp.elements': 'ColorRampElements', 'Mesh.color_attributes': 'AttributeGroupMesh', 'Mesh.attributes': 'AttributeGroupMesh',
-  'BlendData.node_groups': 'BlendDataNodeTrees', 'Object.vertex_groups': 'VertexGroups', 'Armature.bones': 'ArmatureBones', 'Armature.edit_bones': 'ArmatureEditBones'
+  'MetaBall.elements': 'MetaBallElements', 'MetaBall.materials': 'IDMaterials', 'BlendData.metaballs': 'BlendDataMetaBalls', 'BlendData.node_groups': 'BlendDataNodeTrees', 'Object.vertex_groups': 'VertexGroups', 'Armature.bones': 'ArmatureBones', 'Armature.edit_bones': 'ArmatureEditBones'
 };
 /** The same for a collection, whose own errors Blender words differently */
 export function missingOp(owner: string, name: string, op: string, supported: string[]): BpyError {

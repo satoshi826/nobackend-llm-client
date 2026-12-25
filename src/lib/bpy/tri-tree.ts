@@ -108,8 +108,8 @@ export class TriTree {
     if (this.order.length) visit(0, 0, this.order.length);
   }
 
-  /** The nearest point of the triangles, up to so far; of some as near, on the first. The triangle is -1 when there is none */
-  nearest(p: Vec3, reach = Infinity): Spot {
+  /** The nearest point of the triangles, up to so far; of some as near, on the first. The triangle is -1 when there is none. on: which point of a triangle counts, not nearer than its nearest; far is Infinity for none */
+  nearest(p: Vec3, reach = Infinity, on = (tri: number): Omit<Spot, 'tri'> => this.nearestOn(tri, p)): Spot {
     let found: Spot = { tri: -1, parts: [0, 0, 0], far: reach };
     this.search(
       (box) => {
@@ -122,7 +122,7 @@ export class TriTree {
         return Math.sqrt(d) - TIE;
       },
       (tri) => {
-        const { parts, far } = this.nearestOn(tri, p);
+        const { parts, far } = on(tri);
         const tie = Math.abs(far - found.far) <= TIE;
         if (tie ? tri < found.tri : far < found.far) found = { tri, parts, far: Math.min(far, found.far) };
         return far;
@@ -137,13 +137,13 @@ export class TriTree {
     const [a, b, c] = this.corners(tri);
     return add(add(scale(a, parts[0]), scale(b, parts[1])), scale(c, parts[2]));
   }
-  private corners(tri: number): [Vec3, Vec3, Vec3] {
+  corners(tri: number): [Vec3, Vec3, Vec3] {
     const { co } = this;
     const c = (i: number): Vec3 => [co[tri * 9 + i] ?? 0, co[tri * 9 + i + 1] ?? 0, co[tri * 9 + i + 2] ?? 0];
     return [c(0), c(3), c(6)];
   }
 
-  private nearestOn(tri: number, p: Vec3): { parts: Vec3; far: number } {
+  nearestOn(tri: number, p: Vec3): Omit<Spot, 'tri'> {
     const t = this.corners(tri);
     const [a, b, c] = t;
     const n = cross(sub(b, a), sub(c, a));

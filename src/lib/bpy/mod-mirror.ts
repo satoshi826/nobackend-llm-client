@@ -41,7 +41,10 @@ export function mirror(me: MeshData, s: Settings): MeshData {
     next.append(copy, scaling(k), Array.from({ length: 32767 }, (_, i) => i));
     if (merge) {
       const map = Array.from({ length: next.vertCount }, (_, i) => i);
-      for (let v = 0; v < n; v++) if (Math.abs(f32(2 * at(out.co, v * 3 + axis))) < thr) map[n + v] = v;
+      for (let v = 0; v < n; v++) if (Math.abs(f32(2 * at(out.co, v * 3 + axis))) < thr) {
+        map[n + v] = v;
+        next.co[v * 3 + axis] = 0;
+      }
       out = weld(next, map);
     } else out = next;
   }

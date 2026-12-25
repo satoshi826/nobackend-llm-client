@@ -6,14 +6,16 @@ import { curveToMesh } from '../curve-mesh';
 import { flushSelect } from '../edit';
 import { at, det3, f32, f32v, identity, invert, mul, scaling, transformPoint, translation, type Mat4, type Vec3 } from '../math';
 import { MeshData } from '../mesh';
+import { transformMeta } from '../metaball';
 import { addModifier, applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, newModifier, removeModifiers, SMOOTH_BY_ANGLE } from '../modifiers';
 import { rotationOf } from '../placed';
 import { titled } from '../rna';
-import { Armature, BpyError, Camera, Curve, EMPTY_TYPES, ID_TYPES, Light, Mesh, Obj, TextCurve, unsupported } from '../scene';
+import { Armature, BpyError, Camera, Curve, dataType, EMPTY_TYPES, Light, Mesh, MetaBall, Obj, TextCurve, unsupported } from '../scene';
 import { addShape, removeShape } from '../shapes';
 import { parentPlace } from '../stands';
 import { voxelRemesh } from '../voxel-remesh';
 import { OpArgs } from './args';
+import { convertMeta } from './metaball';
 import { addObject, CANCELLED, FINISHED, PASS_THROUGH, pollFailed, type OpFn } from './operator';
 
 /** What an operator does to every selected mesh object */
@@ -116,7 +118,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     // Shared data would be changed for every user: Blender refuses
     for (const o of objs) {
       const { name, data } = o;
-      if ((data instanceof Mesh || data instanceof Curve || data instanceof Armature) && s.blend.users(data) > 1) throw new BpyError('RuntimeError', `Error: Cannot apply to a multi user: Object "${name}", ${ID_TYPES[data.kind]} "${data.name}", aborting`);
+      if ((data instanceof Mesh || data instanceof Curve || data instanceof MetaBall || data instanceof Armature) && s.blend.users(data) > 1) throw new BpyError('RuntimeError', `Error: Cannot apply to a multi user: Object "${name}", ${dataType(data)} "${data.name}", aborting`);
       if (data instanceof Light && (loc || rot)) throw new BpyError('RuntimeError', `Error: Area Lights can only have scale applied: "${name}"`);
       if (data instanceof TextCurve && (loc || rot)) throw new BpyError('RuntimeError', `Error: Text objects can only have their scale applied: "${name}"`);
       if (data instanceof Curve && data.dimensions === '2D' && (loc || rot)) throw new BpyError('RuntimeError', `Error: Rotation/Location cannot apply to a 2D curve: Object "${name}", Curve "${data.name}", aborting`);
@@ -133,6 +135,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
         o.data.data.transform(delta);
         if (det3(delta) < 0) o.data.data.flipFaces();
       } else if (o.data instanceof Curve) scaleCurve(o.data, delta, properties);
+      else if (o.data instanceof MetaBall) transformMeta(o.data, delta, properties);
       else if (o.data instanceof Armature) for (const bone of o.data.bones) moveBone(bone, delta, true, true);
       else if (o.data instanceof Light && scl) Object.assign(o.data, { size: f32(o.data.size * o.scale[0]), sizeY: f32(o.data.sizeY * o.scale[1]) });
       else if (!o.data && scl) o.emptyDisplaySize = f32(o.emptyDisplaySize * Math.max(...o.scale.map(Math.abs)));
@@ -273,6 +276,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
       me.materials = [...o.data.materials];
       o.data = me;
     }
+    convertMeta(s);
     return selectedMeshes(s, (o, me) => {
       if (!o.modifiers.length && !me.data.shapes.length) return;
       bake(ownMesh(s, o, me), evaluatedMesh(o, me));

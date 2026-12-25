@@ -1,6 +1,6 @@
 // Images in answers and grids: thumbnails loaded as they come near the screen, and the grid of a message's images
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
-import { ScrollArea, cx } from '../ui';
+import { Icon, ScrollArea, cx } from '../ui';
 import { openPreview } from '../../state/screen/preview';
 import { useImageUrl } from './urls';
 import { t } from './messages';
@@ -33,9 +33,10 @@ type Picture = { fileId: string; src?: undefined } | { src: string; fileId?: und
 /**
  * A thumbnail's picture, loaded when it comes near the screen. It fills the positioned box that holds it, whose shape
  * the caller fixes, so nothing moves when the image arrives. full: shown whole at full resolution; version: of the
- * file's content, loaded again when it changes; top: its top shown when it is taller than the box (a page's view)
+ * file's content, loaded again when it changes; top: its top shown when it is taller than the box (a page's view);
+ * video: the picture is a video's, under a play mark; one without a picture shows its kind, as any file without one
  */
-export function MediaImage({ fileId, src, alt, full, version, top }: Picture & { alt: string; full?: boolean; version?: number; top?: boolean }) {
+export function MediaImage({ fileId, src, alt, full, version, top, video }: Picture & { alt: string; full?: boolean; version?: number; top?: boolean; video?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
   const near = useNearScreen(ref);
   const loaded = useImageUrl(fileId, full ? 'full' : 'thumb', near, version);
@@ -46,8 +47,15 @@ export function MediaImage({ fileId, src, alt, full, version, top }: Picture & {
         // Not draggable itself: dragging moves what holds it (a file card onto a folder), not a copy of the picture
         <img src={url} alt={alt} draggable={false} class={cx('h-full w-full transition group-hover:scale-[1.02]', full ? 'object-contain' : 'object-cover', top && 'object-top')} decoding="async" />
       ) : url === null ? (
-        <span class="grid h-full w-full place-items-center text-xs text-faint">{t('thumb.failed')}</span>
+        <span class={cx('grid h-full w-full place-items-center', video ? 'text-muted' : 'text-xs text-faint')}>{video ? <Icon name="video" class="size-10" /> : t('thumb.failed')}</span>
       ) : null}
+      {video && url && (
+        <span class="absolute inset-0 grid place-items-center">
+          <span class="grid size-10 place-items-center rounded-full bg-black/60 text-white">
+            <Icon name="play" class="size-4" />
+          </span>
+        </span>
+      )}
     </span>
   );
 }

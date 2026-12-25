@@ -15,6 +15,7 @@
 import { TranslatedError } from '../i18n';
 import { t } from './messages';
 import { MAX_FILE_BYTES, MAX_FOLDERS, pathKey } from '../paths';
+import { tooLargeError } from './file-store';
 import { StaleWrite, type Disk, type Listed } from './folder-store';
 
 type Dir = FileSystemDirectoryHandle;
@@ -224,7 +225,7 @@ export function pickedDisk(root: Dir, onAccess?: (allowed: boolean) => void) {
       const p = await place(root, path).catch((e: unknown) => (e instanceof StaleWrite ? undefined : Promise.reject(e)));
       if (!p?.found || !isFile(p.found)) return undefined;
       const f = await p.found.getFile();
-      if (limit === undefined && f.size > MAX_FILE_BYTES) throw new TranslatedError(() => t('files.tooLarge', { path }));
+      if (limit === undefined && f.size > MAX_FILE_BYTES) throw tooLargeError(path);
       // Read now: the browser's File fails to read once the file changes
       return { data: new Blob([await f.slice(0, limit ?? f.size).arrayBuffer()]), version: versionOf(f) };
     },

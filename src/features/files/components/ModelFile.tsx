@@ -13,6 +13,7 @@ import type { ModelPart } from '../../../lib/scene/named-parts';
 import type { Play, Viewing } from '../../../lib/scene/view-light';
 import { Bone, Button, cx, Icon, IconButton, Later, Placeholder } from '../../../components/ui';
 import { InPane, PreviewBar } from '../../../components/preview/Preview';
+import { writersOf } from '../../../state/runs';
 import { editInPane, moveSheet } from '../../../state/screen/pane';
 import { layoutWidth } from '../../../state/screen/ui';
 import { SandboxFrame } from '../../../components/SandboxFrame';
@@ -61,20 +62,19 @@ export function ModelFile({ f }: { f: FileEntry }) {
       taker.current = resolve;
       change({ picture: size });
     });
-  const [comparedFailed, setComparedFailed] = useState(false);
   // Loaded again when the model changes, seen as the user chose, its tools as they were; its clips may be others
   const version = f.current.at;
   useEffect(() => {
-    let alive = true;
+    const gone = new AbortController();
     let parts: ModelPart[] = [];
     const heard = ({ pictureShown, pressed }: Code) => (said: ViewSaid) => {
-      if (!alive) return;
+      if (gone.signal.aborted) return;
       if (said.type === 'shown') {
         setFacts(said.facts);
-        void pictureShown(f, picture).catch(() => {});
+        // One the user asked for meanwhile goes first: the card's is taken the next time
+        void pictureShown(f, async (size) => (taker.current ? null : picture(size)), gone.signal).catch(() => {});
       } else if (said.type === 'picture') taken(said.picture);
       else if (said.type === 'failed') setFacts('failed');
-      else if (said.type === 'compared') setComparedFailed(!said.ok);
       else if (said.type === 'pointed') pressed(f, parts, said.node);
       else change({ side: undefined });
     };
@@ -82,20 +82,22 @@ export function ModelFile({ f }: { f: FileEntry }) {
       .then(async (code) => ({ ...(await code.modelView(f, { label: t('model.view'), ground: groundColors() }, viewing, heard(code))), code }))
       .then(
         (x) => {
-          if (!alive) return;
+          if (gone.signal.aborted) return;
           parts = x.parts;
           change({ play: still(x.together ? 'all' : 0), side: undefined, picture: undefined });
           setFacts(null);
           setLoaded(x);
         },
-        () => alive && setFacts('failed')
+        () => !gone.signal.aborted && setFacts('failed')
       );
     return () => {
-      alive = false;
+      gone.abort();
       taken(null);
     };
     // oxlint-disable-next-line react/exhaustive-deps -- the model by its id, path and version
   }, [f.id, f.path, version]);
+  // What would write the file waits while an answer that wrote it goes on; how it is looked at does not
+  const working = writersOf(f.id).length > 0;
   const edit = () => {
     const { own, code } = loaded ?? {};
     viewedLight.value = own && code?.choseLight(viewing.peek(), own) ? { fileId: f.id, lit: code.sceneLit(viewing.peek(), own) } : null;
@@ -111,7 +113,7 @@ export function ModelFile({ f }: { f: FileEntry }) {
           title={<FileNameMenu f={f} more={layoutWidth.value === 'phone' ? [{ icon: 'chevron-down', label: t('model.fold'), run: () => moveSheet('bar', frame.current) }] : undefined} />}
           actions={
             editable(f) && !failed && (
-              <Button class="px-3! text-sm" onClick={edit}>
+              <Button class="px-3! text-sm" disabled={working} onClick={edit}>
                 <Icon name="edit" />
                 {t('model.edit')}
               </Button>
@@ -150,7 +152,7 @@ export function ModelFile({ f }: { f: FileEntry }) {
             )}
             {/* The frame's own ground is clear only in the scheme its page has */}
             {loaded && <SandboxFrame html={loaded.html} page={loaded.page} reach="none" title={t('model.view')} class="absolute! inset-0 rounded-none! border-0! bg-transparent! [&_iframe]:[color-scheme:light]" />}
-            {loaded && Controls && <Controls f={f} viewing={viewing.value} onChange={change} own={loaded.own} clips={loaded.clips} together={loaded.together} facts={facts} picture={picture} comparedFailed={comparedFailed} parts={loaded.parts} />}
+            {loaded && Controls && <Controls f={f} viewing={viewing.value} onChange={change} own={loaded.own} clips={loaded.clips} together={loaded.together} facts={facts} picture={picture} working={working} parts={loaded.parts} />}
           </>
         )}
       </div>

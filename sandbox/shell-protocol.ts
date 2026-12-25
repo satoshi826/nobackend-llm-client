@@ -8,7 +8,7 @@ import { parseUntilNear, type UntilNear } from './python-run';
 export type { Gap };
 
 /** Every Errno, so that one sent is checked against them all */
-const ERRNOS: Record<Errno, true> = { ENOENT: true, EEXIST: true, EISDIR: true, ENOTDIR: true, ENOTEMPTY: true, EROFS: true, EACCES: true, ENOSPC: true, EINVAL: true, E2BIG: true };
+const ERRNOS: Record<Errno, true> = { ENOENT: true, EEXIST: true, EISDIR: true, ENOTDIR: true, ENOTEMPTY: true, EROFS: true, EACCES: true, ENOSPC: true, EFBIG: true, EINVAL: true, E2BIG: true };
 export const isErrno = (v: unknown): v is Errno => typeof v === 'string' && Object.hasOwn(ERRNOS, v);
 
 /** A file or folder the shell reaches: what ls and stat show of it, where it is, and the id the app knows it by */

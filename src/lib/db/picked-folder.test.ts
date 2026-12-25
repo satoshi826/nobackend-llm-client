@@ -2,7 +2,8 @@
 // app's Files folder does (names folded, the system's files and dot folders left out, a write over a change refused),
 // waits for the user's leave, and the files move into it and back with their nodes. The copy of the data kept there
 // is written by groups, by one database, and comes back whole. Where the browser forgets the leave (Android), the
-// folder is a backup: written with only what changed, and a folder still set as the files' place is brought in.
+// folder is a backup: written with only what changed, and a folder still set as the files' place is brought in. A file
+// too large to open that another program put in the folder stays there, named, and stops nothing.
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, type Conversation, type MessageRecord, type SettingRecord } from './schema';
@@ -10,6 +11,8 @@ import { forgetsFolderLeave, pickedDisk } from './picked-folder';
 import { StaleWrite } from './folder-store';
 import { readCopy, readCopyInfo, restoreCopy, writeCopy } from './folder-copy';
 import { onTableWrite } from './changes';
+import { MAX_FILE_BYTES } from '../paths';
+import { unzip } from '../zip';
 import { fieldsOf } from '../parse';
 import { fake } from '../../test-fakes';
 
@@ -87,15 +90,15 @@ class FakeDir {
     return this.leave;
   }
   /** Puts a file at a path, as another program would */
-  put(path: string, text: string): void {
+  put(path: string, data: string | Blob): void {
     const [first, ...rest] = path.split('/');
     if (rest.length) {
       let d = this.children.get(first!);
       if (!(d instanceof FakeDir)) this.children.set(first!, (d = new FakeDir(first!)));
-      return d.put(rest.join('/'), text);
+      return d.put(rest.join('/'), data);
     }
     const f = new FakeFile(first!);
-    f.data = new Blob([text]);
+    f.data = new Blob([data]);
     this.children.set(f.name, f);
   }
   /** Every file's path and text */
@@ -214,6 +217,74 @@ describe('moving the files into a folder and back', () => {
     expect(back.filesFolder()).toBeUndefined();
     expect(await back.readText('a')).toBe('plan');
     expect(await root.texts()).toEqual({ 'trip/plan.md': 'plan', 'more.md': 'more' });
+  });
+});
+
+describe('files over the limit of what comes in', () => {
+  const large = () => new Blob([new Uint8Array(MAX_FILE_BYTES + 1)], { type: 'video/mp4' });
+  /** The files kept in a folder: a video a chat made and a note, moved there, and what another program put there */
+  async function inFolder(theirs: Record<string, string | Blob>) {
+    const root = new FakeDir('notes');
+    const { files } = await start(root);
+    await files.storeBytes({ id: 'v', mime: 'video/mp4', origin: { kind: 'made' }, folder: 'Videos/', name: 'made.mp4' }, large(), false);
+    await files.createFile(files.newFile({ id: 'n', path: 'note.md', origin: { kind: 'upload' }, text: 'note', by: 'upload' }), 'note');
+    await files.folderChoice!.useFolder(asHandle(root));
+    for (const [path, data] of Object.entries(theirs)) root.put(path, data);
+    const next = await start(root);
+    await next.files.listFiles();
+    return { root, ...next };
+  }
+
+  beforeEach(async () => {
+    await Promise.all(db().tables.map((t) => t.clear()));
+  });
+
+  it("opens and deletes the app's own there, and brings it back; one another program put there stays there alone, and is named", async () => {
+    const { root, files, catalog } = await inFolder({ 'theirs/movie.mp4': large(), 'theirs/list.txt': 'one' });
+    expect((await files.readBytes('v'))?.size).toBe(MAX_FILE_BYTES + 1);
+    await files.deleteFiles(['v']);
+    expect(Object.keys(await root.texts())).not.toContain('Videos/made.mp4');
+    expect((await files.restoreFile('v'))?.path).toBe('Videos/made.mp4');
+    await expect(files.readBytes(catalog.atPath('theirs/movie.mp4')!.id)).rejects.toThrow('theirs/movie.mp4');
+
+    expect(await files.folderChoice!.useBrowser()).toEqual(['theirs/movie.mp4']);
+    expect(Object.keys(await root.texts()).sort()).toEqual(['Videos/made.mp4', 'note.md', 'theirs/list.txt', 'theirs/movie.mp4']);
+    const { files: back } = await start(root);
+    expect((await back.listFiles()).map((f) => f.path).sort()).toEqual(['Videos/made.mp4', 'note.md', 'theirs/list.txt']);
+    expect(back.filesFolder()).toBeUndefined();
+    expect((await back.readBytes('v'))?.size).toBe(MAX_FILE_BYTES + 1);
+  });
+
+  it('deletes the others chosen with one too large to open, which stays, named', async () => {
+    const { root, files, catalog } = await inFolder({ 'movie.mp4': large() });
+    await expect(files.deleteFiles([catalog.atPath('movie.mp4')!.id, 'n'])).rejects.toThrow('movie.mp4');
+    expect(Object.keys(await root.texts()).sort()).toEqual(['Videos/made.mp4', 'movie.mp4']);
+    expect((await files.listFiles()).map((f) => f.path).sort()).toEqual(['Videos/made.mp4', 'movie.mp4']);
+  });
+
+  it('are left out of a backup, named, and the rest is in it', async () => {
+    const { files } = await inFolder({ 'movie.mp4': large(), 'log.txt': new Blob(['x'.repeat(MAX_FILE_BYTES + 1)]) });
+    const { exportBackup } = await import('./export');
+    const names = [...(await unzip(await exportBackup(true), { entries: 10, bytes: MAX_FILE_BYTES })).keys()];
+    expect(names).toEqual(['backup.json', 'media/1.mp4']);
+    expect((await files.leftOutOfBackup(true)).sort()).toEqual(['log.txt', 'movie.mp4']);
+    expect(await files.leftOutOfBackup(false)).toEqual(['log.txt']);
+  });
+
+  it('come back from a backup into the folder, each version, and the files after them', async () => {
+    const { files } = await inFolder({});
+    const { importAll, EXPORT_FORMAT, EXPORT_VERSION } = await import('./export');
+    const version = (at: number) => ({ at, by: 'model', data: { file: 'media/1.mp4' } });
+    const row = { origin: { kind: 'made' }, createdAt: 1, updatedAt: 1 };
+    const rows = [
+      { ...row, id: 'a', path: 'a.mp4', mime: 'video/mp4', current: version(3), previous: version(2) },
+      { ...row, id: 'b', path: 'b.md', mime: 'text/markdown', current: { at: 1, by: 'user', text: 'last' } }
+    ];
+    const r = await importAll({ format: EXPORT_FORMAT, version: EXPORT_VERSION, conversations: [], messages: [], files: rows }, new Map([['media/1.mp4', large()]]));
+    expect(r.tables.files).toBe(2);
+    expect((await files.readBytes('a'))?.size).toBe(MAX_FILE_BYTES + 1);
+    expect((await files.listVersions('a')).map((v) => v.at)).toEqual([3, 2]);
+    expect(await files.readText('b')).toBe('last');
   });
 });
 

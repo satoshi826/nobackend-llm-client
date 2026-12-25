@@ -1,7 +1,7 @@
 // What the user does to folders and files: new folders, moving, renaming, deleting, editing, downloading
 import * as fdb from '../../../../lib/db/files';
 import { moveFolder } from '../../../../lib/db/paths';
-import { isTemporary, withTakenPaths, type FileEntry } from '../../../../lib/db/catalog';
+import { catalogFile, isTemporary, withTakenPaths, type FileEntry } from '../../../../lib/db/catalog';
 import { TRASH_DAYS } from '../../../../lib/db/trash';
 import { baseName, checkNames, cleanFileName, cleanFolderName, extOf, fitPath, folderOf, freeFolder, freePath, isInside, textMimeFromName, pathFree, pathKey } from '../../../../lib/paths';
 import { removeFiles } from '../../../../state/media';
@@ -131,11 +131,15 @@ export function planRemoval(folders: string[], ids: string[]): Removal {
  */
 export async function removeEntries(r: Removal) {
   const done = await leaveLists(r.ids, r.folders, async () => {
-    if (r.ids.length) await removeFiles(r.ids);
-    await fdb.removeFolders(r.folders);
+    try {
+      if (r.ids.length) await removeFiles(r.ids);
+    } finally {
+      // A folder that still holds a file stays
+      await fdb.removeFolders(r.folders);
+    }
   });
+  letGone(r.ids);
   if (!done) return;
-  letGo(r.ids);
   const open = filerFolder.value;
   if (open && r.folders.some((f) => isInside(open, f))) openFolder(folderOf(open.slice(0, -1)) || null);
 }
@@ -198,9 +202,13 @@ async function leaveLists(ids: readonly string[], folders: readonly string[], wr
   }
 }
 
-/** Delete files (into the trash), as leaveLists says: attachments waiting to be sent let go of them */
+/** Attachments waiting to be sent let go of those of these files that were deleted */
+const letGone = (ids: readonly string[]) => letGo(ids.filter((id) => !catalogFile(id)));
+
+/** Delete files (into the trash), as leaveLists says */
 export async function deleteFiles(ids: string[]) {
-  if (await leaveLists(ids, [], () => removeFiles(ids))) letGo(ids);
+  await leaveLists(ids, [], () => removeFiles(ids));
+  letGone(ids);
 }
 
 function download(blob: Blob, name: string) {
@@ -214,6 +222,7 @@ function download(blob: Blob, name: string) {
 
 /** Download a file: a text file's current text (or the text given), another file's bytes as downloadStored gives them */
 export async function downloadFile(f: FileEntry, text?: string) {
+  if (fdb.tooLargeToOpen(f)) return showToast(fdb.tooLargeError(f.path).message, 'error');
   if (f.kind !== 'text') return downloadStored(f.id);
   download(new Blob([text ?? (await fdb.readText(f.id))], { type: `${f.mime};charset=utf-8` }), f.path);
 }

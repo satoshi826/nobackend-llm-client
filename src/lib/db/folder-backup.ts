@@ -9,8 +9,8 @@
 // the folder, unless another app changed it there. Files at other paths stay; a folder that has a file at one of the
 // app's paths is refused when picked, so a backup writes over no other app's file.
 import { db } from './schema';
-import { formatNumber, TranslatedError } from '../i18n';
-import { BACKUP_SETTING } from './file-store';
+import { TranslatedError } from '../i18n';
+import { BACKUP_SETTING, namedPaths } from './file-store';
 import { BACKUP_LIST, COPY_DIR, readText, writeText } from './folder-copy';
 import { dbStore, storedFiles } from './file-store.db';
 import { isFolderHandle } from './picked-folder';
@@ -69,7 +69,7 @@ async function listed(root: FileSystemDirectoryHandle, disk: Disk) {
 export async function checkBackupFolder(root: FileSystemDirectoryHandle, disk: Disk) {
   const there = await listed(root, disk);
   const taken = (await storedFiles()).map((f) => f.path).filter((p) => there.has(pathKey(p)));
-  if (taken.length) throw new TranslatedError(() => t('files.backupTaken', { paths: taken.slice(0, 3).join(', '), count: formatNumber(taken.length) }));
+  if (taken.length) throw new TranslatedError(() => t('files.backupTaken', { paths: namedPaths(taken) }));
 }
 
 /** Writes the files changed since the last backup, and removes those it wrote that the app no longer has at their path */

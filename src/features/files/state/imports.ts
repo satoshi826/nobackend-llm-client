@@ -87,11 +87,12 @@ const asText = (f: FileEntry) => f.kind === 'text' || f.kind === 'pdf';
 
 /**
  * An attachment's size as the input box shows it: bytes, and whether only the beginning of its text goes with the
- * message (counted in characters). Null when the text of a PDF cannot be read (after a toast)
+ * message (counted in characters). Null when it cannot be read (after a toast): too large to open, or a PDF without text
  */
 async function sizeOf(f: FileEntry): Promise<Pick<PendingAttachment, 'mime' | 'bytes' | 'long'> | null> {
-  if (!asText(f)) return { mime: f.mime, bytes: f.bytes };
   try {
+    if (fdb.tooLargeToOpen(f)) throw fdb.tooLargeError(f.path);
+    if (!asText(f)) return { mime: f.mime, bytes: f.bytes };
     return { mime: f.mime, bytes: f.bytes, long: (await textOf(f)).length > ATTACH_INLINE_CHARS };
   } catch (e) {
     showToast(messageOf(e), 'error');

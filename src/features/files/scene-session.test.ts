@@ -5,7 +5,7 @@ import { NodeIO } from '@gltf-transform/core';
 import { KHRLightsPunctual } from '@gltf-transform/extensions';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { catalogFile, folderAt, resetCatalog } from '../../lib/db/catalog';
-import { createBytes, createFile, newFile, readBytes, setContent } from '../../lib/db/files';
+import { createBytes, createFile, MAX_FILE_BYTES, newFile, readBytes, setContent } from '../../lib/db/files';
 import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
 import { readModel, makeShape } from '../../lib/scene/gltf';
 import { conversations } from '../../state/conversations';
@@ -221,6 +221,18 @@ describe('a scene edited with a model', () => {
     await session.write();
     expect((await written('f8')).nodes).toEqual(['Box', 'Camera']);
     expect(told('f8')).toContain('- camera: fStop 0 → 2');
+  });
+
+  it('says in the editor why the file could not be written, and writes it once it can be', async () => {
+    const session = await scripted('f9');
+    move(session.store, 'Box', 3);
+    vi.spyOn(session.store, 'save').mockResolvedValueOnce(fake<Blob>({ size: MAX_FILE_BYTES + 1 }));
+    await session.write();
+    expect(session.store.error.value?.message).toContain('30.1 MB');
+    expect(file('f9').current.by).toBe('model');
+    await session.write();
+    expect(session.store.error.value).toBeNull();
+    expect(file('f9').current.by).toBe('user');
   });
 
   it('writes a setting once the user sets it, that one alone, and tells the model', async () => {

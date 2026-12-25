@@ -7,6 +7,7 @@
 import { computed } from '@preact/signals';
 import { catalogFile, type FileEntry } from '../../../lib/db/catalog';
 import * as fdb from '../../../lib/db/files';
+import { messageOf } from '../../../lib/parse';
 import { baseName } from '../../../lib/paths';
 import { changesNote } from '../../../lib/scene/merge';
 import type { SceneState } from '../../../lib/scene/model';
@@ -94,14 +95,20 @@ export class SceneSession {
       if (!f || scene === this.clean) return;
       const { amend, at } = this;
       let e: FileEntry;
-      if (/\.gltf$/i.test(f.path)) {
-        const out = await this.store.saveFiles(baseName(f.path));
-        if (!out) return;
-        e = await saveGltf(f, out.json, out.resources, amend, at);
-      } else {
-        const blob = await this.store.save();
-        if (!blob) return;
-        e = await fdb.setContent(f.id, blob, 'model/gltf-binary', 'user', amend);
+      try {
+        if (/\.gltf$/i.test(f.path)) {
+          const out = await this.store.saveFiles(baseName(f.path));
+          if (!out) return;
+          e = await saveGltf(f, out.json, out.resources, amend, at);
+        } else {
+          const blob = await this.store.save();
+          if (!blob) return;
+          e = await fdb.setContent(f.id, blob, 'model/gltf-binary', 'user', amend);
+        }
+      } catch (err) {
+        // The editor says why, as when the scene itself cannot be made a file
+        this.store.error.value = { when: 'save', message: messageOf(err) };
+        return;
       }
       this.at = e.current.at;
       this.clean = scene;

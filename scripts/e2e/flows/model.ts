@@ -2,7 +2,7 @@
 // first imported) and writes a .glb with its GLTFExporter, gltf-transform inspects it, preview_3d shows it from its
 // sides, and the user turns it in the Files tab; all with the sandbox's network off
 import { readFileSync } from 'node:fs';
-import type { Locator } from 'playwright';
+import type { Locator, Page } from 'playwright';
 import { fieldsOf, listOf } from '../../../src/lib/parse.ts';
 import { everything, NOTES } from '../everything.ts';
 import { addVenice, entryName, type Flow, found, openFilesTab, openSettings, pickModel, previewLayer, send, sentMessages, settled, until } from './helpers.ts';
@@ -387,6 +387,8 @@ export const modelPictures: Flow = {
       await main.getByText(file, { exact: true }).click();
       const frame = layer.frameLocator('iframe[src*="/sandbox/"]');
       await frame.getByRole('img', { name: /^3D model\./ }).waitFor();
+      // Its first frame fades in, and it turns to the side over a moment
+      await until('the view to be shown', () => frame.locator('canvas').evaluate((c) => getComputedStyle(c).opacity === '1'));
       await layer.getByRole('button', { name: 'Front' }).click();
       await page.waitForTimeout(500);
       await seen(`3D view ${file}`, frame.locator('canvas'));
@@ -602,6 +604,32 @@ export const sceneTogether: Flow = {
   }
 };
 
+/**
+ * Each request of the answers from here on waits until it is let go, or stopped (in the key vault, which makes them:
+ * WebKit gives Playwright no request of a page with a Service Worker)
+ */
+async function holdAnswers(page: Page) {
+  const keyVault = found(page.frames().find((f) => new URL(f.url()).pathname.endsWith('/vault/')), 'the key vault');
+  const held = await keyVault.evaluateHandle(() => {
+    const real = window.fetch;
+    const requests: { sent: number; go: (() => void)[] } = { sent: 0, go: [] };
+    window.fetch = async (input, init) => {
+      if (String(input instanceof Request ? input.url : input).endsWith('/chat/completions')) {
+        requests.sent++;
+        await new Promise<void>((go) => {
+          requests.go.push(go);
+          init?.signal?.addEventListener('abort', () => go());
+        });
+      }
+      return real(input, init);
+    };
+    return requests;
+  });
+  const sent = () => held.evaluate((h) => h.sent);
+  const letGo = () => held.evaluate((h) => h.go.shift()?.());
+  return { sent, letGo };
+}
+
 export const sceneLocked: Flow = {
   name: 'scene-locked',
   draws3d: true,
@@ -632,26 +660,7 @@ export const sceneLocked: Flow = {
     const answer = page.getByRole('dialog', { name: 'Editing waits until the AI is done' });
     await choose('Table');
 
-    // Each request of the answers from here on waits until it is let go, or stopped (in the key vault, which
-    // makes them: WebKit gives Playwright no request of a page with a Service Worker)
-    const keyVault = found(page.frames().find((f) => new URL(f.url()).pathname.endsWith('/vault/')), 'the key vault');
-    const held = await keyVault.evaluateHandle(() => {
-      const real = window.fetch;
-      const requests: { sent: number; go: (() => void)[] } = { sent: 0, go: [] };
-      window.fetch = async (input, init) => {
-        if (String(input instanceof Request ? input.url : input).endsWith('/chat/completions')) {
-          requests.sent++;
-          await new Promise<void>((go) => {
-            requests.go.push(go);
-            init?.signal?.addEventListener('abort', () => go());
-          });
-        }
-        return real(input, init);
-      };
-      return requests;
-    });
-    const sent = () => held.evaluate((h) => h.sent);
-    const letGo = () => held.evaluate((h) => h.go.shift()?.());
+    const { sent, letGo } = await holdAnswers(page);
 
     // Typed as the model writes: kept, and then the lock
     await write(ROOM_CHANGED);
@@ -1300,7 +1309,7 @@ export const modelViewer: Flow = {
   // What is not a model, as Chromium and WebKit say it
   expected: ['is not valid JSON', 'JSON Parse error'],
   label:
-    "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and its scenery each change the picture; the cube turns to a side, then to the one behind it; a picture of it is saved beside it; its numbers are told; Esc closes the tools and gives the focus back → one with a light and a background of its own is seen in those → one with two clips that move different things plays both at once, pauses, is put at a time and shows one alone → none of it is written to a file → beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it → a part pressed in the view, or chosen from its list, is named to the model with the next message → the version before stands beside the current one, and is gone back to → a file that is no model says so → on a phone, the half sheet's tools raise it over the chat's header and closing them lowers it, the handle does the same by the keyboard, and its name's menu folds it",
+    "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and its scenery each change the picture; the cube turns to a side, then to the one behind it; a picture of it is saved beside it; its numbers are told; Esc closes the tools and gives the focus back → one with a light and a background of its own is seen in those → one with two clips that move different things plays both at once, pauses, is put at a time and shows one alone → none of it is written to a file → beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it → a part pressed in the view, or chosen from its list, is named to the model with the next message → while an answer that wrote it goes on, its view says so, and only editing and going back wait; then it goes back to what an answer had made → a file that is no model says so → on a phone, the half sheet's tools raise it over the chat's header and closing them lowers it, the handle does the same by the keyboard, and its name's menu folds it",
   async run({ page, url, a11y, focus, shot, newContext }) {
     await page.goto(url);
     await addVenice(page);
@@ -1524,28 +1533,37 @@ export const modelViewer: Flow = {
     await settled(page);
     await parts.getByRole('button', { name: 'Tap a part to ask about' }).waitFor();
     await a11y('viewer pointing');
-    // The version before the light was written, beside the one after, and gone back to
-    const compare = async () => {
-      // The tools close with the pane that a11y() makes anew at a phone's width; in WebKit it does nothing
-      await seenIn.or(pane.getByRole('button', { name: 'Close tools' })).waitFor();
-      if (await seenIn.isVisible()) await seenIn.click();
-      await tools(pane, 'Compare');
-    };
-    await compare();
-    const border = pane.getByRole('slider', { name: 'Border between the earlier version and this one' });
-    await border.press('ArrowRight');
-    if ((await border.getAttribute('aria-valuetext')) !== 'earlier version 55%') throw new Error('The arrow key did not move the border between the versions');
-    await shot('viewer comparing', { phone: false });
-    await a11y('viewer comparing');
-    await compare();
+    // The tools close with the pane that a11y() makes anew at a phone's width; in WebKit it does nothing
+    await seenIn.or(pane.getByRole('button', { name: 'Close tools' })).waitFor();
+    if (await seenIn.isVisible()) await seenIn.click();
     await tools(pane, 'Style');
     for (const style of ['See-through', 'Wireframe']) {
       await pane.getByRole('group', { name: 'Style' }).getByRole('button', { name: style }).click();
       await shot(`viewer ${style.toLowerCase()}`, { phone: false });
     }
-    await tools(pane, 'Compare');
-    await pane.getByRole('button', { name: 'Go back to this point' }).click();
-    await until('the version before the light to be the current one', async () => (await saved(pane)) === BLOCKS);
+    // While an answer that wrote it goes on, only what would write it waits
+    const { sent, letGo } = await holdAnswers(page);
+    await send(page, `#call write_file ${JSON.stringify({ path: '/user/room/blocks.gltf', content: `${BLOCKS}\n` })}`);
+    await until('the first request', async () => (await sent()) === 1);
+    await letGo();
+    await until("the request with the write's result", async () => (await sent()) === 2);
+    const working = pane.getByRole('status').getByText('Editing waits until the AI is done');
+    await working.waitFor();
+    await a11y('viewer while the AI works');
+    // On the answer that made it
+    const back = main.getByRole('button', { name: 'Go back to this point in room/blocks.gltf' }).first();
+    const waiting = [pane.getByRole('button', { name: 'Edit', exact: true }), back];
+    const changed = main.getByRole('button', { name: /^Files changed: / }).first();
+    if ((await changed.getAttribute('aria-expanded')) !== 'true') await changed.click();
+    await main.getByText('Going back waits until the AI is done').first().waitFor();
+    for (const button of waiting) if (!(await button.isDisabled())) throw new Error('The model can be written while the answer that wrote it goes on');
+    await shot('viewer while the AI works', { phone: false });
+    await letGo();
+    await settled(page);
+    await working.waitFor({ state: 'detached' });
+    for (const button of waiting) await until('editing and going back to wait no more', () => button.isEnabled());
+    await back.click();
+    await until('the version it made to be the current one', async () => (await saved(pane)) === BLOCKS);
     await pane.getByRole('button', { name: 'Close', exact: true }).click();
 
     await openFilesTab(page);

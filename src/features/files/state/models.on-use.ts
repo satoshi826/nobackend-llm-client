@@ -5,8 +5,9 @@ import { effect, type ReadonlySignal } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
 import { atPath, catalogFile, ensureCatalog, isTemporary, type FileEntry } from '../../../lib/db/catalog';
 import { newId } from '../../../lib/db/repo';
-import { baseName, folderOf } from '../../../lib/paths';
+import { baseName, folderOf, isInside } from '../../../lib/paths';
 import { isRecord } from '../../../lib/parse';
+import { settledIn } from '../../../lib/sandbox/client';
 import { lookAt, orbitPage, parseViewSaid, teller, viewModel, type ModelFiles, type ModelViews, type OrbitLook, type ViewSaid } from '../../../lib/sandbox/view-3d.on-use';
 import type { Viewing } from '../../../lib/scene/view-light';
 import { isModel, type Over, type ViewsAsked } from '../../../lib/sandbox/view-3d-options';
@@ -27,12 +28,6 @@ export async function modelView(f: FileEntry, look: OrbitLook, viewing: Readonly
       const told = teller(own);
       let shown: Viewing['direction'];
       let resting: ReturnType<typeof setTimeout> | undefined;
-      let compared: number | undefined;
-      const compare = async (at: number | undefined) => {
-        compared = at;
-        const other = at === undefined ? null : await modelFilesOf(f, at).catch(() => ({ path: '', files: {} }));
-        if (compared === at) send({ other });
-      };
       const end = effect(() => {
         const now = viewing.value;
         clearTimeout(resting);
@@ -40,12 +35,10 @@ export async function modelView(f: FileEntry, look: OrbitLook, viewing: Readonly
         const turning = now.direction !== shown && now.direction !== undefined;
         shown = now.direction;
         send(told(now, turning));
-        if (now.compare?.at !== compared) void compare(now.compare?.at);
         if (turning) resting = setTimeout(() => send(told(now)), RESTS_MS);
       });
       return () => {
         clearTimeout(resting);
-        compared = undefined;
         end();
         // Who waits for a picture of a view that is gone gets none
         heard({ type: 'picture', picture: null });
@@ -74,17 +67,15 @@ export async function modelViews(f: FileEntry, { over, ...asked }: ViewsAsked & 
 
 /**
  * A model and the files it names (a .gltf's buffers and images, by their paths from it), keyed by their paths from the
- * model's folder: nothing else of the folder. A resource not there is left out, and the 3D view says so. then: as they
- * were at that version of the model
+ * model's folder: nothing else of the folder, and nothing outside `within` when given. A resource not there is left
+ * out, and the 3D view says so
  */
-export async function modelFilesOf(f: FileEntry, then?: number): Promise<ModelFiles> {
+export async function modelFilesOf(f: FileEntry, within?: string): Promise<ModelFiles> {
   await ensureCatalog();
   const dir = folderOf(f.path);
   // JSON takes no byte order mark
   const read = async (id: string) => {
-    // What a model names is written before it is
-    const version = then === undefined ? undefined : (await fdb.listVersions(id)).find((v) => v.at <= then)?.at;
-    const c = then === undefined ? await fdb.readStored(id) : version === undefined ? null : ((await fdb.readVersion(id, version)) ?? null);
+    const c = await fdb.readStored(id);
     return typeof c === 'string' ? c.replace(/^\ufeff/, '') : c;
   };
   const own = await read(f.id);
@@ -94,7 +85,7 @@ export async function modelFilesOf(f: FileEntry, then?: number): Promise<ModelFi
   if (/\.gltf$/i.test(f.path) && own !== null) {
     for (const uri of resourcesOf(typeof own === 'string' ? own : await own.text())) {
       const at = atPath(`${dir}${uri}`);
-      if (!at) continue;
+      if (!at || (within !== undefined && !isInside(at.path, within))) continue;
       const data = await read(at.id).catch(() => null);
       if (data !== null) files[uri] = data;
     }
@@ -105,13 +96,15 @@ export async function modelFilesOf(f: FileEntry, then?: number): Promise<ModelFi
 /**
  * A .gltf the user changed, written back with the files it names beside it (made where they are not there): each
  * file's new content is a version of its own, or, with `amend`, takes the place of the one the user wrote since
- * `since` (the .gltf's last write). The files it names go first, so a reader of the .gltf finds them there
+ * `since` (the .gltf's last write). The files it names go first, so a reader of the .gltf finds them there; none is written when one is too large
  */
 export async function saveGltf(f: FileEntry, json: string, resources: Record<string, Uint8Array>, amend: boolean, since: number): Promise<FileEntry> {
   await ensureCatalog();
   const dir = folderOf(f.path);
-  for (const [uri, bytes] of Object.entries(resources)) {
-    const blob = new Blob([bytes.slice().buffer], { type: mimeOfResource(uri) });
+  const blobs = Object.entries(resources).map(([uri, bytes]) => ({ uri, bytes, blob: new Blob([bytes.slice().buffer], { type: mimeOfResource(uri) }) }));
+  fdb.checkSize(f.path, json);
+  for (const { uri, blob } of blobs) fdb.checkSize(`${dir}${uri}`, blob);
+  for (const { uri, bytes, blob } of blobs) {
     const at = atPath(`${dir}${uri}`);
     const there = at && catalogFile(at.id);
     if (!at || !there) {
@@ -173,9 +166,11 @@ export async function keepPicture(id: string): Promise<void> {
   if (r.image) await fdb.setPageThumb(id, version, await createImageBitmap(r.image));
 }
 
-/** A model's file as it is shown is given a picture of its view, for its card, if it has none of that version */
-export async function pictureShown(f: FileEntry, take: (size: { width: number; height: number }) => Promise<Blob | null>): Promise<void> {
+/** A model's file that just came into view is given a picture of it, for its card, if it has none of that version */
+export async function pictureShown(f: FileEntry, take: (size: { width: number; height: number }) => Promise<Blob | null>, stop: AbortSignal): Promise<void> {
   if (fdb.hasPageThumb(f)) return;
+  await settledIn(stop);
+  if (stop.aborted) return;
   const picture = await take({ width: 640, height: 480 });
   if (picture) await fdb.setPageThumb(f.id, f.current.at, await createImageBitmap(picture));
 }

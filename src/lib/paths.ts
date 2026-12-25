@@ -4,9 +4,9 @@
 // and every name is one every disk takes (lib/vfs/names.ts). Pure functions: what is taken comes in as a PathSpace.
 import { TranslatedError } from './i18n';
 import { t } from './messages';
-import { nameProblem, pathKey, portableName } from './vfs/names';
+import { MAX_FILE_BYTES, nameProblem, pathKey, portableName } from './vfs/names';
 
-export { pathKey };
+export { MAX_FILE_BYTES, pathKey };
 
 /** Folders a path may hold, and the length of a whole path */
 export const MAX_FOLDERS = 7;
@@ -101,8 +101,6 @@ const mimeFromName = (name: string): string | undefined => TEXT_MIME[extOf(name)
 
 /** Bytes looked at to tell text from other data */
 export const SNIFF_BYTES = 1 << 20;
-/** Upper bound for one file's bytes, as it comes in (from the device, a folder, or written by a script) */
-export const MAX_FILE_BYTES = 30 * 1024 * 1024;
 
 /**
  * Bytes as text, when they are UTF-8 with no NUL; else undefined. cut: they are the start of more bytes, so a character

@@ -40,7 +40,7 @@ export interface ModelFacts {
 }
 
 /** What the user's view tells (sandbox/view-3d.js orbit()) */
-export type ViewSaid = { type: 'shown'; facts: ModelFacts } | { type: 'failed' | 'turned' } | { type: 'picture'; picture: Blob | null } | { type: 'compared'; ok: boolean } | { type: 'pointed'; node: number | null };
+export type ViewSaid = { type: 'shown'; facts: ModelFacts } | { type: 'failed' | 'turned' } | { type: 'picture'; picture: Blob | null } | { type: 'pointed'; node: number | null };
 
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
@@ -49,7 +49,6 @@ export function parseViewSaid(raw: unknown): ViewSaid | undefined {
   const { type, triangles, vertices, materials, picture, node } = raw;
   if (type === 'failed' || type === 'turned') return { type };
   if (type === 'picture') return { type, picture: picture instanceof Blob ? picture : null };
-  if (type === 'compared') return { type, ok: raw.ok === true };
   if (type === 'pointed') return { type, node: isCount(node) ? node : null };
   if (type !== 'shown' || !isCount(triangles) || !isCount(vertices) || !isCount(materials)) return undefined;
   const [x, y, z] = listOf(raw.size).filter(isCount);
@@ -78,8 +77,7 @@ export async function orbitPage(model: ModelFiles, look: OrbitLook, sunInFile: b
 }
 
 /**
- * What the view is told of a user's viewing (sandbox/view-3d.js orbit()), by name, but for the version compared with
- * (`other`), which takes reading. own: the light the file says. Gives
+ * What the view is told of a user's viewing (sandbox/view-3d.js orbit()), by name. own: the light the file says. Gives
  * only what is not as it was told last; with `draft`, a sky small enough to follow the light as it is turned
  */
 export function teller(own: LightSettings): (viewing: Viewing, draft?: boolean) => Record<string, unknown> {
@@ -115,7 +113,7 @@ export function teller(own: LightSettings): (viewing: Viewing, draft?: boolean) 
     return told;
   };
   return (viewing, draft = false) => {
-    const { style, play, side, covered, picture, compare, point } = viewing;
+    const { style, play, side, covered, picture, point } = viewing;
     // The light takes work to tell, and most of what changes is not it
     const chosen = JSON.stringify([viewing.light, viewing.direction, viewing.plain, draft]);
     const told = {
@@ -125,7 +123,6 @@ export function teller(own: LightSettings): (viewing: Viewing, draft?: boolean) 
       ...(side && side !== last.side ? { side } : {}),
       ...(covered && covered !== last.covered ? { covered } : {}),
       ...(picture && picture !== last.picture ? { picture } : {}),
-      ...(compare && compare.split !== last.compare?.split ? { split: compare.split } : {}),
       ...(point && point !== last.point ? { point } : {})
     };
     last = viewing;

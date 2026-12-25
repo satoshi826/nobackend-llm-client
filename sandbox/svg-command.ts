@@ -1,7 +1,7 @@
 // rsvg-convert as librsvg's command does it, in the shell's worker: it reads the SVG and the pictures it names by a
 // relative path through the shell's filesystem, has the sandbox page draw it part by part (svg-page.ts), and writes the
 // PNG from the parts, so that a large one is never in memory whole but as its file.
-import { errno, resolvePath } from '../src/lib/shell/args';
+import { errno, resolvePath, strerror } from '../src/lib/shell/args';
 import type { CommandContext } from '../src/lib/shell/types';
 import { pngWriter } from './png';
 import { USAGE } from './rsvg-command';
@@ -57,7 +57,7 @@ function dataUrl(bytes: Uint8Array, type: string) {
   return `data:${type};base64,${btoa(s)}`;
 }
 
-const reason = (e: unknown) => errno(e) ?? (e instanceof Error ? e.message : String(e));
+const reason = (e: unknown) => errno(e) ? strerror(e) : (e instanceof Error ? e.message : String(e));
 
 /** All of stdin, as much as a command may hold */
 async function stdinOf(ctx: CommandContext): Promise<Uint8Array> {

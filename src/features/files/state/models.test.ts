@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { signal } from '@preact/signals';
 import { describe, expect, it, vi } from 'vitest';
 import * as fdb from '../../../lib/db/files';
-import { modelView, resourcesOf } from './models.on-use';
+import { modelView, resourcesOf, saveGltf } from './models.on-use';
 import type { Viewing } from '../../../lib/scene/view-light';
 import { isModel } from '../../../lib/sandbox/view-3d-options';
 
@@ -25,6 +25,14 @@ describe('3D models', () => {
     };
     expect(resourcesOf(JSON.stringify(gltf))).toEqual(['table.bin', 'tex/wood grain.png']);
     expect(resourcesOf('not json')).toEqual([]);
+  });
+
+  it('write none of a .gltf and the files it names when one is too large', async () => {
+    const gltf = new Blob(['{}'], { type: 'model/gltf+json' });
+    const f = await fdb.storeBytes({ id: 'm0', mime: gltf.type, origin: { kind: 'made' }, folder: 'Big/', name: 'a.gltf' }, gltf, false);
+    const saved = saveGltf(f, '{"asset":{}}', { 'a.bin': new Uint8Array(4), 'wood.png': new Uint8Array(fdb.MAX_FILE_BYTES + 1) }, false, 0);
+    await expect(saved).rejects.toThrow('Big/wood.png');
+    expect((await fdb.listFiles()).filter((x) => x.path.startsWith('Big/')).map((x) => [x.path, x.bytes])).toEqual([['Big/a.gltf', 2]]);
   });
 
   it('answer a picture still asked of a view that is gone, with none', async () => {

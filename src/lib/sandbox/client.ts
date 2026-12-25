@@ -536,14 +536,19 @@ const PICTURE_MS = 10_000;
 /** When the app has nothing else to do (at most a second from now; Safari has no requestIdleCallback) */
 const idle = () => new Promise<void>((resolve) => ('requestIdleCallback' in window ? requestIdleCallback(() => resolve(), { timeout: 1000 }) : setTimeout(resolve, 0)));
 
+/** When a page that just started may be pictured, apart from the work of its start; at once when stopped */
+export async function settledIn(stop: AbortSignal): Promise<void> {
+  await sleep(PICTURE_AFTER_MS, stop);
+  if (!stop.aborted) await idle();
+}
+
 /**
  * Picture a started page for its file (SandboxPage.picture), PICTURE_AFTER_MS after it started and when the app is
  * idle, and give the picture to take. Settles when that is done, at most PICTURE_MS after it was asked for; nothing
  * comes of a failure (the page's doing, or a browser that cannot picture it), or of a page going first (stop)
  */
 export async function pictureForFile(port: MessagePort, take: (view: ImageBitmap) => void, stop: AbortSignal): Promise<void> {
-  await sleep(PICTURE_AFTER_MS, stop);
-  if (!stop.aborted) await idle();
+  await settledIn(stop);
   const code = stop.aborted ? null : await loadShotLibrary().catch(() => null);
   if (!code || stop.aborted) return;
   const id = crypto.randomUUID();

@@ -37,7 +37,7 @@ const filesOf = (all: Record<string, Uint8Array>): ModelFiles & { written: Recor
       if (!f) throw new Error('ENOENT');
       return f;
     },
-    write: async (p, data) => void (written[p] = data)
+    write: async (all) => void all.forEach((data, p) => (written[p] = data))
   };
 };
 
@@ -129,7 +129,7 @@ describe('gltf-transform inspect', () => {
     const files = filesOf({ '/m.glb': await box({ copies: 5 }) });
     const doc = await new WebIO().readBinary(await files.read('/m.glb'));
     doc.getRoot().listMeshes()[0]?.setName('');
-    await files.write?.('/m.glb', await new WebIO().writeBinary(doc));
+    await files.write?.(new Map([['/m.glb', await new WebIO().writeBinary(doc)]]));
     expect((await cli(['inspect', '/m.glb'], files)).out).toContain('| 0 | (node) table0, table1, table2 and 2 more | TRIANGLES |');
   });
 

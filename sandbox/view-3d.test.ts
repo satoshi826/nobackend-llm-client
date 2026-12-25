@@ -84,12 +84,4 @@ describe('the 3D view', () => {
     expect(camera.position.x).toBeGreaterThan(20.5);
     expect(() => facing(new Scene(), new Scene(), from('front'))).toThrow('holds nothing to draw');
   });
-
-  it("reads an earlier version's own files, not the page's of the same names", async () => {
-    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('the current version')));
-    const model = gltf({ buffers: [{ byteLength: 36, uri: 'the%20shape.bin' }] });
-    const array = new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0]);
-    const { parser } = await new Promise<GLTF>((resolve, reject) => withoutFetch(new GLTFLoader(), { 'the shape.bin': new Blob([array]) }).parse(model, '/', resolve, reject));
-    expect(await parser.getDependency('accessor', 0)).toMatchObject({ array });
-  });
 });

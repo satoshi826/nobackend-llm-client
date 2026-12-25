@@ -976,7 +976,7 @@ async function filesSettings(page: Page) {
 
 export const pickedFolder: Flow = {
   name: 'picked-folder',
-  label: "a model writes a page → the files are moved to a folder the user picks (Chromium; a folder of the site's private file system stands in for the picker) → after the reload the folder holds them as they are → a conversation is copied into the folder → the browser deletes the site's data while the app is open → restored from the folder: the conversation and the files are back → the Files tab shows them from the folder → a file another program puts in the folder shows up → moved back to the browser, the files stay in the app, and in the folder",
+  label: "a model writes a page → the files are moved to a folder the user picks (Chromium; a folder of the site's private file system stands in for the picker) → after the reload the folder holds them as they are → a conversation is copied into the folder → the browser deletes the site's data while the app is open → restored from the folder: the conversation and the files are back → the Files tab shows them from the folder → a file another program puts in the folder shows up → one too large to open is said to be → moved back to the browser, the files stay in the app, and in the folder; the one too large only there, and the app says which",
   async run({ page, url, a11y, shot }) {
     if (page.context().browser()?.browserType().name() !== 'chromium') return;
     await page.addInitScript(() => {
@@ -1033,6 +1033,20 @@ export const pickedFolder: Flow = {
     });
     await page.getByRole('main').getByText('from-outside.md').waitFor();
 
+    // And one larger than the app opens: it is listed, its card says so, and it stays where the app has no copy to keep
+    await page.evaluate(async () => {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('picked');
+      const w = await (await dir.getFileHandle('movie.mp4', { create: true })).createWritable();
+      await w.write(new Uint8Array(31 * 1024 * 1024));
+      await w.close();
+      dispatchEvent(new Event('focus'));
+    });
+    await page.getByRole('main').getByText('movie.mp4').click();
+    await page.getByText("This file is larger than 30 MB, so the app can't open it.", { exact: false }).waitFor();
+    await shot('a file too large to open');
+    await a11y('a file too large to open');
+    await page.keyboard.press('Escape');
+
     await filesSettings(page);
     await page.getByText('picked', { exact: true }).waitFor();
     await shot('files in a folder');
@@ -1040,8 +1054,16 @@ export const pickedFolder: Flow = {
     const back = page.waitForEvent('load');
     await page.getByRole('alertdialog').getByRole('button', { name: 'Move back to the browser' }).click();
     await back;
+    // What stayed behind is said once the app is loaded again
+    const stayed = page.getByRole('alertdialog', { name: 'Some files stayed in the folder' });
+    await stayed.getByText('movie.mp4').waitFor();
+    await shot('a file left in the folder');
+    await a11y('a file left in the folder');
+    await stayed.getByRole('button', { name: 'Close' }).click();
+    await stayed.waitFor({ state: 'detached' });
     await openFilesTab(page);
     await page.getByRole('main').getByText('from-outside.md').waitFor();
+    if (await page.getByRole('main').getByText('movie.mp4').count()) throw new Error('A file too large to open came into the browser');
     await page.getByRole('main').getByText('counter-page').waitFor();
     if (!(await pickedTexts(page))['from-outside.md']) throw new Error('Moving the files back took them out of the folder');
   }

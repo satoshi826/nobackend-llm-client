@@ -714,21 +714,29 @@ class Run {
         if (r.fd === 1) tty = false;
       }
     }
+    let code: number;
+    let refused = false;
     try {
-      return await run({ stdin: fds[0], stdout: fds[1], stderr: fds[2], tty });
+      code = await run({ stdin: fds[0], stdout: fds[1], stderr: fds[2], tty });
     } catch (e) {
       if (!(e instanceof TooBig)) throw e;
       await this.say(io, st, 'write error: File too large');
-      return 1;
+      code = 1;
     } finally {
       const done = new Set<Collector>();
       for (const f of files) {
         if (done.has(f.sink)) continue;
         done.add(f.sink);
         const data = f.sink.bytes();
-        if (data.length) await this.o.fs.write(f.path, data, { append: f.append });
+        try {
+          if (data.length) await this.o.fs.write(f.path, data, { append: f.append });
+        } catch (e) {
+          await this.say(io, st, `${f.path}: ${strerror(e)}`);
+          refused = true;
+        }
       }
     }
+    return refused ? 1 : code;
   }
 
   /** A redirection's file: one word after expansion, else "ambiguous redirect" (null, printed) */

@@ -7,7 +7,7 @@ import type { CommandContext, ShellStat } from '../src/lib/shell/types';
 import { readAll, TooBig } from '../src/lib/shell/io';
 import { errno, strerror } from '../src/lib/shell/args';
 import type { RunEdit } from './run-diff';
-import { WRITE_MAX, type CodeScript } from './shell-protocol';
+import type { CodeScript } from './shell-protocol';
 
 /** Paths of what was left out that stderr names, at most */
 const NAMED = 10;
@@ -131,15 +131,13 @@ export async function toRun(ctx: CommandContext, host: CodeHost, scripts: CodeSc
 }
 
 /**
- * Make a run's edits on the shell's files, what could not be made said on stderr; its exit code with them. When there
- * is no room for all it wrote, none is made: files that belong together would be left from two runs
+ * Make a run's edits on the shell's files, what could not be made said on stderr; its exit code with them. When what
+ * it wrote is too large, none is made: files that belong together would be left from two runs
  */
 export async function applyEdits(ctx: CommandContext, edits: RunEdit[], code: number): Promise<number> {
-  const sizes = new Map(edits.flatMap((e) => (e.op === 'write' ? [[e.path, e.data.length] as const] : [])));
-  if (!(await ctx.fs.fits(sizes))) {
-    const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
-    const largest = [...sizes].sort(([, a], [, b]) => b - a).slice(0, NAMED).map(([path, n]) => `${path} (${mb(n)})`).join(', ');
-    await ctx.stderr.write(`${ctx.argv[0]}: nothing it changed in files is kept: the files one command line writes may hold ${mb(WRITE_MAX)} together, and it wrote ${mb([...sizes.values()].reduce((a, b) => a + b, 0))}: ${largest}. Write smaller files, or fewer in one line\n`);
+  const problem = await ctx.fs.problemOf(new Map(edits.flatMap((e) => (e.op === 'write' ? [[e.path, e.data.length] as const] : []))));
+  if (problem) {
+    await ctx.stderr.write(`${ctx.argv[0]}: nothing it changed in files is kept: ${problem}\n`);
     return code || 1;
   }
   let failed = false;

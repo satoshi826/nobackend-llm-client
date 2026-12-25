@@ -15,10 +15,10 @@ export const CONVENTION = 'meters, +Y up, origin at the bottom centre';
 /** What the warnings hold a model to */
 export const BUDGET = { triangles: 100_000, bytes: 10 * 1024 * 1024, tallest: 100, shortest: 0.01 };
 
-/** Files by absolute path: read throws when there is none */
+/** Files by absolute path: read throws when there is none; write takes a model's files together, and writes none when one is too large */
 export interface ModelFiles {
   read(path: string): Promise<Uint8Array>;
-  write?(path: string, data: Uint8Array): Promise<void>;
+  write?(files: ReadonlyMap<string, Uint8Array>): Promise<void>;
 }
 
 const dirOf = (p: string) => p.slice(0, p.lastIndexOf('/') + 1) || '/';
@@ -404,13 +404,12 @@ export async function inspectModel(path: string, files: ModelFiles): Promise<Rep
 async function writeModel(doc: Document, path: string, files: ModelFiles): Promise<void> {
   if (!files.write) throw new ModelError('files cannot be written here');
   const io = new FileIO(files);
-  if (/\.glb$/i.test(path)) return files.write(path, await io.writeBinary(doc));
+  if (/\.glb$/i.test(path)) return files.write(new Map([[path, await io.writeBinary(doc)]]));
   const base = path.slice(path.lastIndexOf('/') + 1).replace(/\.gltf$/i, '');
   // The buffers named after the file, so its .bin is found beside it
   for (const b of doc.getRoot().listBuffers()) if (!b.getURI()) b.setURI(`${base}.bin`);
   const { json, resources } = await io.writeJSON(doc, { format: Format.GLTF });
-  await files.write(path, new TextEncoder().encode(JSON.stringify(json, null, 2)));
-  for (const [uri, data] of Object.entries(resources)) await files.write(joinPath(dirOf(path), decoded(uri)), data);
+  await files.write(new Map([[path, new TextEncoder().encode(JSON.stringify(json, null, 2))], ...Object.entries(resources).map(([uri, data]) => [joinPath(dirOf(path), decoded(uri)), data] as const)]));
 }
 
 /** Move the scene so its bounds' centre (or their bottom or top centre) is at the origin, as the real center does */

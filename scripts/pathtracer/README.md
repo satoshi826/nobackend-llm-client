@@ -29,7 +29,9 @@ needs. `bench.ts --keep` in the same way for the time of a sample. They need `tr
 
 ## On WebGL2
 
-`src/lib/pathtracer/gl/` draws the same prepared scene with fragment shaders, for a browser without WebGPU. Its
+`src/lib/pathtracer/gl/` draws the same prepared scene with fragment shaders, for a browser without WebGPU. Its live
+picture is called as the WebGPU one is (`gl/index.ts`: a frame per scene and camera, `finished` for a still), so what
+shows it chooses a renderer and nothing else. Its
 shader is the WebGPU one's modules in GLSL, function for function (`gl/glsl/`, beside `gpu/wgsl/`): a change to one is
 made to the other, and `check.ts beside` holds the two pictures together. It leaves out the paths from the lights
 (what mirrors and glass throw is found by the eye's paths alone), the colours glass bends apart, and the cache of
@@ -54,7 +56,7 @@ is sent to the device. The page then draws the scene with three.js's own rendere
 |---|---|
 | `webgl2/serve.ts` | Serves `webgl2/index.html` on this machine, the page that tries it by hand: a scene turned by dragging, WebGL2 beside WebGPU with the same view, and a table of what each takes. `--showcase=folder` offers the showcase scenes beside the test scenes. |
 | `webgl2/build.ts` | Builds that page into a folder of its own and, with `--serve`, serves that folder and nothing else to a phone on the same network. The page says what the phone gives: float targets, the time to build the shaders, a frame's and a sample's time, contexts lost. |
-| `webgl2/check.ts` | In a real browser on this machine's GPU: its picture against the CPU reference's with the same random numbers (`against`), beside the WebGPU renderer's without what this one leaves out (`beside`, for the scenes the CPU reference does not draw), the time a sample takes beside the WebGPU renderer's (`speed`), a live picture that turns and then stands beside the WebGPU one (`settle`), the context lost and given back (`lose`), pictures to look at (`shots`) |
+| `webgl2/check.ts` | In a real browser on this machine's GPU: a few small pictures that fail the run when they are off (`quick`, which `npm run pathtracer:webgl2` runs in seconds; run it after a change to `gl/` or to a shader module of either renderer, since no test in vitest draws with WebGL2), its picture against the CPU reference's with the same random numbers (`against`), beside the WebGPU renderer's without what this one leaves out (`beside`, for the scenes the CPU reference does not draw), the time a sample takes beside the WebGPU renderer's (`speed`), a live picture that turns and then stands beside the WebGPU one (`settle`), the context lost and given back (`lose`), pictures to look at (`shots`) |
 
 ## The same bits
 

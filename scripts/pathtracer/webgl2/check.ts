@@ -2,6 +2,10 @@
 //
 //   node --no-warnings=ExperimentalWarning scripts/pathtracer/webgl2/check.ts [against] [speed] [settle] [lose] [--scene=cornell] [--size=640x360] [--bounces=12] [--showcase=folder]
 //
+//   quick    (only when named; npm run pathtracer:webgl2) a few small pictures against the CPU reference's and, where
+//            the browser has WebGPU, beside the WebGPU renderer's: fails when one is further off than the same random
+//            numbers leave it (6 s). --software: on the browser's software WebGL, as a machine without a GPU has it
+//            (50 s; its arithmetic takes some paths another way, so only a picture far off fails)
 //   against  its picture against the CPU reference's, with the same random numbers (small pictures of each scene)
 //   beside   its picture beside the WebGPU renderer's without what this one leaves out, with the same random numbers
 //            (only when named: the scenes with glass, a sky, lamps, fog, which the CPU reference does not draw)
@@ -18,13 +22,14 @@ const args = process.argv.slice(2);
 const option = (name: string, otherwise: string): string => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? otherwise;
 const sections = args.filter((a) => !a.startsWith('--'));
 const wanted = (section: string): boolean => (sections.length === 0 && section !== 'shots') || sections.includes(section);
-const scenes = option('scene', 'cornell,textured,materials,conductor_lit').split(',');
+const quick = sections.includes('quick');
+const scenes = quick ? [] : option('scene', 'cornell,textured,materials,conductor_lit').split(',');
 const [width = 640, height = 360] = option('size', '640x360').split('x').map(Number);
 const port = Number(option('port', '5232'));
 
 const server = await serve(port, args.find((a) => a.startsWith('--showcase='))?.slice(11));
 // (the GPU the browser shows pages with, not a software one; WebGPU for the renderer beside)
-const browser = await chromium.launch({ channel: 'chromium', headless: true, args: ['--enable-unsafe-webgpu', '--enable-gpu', '--use-angle=metal', '--ignore-gpu-blocklist'] });
+const browser = await chromium.launch({ channel: 'chromium', headless: true, args: args.includes('--software') ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--enable-unsafe-webgpu', '--enable-gpu', '--use-angle=metal', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
 page.on('console', (message) => {
   if (message.type() === 'error' || message.type() === 'warning') console.log(`[page ${message.type()}] ${message.text().slice(0, 600)}`);
@@ -38,7 +43,29 @@ console.log(await page.evaluate(() => {
   return `${String(gl && info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'no WebGL2')}; WebGPU ${'gpu' in navigator ? 'yes' : 'no'}`;
 }));
 
+/** The scenes of 'quick' and how far a picture may be from the other's (the root of the mean square over the mean) */
+const QUICK = {
+  against: { scenes: ['cornell', 'textured', 'materials', 'conductor_lit'], apart: args.includes('--software') ? 1e-2 : 5e-4 },
+  beside: { scenes: ['glass_lit', 'lamps_sized', 'fog_pane', 'emission_colored'], apart: 1e-5 }
+};
+let failed = 0;
+
 try {
+  if (quick) {
+    const began = performance.now();
+    const judged = (how: string, scene: string, apart: number, most: number): void => {
+      const ok = apart <= most;
+      if (!ok) failed++;
+      console.log(`${ok ? 'ok    ' : 'FAILED'} ${how} ${scene}: ${apart.toExponential(1)} apart (at most ${most.toExponential(0)})`);
+    };
+    for (const scene of QUICK.against.scenes) judged('against the CPU', scene, (await page.evaluate(([name]) => window.webgl2.against(name ?? '', 32, 16), [scene])).apart, QUICK.against.apart);
+    if (await page.evaluate(async () => 'gpu' in navigator && (await navigator.gpu.requestAdapter()) !== null)) {
+      for (const scene of QUICK.beside.scenes) judged('beside WebGPU', scene, (await page.evaluate(([name]) => window.webgl2.beside(name ?? '', 32, 16), [scene])).apart, QUICK.beside.apart);
+    } else {
+      console.log('no WebGPU here: not held beside it');
+    }
+    console.log(`${failed === 0 ? 'passed' : `${failed} failed`} in ${((performance.now() - began) / 1000).toFixed(1)} s`);
+  }
   // (a showcase scene is built by its file first: --showcase=folder)
   for (const scene of scenes) await page.evaluate(async ([name]) => {
     await window.webgl2.load(name ?? '');
@@ -79,3 +106,4 @@ try {
   await browser.close();
   await server.close();
 }
+if (failed > 0) process.exitCode = 1;

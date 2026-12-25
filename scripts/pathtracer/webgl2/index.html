@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Path tracer on WebGL2</title>
+    <style>
+      body {
+        font: 15px/1.5 system-ui, sans-serif;
+        margin: 12px;
+      }
+      canvas {
+        width: 100%;
+        max-width: 960px;
+        background: #000;
+        display: block;
+        margin: 12px 0;
+        touch-action: none;
+      }
+      select,
+      button,
+      label {
+        font: inherit;
+        padding: 6px 10px;
+        margin: 0 6px 6px 0;
+      }
+      pre {
+        white-space: pre-wrap;
+        word-break: break-word;
+        background: #f2f2f2;
+        padding: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="controls"></div>
+    <canvas id="picture"></canvas>
+    <pre id="report">Starting…</pre>
+    <script type="module" src="./page.ts"></script>
+  </body>
+</html>

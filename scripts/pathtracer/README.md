@@ -27,6 +27,17 @@ draws a scene's shot (`sandbox/view-3d.js`); the rest here is no part of the app
 every section, or `measure.ts speed cache` for some; the header of `measure.ts` lists the sections and what each
 needs. `bench.ts --keep` in the same way for the time of a sample. They need `trial/` set up as below.
 
+## On WebGL2
+
+`src/lib/pathtracer/gl/` draws the same prepared scene with fragment shaders, for a browser without WebGPU. So far:
+opaque surfaces lit by triangles that emit, under one colour of sky (what the CPU reference draws); a scene with more
+is refused by its features.
+
+| Path | What it is |
+|---|---|
+| `webgl2/serve.ts` | Serves `webgl2/index.html`, the page that tries it by hand: a test scene turned by dragging, by WebGL2 or by WebGPU (`?by=webgpu`). `--phone` for a phone on the same network, over plain http (WebGL2 needs no secure page) |
+| `webgl2/check.ts` | In a real browser on this machine's GPU: its picture against the CPU reference's with the same random numbers (`against`), the time a sample takes beside the WebGPU renderer's (`speed`), a live picture that turns and then stands beside the WebGPU one (`settle`), the context lost and given back (`lose`), pictures to look at (`shots`) |
+
 ## The same bits
 
 - One scene, one camera and one set of options give the same image bit for bit on one device and browser,

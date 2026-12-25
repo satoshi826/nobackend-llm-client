@@ -225,6 +225,8 @@ const limits = (v: Vec3, on: Task['on'], num: Task['num']): Vec3 =>
     return Math.max(on(`use_min_${x}`) ? num(`min_${x}`) : -Infinity, Math.min(on(`use_max_${x}`) ? num(`max_${x}`) : Infinity, at(v, i)));
   });
 
+/** Those that are worked out here (IK in ik.ts); others are kept as they are in a file */
+export const SOLVED = ['IK', ...Object.keys(SOLVE)];
 const NO_TARGET = new Set(['LIMIT_LOCATION', 'LIMIT_ROTATION', 'LIMIT_SCALE']);
 
 /** Keeps what a constraint takes from where its target first is: Stretch To its length, Child Of the place it counts from */

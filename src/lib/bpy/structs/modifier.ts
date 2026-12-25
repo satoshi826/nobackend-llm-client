@@ -8,7 +8,7 @@ import { ASSIGN, bool, decimal, enumOf, floats, int, num, pyType, sequence, str 
 import { flag, onlyAs, type Prop, type Props } from './struct';
 
 /** Blender's class of a modifier type */
-export const modifierClass = (type: string): string => `${{ SUBSURF: 'Subsurf', SIMPLE_DEFORM: 'SimpleDeform', EDGE_SPLIT: 'EdgeSplit' }[type] ?? titled(type)}Modifier`;
+export const modifierClass = (type: string): string => `${{ SUBSURF: 'Subsurf', LAPLACIANSMOOTH: 'LaplacianSmooth', UV_WARP: 'UVWarp' }[type] ?? type.split('_').map(titled).join('')}Modifier`;
 
 /** A modifier's properties: its name and switches, and the settings of its type (modifier-rna.json) */
 export function modifierProps(type: string): Props<Modifier> {

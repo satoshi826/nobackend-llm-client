@@ -182,14 +182,22 @@ for name in ("aQz", "bRy"):
     ob.vertex_groups.new(name=name)
     mesh.uv_layers.new(name=name)
 poly.points.add(7)
-curve_ob, lattice_ob = D.objects.new("CurveOb", curve), D.objects.new("LatticeOb", D.lattices.new("Lat"))
-scene.collection.objects.link(curve_ob)
+lattice, metaball = D.lattices.new("Lat"), D.metaballs.new("Meta")
+curve_ob, lattice_ob, meta_ob, mesh_child = D.objects.new("CurveOb", curve), D.objects.new("LatticeOb", lattice), D.objects.new("MetaOb", metaball), D.objects.new("MeshChild", None)
+for o in (curve_ob, lattice_ob, meta_ob, mesh_child):
+    scene.collection.objects.link(o)
+element = metaball.elements.new(type="CAPSULE")
+mesh_child.parent = ob
+instancer = D.objects.new("Instancer", None)
+scene.collection.objects.link(instancer)
 other.parent = rig
 shape = ob.shape_key_add(name="S")
 ob.keyframe_insert("location", frame=1)
 action = ob.animation_data.action
 fcurve = action.layers[0].strips[0].channelbags[0].fcurves[0]
 cycles = fcurve.modifiers.new("CYCLES")
+driver = other.driver_add("scale", 0).driver
+variable = driver.variables.new()
 track = ob.animation_data.nla_tracks.new()
 strip = track.strips.new("N", 1, action)
 
@@ -306,7 +314,7 @@ failed = []
 DYNAMIC = {
     "length_unit": ["ADAPTIVE", "KILOMETERS", "METERS", "CENTIMETERS", "MILLIMETERS", "MICROMETERS"],
     "mass_unit": ["ADAPTIVE", "TONNES", "KILOGRAMS", "GRAMS", "MILLIGRAMS"],
-    "parent_type": ["OBJECT", "BONE"],
+    "parent_type": ["OBJECT", "BONE", "VERTEX", "VERTEX_3"],
 }
 
 
@@ -414,15 +422,37 @@ def probe(owner, prop, memories):
     return None
 
 
+# Those whose field does not show by setting them alone
+KNOWN = {
+    "OCEAN": {"size": ["size"], "time": ["time"]},
+    "MULTIRES": {"levels": ["lvl"], "sculpt_levels": ["sculptlvl"], "render_levels": ["renderlvl"]},
+    "TRANSFORM": {f"map_to_{x}_from": ["1:map", "enum at", {"X": 0, "Y": 1, "Z": 2}, i] for i, x in enumerate("xyz")},
+    "ACTION": {"action_slot_handle": ["1:action_slot_handle"]},
+    **{t: {"uv_layer": ["uvlayer_name"]} for t in ("DISPLACE", "WARP", "WAVE", "UV_WARP")},
+    **{f"VERTEX_WEIGHT_{t}": {"mask_tex_uv_layer": ["mask_tex_uvlayer_name"]} for t in ("EDIT", "MIX", "PROXIMITY")},
+}
+
+
 def mapped(label, owner, props, *memories):
     out = {}
     for p in props:
+        got = KNOWN.get(label, {}).get(p)
+        if got:
+            out[p] = got
+            continue
         got = probe(owner, p, list(memories))
         if got:
             i, f, *how = got
             out[p] = [f"{i}:{f}" if i else f, *how]
         else:
             failed.append(f"{label}.{p}")
+    # A choice whose field others share is the bits it takes up there
+    for name, (field, *how) in out.items():
+        if how and how[0] in ("enum", "flags") and any(f == field and h[:1] in (["bits"], ["flags"]) for n, (f, *h) in out.items() if n != name):
+            mask = 0
+            for v in how[1].values():
+                mask |= v
+            out[name] = [field, "masked" if how[0] == "enum" else "flags", how[1], mask]
     return out
 
 
@@ -450,8 +480,10 @@ def of_id(code, prefix):
 
 
 rna = {
-    "Object": mapped("Object", ob, "location delta_location rotation_euler rotation_quaternion rotation_mode scale hide_viewport hide_render display_type empty_display_type empty_display_size color show_in_front pass_index".split(), Memory(ob.as_pointer(), "Object")),
+    "Object": mapped("Object", ob, "location delta_location rotation_euler rotation_quaternion rotation_mode scale hide_viewport hide_render display_type empty_display_type empty_display_size color show_in_front pass_index delta_rotation_euler delta_rotation_quaternion delta_scale instance_type use_instance_vertices_rotation use_instance_faces_scale instance_faces_scale show_instancer_for_viewport show_instancer_for_render".split(), Memory(ob.as_pointer(), "Object")),
     "Child": mapped("Child", other, ["parent_type"], Memory(other.as_pointer(), "Object")),
+    "Instancer": mapped("Instancer", instancer, ["instance_type", "instance_collection"], Memory(instancer.as_pointer(), "Object")),
+    "MeshChild": mapped("MeshChild", mesh_child, ["parent_type"], Memory(mesh_child.as_pointer(), "Object")),
     "Camera": mapped("Camera", camera, "type lens sensor_width sensor_height sensor_fit clip_start clip_end ortho_scale shift_x shift_y lens_unit".split(), Memory(camera.as_pointer(), "Camera")),
     "Light": mapped("Light", light, "type energy shape size size_y use_custom_distance cutoff_distance exposure normalize".split(), Memory(light.as_pointer(), "Lamp")),
     "PointLight": mapped("PointLight", D.lights.new("P", "POINT"), ["shadow_soft_size"], Memory(D.lights["P"].as_pointer(), "Lamp")),
@@ -462,7 +494,13 @@ rna = {
     "Material": mapped("Material", mat, "metallic roughness use_backface_culling surface_render_method".split(), Memory(mat.as_pointer(), "Material")),
     "Clouds": mapped("Clouds", texture, "type noise_scale noise_depth noise_type intensity contrast".split(), Memory(texture.as_pointer(), "Tex")),
     "Voronoi": mapped("Voronoi", voronoi, "type noise_scale noise_intensity weight_1 weight_2 weight_3 weight_4 intensity contrast".split(), Memory(voronoi.as_pointer(), "Tex")),
-    "Collection": mapped("Collection", collection, "hide_viewport hide_render".split(), Memory(collection.as_pointer(), "Collection")),
+    "Collection": mapped("Collection", collection, "hide_viewport hide_render instance_offset".split(), Memory(collection.as_pointer(), "Collection")),
+    "LayerCollection": mapped("LayerCollection", bpy.context.view_layer.layer_collection.children[0], "exclude hide_viewport".split(), Memory(bpy.context.view_layer.layer_collection.children[0].as_pointer(), "LayerCollection")),
+    "MetaBall": mapped("MetaBall", metaball, "resolution render_resolution threshold update_method".split(), Memory(metaball.as_pointer(), "MetaBall")),
+    "MetaElement": mapped("MetaElement", element, "type radius size_x size_y size_z stiffness use_negative use_scale_stiffness select hide".split(), Memory(element.as_pointer(), "MetaElem")),
+    "Lattice": mapped("Lattice", lattice, "points_u points_v points_w interpolation_type_u interpolation_type_v interpolation_type_w use_outside vertex_group".split(), Memory(lattice.as_pointer(), "Lattice")),
+    "Driver": mapped("Driver", driver, "type expression use_self".split(), Memory(driver.as_pointer(), "ChannelDriver")),
+    "DriverVariable": mapped("DriverVariable", variable, "type name".split(), Memory(variable.as_pointer(), "DriverVar")),
     "Curve": mapped("Curve", curve, "dimensions bevel_depth bevel_resolution bevel_mode bevel_object taper_object taper_radius_mode use_map_taper bevel_factor_start bevel_factor_end bevel_factor_mapping_start bevel_factor_mapping_end use_fill_caps resolution_u extrude offset fill_mode".split(), Memory(curve.as_pointer(), "Curve")),
     "TextCurve": mapped("TextCurve", text, "size align_x align_y space_character space_word space_line offset_x offset_y shear fill_mode".split(), Memory(text.as_pointer(), "Curve")),
     "Spline": mapped("Spline", spline, "resolution_u use_cyclic_u use_smooth material_index".split(), Memory(spline.as_pointer(), "Nurb")),
@@ -484,6 +522,12 @@ rna = {
     "Panel": mapped("Panel", face_panel, ["default_closed"], Memory(face_panel.as_pointer(), "bNodeTreeInterfacePanel")),
     "Image": mapped("Image", image, "alpha_mode filepath_raw".split(), Memory(image.as_pointer(), "Image")),
 }
+
+# The flags of an object hold others besides how it shows copies
+instancer_table = rna.pop("Instancer")
+field, _, choices = instancer_table.pop("instance_type")
+choices.update(rna["Object"]["instance_type"][2])
+rna["Object"].update(instancer_table, instance_type=[field, "masked", choices, sum(choices.values())])
 
 AWAY = {"ed", "master_collection", "view_layers", "depsgraph_hash", "properties", "system_properties", "customdata_mask", "customdata_mask_modal"}
 depth = []
@@ -541,6 +585,9 @@ for t, m in modifiers.items():
     b = modifier_blocks[t]
     own = holds(dna, file.name(b), b[4], 0, follow)
     own["modifier"].pop("name")
+    # The last one added is the active one
+    own["modifier"]["flag"] &= ~4
+    own.pop("cachepath", None)
     modifier_table[t] = {"struct": file.name(b), "new": own, "props": mapped(t, m, [p for p, r in MODIFIERS[t].items() if r["t"] in ("bool", "int", "float", "str", "enum", "ptr")], Memory(m.as_pointer(), file.name(b)))}
 
 constraint_table = {}
@@ -556,7 +603,7 @@ for t, c in constraints.items():
     props = [p for p, r in CONSTRAINTS[t].items() if r["t"] in ("bool", "int", "float", "str", "enum", "ptr")]
     row = mapped(t, c, props, Memory(c.as_pointer(), "bConstraint"), Memory(pointer_in(c.as_pointer(), "bConstraint", "data"), file.name(data)))
     # Off until it has a target
-    own["flag"] &= ~4
+    own["flag"] &= ~(4 | 16)
     constraint_table[t] = {"struct": file.name(data), "new": own, "data": holds(dna, file.name(data), data[4], 0, follow), "props": row}
 rna["Modifier"] = mapped("Modifier", modifiers["SUBSURF"], "show_viewport show_render".split(), Memory(modifiers["SUBSURF"].as_pointer(), "ModifierData"))
 rna["Constraint"] = mapped("Constraint", constraints["COPY_LOCATION"], "mute influence owner_space target_space".split(), Memory(constraints["COPY_LOCATION"].as_pointer(), "bConstraint"))
@@ -581,7 +628,12 @@ scene_block = next(b for b in file.blocks if b[0] == "SC")
 new_scene = holds(dna, "Scene", scene_block[4], 0, follow)
 DROP -= AWAY
 
-new = {name: holds(dna, name, first[name][4], 0) for name in "Object Camera Lamp World Material Tex Collection Curve Nurb BezTriple BPoint bArmature Bone bPoseChannel bPose KeyBlock Key bAction FCurve FModifier NlaTrack NlaStrip ViewLayer Base LayerCollection bNodeTree bNodeSocket Mesh Image AnimData ActionSlot ActionLayer ActionStrip ActionChannelbag ActionStripKeyframeData bDeformGroup ImagePackedFile PackedFile ImageTile CharInfo".split() if name in first}
+# A driver has a curve too, and a key of its own kind
+start = next(i for i, b in enumerate(file.blocks) if b[0] == "AC")
+first["FCurve"] = next(b for b in file.blocks[start:] if file.name(b) == "FCurve")
+start = next(i for i, b in enumerate(file.blocks) if b[0] == "CU")
+first["BezTriple"] = next(b for b in file.blocks[start:] if file.name(b) == "BezTriple")
+new = {name: holds(dna, name, first[name][4], 0) for name in "Object Camera Lamp World Material Tex Collection Curve Nurb BezTriple BPoint bArmature Bone bPoseChannel bPose KeyBlock Key bAction FCurve FModifier NlaTrack NlaStrip ViewLayer Base LayerCollection bNodeTree bNodeSocket Mesh Image AnimData ActionSlot ActionLayer ActionStrip ActionChannelbag ActionStripKeyframeData bDeformGroup ImagePackedFile PackedFile ImageTile CharInfo MetaBall MetaElem Lattice ChannelDriver DriverVar".split() if name in first}
 for name, own in {"Mesh": "loc size totvert totedge totpoly totloop attribute_storage vdata vertex_group_active_index face_sets_color_seed", "bAction": "layer_array_num slot_array_num last_slot_handle strip_keyframe_data_array_num idroot", "Key": "totkey uidgen", "KeyBlock": "curval totelem uid name", "AnimData": "slot_handle slot_name", "ActionSlot": "name idtype handle", "NlaStrip": "action_slot_handle action_slot_name name start end actstart actend", "ActionLayer": "strip_array_num", "ActionStripKeyframeData": "channelbag_array_num", "Bone": "name tail bone_mat arm_tail arm_mat length", "bPoseChannel": "name chan_mat pose_mat pose_tail flag", "bNodeSocket": "identifier name type flag limit in_out idname", "Lamp": "type energy", "BPoint": "vec", "FCurve": "totvert flag", "ImageTile": "gen_x gen_y", "bNodeTree": "next_node_identifier_seed", "FModifier": "name", "NlaTrack": "name", "Base": "flag", "Curve": "type", "Nurb": "type pntsu", "Camera": ""}.items():
     for field in own.split():
         new.get(name, {}).pop(field, None)

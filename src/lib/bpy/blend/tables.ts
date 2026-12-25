@@ -16,7 +16,7 @@ interface Place {
   how?: string;
   /** The number of each choice, or the bit of each switch */
   values: unknown;
-  /** Bits that are on when the property is off, or the bits a choice takes up in a field with others */
+  /** Bits that are on when the property is off, or the bits a choice takes up in a field with others, or which of a field's numbers it is */
   bits: number;
 }
 export type Places = Map<string, Place>;
@@ -122,6 +122,12 @@ export function setProps(recs: Rec[], table: Places, values: Iterable<[string, u
         r.set({ [field]: all });
         break;
       }
+      case 'enum at': {
+        const all = r.nums(field);
+        all[p.bits] = Number(of[String(v)] ?? all[p.bits]);
+        r.set({ [field]: all });
+        break;
+      }
       case 'enum':
         r.set({ [field]: Number(of[String(v)] ?? now) });
         break;
@@ -129,7 +135,8 @@ export function setProps(recs: Rec[], table: Places, values: Iterable<[string, u
         r.set({ [field]: (now & ~p.bits) | Number(of[String(v)] ?? now & p.bits) });
         break;
       case 'flags':
-        r.set({ [field]: (Array.isArray(v) ? v : []).reduce((n: number, x) => n | Number(of[String(x)] ?? 0), 0) });
+        // Without a mask the field has no others
+        r.set({ [field]: (Array.isArray(v) ? v : []).reduce((n: number, x) => n | Number(of[String(x)] ?? 0), p.bits && now & ~p.bits) });
         break;
       case 'each':
         r.set({ [field]: (Array.isArray(v) ? v : []).map((x) => (Boolean(x) !== Boolean(p.bits) ? Number(p.values) : 0)) });
@@ -163,6 +170,9 @@ export function getProps(recs: Rec[], table: Places, id: (r: Rec, field: string)
         break;
       case 'at':
         out.set(name, r.num(field, Number(p.values)));
+        break;
+      case 'enum at':
+        out.set(name, choice(r.num(field, p.bits)));
         break;
       case 'enum':
         out.set(name, choice(r.num(field)));

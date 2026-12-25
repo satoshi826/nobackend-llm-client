@@ -1,7 +1,7 @@
 // Constraints of objects and of the bones they pose: the switches all have, and the settings of each type
 // (constraint-rna.json)
 import { bonePath, constraintPath, renamePaths } from '../animation';
-import { CONSTRAINT_RNA, type Constraint } from '../constraints';
+import { CONSTRAINT_RNA, SOLVED, type Constraint } from '../constraints';
 import { identity, type Mat4 } from '../math';
 import { isBlenderConstraint, titled } from '../rna';
 import { Armature, BpyError, Mesh, numbered, Obj, unsupported } from '../scene';
@@ -13,8 +13,8 @@ import { fixed, flag, float, matrixProp, objects, onlyAs, type List, type Method
 
 const words = (type: string): string[] => type.split('_').map(titled);
 /** Blender's class of a constraint type, and what it calls a new one */
-const classOf = (type: string): string => `${type === 'IK' ? 'Kinematic' : words(type).join('')}Constraint`;
-const nameOf = (type: string): string => (type === 'IK' ? 'IK' : words(type).join(' '));
+const classOf = (type: string): string => `${{ IK: 'Kinematic', SPLINE_IK: 'SplineIK' }[type] ?? words(type).join('')}Constraint`;
+const nameOf = (type: string): string => ({ IK: 'IK', SPLINE_IK: 'Spline IK', TRANSFORM: 'Transformation' })[type] ?? words(type).join(' ');
 
 /** Settings that must keep Blender's default, each with what to do instead */
 const FIXED: Record<string, string | undefined> = {
@@ -117,7 +117,7 @@ export const constraintStructs: Record<string, Struct<Constraint>> = Object.from
 
 /** Adds a constraint of this type to an object, or to a bone it poses */
 export function newConstraint(o: Obj, type: string, bone?: number): Constraint {
-  const types = Object.keys(CONSTRAINT_RNA);
+  const types = SOLVED;
   if (!types.includes(type)) {
     if (!isBlenderConstraint(type)) throw new BpyError('TypeError', `${bone === undefined ? 'Object' : 'PoseBone'}Constraints.new(): error with argument 1, "type" -  enum "${type}" not found in (${types.map((k) => `'${k}'`).join(', ')}, and others not supported here)`);
     throw unsupported(`Constraint '${type}'`, `Supported: ${types.join(', ')}; otherwise work the movement out in the script and key it.`);

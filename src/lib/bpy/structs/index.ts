@@ -1,5 +1,5 @@
 // What Python sees of each type, by the name a reference to one shows as
-import { MODIFIERS } from '../modifiers';
+import { MODIFIER_RNA, SMOOTH_BY_ANGLE } from '../modifiers';
 import { animationStructs } from './animation';
 import { armatureStructs } from './armature';
 import { attributeStructs } from './attribute';
@@ -28,5 +28,5 @@ export const STRUCTS: Record<string, Struct<unknown> | undefined> = {
   ...bmeshStructs,
   ...bvhStructs,
   ...constraintStructs,
-  ...Object.fromEntries([...MODIFIERS.keys()].map((type) => [modifierClass(type), { props: modifierProps(type) }]))
+  ...Object.fromEntries([...Object.keys(MODIFIER_RNA), SMOOTH_BY_ANGLE].map((type) => [modifierClass(type), { props: modifierProps(type) }]))
 };

@@ -6,8 +6,9 @@ import { carry } from './carry';
 import RNA from './modifier-rna.json';
 import { MeshData } from './mesh';
 import { doing } from './doing';
+import { evalNotes } from './eval-notes';
 import { det3, invert, mul } from './math';
-import { BpyError, Mesh as MeshID, numbered, unsupported, type Material, type Mesh, type Modifier, type Obj } from './scene';
+import { BpyError, ID, Mesh as MeshID, numbered, unsupported, type Material, type Mesh, type Modifier, type Obj } from './scene';
 import { isBlenderModifier } from './rna';
 import { mirror } from './mod-mirror';
 import { array } from './mod-array';
@@ -117,7 +118,9 @@ export const MODIFIERS = new Map<string, ModifierType>([
 export const MODIFIER_NAMES: Record<string, string> = {
   MIRROR: 'Mirror', ARRAY: 'Array', SOLIDIFY: 'Solidify', SUBSURF: 'Subdivision', BEVEL: 'Bevel', BOOLEAN: 'Boolean', REMESH: 'Remesh', SHRINKWRAP: 'Shrinkwrap',
   DECIMATE: 'Decimate', DISPLACE: 'Displace', SCREW: 'Screw', SIMPLE_DEFORM: 'SimpleDeform', SKIN: 'Skin', TRIANGULATE: 'Triangulate', WELD: 'Weld', WIREFRAME: 'Wireframe',
-  CAST: 'Cast', CURVE: 'Curve', LATTICE: 'Lattice', SMOOTH: 'Smooth', EDGE_SPLIT: 'EdgeSplit', ARMATURE: 'Armature', NODES: 'GeometryNodes', WEIGHTED_NORMAL: 'WeightedNormal'
+  CAST: 'Cast', CURVE: 'Curve', LATTICE: 'Lattice', SMOOTH: 'Smooth', EDGE_SPLIT: 'EdgeSplit', ARMATURE: 'Armature', NODES: 'GeometryNodes', WEIGHTED_NORMAL: 'WeightedNormal',
+  MASK: 'Mask', HOOK: 'Hook', WARP: 'Warp', WAVE: 'Wave', LAPLACIANSMOOTH: 'LaplacianSmooth', CORRECTIVE_SMOOTH: 'CorrectiveSmooth', DATA_TRANSFER: 'DataTransfer', NORMAL_EDIT: 'NormalEdit', UV_WARP: 'UVWarp',
+  BUILD: 'Build', VERTEX_WEIGHT_EDIT: 'VertexWeightEdit', VERTEX_WEIGHT_MIX: 'VertexWeightMix', VERTEX_WEIGHT_PROXIMITY: 'VertexWeightProximity', OCEAN: 'Ocean', MULTIRES: 'Multires'
 };
 
 export function newModifier(o: Obj, name: string, type: string): Modifier {
@@ -155,7 +158,14 @@ export const applyModifier = (data: MeshData, mod: Modifier, o: Obj, ctx: EvalCo
 
 function modified(data: MeshData, mod: Modifier, o: Obj, ctx: EvalContext): MeshData {
   const t = MODIFIERS.get(mod.type);
-  if (!t) return data;
+  // From a file: a script can set neither
+  const kept = (what: string) => evalNotes.add(`Warning: this bpy does not work out ${what} of "${o.name}": it is kept in the .blend file, and shows in Blender.`);
+  if (!t) {
+    kept(`the modifier "${mod.name}" (${mod.type})`);
+    return data;
+  }
+  const other = Object.keys(t.fixed).filter((k) => mod.settings.has(k) && (mod.settings.get(k) instanceof ID || JSON.stringify(mod.settings.get(k)) !== JSON.stringify(MODIFIER_RNA[mod.type]?.[k]?.d)));
+  if (other.length) kept(`${other.join(', ')} of the modifier "${mod.name}" (${mod.type})`);
   const refuse = (what: string, then: string) => unsupported(`The ${MODIFIER_NAMES[mod.type]} modifier on a mesh with ${what}`, `Apply the modifier first (bpy.ops.object.modifier_apply), then ${then}.`);
   if (t.colors && data.colors.some((c) => t.colors === 'none' || c.v.some((x, i) => x !== c.v[i % 4]))) throw refuse('several vertex colors', 'add the colors');
   if (t.groups && data.groups.some((g) => g.w.some((w) => w >= 0))) throw refuse('vertex groups', 'make the groups');

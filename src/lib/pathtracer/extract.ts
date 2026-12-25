@@ -1,31 +1,41 @@
 // From a three.js scene to the scene description. Nothing of three.js is imported, not even its types: what is read
 // of its objects is written down here, so the path tracer does not depend on a version of it.
 //
-// Read: meshes (positions, normals, two sets of uvs, the colours of vertices, the index, material groups;
+// Read: meshes (positions, normals, uvs, the colours of vertices, the index, material groups;
 // a skinned or morphed mesh as it is posed now; an InstancedMesh's copies and their colours), world matrices, and of a
 // material its color, metalness, roughness, emissive color and intensity, specularIntensity and specularColor, ior, clearcoat and its roughness, sheen with its colour and roughness, iridescence with its film's index and thickness, anisotropy and its rotation, dispersion, the volume (thickness, attenuation), alphaTest, opacity and
 // the maps for color, normal, roughness and metalness, emission and each of those layers (the clear coat's normal
 // map too), and its side; diffuse transmission and scattering as gltf-plugins.ts leaves them in userData; an unlit
-// material (MeshBasicMaterial) as a surface that only emits its colour; point, spot and directional
-// lights (a point or spot light's decay is taken as 2, which is three.js's default; a directional light is given the
+// material (MeshBasicMaterial) as a surface that only emits its colour, times its vertices'; point, spot and directional
+// lights (a point or spot light's decay is taken as 2, which is three.js's default, and its `radius`, where it
+// has one, as its size; a directional light is given the
 // sun's size, ExtractOptions.sunAngle) and rectangular area lights.
 //
-// Of a three.js Scene: its environment (an equirectangular texture of floats, half floats or bytes, RGB or RGBA,
-// times environmentIntensity, turned by environmentRotation), its background (a colour, or such a texture times
-// backgroundIntensity, turned by backgroundRotation) and its fog (FogExp2 only). A picture of one colour becomes that
-// colour. What is not read is left out, never refused: a cube texture or a render target (a PMREM's, which lives on
-// the GPU only) as the environment leaves the `environment` colour given to extractScene; as the background, the
-// camera sees the environment. A scene without a background shows the environment (three.js shows the renderer's
-// clear colour, which the scene does not hold). backgroundBlurriness is not read: the background is sharp. A linear
-// Fog (near, far) is not read: it has no physical counterpart.
+// Of a three.js Scene: its environment (an equirectangular texture or a cube texture of floats, half floats or bytes,
+// RGB or RGBA, times environmentIntensity, turned by environmentRotation), its background (a colour, or such a texture
+// times backgroundIntensity, turned by backgroundRotation) and its fog (FogExp2 only). A cube texture is made an
+// equirectangular picture. A picture of one colour becomes that colour. A scene without a background shows the
+// environment (three.js shows the renderer's clear colour, which the scene does not hold).
 //
 // Of a camera: three-gpu-pathtracer's PhysicalCamera's lens (bokehSize, focusDistance), round whatever its blades
 // and anamorphic ratio; a plain PerspectiveCamera has no lens (its `focus` is for stereo only).
 //
-// Not read yet: a third set of uvs (a texture on it is refused), the colours of the vertices of an unlit mesh.
-// Points and lines are not drawn.
+// Refused: a material that reads more than two sets of uvs. A mesh has room for two (scene.ts): the two that its
+// material reads, of three.js's four.
+//
+// Left out, and told to onLeftOut:
+// - points and lines: they have no size in the scene
+// - sprites; ambient and hemisphere lights and light probes (light from nowhere: the environment is the scene's)
+// - a bump map, a displacement map and an alpha map
+// - a texture whose image cannot be read
+// - an environment or a background whose picture cannot be read, such as a render target (a PMREM's), which lives on
+//   the GPU only. Without the environment's the scene is lit by the `environment` colour given to extractScene; without
+//   the background's the camera sees the environment
+// - backgroundBlurriness: the background is sharp
+// - a linear Fog (near, far): it has no physical counterpart
+// Not needed, and not told: an occlusion map and a light map (the paths find both), a material's own envMap.
 import type { AreaLight, Camera, EnvironmentMap, Instance, Material, Mesh, PunctualLight, Rotation, Scene, Texture, Wrap } from './scene.ts';
-import type { Vec3 } from './vec.ts';
+import { at, type Vec3 } from './vec.ts';
 
 interface AttributeLike {
   count: number;
@@ -170,13 +180,14 @@ interface ColorLike {
 }
 
 interface TextureLike {
+  name?: string;
   image?: unknown;
   /** Counted up when the image changes (three.js: needsUpdate) */
   version?: number;
   wrapS?: number;
   wrapT?: number;
   flipY?: boolean;
-  /** The set of uvs it is read with: the first (0) or the second (1) */
+  /** The set of uvs it is read with: its place in UV_SETS */
   channel?: number;
   /** Where it is read for a (u, v): by offset, repeat, rotation and center, or by `matrix` when three.js is told not to make that from them */
   offset?: { x: number; y: number };
@@ -185,6 +196,23 @@ interface TextureLike {
   center?: { x: number; y: number };
   matrixAutoUpdate?: boolean;
   matrix?: { elements: ArrayLike<number> };
+}
+
+/** The attributes three.js keeps a geometry's sets of uvs in, by a texture's channel */
+const UV_SETS = ['uv', 'uv1', 'uv2', 'uv3'];
+
+/** The channels a mesh's first and second set of uvs are taken from */
+type UvPair = readonly [number, number];
+
+/** The two sets of uvs that hold every channel a material reads; the first two where those do */
+function uvPair(channels: Set<number>): UvPair {
+  const read = [...channels].sort((a, b) => a - b);
+  const unknown = read.find((channel) => UV_SETS[channel] === undefined);
+  if (unknown !== undefined) throw new Error(`A texture read with the uvs of set ${unknown} is not supported: three.js has the sets 0 to ${UV_SETS.length - 1}`);
+  if (read.length > 2) throw new Error(`A material that reads the uvs of sets ${read.join(', ')} is not supported: it can read two sets`);
+  const [first = 0, second] = read;
+  if (second === undefined) return first > 1 ? [0, first] : [0, 1];
+  return [first, second];
 }
 
 /** A texture's transform as three.js makes it (Matrix3.setUvTransform), or none when it changes nothing */
@@ -216,7 +244,13 @@ function sameTexture(a: TextureLike | null | undefined, b: TextureLike | null | 
   return placed && a.image === b.image && (a.wrapS ?? 1001) === (b.wrapS ?? 1001) && (a.wrapT ?? 1001) === (b.wrapT ?? 1001) && (a.flipY ?? false) === (b.flipY ?? false) && (a.channel ?? 0) === (b.channel ?? 0);
 }
 
+/** Maps a material may have that are not read */
+const UNREAD_MAPS = ['bumpMap', 'displacementMap', 'alphaMap'] as const;
+
 interface MaterialLike {
+  bumpMap?: unknown;
+  displacementMap?: unknown;
+  alphaMap?: unknown;
   /** Unlit (glTF's KHR_materials_unlit): color times map, whatever the light */
   isMeshBasicMaterial?: boolean;
   /** three.js's numbers: 0 the front only, 1 the back only, 2 both. Without it: both. */
@@ -287,8 +321,16 @@ interface MaterialLike {
 }
 
 export interface ObjectLike {
+  name?: string;
   visible?: boolean;
   isMesh?: boolean;
+  isPoints?: boolean;
+  isSprite?: boolean;
+  isAmbientLight?: boolean;
+  isHemisphereLight?: boolean;
+  isLightProbe?: boolean;
+  /** Of a Line, a LineSegments and a LineLoop */
+  isLine?: boolean;
   geometry?: GeometryLike;
   material?: MaterialLike | MaterialLike[];
   matrixWorld: MatrixLike;
@@ -318,6 +360,8 @@ export interface ObjectLike {
   intensity?: number;
   /** Where a point or spot light's light ends; 0: nowhere */
   distance?: number;
+  /** A point or spot light's size (three-gpu-pathtracer's PhysicalSpotLight has it; three.js's own lights have none) */
+  radius?: number;
   /** A spot light's half angle, and the part of it over which the light fades out at the edge */
   angle?: number;
   penumbra?: number;
@@ -331,8 +375,9 @@ export interface ObjectLike {
   background?: (SkyTextureLike & { isColor?: boolean; r?: number; g?: number; b?: number }) | null;
   backgroundIntensity?: number;
   backgroundRotation?: EulerLike;
-  /** FogExp2 is read; a linear Fog (isFog without isFogExp2) is not */
-  fog?: { isFogExp2?: boolean; density?: number; color: ColorLike } | null;
+  backgroundBlurriness?: number;
+  /** FogExp2 (isFogExp2) is read; a linear Fog (isFog) is not */
+  fog?: { name?: string; isFog?: boolean; isFogExp2?: boolean; density?: number; color: ColorLike } | null;
 }
 
 /** three.js's Euler: turned about x, y and z by these angles, in this order (as Matrix4.makeRotationFromEuler has it) */
@@ -345,10 +390,11 @@ interface EulerLike {
 
 /** A texture as a sky or a background */
 interface SkyTextureLike {
+  name?: string;
   isTexture?: boolean;
   isCubeTexture?: boolean;
   isRenderTargetTexture?: boolean;
-  /** A DataTexture's { data, width, height }, or a decoded image */
+  /** A DataTexture's { data, width, height }, or a decoded image; a cube texture's six of them, or six DataTextures */
   image?: unknown;
   version?: number;
   mapping?: number;
@@ -373,18 +419,26 @@ function fromHalf(bits: number): number {
 }
 
 /**
- * The picture of an equirectangular texture of three.js as EnvironmentMap has it (negative and NaN values as 0), or
- * null where it is not such a texture or its image cannot be read. three.js puts the first row of the image (turned
- * over first where flipY) at the bottom of the sky.
+ * The picture of an equirectangular or a cube texture of three.js as EnvironmentMap has it, or null where it is not
+ * such a texture or its image cannot be read
  */
 function skyPicture(source: SkyTextureLike, pixels: (image: unknown) => ImagePixels | null): EnvironmentMap | null {
-  return readOnce(skiesRead, source, '', [source.version, source.image, source.flipY ?? null, source.colorSpace ?? null, source.mapping ?? null], () => skyRead(source, pixels));
+  return readOnce(skiesRead, source, '', [source.version, source.image, source.flipY ?? null, source.colorSpace ?? null, source.mapping ?? null], () => {
+    if (!source.isTexture || source.isRenderTargetTexture) return null;
+    if (source.isCubeTexture) return cubeRead(source, pixels);
+    // three.js puts the first row of the image (turned over first where flipY) at the bottom of the sky
+    return EQUIRECTANGULAR.includes(source.mapping ?? 300) ? linearRead(source.image, source.colorSpace === 'srgb', !source.flipY, pixels) : null;
+  });
 }
 
-function skyRead(source: SkyTextureLike, pixels: (image: unknown) => ImagePixels | null): EnvironmentMap | null {
-  if (!source.isTexture || source.isCubeTexture || source.isRenderTargetTexture || !EQUIRECTANGULAR.includes(source.mapping ?? 300)) return null;
-  const image = source.image;
-  const srgb = source.colorSpace === 'srgb';
+/** The largest number a Float32Array holds */
+const LARGEST_FLOAT = (2 - 2 ** -23) * 2 ** 127;
+
+/**
+ * An image as linear r, g, b, its rows turned over where `over`: negative and NaN values as 0, an infinite one as the
+ * largest number there is, so that it can be weighed with others. Null where it cannot be read
+ */
+function linearRead(image: unknown, srgb: boolean, over: boolean, pixels: (image: unknown) => ImagePixels | null): EnvironmentMap | null {
   let read: { width: number; height: number; data: ArrayLike<number>; value: (stored: number) => number } | null = null;
   if (typeof image === 'object' && image !== null && 'data' in image && 'width' in image && 'height' in image && typeof image.width === 'number' && typeof image.height === 'number') {
     const { data, width, height } = image;
@@ -401,14 +455,89 @@ function skyRead(source: SkyTextureLike, pixels: (image: unknown) => ImagePixels
   if (channels !== 3 && channels !== 4) return null;
   const out = new Float32Array(width * height * 3);
   for (let y = 0; y < height; y++) {
-    const from = source.flipY ? y : height - 1 - y;
+    const from = over ? height - 1 - y : y;
     for (let x = 0; x < width; x++)
       for (let c = 0; c < 3; c++) {
         const v = value(data[(from * width + x) * channels + c] ?? 0);
-        out[(y * width + x) * 3 + c] = v > 0 ? v : 0;
+        out[(y * width + x) * 3 + c] = v > 0 ? Math.min(v, LARGEST_FLOAT) : 0;
       }
   }
   return { width, height, data: out };
+}
+
+/** The widest picture a cube texture is made into */
+const CUBE_WIDTH = 2048;
+
+/**
+ * The six faces of a cube texture as one equirectangular picture, four faces wide (at most CUBE_WIDTH). three.js looks
+ * up a cube texture with x turned around, as cube maps are left-handed: the second image (nx) is seen towards +x, the
+ * first towards -x. Within a face a direction is where WebGL's table for cube maps has it.
+ */
+function cubeRead(source: SkyTextureLike, pixels: (image: unknown) => ImagePixels | null): EnvironmentMap | null {
+  if (!Array.isArray(source.image) || source.image.length !== 6) return null;
+  const faces: Float32Array[] = [];
+  let size = 0;
+  for (const image of source.image.map((face: unknown) => (typeof face === 'object' && face !== null && 'image' in face ? face.image : face))) {
+    const face = linearRead(image, source.colorSpace === 'srgb', source.flipY ?? false, pixels);
+    if (!face || face.width !== face.height || (size > 0 && face.width !== size)) return null;
+    size = face.width;
+    faces.push(face.data);
+  }
+  const width = Math.min(size * 4, CUBE_WIDTH);
+  const height = width / 2;
+  const data = new Float32Array(width * height * 3);
+  // Where the faces are finer than the picture, a texel is the mean of `along` × `along` places in it
+  const along = Math.ceil((size * 4) / width);
+  const angles = Float64Array.from({ length: width * along }, (_, i) => ((i + 0.5) / (width * along) - 0.5) * 2 * Math.PI);
+  const cos = angles.map(Math.cos);
+  const sin = angles.map(Math.sin);
+  for (let row = 0; row < height * along; row++) {
+    const angle = ((row + 0.5) / (height * along)) * Math.PI;
+    const y = Math.cos(angle);
+    const level = Math.sin(angle);
+    for (let column = 0; column < width * along; column++) {
+      const x = -level * at(cos, column);
+      const z = level * at(sin, column);
+      const ax = Math.abs(x);
+      const ay = Math.abs(y);
+      const az = Math.abs(z);
+      // The face the direction meets, how far it goes along that face's axis, and where on the face it is (from -1 to
+      // 1, times that)
+      let face = z > 0 ? 4 : 5;
+      let reach = az;
+      let s = z > 0 ? x : -x;
+      let t = -y;
+      if (ax >= ay && ax >= az) {
+        face = x > 0 ? 0 : 1;
+        reach = ax;
+        s = x > 0 ? -z : z;
+      } else if (ay >= az) {
+        face = y > 0 ? 2 : 3;
+        reach = ay;
+        s = x;
+        t = y > 0 ? z : -z;
+      }
+      const from = faces[face];
+      if (!from) return null;
+      // Weighed from the four texels around it, within the face
+      const u = Math.min(Math.max(((s / reach + 1) / 2) * size - 0.5, 0), size - 1);
+      const v = Math.min(Math.max(((t / reach + 1) / 2) * size - 0.5, 0), size - 1);
+      const u0 = Math.floor(u);
+      const v0 = Math.floor(v);
+      const right = u0 < size - 1 ? 3 : 0;
+      const down = v0 < size - 1 ? size * 3 : 0;
+      const first = (v0 * size + u0) * 3;
+      const to = (Math.floor(row / along) * width + Math.floor(column / along)) * 3;
+      for (let c = 0; c < 3; c++) {
+        const a = at(from, first + c);
+        const b = at(from, first + down + c);
+        const above = a + (at(from, first + right + c) - a) * (u - u0);
+        const below = b + (at(from, first + down + right + c) - b) * (u - u0);
+        data[to + c] = at(data, to + c) + (above + (below - above) * (v - v0)) / (along * along);
+      }
+    }
+  }
+  return { width, height, data };
 }
 
 /** The one colour of a picture that is that colour everywhere */
@@ -459,8 +588,9 @@ const sameRotation = (p: Rotation | undefined, q: Rotation | undefined): boolean
  * The environment, background and fog of a three.js Scene (the head of this file says what is read), over a scene
  * whose `environment` is the colour to keep where `root` has no environment that is read
  */
-function readBackdrop(root: ObjectLike, scene: Scene, pixels: (image: unknown) => ImagePixels | null): void {
+function readBackdrop(root: ObjectLike, scene: Scene, pixels: (image: unknown) => ImagePixels | null, leaveOut: LeaveOut): void {
   const sky = root.environment ? skyPicture(root.environment, pixels) : null;
+  if (root.environment && !sky) leaveOut('environment', root.environment);
   const intensity = root.environmentIntensity ?? 1;
   const turn = rotationOf(root.environmentRotation);
   if (sky) {
@@ -486,13 +616,17 @@ function readBackdrop(root: ObjectLike, scene: Scene, pixels: (image: unknown) =
     const own = background === root.environment;
     // The environment's own picture, as bright and turned as the environment, is what the camera sees without a background
     const seen = own && scene.environmentMap === sky && strength === intensity && sameRotation(backgroundTurn, turn);
-    const picture = seen ? null : own ? sky : skyPicture(background, pixels);
+    const picture = own ? sky : skyPicture(background, pixels);
     const one = picture && oneColour(picture);
-    if (one) shown([one[0] * strength, one[1] * strength, one[2] * strength]);
-    else if (picture) {
-      scene.background = [strength, strength, strength];
-      scene.backgroundMap = picture;
-      if (backgroundTurn) scene.backgroundRotation = backgroundTurn;
+    if (!picture) leaveOut('background', background);
+    else if (one) shown([one[0] * strength, one[1] * strength, one[2] * strength]);
+    else {
+      if ((root.backgroundBlurriness ?? 0) > 0) leaveOut('backgroundBlurriness', background);
+      if (!seen) {
+        scene.background = [strength, strength, strength];
+        scene.backgroundMap = picture;
+        if (backgroundTurn) scene.backgroundRotation = backgroundTurn;
+      }
     }
   }
   // three.js's FogExp2 lets through exp(−(density·d)²) of what lies d away, a medium of extinction σ lets through
@@ -500,6 +634,7 @@ function readBackdrop(root: ObjectLike, scene: Scene, pixels: (image: unknown) =
   // blends towards, is the share of the light the medium scatters on.
   const fog = root.fog;
   if (fog?.isFogExp2 && (fog.density ?? 0) > 0) scene.fog = { density: fog.density ?? 0, color: [fog.color.r, fog.color.g, fog.color.b] };
+  else if (fog?.isFog) leaveOut('linearFog', fog);
 }
 
 /** r, g, b and alpha of a vertex; alpha 1 where the attribute has three numbers */
@@ -605,9 +740,20 @@ export function extractCamera(camera: CameraLike): Camera {
   return made;
 }
 
+/** Something of a three.js scene that is not in the scene made of it (the head of this file says why) */
+export interface LeftOut {
+  kind: 'points' | 'line' | 'sprite' | 'ambientLight' | 'map' | 'texture' | 'environment' | 'background' | 'backgroundBlurriness' | 'linearFog';
+  /** The name of the object, the texture or the fog, where it has one */
+  name?: string;
+}
+
+type LeaveOut = (kind: LeftOut['kind'], source: { name?: string }) => void;
+
 export interface ExtractOptions {
   /** A texture's image as bytes (readImage without it); a texture whose image it cannot give is left out */
   pixels?: (image: unknown) => ImagePixels | null;
+  /** Called for each thing that is left out, each time the scene is read */
+  onLeftOut?: (left: LeftOut) => void;
   /**
    * Keep each object an instance of its mesh, to move it later without preparing the scene again. Without it the
    * whole scene becomes one mesh in world space under one tree, which rays cross about three times as fast
@@ -625,23 +771,25 @@ export const SUN_ANGLE = (0.53 * Math.PI) / 180;
  * The scene under `root` (its world matrices up to date), lit by the environment `root` has where it is a three.js
  * Scene with one that is read, else by `environment` (radiance from every direction)
  */
-export function extractScene(root: ObjectLike, environment: Vec3, { pixels = readImage, instances = false, sunAngle = SUN_ANGLE }: ExtractOptions = {}): Scene {
+export function extractScene(root: ObjectLike, environment: Vec3, { pixels = readImage, onLeftOut, instances = false, sunAngle = SUN_ANGLE }: ExtractOptions = {}): Scene {
   const scene: Scene = { meshes: [], materials: [], instances: [], textures: [], environment };
-  readBackdrop(root, scene, pixels);
+  const leaveOut: LeaveOut = (kind, { name }) => onLeftOut?.(name ? { kind, name } : { kind });
+  readBackdrop(root, scene, pixels, leaveOut);
   const textures = scene.textures ?? [];
   // What was made of an object of three.js, so that what is shared there is shared here
   const meshesOf = new Map<GeometryLike, Map<string, number>>();
   // A material for each colour its InstancedMesh's copies multiply it by ('' for none)
   const materialOf = new Map<MaterialLike, Map<string, number>>();
-  const textureOf = new Map<TextureLike, number | undefined>();
+  // A texture for each of a mesh's two sets of uvs it is read with
+  const textureOf = [new Map<TextureLike, number | undefined>(), new Map<TextureLike, number | undefined>()] as const;
+  /** The two sets of uvs each material reads, by its number */
+  const uvPairs: UvPair[] = [];
 
-  const texture = (source: TextureLike): number | undefined => {
-    if (textureOf.has(source)) return textureOf.get(source);
-    // Reading it with another set would put it elsewhere on the surface without a word
-    const set = source.channel ?? 0;
-    if (set !== 0 && set !== 1) throw new Error(`A texture read with the uvs of set ${set} is not supported: only the first two sets of uvs are read`);
+  const textureIn = (source: TextureLike, pair: UvPair): number | undefined => {
+    const set = (source.channel ?? 0) === pair[1] ? 1 : 0;
+    if (textureOf[set].has(source)) return textureOf[set].get(source);
     const transform = uvTransform(source);
-    const entry = readOnce(texturesRead, source, '', [source.version, source.image, source.flipY ?? null, source.wrapS ?? null, source.wrapT ?? null, set, JSON.stringify(transform ?? null)], (): Texture | null => {
+    const entry = readOnce(texturesRead, source, `${set}`, [source.version, source.image, source.flipY ?? null, source.wrapS ?? null, source.wrapT ?? null, set, JSON.stringify(transform ?? null)], (): Texture | null => {
       const image = pixels(source.image);
       if (!image || image.width <= 0 || image.height <= 0) return null;
       const row = image.width * 4;
@@ -650,19 +798,15 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
       for (let y = 0; y < image.height; y++) data.set(image.data.subarray(y * row, (y + 1) * row), (source.flipY ? image.height - 1 - y : y) * row);
       return { width: image.width, height: image.height, data, wrapU: WRAPS[source.wrapS ?? 1001] ?? 'clamp', wrapV: WRAPS[source.wrapT ?? 1001] ?? 'clamp', ...(transform ? { transform } : {}), ...(set === 1 ? { set: 1 } : {}) };
     });
+    if (!entry) leaveOut('texture', source);
     const made = entry ? textures.push(entry) - 1 : undefined;
-    textureOf.set(source, made);
+    textureOf[set].set(source, made);
     return made;
   };
 
-  /** The material of `source`, its colour multiplied by `by` (an InstancedMesh's copy's colour) */
-  const material = (source: MaterialLike, by?: Vec3): number => {
-    const times = by?.some((c) => c !== 1) ? by : undefined;
-    const key = times ? times.join(' ') : '';
-    const known = materialOf.get(source)?.get(key);
-    if (known !== undefined) return known;
+  /** What `source` is, its colour multiplied by r, g and b, with the numbers `texture` gives the maps it reads */
+  const described = (source: MaterialLike, [r, g, b]: Vec3, texture: (map: TextureLike) => number | undefined): Material => {
     const color = source.color ?? { r: 1, g: 1, b: 1 };
-    const [r, g, b] = times ?? [1, 1, 1];
     const colour: Vec3 = [color.r * r, color.g * g, color.b * b];
     const emissive = source.emissive ?? { r: 0, g: 0, b: 0 };
     const intensity = source.emissiveIntensity ?? 1;
@@ -678,7 +822,7 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
     // An unlit surface shows its colour whatever the light: it emits it and reflects nothing; the map's alpha still
     // cuts it
     const made: Material = source.isMeshBasicMaterial
-      ? { baseColor: [0, 0, 0], metallic: 0, roughness: 1, specular: 0, emission: colour, emissiveTexture: shared.baseColorTexture, ...shared }
+      ? { baseColor: [0, 0, 0], metallic: 0, roughness: 1, specular: 0, emission: colour, emissiveTexture: shared.baseColorTexture, ...(source.vertexColors ? { emissionColored: true } : {}), ...shared }
       : {
           baseColor: colour,
           metallic: source.metalness ?? 0,
@@ -787,24 +931,45 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
     else if (source.side === 0 && !solid) made.side = 'front';
     // A surface of three.js emits on every side it has
     if ((source.side === 1 || source.side === 2 || (source.side === 0 && solid)) && made.emission.some((v) => v > 0)) made.emitsBothWays = true;
-    const index = scene.materials.push(made) - 1;
+    return made;
+  };
+
+  /** The material of `source`, its colour multiplied by `by` (an InstancedMesh's copy's colour) */
+  const material = (source: MaterialLike, by: Vec3 = [1, 1, 1]): number => {
+    const key = by.some((c) => c !== 1) ? by.join(' ') : '';
+    const known = materialOf.get(source)?.get(key);
+    if (known !== undefined) return known;
+    // First only to see which sets of uvs it reads; anisotropy runs along the first set's u, whatever its texture
+    const channels = new Set<number>();
+    const seen = described(source, by, (map) => {
+      channels.add(map.channel ?? 0);
+      return undefined;
+    });
+    if (seen.anisotropy) channels.add(0);
+    const pair = uvPair(channels);
+    const index = scene.materials.push(described(source, by, (map) => textureIn(map, pair))) - 1;
+    uvPairs[index] = pair;
     const tints = materialOf.get(source) ?? new Map<string, number>();
     tints.set(key, index);
     materialOf.set(source, tints);
     return index;
   };
 
-  /** The part of a geometry from index `start` on, `count` long, as a mesh (the whole geometry: group -1) */
-  const mesh = (geometry: GeometryLike, group: number, start: number, count: number, colored: boolean): number | undefined => {
-    const key = `${group} ${colored}`;
+  /** The sets of uvs of a geometry that a material reads */
+  const uvsFor = (geometry: GeometryLike, material: number): (AttributeLike | undefined)[] => (uvPairs[material] ?? [0, 1]).map((channel) => geometry.attributes[UV_SETS[channel] ?? '']);
+
+  /** The part of a geometry from index `start` on, `count` long, as a mesh for a material (the whole geometry: group -1) */
+  const mesh = (geometry: GeometryLike, group: number, start: number, count: number, colored: boolean, material: number): number | undefined => {
+    const key = `${group} ${colored} ${uvPairs[material]?.join(' ')}`;
     const known = meshesOf.get(geometry)?.get(key);
     if (known !== undefined) return known;
     const position = geometry.attributes.position;
     if (!position) return undefined;
-    const { normal, uv, uv1 } = geometry.attributes;
+    const { normal } = geometry.attributes;
+    const [uv, uv2] = uvsFor(geometry, material);
     const color = colored ? geometry.attributes.color : undefined;
     const index = geometry.index;
-    const stamp = [position, normal, uv, uv1, color, index].flatMap((attribute) => (attribute ? [attribute, attribute.version] : [null])).concat(start, count);
+    const stamp = [position, normal, uv, uv2, color, index].flatMap((attribute) => (attribute ? [attribute, attribute.version] : [null])).concat(start, count);
     const made = readOnce(meshesRead, geometry, key, stamp, (): Mesh => {
       const made: Mesh = { positions: new Float32Array(position.count * 3) };
       for (let i = 0; i < position.count; i++) made.positions.set([position.getX(i), position.getY(i), position.getZ(i)], i * 3);
@@ -817,9 +982,9 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
         // three.js's v is ours: both count from the row the image's data starts with, once flipY is undone above
         for (let i = 0; i < position.count; i++) made.uvs.set([uv.getX(i), uv.getY(i)], i * 2);
       }
-      if (uv1) {
+      if (uv2) {
         made.uvs2 = new Float32Array(position.count * 2);
-        for (let i = 0; i < position.count; i++) made.uvs2.set([uv1.getX(i), uv1.getY(i)], i * 2);
+        for (let i = 0; i < position.count; i++) made.uvs2.set([uv2.getX(i), uv2.getY(i)], i * 2);
       }
       if (color) {
         made.colors = new Float32Array(position.count * 4);
@@ -853,7 +1018,7 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
       const position = placeOf(object.matrixWorld);
       const towards = object.target ? placeOf(object.target.matrixWorld) : position;
       const direction: Vec3 = [towards[0] - position[0], towards[1] - position[1], towards[2] - position[2]];
-      const range = object.distance ? { range: object.distance } : {};
+      const range = { ...(object.distance ? { range: object.distance } : {}), ...(object.radius && object.radius > 0 ? { radius: object.radius } : {}) };
       if (object.isPointLight) lights.push({ kind: 'point', position, intensity: color, ...range });
       else if (object.isSpotLight) {
         const angle = object.angle ?? Math.PI / 3;
@@ -871,8 +1036,13 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
         radiance: [object.color.r * power, object.color.g * power, object.color.b * power]
       });
     }
+    if (object.isPoints) leaveOut('points', object);
+    if (object.isSprite) leaveOut('sprite', object);
+    if (object.isAmbientLight || object.isHemisphereLight || object.isLightProbe) leaveOut('ambientLight', object);
+    if (object.isLine) leaveOut('line', object);
     if (object.isMesh && object.geometry && object.material) {
       const geometry = posed(object, object.geometry);
+      for (const source of [object.material].flat()) for (const map of UNREAD_MAPS) if (source[map]) leaveOut('map', { name: map });
       // An InstancedMesh is drawn once for each of its matrices, after its own
       const copies = object.isInstancedMesh && object.instanceMatrix ? object.instanceMatrix.array : undefined;
       const colors = copies ? object.instanceColor : undefined;
@@ -902,7 +1072,7 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
 
   if (instances) {
     for (const { geometry, group, start, count, material: materialIndex, colored, matrix: e } of placed) {
-      const meshIndex = mesh(geometry, group, start, count, colored);
+      const meshIndex = mesh(geometry, group, start, count, colored, materialIndex);
       if (meshIndex === undefined) continue;
       // three.js holds a matrix column by column; ours is the upper three rows, row by row
       const instance: Instance = { mesh: meshIndex, material: materialIndex, transform: Float32Array.from({ length: 12 }, (_, i) => e[(i % 4) * 4 + Math.floor(i / 4)] ?? 0) };
@@ -921,7 +1091,7 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
   });
   const total = parts.reduce((sum, part) => sum + part.triangles, 0);
   const whole: Mesh & { positions: Float32Array; normals: Float32Array; uvs: Float32Array; materials: Uint32Array } = { positions: new Float32Array(total * 9), normals: new Float32Array(total * 9), uvs: new Float32Array(total * 6), materials: new Uint32Array(total) };
-  const uvs2 = parts.some((part) => part.geometry.attributes.uv1) ? new Float32Array(total * 6) : undefined;
+  const uvs2 = parts.some((part) => uvsFor(part.geometry, part.material)[1]) ? new Float32Array(total * 6) : undefined;
   const colors = parts.some((part) => part.colored && part.geometry.attributes.color) ? new Float32Array(total * 12).fill(1) : undefined;
   if (uvs2) whole.uvs2 = uvs2;
   if (colors) whole.colors = colors;
@@ -939,7 +1109,8 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
     // A matrix that mirrors turns a triangle's front to its back: two corners change places to keep it
     const mirrors = e0 * c0 + e1 * c1 + e2 * c2 < 0;
     const sign = mirrors ? -1 : 1;
-    const { normal, uv, uv1 } = geometry.attributes;
+    const { normal } = geometry.attributes;
+    const [uv, uv2] = uvsFor(geometry, materialIndex);
     const color = colored ? geometry.attributes.color : undefined;
     // (the arrays are written a number at a time: this loop is the page's own thread for every triangle of the scene)
     for (let t = 0; t < triangles; t++, triangle++) {
@@ -958,9 +1129,9 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
           uvs[triangle * 6 + k * 2] = uv.getX(v);
           uvs[triangle * 6 + k * 2 + 1] = uv.getY(v);
         }
-        if (uv1 && uvs2) {
-          uvs2[triangle * 6 + k * 2] = uv1.getX(v);
-          uvs2[triangle * 6 + k * 2 + 1] = uv1.getY(v);
+        if (uv2 && uvs2) {
+          uvs2[triangle * 6 + k * 2] = uv2.getX(v);
+          uvs2[triangle * 6 + k * 2 + 1] = uv2.getY(v);
         }
         if (color && colors) colors.set(colorOf(color, v), triangle * 12 + k * 4);
         if (normal) {

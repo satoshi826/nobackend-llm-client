@@ -69,6 +69,8 @@ export interface Material {
   side?: 'front' | 'back';
   /** Emission leaves the back as well, where the surface has that side */
   emitsBothWays?: boolean;
+  /** Emission is multiplied by the colours of the mesh's vertices (an unlit surface with them) */
+  emissionColored?: boolean;
   /** How strong the dielectric's shiny layer is (glTF's specular factor): 1 without it, 0 for a plain diffuse surface */
   specular?: number;
   /** The texture whose alpha multiplies specular */
@@ -253,6 +255,8 @@ export type PunctualLight =
       intensity: Vec3;
       /** Where its light ends, fading towards it (three.js's distance); without one it never ends */
       range?: number;
+      /** Its size: light leaves a ball of this radius, which softens its shadows (none or 0: a point). Rays do not see the ball. */
+      radius?: number;
     }
   | {
       kind: 'spot';
@@ -264,6 +268,8 @@ export type PunctualLight =
       cosOuter: number;
       cosInner: number;
       range?: number;
+      /** As a point light's */
+      radius?: number;
     }
   | {
       kind: 'directional';

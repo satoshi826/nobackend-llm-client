@@ -6,6 +6,7 @@
 // Once nothing changes, the frames are a shot's own render (shot.ts: its options, its guides), whose samples add up,
 // and what the frames before left counts for less and less beside it: from STILL_AT samples on the picture is the
 // shot's alone.
+import { aliveOn } from './gpu-lost.ts';
 import { History } from './gpu/history.ts';
 import { CAUSTIC_PATHS } from './gpu/light.ts';
 import type { Renderer } from './gpu/renderer.ts';
@@ -121,7 +122,7 @@ const SURFACES_AT = 4;
 /**
  * A live picture of that size on the renderer's canvas (Renderer.create with one), with picture.samples samples
  * added in each frame. cache: the cache of light of the frames that move (RenderOptions.cache; 'live': cells that go
- * on from frame to frame).
+ * on from frame to frame). A frame on a lost device ends with GpuLost.
  */
 export async function live(renderer: Renderer, picture: Picture, denoise: DenoiseOn, look: Look, cache: RenderOptions['cache'] = 'live', moving: { steps: number[]; target?: number; now?: () => number; caustics?: boolean } = { steps: MOVING_STEPS, target: FRAME_MS }): Promise<Live> {
   const history = await History.create(renderer.device, picture.width, picture.height);
@@ -132,7 +133,10 @@ export async function live(renderer: Renderer, picture: Picture, denoise: Denois
     })
   );
   const coarse = sizes.length > 0 ? { sizes, target: moving.target, now: moving.now ?? (() => performance.now()) } : undefined;
-  return liveWith(renderer, picture, denoise, look, history, (buffer) => buffer.destroy(), cache, coarse, moving.caustics ?? true);
+  const made = liveWith(renderer, picture, denoise, look, history, (buffer) => buffer.destroy(), cache, coarse, moving.caustics ?? true);
+  // A frame on a device that is lost ends with GpuLost: its caller makes a renderer and a live picture anew
+  const alive = aliveOn(renderer.device);
+  return { frame: (scene, camera) => alive(made.frame(scene, camera)), close: () => made.close() };
 }
 
 /** The live picture, with what draws its frames and what joins them given; drop lets a buffer go */

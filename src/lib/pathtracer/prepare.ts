@@ -325,9 +325,11 @@ const texturesOf = (material: Material): number[] =>
     (texture) => texture !== undefined
   );
 
-/** The sides emission leaves: 1 for the front, 2 for the back, added */
-const emittingSides = (material: Material): number =>
-  luminance(material.emission) > 0 ? (material.side !== 'back' ? 1 : 0) | (material.emitsBothWays && material.side !== 'front' ? 2 : 0) : 0;
+/** The sides emission leaves: 1 for the front, 2 for the back, added; 4 more where the vertices' colours multiply it */
+const emittingSides = (material: Material): number => {
+  const sides = luminance(material.emission) > 0 ? (material.side !== 'back' ? 1 : 0) | (material.emitsBothWays && material.side !== 'front' ? 2 : 0) : 0;
+  return sides && material.emissionColored ? sides | 4 : sides;
+};
 /**
  * Whether glass is a thin wall: light leaves it where it came in. At an index of 1 light does not bend: a thin wall
  * is the same, and has no direction that divides by zero.
@@ -960,7 +962,7 @@ function putPunctual(floats: Float32Array, words: Uint32Array, b: number, light:
   } else {
     // A point light shines every way: its cone has no edge
     const spot = light.kind === 'spot' ? light : undefined;
-    put(floats, b, PUNCTUAL, { position: light.position, direction: spot ? normalize(spot.direction) : [0, 0, 1], range: light.range ?? 0, cosOuter: spot ? spot.cosOuter : -2, cosInner: spot ? spot.cosInner : -2, intensity: light.intensity });
+    put(floats, b, PUNCTUAL, { position: light.position, radius: Math.max(light.radius ?? 0, 0), direction: spot ? normalize(spot.direction) : [0, 0, 1], range: light.range ?? 0, cosOuter: spot ? spot.cosOuter : -2, cosInner: spot ? spot.cosInner : -2, intensity: light.intensity });
   }
   words[b + PUNCTUAL.kind] = light.kind === 'directional' ? 2 : 1;
 }

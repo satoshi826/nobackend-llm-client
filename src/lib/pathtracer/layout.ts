@@ -62,7 +62,7 @@ export const MATERIAL = {
   attenuation: 16, transmission: 19,
   // ior: the index of refraction. thin, an integer: 1 for a thin wall, 2 for a pane. side: the one side the surface
   // has (1: the front, −1: the back, 0: both). emittingSides, an integer: the sides emission leaves (1: the front,
-  // 2: the back, added)
+  // 2: the back, added), and 4 added where the vertices' colours multiply it
   ior: 20, thin: 21, side: 22, emittingSides: 23,
   // clearcoat: the clear coat's strength
   specularColor: 24, clearcoat: 27,
@@ -113,7 +113,8 @@ export const EMITTER = {
 } as const;
 /** A point, spot or directional light (LIGHT_WORDS) */
 export const PUNCTUAL = {
-  position: 0,
+  // radius: of the ball its light leaves (0: a point; a directional light has disc)
+  position: 0, radius: 3,
   // The way it shines, and its range (0: none)
   direction: 4, range: 7,
   // The cosines of the cone's half angle and of the angle the light is whole inside (a point light: both −2). For a

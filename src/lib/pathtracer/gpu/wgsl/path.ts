@@ -117,14 +117,15 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     if (${has(FEATURE_PUNCTUAL)}) {
       let picked = punctualPick(pos, vec3f(0.0), true, random(key, index, dim + ${rng.DIM_LIGHT_V}u));
       if (picked.scale > 0.0) {
-        var wi = picked.light.wi;
+        let seen = lampSeen(picked, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u));
+        var wi = seen.xyz;
         var amount = picked.scale;
         if (picked.disc > 0.0) {
           // A sun with a size: a direction in its disc, weighed against finding it by the next direction (sunsSeen)
           wi = sunPoint(wi, picked.disc, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u));
           amount *= 2.0 / (2.0 - picked.disc) * powerHeuristic(0.5 / (PI * picked.disc), phase);
         }
-        (*lamps)[1] = Shadow(wi, picked.light.dist * (1.0 - 1e-4), (*path).throughput * phase * picked.light.irradiance * amount, segmentKey + 3u);
+        (*lamps)[1] = Shadow(wi, seen.w * (1.0 - 1e-4), (*path).throughput * phase * picked.light.irradiance * amount, segmentKey + 3u);
       }
     }
     (*path).direction = everyWay(random(key, index, dim + ${rng.DIM_BSDF_U}u), random(key, index, dim + ${rng.DIM_BSDF_V}u));
@@ -363,11 +364,12 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   // sun with a size shares it with the path's next direction (sunsSeen).
   if (${has(FEATURE_PUNCTUAL)}) {
     var picked = punctualPick(pos, ng, farSide, random(key, index, dim + ${rng.DIM_LIGHT_V}u));
-    var wi = picked.light.wi;
-    if (picked.disc > 0.0) {
-      wi = sunPoint(wi, picked.disc, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u));
-      if (!farSide && !(dot(wi, ng) > 0.0)) { picked.scale = 0.0; }
-    }
+    // (a lamp with a size: towards a point of it)
+    let seen = lampSeen(picked, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u));
+    var wi = seen.xyz;
+    picked.light.dist = seen.w;
+    if (picked.disc > 0.0) { wi = sunPoint(wi, picked.disc, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u)); }
+    if ((picked.disc > 0.0 || picked.radius > 0.0) && !farSide && !(dot(wi, ng) > 0.0)) { picked.scale = 0.0; }
     if (picked.disc > 0.0 && beam * 0.5 / (PI * picked.disc) > 1.0) {
       // A sun smaller than the beam, as the emitting triangle above
       if (picked.scale > 0.0) {

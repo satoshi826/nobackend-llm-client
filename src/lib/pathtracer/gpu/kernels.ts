@@ -42,7 +42,7 @@ export function builtFor(own: number, camera: Camera, options: RenderOptions): B
   const features = options.features === 'all' ? ALL_FEATURES | (own & caustics) : own;
   return {
     features: options.caustics === false ? features & ~caustics : features,
-    render: (options.cache === false ? 0 : RENDER.cache) | ((camera.lensRadius ?? 0) > 0 ? RENDER.lens : 0),
+    render: (options.cache === false ? 0 : RENDER.cache) | (options.cache === 'live' ? RENDER.live : 0) | ((camera.lensRadius ?? 0) > 0 ? RENDER.lens : 0) | (options.dispersion === false ? RENDER.whole : 0),
     comparing: (options.surface === 'mitsuba' ? COMPARING.mitsuba : 0) | (options.sampler === 'independent' ? COMPARING.independent : 0)
   };
 }
@@ -195,15 +195,15 @@ export class Kernels {
   }
 
   /**
-   * One kernel over `count` paths or pixels, a slice to a dispatch: the dispatches it took. One at a time: many
+   * One kernel over `count` paths or pixels from `first` on, a slice to a dispatch: the dispatches it took. One at a time: many
    * queued at once can lose the device.
    */
-  async inSlices(pipeline: GPUComputePipeline, groups: GPUBindGroup[], block: ArrayBuffer, count: number, slice: number): Promise<number> {
+  async inSlices(pipeline: GPUComputePipeline, groups: GPUBindGroup[], block: ArrayBuffer, count: number, slice: number, first = 0): Promise<number> {
     const { device } = this;
     const words = new Uint32Array(block);
     let dispatches = 0;
-    for (let sliceStart = 0; sliceStart < count; sliceStart += slice) {
-      const sliceCount = Math.min(slice, count - sliceStart);
+    for (let sliceStart = first; sliceStart < first + count; sliceStart += slice) {
+      const sliceCount = Math.min(slice, first + count - sliceStart);
       put(words, 0, PARAMS, { sliceStart, sliceCount });
       this.setParams(block);
       const encoder = device.createCommandEncoder();

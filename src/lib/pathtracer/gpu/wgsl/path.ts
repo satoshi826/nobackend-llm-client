@@ -263,7 +263,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     (*path).throughput /= 1.0 - chance;
     pane = true;
   }
-  if (${has(FEATURE_DISPERSION)}) {
+  if (${has(FEATURE_DISPERSION)} && !(${renders(RENDER.whole)})) {
     // Glass that bends colours apart: from the first such glass on, the path carries one wavelength, a row of
     // WAVELENGTHS picked alike, and takes its weight; each such glass bends it by its index there
     let spread = ${f32('sp.material', MATERIAL.dispersionSpread)};

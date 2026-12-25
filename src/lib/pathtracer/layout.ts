@@ -44,8 +44,9 @@ export const INSTANCE = {
   // World to object and object to world: the three rows of each, four numbers a row
   toObject: [0, 4, 8],
   toWorld: [12, 16, 20],
-  // Integers: the node its mesh's tree starts at, and the number of its material
-  root: 24, material: 25
+  // Integers: the node its mesh's tree starts at, the number of its material, and its own number as the scene lists
+  // the instances that have triangles (the same wherever it is: its place in the tree's order is not)
+  root: 24, material: 25, listed: 26
 } as const;
 
 /** A material: its numbers, and the textures that go with them */

@@ -98,9 +98,10 @@ export const has = (feature: number): string => `(FEATURES & ${feature}u) != 0u`
 /**
  * The bits of RENDER: what a render adds to its scene's features. lens: the camera has one (Camera.lensRadius).
  * cache: the render keeps the light that leaves rough surfaces, cell by cell of space, and a path that has scattered
- * widely ends at such a surface with the cell's light (RenderOptions.cache).
+ * widely ends at such a surface with the cell's light (RenderOptions.cache). live: its cells go on from render to
+ * render. whole: the eye's paths keep all colours through glass that bends them apart (RenderOptions.dispersion).
  */
-export const RENDER = { lens: 1, cache: 2 } as const;
+export const RENDER = { lens: 1, cache: 2, live: 4, whole: 8 } as const;
 /** The test of one. RENDER is set when the pipeline is made, as FEATURES is */
 export const renders = (bit: number): string => `(RENDER & ${bit}u) != 0u`;
 

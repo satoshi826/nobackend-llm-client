@@ -35,6 +35,8 @@ interface AttributeLike {
   getW?(index: number): number;
   /** Numbers for each vertex */
   itemSize?: number;
+  /** Counted up when its numbers change (three.js: needsUpdate) */
+  version?: number;
 }
 
 interface GeometryLike {
@@ -48,6 +50,32 @@ interface GeometryLike {
 
 interface MatrixLike {
   elements: ArrayLike<number>;
+}
+
+// What was made of an object of three.js when it was last read is given again, the very object, as long as
+// something still holds it and the source says it has not changed: a scene read again after a thing has moved then
+// has the meshes, textures and pictures it had, and is made ready without them (preparing.ts).
+type Read<M extends object> = WeakMap<object, Map<string, { stamp: unknown[]; made: WeakRef<M> }>>;
+const meshesRead: Read<Mesh> = new WeakMap();
+const texturesRead: Read<Texture> = new WeakMap();
+const skiesRead: Read<EnvironmentMap> = new WeakMap();
+
+/**
+ * What `make` makes of `source` (`key`: which of the things made of it), or what it made before where `stamp` is as
+ * it was then. A stamp with a version that is not a number tells nothing: made anew
+ */
+function readOnce<M extends object>(read: Read<M>, source: object, key: string, stamp: unknown[], make: () => M | null): M | null {
+  const told = stamp.every((value) => value !== undefined);
+  const known = told ? read.get(source)?.get(key) : undefined;
+  const before = known && known.stamp.length === stamp.length && known.stamp.every((value, i) => value === stamp[i]) ? known.made.deref() : undefined;
+  if (before) return before;
+  const made = make();
+  if (made && told) {
+    const all = read.get(source) ?? new Map<string, { stamp: unknown[]; made: WeakRef<M> }>();
+    all.set(key, { stamp, made: new WeakRef(made) });
+    read.set(source, all);
+  }
+  return made;
 }
 
 /** Three numbers for each vertex, as an attribute */
@@ -143,6 +171,8 @@ interface ColorLike {
 
 interface TextureLike {
   image?: unknown;
+  /** Counted up when the image changes (three.js: needsUpdate) */
+  version?: number;
   wrapS?: number;
   wrapT?: number;
   flipY?: boolean;
@@ -320,6 +350,7 @@ interface SkyTextureLike {
   isRenderTargetTexture?: boolean;
   /** A DataTexture's { data, width, height }, or a decoded image */
   image?: unknown;
+  version?: number;
   mapping?: number;
   flipY?: boolean;
   colorSpace?: string;
@@ -347,6 +378,10 @@ function fromHalf(bits: number): number {
  * over first where flipY) at the bottom of the sky.
  */
 function skyPicture(source: SkyTextureLike, pixels: (image: unknown) => ImagePixels | null): EnvironmentMap | null {
+  return readOnce(skiesRead, source, '', [source.version, source.image, source.flipY ?? null, source.colorSpace ?? null, source.mapping ?? null], () => skyRead(source, pixels));
+}
+
+function skyRead(source: SkyTextureLike, pixels: (image: unknown) => ImagePixels | null): EnvironmentMap | null {
   if (!source.isTexture || source.isCubeTexture || source.isRenderTargetTexture || !EQUIRECTANGULAR.includes(source.mapping ?? 300)) return null;
   const image = source.image;
   const srgb = source.colorSpace === 'srgb';
@@ -605,19 +640,17 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
     // Reading it with another set would put it elsewhere on the surface without a word
     const set = source.channel ?? 0;
     if (set !== 0 && set !== 1) throw new Error(`A texture read with the uvs of set ${set} is not supported: only the first two sets of uvs are read`);
-    const image = pixels(source.image);
-    let made: number | undefined;
-    if (image && image.width > 0 && image.height > 0) {
+    const transform = uvTransform(source);
+    const entry = readOnce(texturesRead, source, '', [source.version, source.image, source.flipY ?? null, source.wrapS ?? null, source.wrapT ?? null, set, JSON.stringify(transform ?? null)], (): Texture | null => {
+      const image = pixels(source.image);
+      if (!image || image.width <= 0 || image.height <= 0) return null;
       const row = image.width * 4;
       const data = new Uint8Array(row * image.height);
       // Our v runs down from the image's top row; with flipY three.js's runs up from its bottom row
       for (let y = 0; y < image.height; y++) data.set(image.data.subarray(y * row, (y + 1) * row), (source.flipY ? image.height - 1 - y : y) * row);
-      const entry: Texture = { width: image.width, height: image.height, data, wrapU: WRAPS[source.wrapS ?? 1001] ?? 'clamp', wrapV: WRAPS[source.wrapT ?? 1001] ?? 'clamp' };
-      const transform = uvTransform(source);
-      if (transform) entry.transform = transform;
-      if (set === 1) entry.set = 1;
-      made = textures.push(entry) - 1;
-    }
+      return { width: image.width, height: image.height, data, wrapU: WRAPS[source.wrapS ?? 1001] ?? 'clamp', wrapV: WRAPS[source.wrapT ?? 1001] ?? 'clamp', ...(transform ? { transform } : {}), ...(set === 1 ? { set: 1 } : {}) };
+    });
+    const made = entry ? textures.push(entry) - 1 : undefined;
     textureOf.set(source, made);
     return made;
   };
@@ -770,30 +803,35 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
     if (!position) return undefined;
     const { normal, uv, uv1 } = geometry.attributes;
     const color = colored ? geometry.attributes.color : undefined;
-    const made: Mesh = { positions: new Float32Array(position.count * 3) };
-    for (let i = 0; i < position.count; i++) made.positions.set([position.getX(i), position.getY(i), position.getZ(i)], i * 3);
-    if (normal) {
-      made.normals = new Float32Array(position.count * 3);
-      for (let i = 0; i < position.count; i++) made.normals.set([normal.getX(i), normal.getY(i), normal.getZ(i)], i * 3);
-    }
-    if (uv) {
-      made.uvs = new Float32Array(position.count * 2);
-      // three.js's v is ours: both count from the row the image's data starts with, once flipY is undone above
-      for (let i = 0; i < position.count; i++) made.uvs.set([uv.getX(i), uv.getY(i)], i * 2);
-    }
-    if (uv1) {
-      made.uvs2 = new Float32Array(position.count * 2);
-      for (let i = 0; i < position.count; i++) made.uvs2.set([uv1.getX(i), uv1.getY(i)], i * 2);
-    }
-    if (color) {
-      made.colors = new Float32Array(position.count * 4);
-      for (let i = 0; i < position.count; i++) made.colors.set(colorOf(color, i), i * 4);
-    }
     const index = geometry.index;
-    const end = Math.min(start + count, index ? index.count : position.count);
-    const triangles = Math.max(0, Math.floor((end - start) / 3));
-    made.indices = new Uint32Array(triangles * 3);
-    for (let i = 0; i < triangles * 3; i++) made.indices[i] = index ? index.getX(start + i) : start + i;
+    const stamp = [position, normal, uv, uv1, color, index].flatMap((attribute) => (attribute ? [attribute, attribute.version] : [null])).concat(start, count);
+    const made = readOnce(meshesRead, geometry, key, stamp, (): Mesh => {
+      const made: Mesh = { positions: new Float32Array(position.count * 3) };
+      for (let i = 0; i < position.count; i++) made.positions.set([position.getX(i), position.getY(i), position.getZ(i)], i * 3);
+      if (normal) {
+        made.normals = new Float32Array(position.count * 3);
+        for (let i = 0; i < position.count; i++) made.normals.set([normal.getX(i), normal.getY(i), normal.getZ(i)], i * 3);
+      }
+      if (uv) {
+        made.uvs = new Float32Array(position.count * 2);
+        // three.js's v is ours: both count from the row the image's data starts with, once flipY is undone above
+        for (let i = 0; i < position.count; i++) made.uvs.set([uv.getX(i), uv.getY(i)], i * 2);
+      }
+      if (uv1) {
+        made.uvs2 = new Float32Array(position.count * 2);
+        for (let i = 0; i < position.count; i++) made.uvs2.set([uv1.getX(i), uv1.getY(i)], i * 2);
+      }
+      if (color) {
+        made.colors = new Float32Array(position.count * 4);
+        for (let i = 0; i < position.count; i++) made.colors.set(colorOf(color, i), i * 4);
+      }
+      const end = Math.min(start + count, index ? index.count : position.count);
+      const triangles = Math.max(0, Math.floor((end - start) / 3));
+      made.indices = new Uint32Array(triangles * 3);
+      for (let i = 0; i < triangles * 3; i++) made.indices[i] = index ? index.getX(start + i) : start + i;
+      return made;
+    });
+    if (!made) return undefined;
     const at = scene.meshes.push(made) - 1;
     const parts = meshesOf.get(geometry) ?? new Map<string, number>();
     parts.set(key, at);

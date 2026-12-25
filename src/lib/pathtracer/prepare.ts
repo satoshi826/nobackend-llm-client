@@ -6,8 +6,9 @@
 //   nodes       the tree over the instances (root: node 0), then one tree for each mesh over its triangles
 //   triangles   corners in the mesh's space, in the order the mesh's tree holds the triangles
 //   attributes  what shading reads at a hit, for each triangle in the same order (the corners' normals and uvs)
-//   tables      a header, then the instances (in their tree's order), the materials, the lights, the textures,
-//               what the microfacets send back (albedo.ts) and what only some scenes have (writeTables)
+//   tables      a header, then the instances (in their tree's order), the materials, the lights, the textures'
+//               records and what else changes when a thing moves (the head); then what the scene's parts alone
+//               decide: what the microfacets send back (albedo.ts), the sky's table, the pictures (writeTables)
 // Every record is a multiple of four 32-bit words; layout.ts says what each holds. The textures' pixels are apart, one
 // layer for each texture, all layers as large as the largest texture (a texture fills its layer from the top left).
 //
@@ -15,8 +16,8 @@
 // (sceneFeatures), what a material's numbers say, then the stages in their order, and last how the tables are read
 // back. The first three buffers are made in geometry.ts.
 import { ALBEDO_SIZE, ALBEDO_WORDS, albedoTable, glassTable } from './albedo.ts';
-import { environmentTable, pictureTable } from './environment.ts';
-import { buildGeometry, type Geometry, type Placed, prepareMeshes, type PreparedMesh, worldTriangles } from './geometry.ts';
+import { environmentTable, pictureOf, pictureTable } from './environment.ts';
+import { joinMeshes, type Placed, placeMeshes, type Placing, prepareMeshes, type PreparedMesh, worldTriangles } from './geometry.ts';
 import { BACKDROP, BACKDROP_WORDS, BALLS, BALL_WORDS, EMITTER, EXTRA_WORDS, FOG, FOG_WORDS, HEADER, HEADER_WORDS, INSTANCE, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL, MATERIAL_WORDS, PUNCTUAL, TEXTURE, TEXTURE_WORDS, TRIANGLE, TRIANGLE_WORDS, put } from './layout.ts';
 import type { AreaLight, Material, PunctualLight, Rotation, Scene, Texture, Wrap } from './scene.ts';
 import { add, at, cross, dot, length, normalize, scale, sub, type Vec3 } from './vec.ts';
@@ -28,6 +29,8 @@ export interface PreparedScene {
   rest?: Float32Array;
   attributes: Float32Array;
   tables: ArrayBuffer;
+  /** The bytes of the tables, from their start, that hold what changes when a thing moves, a light or a material changes */
+  head: number;
   textures: TexturePixels;
   /** The FEATURE_ bits of what the scene uses */
   features: number;
@@ -47,18 +50,59 @@ export interface TexturePixels {
   data: Uint8Array;
 }
 
-export function prepareScene(scene: Scene): PreparedScene {
-  const meshes = prepareMeshes(scene.meshes);
-  checkScene(scene, meshes);
-  const geometry = buildGeometry(meshes, scene.instances);
-  const emitters = emittingTriangles(geometry.instances, scene.materials, scene.areaLights ?? []);
-  const sky = scene.environmentMap && environmentTable(scene.environmentMap);
-  const links = findLinks(scene, geometry.asListed, emitters, sky);
-  const features = sceneFeatures(scene, geometry.instances, links);
-  const tables = writeTables(scene, geometry, emitters, sky, links, features);
-  const textures = texturePixels(scene.textures ?? []);
-  const solids = (features & FEATURE_WITHIN) !== 0 ? solidsBox(scene, geometry.asListed) : undefined;
-  return { nodes: geometry.nodes, triangles: geometry.triangles, rest: geometry.rest, attributes: geometry.attributes, tables, textures, features, links: links.balls, tried: links.tried, ...(solids ? { solids } : {}) };
+/**
+ * What a scene's meshes and pictures give, wherever its things are: all of a scene's making ready that takes long.
+ * The sky's table and the background's picture where the scene has them (environmentMap, backgroundMap).
+ */
+export interface SceneParts {
+  meshes: PreparedMesh[];
+  sky?: SkyTable;
+  picture?: ArrayBuffer;
+}
+
+export function sceneParts(scene: Scene): SceneParts {
+  return { meshes: prepareMeshes(scene.meshes), ...skyParts(scene) };
+}
+
+/** What a scene's sky and its background's picture give; `sky`, `picture`: those at hand, which are the scene's */
+export function skyParts(scene: Scene, sky = scene.environmentMap && environmentTable(scene.environmentMap), picture?: ArrayBuffer): Pick<SceneParts, 'sky' | 'picture'> {
+  // (a background that is the sky's own map has the texels of its table)
+  const seen = picture ?? (scene.backgroundMap && (sky && scene.backgroundMap === scene.environmentMap ? pictureOf(sky.table) : pictureTable(scene.backgroundMap)));
+  return { ...(sky ? { sky } : {}), ...(seen ? { picture: seen } : {}) };
+}
+
+/**
+ * What of a prepared scene changes when its things move, its lights or its materials change (`nodes`: the tree over
+ * the instances alone): the meshes' trees, the triangles, their attributes and the textures' pixels stay
+ */
+export type PlacedScene = Omit<PreparedScene, 'triangles' | 'rest' | 'attributes' | 'textures'>;
+
+/** The bytes of the tables of a scene that was placed, and of their head (PreparedScene.head) */
+export interface TablesKept {
+  bytes: number;
+  head: number;
+}
+
+/**
+ * That of a scene whose parts are at hand: of the scene only what its meshes' arrays, its textures' pixels and its
+ * pictures do not hold is read, so a scene without them serves (preparing.ts). kept: the tables of a scene placed
+ * over the same parts, which the caller still has; where these come out as long, with as long a head, they are
+ * the same after the head, and `tables` is the head alone.
+ */
+export function placeScene(scene: Scene, parts: SceneParts, kept?: TablesKept): PlacedScene {
+  checkScene(scene, parts.meshes);
+  const placing = placeMeshes(parts.meshes, scene.instances);
+  const emitters = emittingTriangles(placing.instances, scene.materials, scene.areaLights ?? []);
+  const links = findLinks(scene, placing.asListed, emitters, parts.sky);
+  const features = sceneFeatures(scene, parts, placing.instances, links);
+  const tables = writeTables(scene, parts, placing, emitters, links, features, kept);
+  const solids = (features & FEATURE_WITHIN) !== 0 ? solidsBox(scene, placing.asListed) : undefined;
+  return { nodes: placing.top, ...tables, features, links: links.balls, tried: links.tried, ...(solids ? { solids } : {}) };
+}
+
+export function prepareScene(scene: Scene, parts: SceneParts = sceneParts(scene)): PreparedScene {
+  const placed = placeScene(scene, parts);
+  return { ...placed, ...joinMeshes(parts.meshes, placed.nodes), textures: texturePixels(scene.textures ?? []) };
 }
 
 // ---- The features: what a scene can use that costs shader code. The renderer leaves out what the scene does not
@@ -145,33 +189,77 @@ export const ALL_FEATURES =
 const isSolid = (material: Material): boolean =>
   (material.transmission ?? 0) > 0 && !thinOf(material) && scatterStrength(material) === 0 && Number.isFinite(material.attenuationDistance ?? Infinity) && (material.attenuationColor ?? [1, 1, 1]).some((c) => c < 1);
 
-/** The box around the triangles of such materials: only a camera in it can be within one (gpu/kernels.ts paramsBlock) */
+/**
+ * Which of an instance's triangles are of the materials `wanted`, as a key: by its mesh's own materials and, for the
+ * triangles that name none, by the instance's
+ */
+const wantedKey = ({ mesh, material }: Placed, wanted: boolean[]): string => `${wanted[material] ? 1 : 0}${mesh.ownMaterials ? wanted.slice(0, mesh.lastMaterial + 1).map(Number).join('') : ''}`;
+
+/** An instance of the same mesh where the mesh is: its triangles in the mesh's own space */
+const unmoved = (instance: Placed): Placed => ({ ...instance, toWorld: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] });
+
+/** m (3 rows of 4) applied to the point at `from` of `points`, into `to` at `at` */
+function moveInto(m: ArrayLike<number>, points: Float64Array, from: number, to: Float64Array, at: number): void {
+  const x = points[from] ?? 0;
+  const y = points[from + 1] ?? 0;
+  const z = points[from + 2] ?? 0;
+  to[at] = (m[0] ?? 0) * x + (m[1] ?? 0) * y + (m[2] ?? 0) * z + (m[3] ?? 0);
+  to[at + 1] = (m[4] ?? 0) * x + (m[5] ?? 0) * y + (m[6] ?? 0) * z + (m[7] ?? 0);
+  to[at + 2] = (m[8] ?? 0) * x + (m[9] ?? 0) * y + (m[10] ?? 0) * z + (m[11] ?? 0);
+}
+
+// A mesh's box around its triangles of solid materials, in its own space (the eight corners; none: no such
+// triangle), found once for the mesh and for which of its materials are solid
+const solidCorners = new WeakMap<PreparedMesh, Map<string, Float64Array | null>>();
+
+/**
+ * The box around the triangles of such materials: only a camera in it can be within one (gpu/kernels.ts
+ * paramsBlock). Around each mesh's own box as its instance places it, which may be a little more.
+ */
 function solidsBox(scene: Scene, instances: Placed[]): number[] {
   const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
   const solid = scene.materials.map(isSolid);
+  const point = new Float64Array(3);
   for (const instance of instances) {
-    for (const { corners } of worldTriangles(instance, solid)) {
-      for (const point of corners) {
-        point.forEach((v, k) => {
-          box[k] = Math.min(box[k] ?? 0, v);
-          box[3 + k] = Math.max(box[3 + k] ?? 0, v);
-        });
+    const key = wantedKey(instance, solid);
+    const known = solidCorners.get(instance.mesh) ?? new Map<string, Float64Array | null>();
+    let corners = known.get(key);
+    if (corners === undefined) {
+      const own = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+      for (const triangle of worldTriangles(unmoved(instance), solid)) {
+        for (const corner of triangle.corners) {
+          corner.forEach((v, k) => {
+            own[k] = Math.min(own[k] ?? 0, v);
+            own[3 + k] = Math.max(own[3 + k] ?? 0, v);
+          });
+        }
       }
+      corners = at(own, 0) <= at(own, 3) ? Float64Array.from({ length: 24 }, (_, i) => at(own, (i % 3) + ((Math.floor(i / 3) >> (i % 3)) & 1 ? 3 : 0))) : null;
+      known.set(key, corners);
+      solidCorners.set(instance.mesh, known);
+    }
+    if (!corners) continue;
+    for (let c = 0; c < 24; c += 3) {
+      moveInto(instance.toWorld, corners, c, point, 0);
+      point.forEach((v, k) => {
+        box[k] = Math.min(box[k] ?? 0, v);
+        box[3 + k] = Math.max(box[3 + k] ?? 0, v);
+      });
     }
   }
   return box;
 }
 
 /** The FEATURE_ bits of what a scene uses */
-function sceneFeatures(scene: Scene, instances: Placed[], links: Links): number {
+function sceneFeatures(scene: Scene, parts: SceneParts, instances: Placed[], links: Links): number {
   const textures = scene.textures ?? [];
   let features = 0;
   // What lights the scene and what the camera sees
-  if (scene.environmentMap) features |= FEATURE_ENVIRONMENT;
+  if (parts.sky) features |= FEATURE_ENVIRONMENT;
   if (scene.lights?.length) features |= FEATURE_PUNCTUAL;
   if (scene.areaLights?.length) features |= FEATURE_AREA;
-  if (scene.background || scene.backgroundMap) features |= FEATURE_BACKGROUND;
-  if (scene.environmentMap && scene.environmentRotation && scene.environmentRotation.some((x, i) => x !== UNTURNED[i])) features |= FEATURE_SKY_TURN;
+  if (scene.background || parts.picture) features |= FEATURE_BACKGROUND;
+  if (parts.sky && scene.environmentRotation && scene.environmentRotation.some((x, i) => x !== UNTURNED[i])) features |= FEATURE_SKY_TURN;
   if ((scene.fog?.density ?? 0) > 0) features |= FEATURE_FOG;
   // The materials, the meshes that have an instance, the textures
   for (const material of scene.materials) features |= materialFeatures(material, textures);
@@ -398,34 +486,148 @@ interface Links {
   tried: boolean;
 }
 
-/**
- * The triangles whose material is a link (causticLink), in balls, where the light's kernel covers a lamp: a point,
- * spot or directional light, the surfaces that emit or the environment map. `instances`: in the order the scene lists
- * them (ballsAround settles cuts that gain the same by the triangles' order).
- */
-function findLinks(scene: Scene, instances: Placed[], emitters: Emitter[], sky: SkyTable | undefined): Links {
-  const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  // The links' corners, nine numbers a triangle, in room that doubles
-  let corners = new Float64Array(9 * 1024);
-  let held = 0;
-  const isLink = scene.materials.map(causticLink);
-  for (const instance of instances) {
-    for (const triangle of worldTriangles(instance, isLink)) {
+// A mesh's triangles of link materials: their corners in the mesh's own space (nine numbers a triangle) and the
+// group each is in (cutInGroups), found once for the mesh and for which of its materials are links
+interface LinkGroups {
+  corners: Float64Array;
+  groupOf: Uint8Array;
+  groups: number;
+}
+const linkGroups = new WeakMap<PreparedMesh, Map<string, LinkGroups>>();
+
+function linkGroupsOf(instance: Placed, isLink: boolean[]): LinkGroups {
+  const key = wantedKey(instance, isLink);
+  const known = linkGroups.get(instance.mesh) ?? new Map<string, LinkGroups>();
+  let groups = known.get(key);
+  if (!groups) {
+    // The corners in room that doubles
+    let corners = new Float64Array(9 * 1024);
+    let held = 0;
+    for (const triangle of worldTriangles(unmoved(instance), isLink)) {
       if (held + 9 > corners.length) {
         const more = new Float64Array(corners.length * 2);
         more.set(corners);
         corners = more;
       }
-      for (const point of triangle.corners) {
-        for (let k = 0; k < 3; k++) {
-          const v = point[k] ?? 0;
-          corners[held++] = v;
-          box[k] = Math.min(box[k] ?? 0, v);
-          box[3 + k] = Math.max(box[3 + k] ?? 0, v);
-        }
+      for (const point of triangle.corners) for (let k = 0; k < 3; k++) corners[held++] = point[k] ?? 0;
+    }
+    corners = corners.slice(0, held);
+    groups = { corners, ...cutInGroups(corners, 3) };
+    known.set(key, groups);
+    linkGroups.set(instance.mesh, known);
+  }
+  return groups;
+}
+
+// The links as they were last placed, by which meshes' links are where: a scene whose links stay where they are,
+// while other things move, finds them here
+let placedLinks: { key: string; box: number[]; balls: () => [number, number, number, number][] } | undefined;
+const meshNumbers = new WeakMap<PreparedMesh, number>();
+let meshesNumbered = 0;
+
+/**
+ * The box around the links (min x y z, max x y z; least above greatest: none) and, when asked, the balls around
+ * their groups. Each mesh's links are cut into groups once, in its own space; where more than one instance has
+ * links, the scene's groups are cut from those, each by its box as it is placed. So no triangle is sorted again
+ * when a thing moves. `instances`: in the order the scene lists them (cutInGroups settles cuts that gain the same
+ * by the order).
+ */
+function placeLinks(instances: Placed[], isLink: boolean[]): { box: number[]; balls: () => [number, number, number, number][] } {
+  const linked = instances.flatMap((instance) => {
+    const groups = linkGroupsOf(instance, isLink);
+    return groups.groups > 0 ? [{ instance, ...groups }] : [];
+  });
+  const key = linked
+    .map(({ instance }) => {
+      const number = meshNumbers.get(instance.mesh) ?? meshesNumbered++;
+      meshNumbers.set(instance.mesh, number);
+      return `${number} ${wantedKey(instance, isLink)} ${Array.from(instance.toWorld).join(' ')}`;
+    })
+    .join('|');
+  if (placedLinks?.key === key) return placedLinks;
+
+  // The links' corners in world space, nine numbers a triangle, and the group each triangle is in: its mesh's
+  // groups, counted on from instance to instance. Each group's box, and the box of all.
+  const corners = new Float64Array(linked.reduce((sum, { corners: own }) => sum + own.length, 0));
+  let groupOf = new Uint32Array(corners.length / 9);
+  let groups = linked.reduce((sum, { groups: count }) => sum + count, 0);
+  const boxes = new Float64Array(groups * 6);
+  for (let g = 0; g < groups; g++) for (let k = 0; k < 6; k++) boxes[g * 6 + k] = k < 3 ? Infinity : -Infinity;
+  let held = 0;
+  let first = 0;
+  for (const { instance, corners: own, groupOf: within, groups: count } of linked) {
+    // (this loop and ballsOf's are all that grows with the triangles when a link moves: written out, no calls)
+    const m = Float64Array.from(instance.toWorld);
+    const [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11] = [m[0] ?? 0, m[1] ?? 0, m[2] ?? 0, m[3] ?? 0, m[4] ?? 0, m[5] ?? 0, m[6] ?? 0, m[7] ?? 0, m[8] ?? 0, m[9] ?? 0, m[10] ?? 0, m[11] ?? 0];
+    for (let t = 0; t < within.length; t++) {
+      const g = (first + (within[t] ?? 0)) * 6;
+      groupOf[held / 9 + t] = g / 6;
+      for (let c = t * 9; c < t * 9 + 9; c += 3) {
+        const x = own[c] ?? 0;
+        const y = own[c + 1] ?? 0;
+        const z = own[c + 2] ?? 0;
+        const wx = m0 * x + m1 * y + m2 * z + m3;
+        const wy = m4 * x + m5 * y + m6 * z + m7;
+        const wz = m8 * x + m9 * y + m10 * z + m11;
+        corners[held + c] = wx;
+        corners[held + c + 1] = wy;
+        corners[held + c + 2] = wz;
+        if (wx < (boxes[g] ?? 0)) boxes[g] = wx;
+        if (wy < (boxes[g + 1] ?? 0)) boxes[g + 1] = wy;
+        if (wz < (boxes[g + 2] ?? 0)) boxes[g + 2] = wz;
+        if (wx > (boxes[g + 3] ?? 0)) boxes[g + 3] = wx;
+        if (wy > (boxes[g + 4] ?? 0)) boxes[g + 4] = wy;
+        if (wz > (boxes[g + 5] ?? 0)) boxes[g + 5] = wz;
       }
     }
+    held += own.length;
+    first += count;
   }
+  const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (let g = 0; g < groups; g++) {
+    for (let k = 0; k < 3; k++) {
+      box[k] = Math.min(box[k] ?? 0, boxes[g * 6 + k] ?? 0);
+      box[3 + k] = Math.max(box[3 + k] ?? 0, boxes[g * 6 + 3 + k] ?? 0);
+    }
+  }
+  let joinedBoxes = boxes;
+  if (linked.length > 1) {
+    // The groups of the groups: each by the eight corners of its box
+    const points = Float64Array.from({ length: groups * 24 }, (_, i) => boxes[Math.floor(i / 24) * 6 + (i % 3) + ((Math.floor((i % 24) / 3) >> (i % 3)) & 1 ? 3 : 0)] ?? 0);
+    const joined = cutInGroups(points, 8);
+    joinedBoxes = new Float64Array(joined.groups * 6);
+    for (let g = 0; g < joined.groups; g++) for (let k = 0; k < 6; k++) joinedBoxes[g * 6 + k] = k < 3 ? Infinity : -Infinity;
+    for (let g = 0; g < groups; g++) {
+      const to = (joined.groupOf[g] ?? 0) * 6;
+      for (let k = 0; k < 3; k++) {
+        joinedBoxes[to + k] = Math.min(joinedBoxes[to + k] ?? 0, boxes[g * 6 + k] ?? 0);
+        joinedBoxes[to + 3 + k] = Math.max(joinedBoxes[to + 3 + k] ?? 0, boxes[g * 6 + 3 + k] ?? 0);
+      }
+    }
+    groupOf = groupOf.map((g) => joined.groupOf[g] ?? 0);
+    groups = joined.groups;
+  }
+  // (the corners are let go once the balls are made)
+  let grouped: { corners: Float64Array; groupOf: Uint32Array } | undefined = { corners, groupOf };
+  let balls: [number, number, number, number][] = [];
+  placedLinks = {
+    key,
+    box,
+    balls: () => {
+      if (grouped) balls = ballsOf(grouped.corners, grouped.groupOf, joinedBoxes);
+      grouped = undefined;
+      return balls;
+    }
+  };
+  return placedLinks;
+}
+
+/**
+ * The triangles whose material is a link (causticLink), in balls (placeLinks), where the light's kernel covers a
+ * lamp: a point, spot or directional light, the surfaces that emit or the environment map
+ */
+function findLinks(scene: Scene, instances: Placed[], emitters: Emitter[], sky: SkyTable | undefined): Links {
+  const { box, balls } = placeLinks(instances, scene.materials.map(causticLink));
   const half = [0, 1, 2].map((k) => (at(box, 3 + k) - at(box, k)) / 2);
   const middle: Vec3 = [at(box, 0) + at(half, 0), at(box, 1) + at(half, 1), at(box, 2) + at(half, 2)];
   // The solid angle the emitting triangles of each material fill from there: each one's area, turned and at its
@@ -443,25 +645,46 @@ function findLinks(scene: Scene, instances: Placed[], emitters: Emitter[], sky: 
   const covered = at(box, 0) <= at(box, 3) && (lamps || (scene.lights?.length ?? 0) > 0 || skyLamp);
   const discs = (scene.lights ?? []).map((light) => (light.kind === 'directional' ? 2 * Math.PI * (1 - Math.cos((light.angle ?? 0) / 2)) : 0));
   const tried = !skyLamp && [...(lamps ? lampAngles : []), ...discs].every((angle) => angle >= CAUSTIC_TRIED_ANGLE);
-  return { balls: covered ? ballsAround(corners.subarray(0, held)) : [], lamps, skyLamp, tried };
+  return { balls: covered ? balls() : [], lamps, skyLamp, tried };
 }
 
 /**
- * Balls around triangles (nine numbers each: the three corners), at most CAUSTIC_BALLS. The triangles are cut in two
- * by their middles along an axis, again and again where that makes the squares of the boxes' half diagonals add up to
- * less: from afar the solid angle a ball fills goes with its radius squared. A ball's centre is its box's, its radius
- * the distance to the farthest corner.
+ * Balls around triangles (nine numbers each: the three corners), at most CAUSTIC_BALLS: around each of the groups
+ * they are cut into (cutInGroups)
  */
 export function ballsAround(corners: Float64Array): [number, number, number, number][] {
-  const count = corners.length / 9;
-  // The triangles in the order of their middles along each axis (by the corners' sum: three times the middle)
+  const { groupOf, groups } = cutInGroups(corners, 3);
+  const boxes = new Float64Array(groups * 6);
+  for (let g = 0; g < groups; g++) for (let k = 0; k < 6; k++) boxes[g * 6 + k] = k < 3 ? Infinity : -Infinity;
+  for (let c = 0; c < corners.length; c++) {
+    const g = (groupOf[Math.floor(c / 9)] ?? 0) * 6;
+    boxes[g + (c % 3)] = Math.min(boxes[g + (c % 3)] ?? 0, corners[c] ?? 0);
+    boxes[g + 3 + (c % 3)] = Math.max(boxes[g + 3 + (c % 3)] ?? 0, corners[c] ?? 0);
+  }
+  return ballsOf(corners, groupOf, boxes);
+}
+
+/**
+ * Things, each `per` points (three numbers a point), in at most CAUSTIC_BALLS groups: the group of each. They are
+ * cut in two by their middles along an axis, again and again where that makes the squares of the boxes' half
+ * diagonals add up to less: from afar the solid angle a ball fills goes with its radius squared.
+ */
+function cutInGroups(points: Float64Array, per: number): { groupOf: Uint8Array; groups: number } {
+  const each = per * 3;
+  const count = points.length / each;
+  if (count === 0) return { groupOf: new Uint8Array(0), groups: 0 };
+  // The things in the order of their middles along each axis (by the points' sum: so many times the middle)
   const sums = new Float64Array(count);
   const orders = [0, 1, 2].map((k) => {
-    for (let t = 0; t < count; t++) sums[t] = (corners[t * 9 + k] ?? 0) + (corners[t * 9 + 3 + k] ?? 0) + (corners[t * 9 + 6 + k] ?? 0);
+    for (let t = 0; t < count; t++) {
+      let sum = 0;
+      for (let c = k; c < each; c += 3) sum += points[t * each + c] ?? 0;
+      sums[t] = sum;
+    }
     return inOrder(sums);
   });
-  // The group each triangle is in; and for the group being cut, its triangles in an axis' order, and the square of
-  // the box of the first i + 1 of them, for each i
+  // The group each thing is in; and for the group being cut, its things in an axis' order, and the square of the
+  // box of the first i + 1 of them, for each i
   const groupOf = new Uint8Array(count);
   const members = new Uint32Array(count);
   const before = new Float64Array(count);
@@ -472,15 +695,15 @@ export function ballsAround(corners: Float64Array): [number, number, number, num
   };
   const grow = (t: number): void => {
     for (let k = 0; k < 3; k++) {
-      for (let c = k; c < 9; c += 3) {
-        const v = corners[t * 9 + c] ?? 0;
+      for (let c = k; c < each; c += 3) {
+        const v = points[t * each + c] ?? 0;
         box[k] = Math.min(box[k] ?? 0, v);
         box[3 + k] = Math.max(box[3 + k] ?? 0, v);
       }
     }
   };
   const squared = (): number => (((box[3] ?? 0) - (box[0] ?? 0)) ** 2 + ((box[4] ?? 0) - (box[1] ?? 0)) ** 2 + ((box[5] ?? 0) - (box[2] ?? 0)) ** 2) / 4;
-  // A group's best cut: what it takes from the sum, and the triangles that go to a new group
+  // A group's best cut: what it takes from the sum, and the things that go to a new group
   const bestCut = (group: number): { gain: number; moved: Uint32Array } => {
     let best = 0;
     let moved = new Uint32Array(0);
@@ -522,32 +745,34 @@ export function ballsAround(corners: Float64Array): [number, number, number, num
     cuts[chosen] = bestCut(chosen);
     cuts.push(bestCut(cuts.length));
   }
-  // Each group's box, then the farthest corner from its centre
-  const boxes = new Float64Array(cuts.length * 6);
-  for (let g = 0; g < cuts.length; g++) {
-    boxes[g * 6] = boxes[g * 6 + 1] = boxes[g * 6 + 2] = Infinity;
-    boxes[g * 6 + 3] = boxes[g * 6 + 4] = boxes[g * 6 + 5] = -Infinity;
-  }
-  for (let t = 0; t < count; t++) {
-    const g = (groupOf[t] ?? 0) * 6;
-    for (let c = 0; c < 9; c++) {
-      const v = corners[t * 9 + c] ?? 0;
-      boxes[g + (c % 3)] = Math.min(boxes[g + (c % 3)] ?? 0, v);
-      boxes[g + 3 + (c % 3)] = Math.max(boxes[g + 3 + (c % 3)] ?? 0, v);
-    }
-  }
-  const centres = Float64Array.from({ length: cuts.length * 3 }, (_, i) => ((boxes[Math.floor(i / 3) * 6 + (i % 3)] ?? 0) + (boxes[Math.floor(i / 3) * 6 + 3 + (i % 3)] ?? 0)) / 2);
-  const radii = new Float64Array(cuts.length);
-  for (let t = 0; t < count; t++) {
+  return { groupOf, groups: cuts.length };
+}
+
+/**
+ * A ball around each group of triangles (nine numbers each; groupOf: each one's group; boxes: each group's box, min
+ * x y z, max x y z): its centre is its box's, its radius the distance to the farthest corner
+ */
+function ballsOf(corners: Float64Array, groupOf: ArrayLike<number>, boxes: Float64Array): [number, number, number, number][] {
+  const groups = boxes.length / 6;
+  const centres = Float64Array.from({ length: groups * 3 }, (_, i) => ((boxes[Math.floor(i / 3) * 6 + (i % 3)] ?? 0) + (boxes[Math.floor(i / 3) * 6 + 3 + (i % 3)] ?? 0)) / 2);
+  // The square of the distance to the farthest corner
+  const farthest = new Float64Array(groups);
+  for (let t = 0; t < groupOf.length; t++) {
     const g = groupOf[t] ?? 0;
-    for (let c = 0; c < 9; c += 3) {
-      const x = (corners[t * 9 + c] ?? 0) - (centres[g * 3] ?? 0);
-      const y = (corners[t * 9 + c + 1] ?? 0) - (centres[g * 3 + 1] ?? 0);
-      const z = (corners[t * 9 + c + 2] ?? 0) - (centres[g * 3 + 2] ?? 0);
-      radii[g] = Math.max(radii[g] ?? 0, Math.sqrt(x * x + y * y + z * z));
+    const cx = centres[g * 3] ?? 0;
+    const cy = centres[g * 3 + 1] ?? 0;
+    const cz = centres[g * 3 + 2] ?? 0;
+    let far = farthest[g] ?? 0;
+    for (let c = t * 9; c < t * 9 + 9; c += 3) {
+      const x = (corners[c] ?? 0) - cx;
+      const y = (corners[c + 1] ?? 0) - cy;
+      const z = (corners[c + 2] ?? 0) - cz;
+      const d = x * x + y * y + z * z;
+      if (d > far) far = d;
     }
+    farthest[g] = far;
   }
-  return cuts.map((_, g) => [centres[g * 3] ?? 0, centres[g * 3 + 1] ?? 0, centres[g * 3 + 2] ?? 0, (radii[g] ?? 0) * 1.0001]);
+  return Array.from({ length: groups }, (_, g) => [centres[g * 3] ?? 0, centres[g * 3 + 1] ?? 0, centres[g * 3 + 2] ?? 0, Math.sqrt(farthest[g] ?? 0) * 1.0001]);
 }
 
 /** The places of `keys` from the least key to the greatest, those of equal keys in their own order */
@@ -574,14 +799,13 @@ function inOrder(keys: Float64Array): Uint32Array {
 // ---- The tables: every record in them is written here
 
 /** The header, then each table where the header says it starts */
-function writeTables(scene: Scene, geometry: Geometry, emitters: Emitter[], sky: SkyTable | undefined, links: Links, features: number): ArrayBuffer {
+function writeTables(scene: Scene, { sky, picture }: SceneParts, geometry: Placing, emitters: Emitter[], links: Links, features: number, kept?: TablesKept): { tables: ArrayBuffer; head: number } {
   const textures = scene.textures ?? [];
   const punctual = scene.lights ?? [];
   const rectangles = scene.areaLights ?? [];
   const materials = [...scene.materials, ...rectangles.map(rectangleMaterial)];
   const glass = (features & FEATURE_TRANSMISSION) !== 0 ? glassTable() : undefined;
-  const picture = scene.backgroundMap && pictureTable(scene.backgroundMap);
-  const triangleCount = geometry.triangles.length / TRIANGLE_WORDS;
+  const { triangleCount } = geometry;
 
   // Where each table starts, in words: what the header says (0: the scene has no such table). The tables follow the
   // header one after the other, in this order.
@@ -596,22 +820,32 @@ function writeTables(scene: Scene, geometry: Geometry, emitters: Emitter[], sky:
     end = Math.ceil(end / 4) * 4;
     return room(words);
   };
-  const where = {
+  // First what the placing decides (the head: all that changes when a thing moves, a light or a material changes),
+  // then what the scene's parts alone decide, which is most of the bytes
+  const head = {
     instances: room(geometry.instances.length * INSTANCE_WORDS),
     materials: room(materials.length * MATERIAL_WORDS),
     lights: room((emitters.length + punctual.length) * LIGHT_WORDS),
     textures: room(textures.length * TEXTURE_WORDS),
-    albedo: room(ALBEDO_SIZE * ALBEDO_SIZE * ALBEDO_WORDS),
+    fog: (features & FEATURE_FOG) !== 0 ? alignedRoom(FOG_WORDS) : 0,
+    // What camera rays see and how the skies are turned
+    backdrop: (features & (FEATURE_BACKGROUND | FEATURE_SKY_TURN)) !== 0 ? alignedRoom(BACKDROP_WORDS) : 0,
+    balls: links.balls.length > 0 ? alignedRoom(BALLS.first + links.balls.length * BALL_WORDS) : 0
+  };
+  const headWords = end;
+  const where = {
+    ...head,
+    albedo: alignedRoom(ALBEDO_SIZE * ALBEDO_SIZE * ALBEDO_WORDS),
     glass: glass ? room(glass.length) : 0,
     sky: sky ? room(sky.table.byteLength / 4) : 0,
     // What the triangles have beyond their attributes, where a mesh has any
-    extras: geometry.extras.length > 0 ? alignedRoom(triangleCount * EXTRA_WORDS) : 0,
-    fog: (features & FEATURE_FOG) !== 0 ? alignedRoom(FOG_WORDS) : 0,
-    // What camera rays see and how the skies are turned, then the background's picture
-    backdrop: (features & (FEATURE_BACKGROUND | FEATURE_SKY_TURN)) !== 0 ? alignedRoom(BACKDROP_WORDS + (picture?.byteLength ?? 0) / 4) : 0,
-    balls: links.balls.length > 0 ? alignedRoom(BALLS.first + links.balls.length * BALL_WORDS) : 0
+    extras: geometry.extras.length > 0 ? alignedRoom(triangleCount * EXTRA_WORDS) : 0
   };
-  const tables = new ArrayBuffer(end * 4);
+  // The background's picture, which the backdrop names
+  const pictureAt = picture ? alignedRoom(picture.byteLength / 4) : 0;
+  // (as it was before: the rest is where it was and holds what it held)
+  const headOnly = kept?.bytes === end * 4 && kept.head === headWords * 4;
+  const tables = new ArrayBuffer((headOnly ? headWords : end) * 4);
   const floats = new Float32Array(tables);
   const words = new Uint32Array(tables);
 
@@ -628,7 +862,7 @@ function writeTables(scene: Scene, geometry: Geometry, emitters: Emitter[], sky:
   geometry.instances.forEach((instance, i) => {
     const b = where.instances + i * INSTANCE_WORDS;
     put(floats, b, INSTANCE, { toObject: instance.toObject, toWorld: instance.toWorld });
-    put(words, b, INSTANCE, { root: instance.root, material: instance.material });
+    put(words, b, INSTANCE, { root: instance.root, material: instance.material, listed: instance.listed });
   });
   materials.forEach((material, i) => putMaterial(floats, words, where.materials + i * MATERIAL_WORDS, material));
   emitters.forEach((emitter, i) => {
@@ -644,12 +878,15 @@ function writeTables(scene: Scene, geometry: Geometry, emitters: Emitter[], sky:
     put(words, b, TEXTURE, { width: texture.width, height: texture.height, wrapU: WRAPS[texture.wrapU ?? 'repeat'], wrapV: WRAPS[texture.wrapV ?? 'repeat'], set: texture.set ?? 0 });
     put(floats, b, TEXTURE, { transform: texture.transform ?? [1, 0, 0, 0, 1, 0] });
   });
-  floats.set(albedoTable(), where.albedo);
-  if (glass) floats.set(glass, where.glass);
-  if (sky) words.set(new Uint32Array(sky.table), where.sky);
-  if (where.extras > 0) {
-    floats.fill(1, where.extras, where.extras + triangleCount * EXTRA_WORDS);
-    for (const { values, firstTriangle } of geometry.extras) floats.set(values, where.extras + firstTriangle * EXTRA_WORDS);
+  if (!headOnly) {
+    floats.set(albedoTable(), where.albedo);
+    if (glass) floats.set(glass, where.glass);
+    if (sky) words.set(new Uint32Array(sky.table), where.sky);
+    if (where.extras > 0) {
+      floats.fill(1, where.extras, where.extras + triangleCount * EXTRA_WORDS);
+      for (const { values, firstTriangle } of geometry.extras) floats.set(values, where.extras + firstTriangle * EXTRA_WORDS);
+    }
+    if (picture) words.set(new Uint32Array(picture), pictureAt);
   }
   if (where.fog > 0 && scene.fog) {
     const grow = extent * 0.01;
@@ -661,10 +898,7 @@ function writeTables(scene: Scene, geometry: Geometry, emitters: Emitter[], sky:
       backgroundTurn: lookup(scene.backgroundRotation ?? UNTURNED),
       color: scene.background ?? [1, 1, 1]
     });
-    if (picture) {
-      words[where.backdrop + BACKDROP.picture] = where.backdrop + BACKDROP_WORDS;
-      words.set(new Uint32Array(picture), where.backdrop + BACKDROP_WORDS);
-    }
+    words[where.backdrop + BACKDROP.picture] = pictureAt;
   }
   if (where.balls > 0) {
     // As the shader's lampPower has it: a point or spot light by what it sends all round, the sun by the disc the
@@ -676,7 +910,7 @@ function writeTables(scene: Scene, geometry: Geometry, emitters: Emitter[], sky:
     put(floats, where.balls, BALLS, { power: lampPower + (links.lamps ? Math.PI * totalPower : 0) + skyLampPower, skyPower: skyLampPower });
     floats.set(links.balls.flat(), where.balls + BALLS.first);
   }
-  return tables;
+  return { tables, head: headWords * 4 };
 }
 
 /** A texture as a material's record names it: its number + 1 (0: none) */

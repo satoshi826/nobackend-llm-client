@@ -26,7 +26,7 @@ export interface CacheChoice {
 }
 
 /** Whether the render itself chooses if the cache stays: unless RenderOptions.cache says it does or does not */
-export const chooses = (cache: boolean | 'auto' | undefined): boolean => cache === undefined || cache === 'auto';
+export const chooses = (cache: boolean | 'auto' | 'live' | undefined): boolean => cache === undefined || cache === 'auto';
 
 /** Bytes of the cache's buffer for a pool of so many paths: its cells, one for what each path keeps, and the one it is judged by */
 const cacheBytes = (pool: number): number => (CACHE_CELLS + pool + 1) * CELL_BYTES;
@@ -81,12 +81,23 @@ export class CacheWork {
   private readonly device: GPUDevice;
   private readonly merge: GPUComputePipeline;
 
-  /** For a pool of so many paths: the cells, empty or as the checkpoint has them */
-  constructor(device: GPUDevice, pool: number, merge: GPUComputePipeline, from?: CacheSaved) {
+  // Whether the cells are the render's own (not the renderer's, which go on from render to render)
+  private readonly own: boolean;
+
+  /** For a pool of so many paths: the cells, empty or as the checkpoint has them; or `kept`, the renderer's */
+  constructor(device: GPUDevice, pool: number, merge: GPUComputePipeline, from?: CacheSaved, kept?: GPUBuffer) {
     this.device = device;
     this.merge = merge;
-    this.cells = storageBuffer(device, 'the cache of light', cacheBytes(pool), from?.cells);
+    this.own = !kept;
+    this.cells = kept ?? storageBuffer(device, 'the cache of light', cacheBytes(pool), from?.cells);
     this.merged = from?.merged ?? 0;
+  }
+
+  /** The cells that go on from render to render for a pool of so many paths: `kept` where it is of that size, or new ones */
+  static kept(device: GPUDevice, pool: number, kept: GPUBuffer | null): GPUBuffer {
+    if (kept?.size === cacheBytes(pool)) return kept;
+    kept?.destroy();
+    return storageBuffer(device, 'the cache of light', cacheBytes(pool));
   }
 
   /** The cells take in what the samples left, every pixel having `reached` samples */
@@ -105,6 +116,6 @@ export class CacheWork {
   }
 
   release(): void {
-    this.cells.destroy();
+    if (this.own) this.cells.destroy();
   }
 }

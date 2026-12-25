@@ -376,14 +376,23 @@ export interface RenderOptions {
    */
   caustics?: boolean | number;
   /**
+   * false: the eye's paths go through glass that bends colours apart with all their colours, by its middle index;
+   * the light's own paths still part them, so thrown light keeps its colours (a live picture's frames that move:
+   * live.ts: a path's one colour is grain in colours where samples are few)
+   */
+  dispersion?: false;
+  /**
    * The cache of light (GPU renderer): the light that leaves rough surfaces is kept in cells of space, and a path
    * that has scattered widely and meets such a surface ends there with the cell's light. Where light comes by many
    * bounces between rough surfaces (a room) the same image takes about half the time; light is blurred within a
    * cell (scripts/pathtracer/scoreboard.md). Without it, or 'auto': the render starts with it and, when every pixel
    * has 16 samples, goes on with it only if the samples so far say it pays in this scene (the same choice run to
    * run: it is made from counts of the samples themselves). true: all the way. false: never, for the exact image.
+   * 'live': the cells are the renderer's and go on from render to render, whatever the camera (a live picture's
+   * frames: live.ts); what they hold of older frames counts for less, and the image then depends on the renders
+   * before it.
    */
-  cache?: boolean | 'auto';
+  cache?: boolean | 'auto' | 'live';
 }
 
 /**

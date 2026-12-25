@@ -176,7 +176,9 @@ function drawnByGl(name: string, width: number, height: number, bands = 1, id = 
   const canvas = canvasOf(width, height, id);
   const renderer = GlRenderer.create(canvas);
   gl = renderer;
-  renderer.block = Number(new URLSearchParams(location.search).get('block') ?? 0);
+  const asked = new URLSearchParams(location.search);
+  renderer.block = Number(asked.get('block') ?? 0);
+  if (renderer.block > 0 || asked.has('whole')) renderer.whole = true;
   const built = renderer.build(prepared, first);
   const live = liveGl(renderer, { width, height, samples: 1, bounces: BOUNCES }, look, { target: 33, steps: [2, 3, 4], bands });
   const lacks = missing(prepared);
@@ -293,7 +295,7 @@ async function beside(name: string, size: number, samples: number): Promise<{ gl
 }
 
 /** The time one sample of every pixel takes, in ms: the median of some runs of so many samples */
-async function speed(name: string, width: number, height: number, samples: number, by: 'gl' | 'gl-sobol' | 'gpu' | 'gpu-plain'): Promise<{ ms: number; first: number }> {
+async function speed(name: string, width: number, height: number, samples: number, by: 'gl' | 'gl-sobol' | 'gl-whole' | 'gpu' | 'gpu-plain'): Promise<{ ms: number; first: number }> {
   const { scene, prepared, camera } = sceneOf(name);
   const options = { width, height, samples, maxBounces: BOUNCES, rrStart: RR_START, seed: SEED, frame: 0 };
   const runs: number[] = [];
@@ -310,12 +312,16 @@ async function speed(name: string, width: number, height: number, samples: numbe
     renderer.device.destroy();
   } else {
     const renderer = GlRenderer.create(canvasOf(width, height));
+    if (by === 'gl-whole') renderer.whole = true;
     for (let run = 0; run < 4; run++) {
       const began = performance.now();
       renderer.begin(prepared, camera, { ...options, frame: run, sampler: by === 'gl-sobol' ? 'sobol' : 'independent' });
-      for (let k = 0; k < samples; k++) renderer.add(1);
-      await renderer.done();
-      runs.push((performance.now() - began) / samples);
+      // (a few at a time, as a live picture's frames take them: the samples a pixel has in the mean are what counts)
+      for (let k = 0; k < samples; k += 2) {
+        renderer.add(2);
+        await renderer.done();
+      }
+      runs.push((performance.now() - began) / renderer.samples);
     }
     renderer.close();
   }

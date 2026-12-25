@@ -51,7 +51,7 @@ try {
   }
   if (wanted('speed')) {
     for (const scene of scenes) {
-      for (const by of ['gl', 'gl-sobol', 'gpu', 'gpu-plain'] as const) {
+      for (const by of ['gl', 'gl-whole', 'gpu-plain'] as const) {
         console.log('speed', scene, `${width}x${height}`, by, JSON.stringify(await page.evaluate(([name, w, h, how]) => window.webgl2.speed(name, w, h, 16, how), [scene, width, height, by] as const)));
       }
     }

@@ -20,6 +20,8 @@ uniform sampler2D uAlbedo;
 uniform sampler2D uNormal;
 // The samples the sums hold
 uniform float uSamples;
+// The samples a pixel's light is the mean of (where the sums are means already, uSamples is 1)
+uniform float uCount;
 // The part of the targets that is drawn
 uniform ivec2 uSize;
 
@@ -57,21 +59,59 @@ void main() {
     }
   }
   float count = 9.0 * uSamples;
-  float variance = max(second / count - (first / count) * (first / count), 0.0) / uSamples;
+  float variance = max(second / count - (first / count) * (first / count), 0.0) / uCount;
   vec3 colour = colourAt(here);
   float scale = luminance(colour);
   vec3 light = texelFetch(uLight, here, 0).rgb / uSamples / colour;
   float bright = luminance(light);
-  float limit = 4.0 * most * (1.0 + uSamples / 8.0) + 1e-3;
+  float limit = 4.0 * most * (1.0 + uCount / 8.0) + 1e-3;
   if (bright > limit) light *= limit / bright;
   variance /= scale * scale;
   if (uWorth > 0.0) {
     vec4 carried = texelFetch(uHistory, here, 0);
-    float share = uSamples / (carried.a * uWorth + uSamples);
+    float share = uCount / (carried.a * uWorth + uCount);
     light = mix(carried.rgb, light, share);
     variance *= share * share;
   }
   oLight = vec4(light, variance);
+}
+`;
+
+/**
+ * The paths' state (glsl/index.ts SEGMENT) as the sums of uTimes samples: so many times the mean of each pixel's
+ * finished samples and of their luminance squared. A pixel without a finished sample shows what its path has found
+ * so far.
+ */
+export const RESOLVE = /* glsl */ `${HEAD}
+uniform highp usampler2D uPath;
+uniform highp usampler2D uCounts;
+uniform highp usampler2D uSums;
+uniform float uTimes;
+out vec4 oLight;
+
+void main() {
+  ivec2 here = ivec2(gl_FragCoord.xy);
+  float count = float(texelFetch(uCounts, here, 0).x);
+  if (count > 0.0) {
+    oLight = uintBitsToFloat(texelFetch(uSums, here, 0)) * (uTimes / count);
+    return;
+  }
+  vec3 soFar = uintBitsToFloat(texelFetch(uPath, here, 0).xyz);
+  if (any(isnan(soFar)) || any(isinf(soFar))) soFar = vec3(0.0);
+  float y = dot(soFar, vec3(0.2126, 0.7152, 0.0722));
+  oLight = vec4(soFar, y * y) * uTimes;
+}
+`;
+
+/** The samples pixels have finished, of a few pixels spread over the picture (a small target to read back) */
+export const PROBE = /* glsl */ `${HEAD}
+uniform highp usampler2D uCounts;
+uniform ivec2 uSize;
+uniform float uSide;
+out vec4 oCount;
+
+void main() {
+  oCount = vec4(float(texelFetch(uCounts, ivec2(gl_FragCoord.xy / uSide * vec2(uSize)), 0).x));
 }
 `;
 

@@ -35,6 +35,13 @@ made to the other, and `check.ts beside` holds the two pictures together. It lea
 (what mirrors and glass throw is found by the eye's paths alone), the colours glass bends apart, and the cache of
 light; a scene that asks for those is drawn without them.
 
+A draw takes every pixel's path one segment further, and a pixel whose path has ended starts its next sample in the
+same draw: a pixel with short paths has more samples than one with long paths, unless the picture is given a count of
+samples (as the checks do, for the same bits as the other renderers). A draw that takes each path whole
+(`GlRenderer.whole`, the page's `?whole`, `speed`'s `gl-whole`) is what a device without six targets of integers gets,
+and what the other is timed against: the GPUs measured run neighbouring pixels in step, so there every pixel waits for
+the longest path near it.
+
 | Path | What it is |
 |---|---|
 | `webgl2/serve.ts` | Serves `webgl2/index.html` on this machine, the page that tries it by hand: a scene turned by dragging, WebGL2 beside WebGPU with the same view, and a table of what each takes. `--showcase=folder` offers the showcase scenes beside the test scenes. |

@@ -2,6 +2,8 @@
 // pixel the colour and the normal of the first surface that is not a mirror or clear glass, found through those,
 // and how far along the ray it is. A ray decides nothing by chance and goes through the middle of its pixel, so
 // the guides have no noise of their own and the same surface is found again from the next frame's camera.
+// For a picture that stands, rays through other points of the pixel are added to the first (uWithin, uBefore), so
+// that an edge's pixels are guided by both of its sides, as their light is of both.
 import { HEADER, MATERIAL } from '../../layout.ts';
 import { FEATURE_BACKGROUND, FEATURE_BLEND, FEATURE_ENVIRONMENT, FEATURE_TRANSMISSION } from '../../prepare.ts';
 import { BSDF } from './bsdf.ts';
@@ -58,11 +60,16 @@ const MAIN = /* glsl */ `
 // The surface's colour (a: 1 where it is a lamp), and its normal (w: how far along the ray it is)
 layout(location = 0) out vec4 oAlbedo;
 layout(location = 1) out vec4 oNormal;
+// Where in its pixel the ray goes through (the middle: 0.5, 0.5), and whether what the rays before found is added
+uniform vec2 uWithin;
+uniform bool uBefore;
+uniform sampler2D uAlbedo;
+uniform sampler2D uNormal;
 
 void main() {
   ivec2 here = ivec2(gl_FragCoord.xy);
   // (rows from the top, as the samples' pixels are)
-  vec2 film = (vec2(float(here.x), float(int(params.height) - 1 - here.y)) + 0.5) / vec2(float(params.width), float(params.height));
+  vec2 film = (vec2(float(here.x), float(int(params.height) - 1 - here.y)) + uWithin) / vec2(float(params.width), float(params.height));
   steps = 0u;
   cutoffs = 0u;
   rayKey = 0u;
@@ -132,6 +139,10 @@ void main() {
   if (!found) { albedo += tint; }
   oAlbedo = vec4(albedo, lamp);
   oNormal = vec4(normal, reach < 0.0 ? 1.0e30 : reach);
+  if (uBefore) {
+    oAlbedo += texelFetch(uAlbedo, here, 0);
+    oNormal += texelFetch(uNormal, here, 0);
+  }
 }
 `;
 

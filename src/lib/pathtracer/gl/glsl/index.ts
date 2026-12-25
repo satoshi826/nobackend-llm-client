@@ -95,6 +95,90 @@ void main() {
 }
 `;
 
+// The same a segment at a time: each draw takes every pixel's path one segment further, its state kept in six
+// texels of integers between draws (a float's bits as they are): the Path (storage.ts) in four; the samples the pixel
+// has finished and whether a path is on its way; the finished samples' sum, and that of their luminance squared. A
+// path that has ended starts the pixel's next sample in the same draw, up to params.count samples, so no pixel waits
+// for a neighbour whose path is longer. A pixel whose paths are short so has more samples than one whose paths are
+// long, unless the count ends them: the draws are the same for all.
+const SEGMENT = /* glsl */ `
+uniform highp usampler2D uState[6];
+layout(location = 0) out uvec4 oOrigin;
+layout(location = 1) out uvec4 oDirection;
+layout(location = 2) out uvec4 oThroughput;
+layout(location = 3) out uvec4 oRadiance;
+layout(location = 4) out uvec4 oCount;
+layout(location = 5) out uvec4 oSum;
+
+void main() {
+  ivec2 here = ivec2(gl_FragCoord.xy);
+  uvec4 origin = texelFetch(uState[0], here, 0);
+  uvec4 direction = texelFetch(uState[1], here, 0);
+  uvec4 throughput = texelFetch(uState[2], here, 0);
+  uvec4 radiance = texelFetch(uState[3], here, 0);
+  uvec4 count = texelFetch(uState[4], here, 0);
+  uvec4 sum = texelFetch(uState[5], here, 0);
+  oOrigin = origin;
+  oDirection = direction;
+  oThroughput = throughput;
+  oRadiance = radiance;
+  oCount = count;
+  oSum = sum;
+  uint index = count.x;
+  // (the pixel has its samples)
+  if (count.y == 0u && index >= params.count) { return; }
+  // Pixels are numbered row by row from the top left
+  uint pixel = uint(int(params.height) - 1 - here.y) * params.width + uint(here.x);
+  uint key = pixelKey(params.seed, params.frame, pixel);
+  steps = 0u;
+  cutoffs = 0u;
+  rayKey = 0u;
+  allThere = false;
+  rayStart = 0.0;
+  passPanes = false;
+  passed = vec3(1.0);
+  hitFront = false;
+  looking = false;
+  Path path = Path(uintBitsToFloat(origin.xyz), origin.w, uintBitsToFloat(direction.xyz), uintBitsToFloat(direction.w), uintBitsToFloat(throughput.xyz), throughput.w, uintBitsToFloat(radiance.xyz), radiance.w);
+  if (count.y == 0u) {
+    Ray ray = cameraRay(pixel, key, index);
+    uint instance = NONE;
+    if (${has(FEATURE_WITHIN)}) {
+      // Within no solid, but where the camera may be in one (params.submerged): then the one a ray upwards finds
+      uint solid = 0u;
+      if (params.submerged != 0u) {
+        rayKey = hash32(key ^ 0x77697468u) & 0xfffffffcu;
+        solid = solidAround(ray.origin);
+      }
+      instance = leavingWithin(NONE, solid);
+    }
+    path = Path(ray.origin, 0u, ray.direction, -1.0, vec3(1.0), instance, vec3(0.0), NONE);
+  }
+  Hit hit = nearest(path, key, index);
+  Shadow lamps[2] = Shadow[2](Shadow(vec3(0.0), 0.0, vec3(0.0), 0u), Shadow(vec3(0.0), 0.0, vec3(0.0), 0u));
+  bool on = advance(path, key, index, hit, lamps);
+  // (what the ways to a light bring counts where the path has ended too)
+  lit(path, lamps);
+  if (!on) {
+    // (a sample that is not a number is left out)
+    if (finite(path.radiance)) {
+      float y = luminance(path.radiance);
+      oSum = floatBitsToUint(uintBitsToFloat(sum) + vec4(path.radiance, y * y));
+    }
+    index++;
+  }
+  oOrigin = uvec4(floatBitsToUint(path.origin), path.status);
+  oDirection = uvec4(floatBitsToUint(path.direction), floatBitsToUint(path.lastPdf));
+  oThroughput = uvec4(floatBitsToUint(path.throughput), path.instance);
+  oRadiance = uvec4(floatBitsToUint(path.radiance), path.triangle);
+  oCount = uvec4(index, on ? 1u : 0u, 0u, 0u);
+}
+`;
+
+const FUNCTIONS = RANDOM + TEXTURES + TRAVERSE + BSDF + MEDIA + SKY + LIGHTS + CAMERA + SURFACE + SHADING + PATH;
+
 /** The samples' shader for a scene's features (prepare.ts), what the render adds (RENDER), and the samples' numbers */
-export const path = (features: number, render: number, independent: boolean): string =>
-  HEAD + storage(features, render, independent) + RANDOM + TEXTURES + TRAVERSE + BSDF + MEDIA + SKY + LIGHTS + CAMERA + SURFACE + SHADING + PATH + MAIN;
+export const path = (features: number, render: number, independent: boolean): string => HEAD + storage(features, render, independent) + FUNCTIONS + MAIN;
+
+/** The shader that takes the paths a segment further, for the same */
+export const segment = (features: number, render: number, independent: boolean): string => HEAD + storage(features, render, independent) + FUNCTIONS + SEGMENT;

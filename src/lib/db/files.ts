@@ -652,7 +652,7 @@ export function cleanFiles(raw: unknown, entries: ReadonlyMap<string, Blob>): Ex
     const version = (v: unknown): ExportedVersion | undefined => {
       if (!isRecord(v)) return undefined;
       const stamp: Stamp = { at: at(v.at), by: isOneOf(['user', 'page', 'upload', 'outside'], v.by) ? v.by : 'model' };
-      if (text) return typeof v.text === 'string' ? { ...stamp, text: v.text.slice(0, MAX_FILE_CHARS) } : undefined;
+      if (text) return typeof v.text === 'string' ? { ...stamp, text: v.text } : undefined;
       const data = isRecord(v.data) && typeof v.data.file === 'string' ? entries.get(v.data.file) : undefined;
       return data ? { ...stamp, data: data.slice(0, data.size, mime) } : undefined;
     };

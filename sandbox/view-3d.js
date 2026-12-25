@@ -56,23 +56,18 @@ const SIDES = {
  * A loader that reads what a model holds without fetching it, as the sandbox's CSP lets no fetch reach a data: or blob:
  * URL: a buffer given as a data: URI (base64, as glTF allows) from the URI itself, and a picture it holds (GLTFLoader
  * makes a blob: URL of one in a .glb) as an image element does, where GLTFLoader would fetch it for an ImageBitmap. A
- * picture beside it is still fetched, from the page's files, which no image element reaches; `files`: those of a model
- * that is not among the page's, by their paths from it
+ * picture beside it is still fetched, from the page's files, which no image element reaches
  */
-export function withoutFetch(loader, files = {}) {
-  const held = (uri) => files[decodeURIComponent(uri ?? '')];
+export function withoutFetch(loader) {
   return loader.register((parser) => {
-    for (const image of parser.json.images ?? []) if (held(image.uri)) image.uri = URL.createObjectURL(held(image.uri));
     const load = parser.loadBuffer.bind(parser);
     parser.loadBuffer = (i) => {
-      const { uri } = parser.json.buffers[i] ?? {};
-      if (held(uri)) return new Blob([held(uri)]).arrayBuffer();
-      const m = /^data:[^,]*;base64,(.*)$/s.exec(uri ?? '');
+      const m = /^data:[^,]*;base64,(.*)$/s.exec(parser.json.buffers[i]?.uri ?? '');
       return m ? Promise.resolve(Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0)).buffer) : load(i);
     };
     const images = new THREE.TextureLoader(parser.options.manager);
     const loadImage = parser.loadImageSource.bind(parser);
-    parser.loadImageSource = (i, loader) => loadImage(i, /^(?!data:|blob:)./i.test(parser.json.images[i]?.uri ?? '') ? loader : images);
+    parser.loadImageSource = (i, loader) => loadImage(i, /^(?!data:)./i.test(parser.json.images[i]?.uri ?? '') ? loader : images);
     return { name: 'without-fetch' };
   });
 }
@@ -81,15 +76,15 @@ export function withoutFetch(loader, files = {}) {
  * The model's file and its resources, from the site: an address is refused, so nothing leaves the sandbox. plugins:
  * more of the loader's plugins, for what it leaves out of a model
  */
-async function loadModel(path, missing, plugins = [], files) {
+async function loadModel(path, missing, plugins = []) {
   const manager = new THREE.LoadingManager();
   manager.setURLModifier((url) => (/^(?:https?:|\/\/)/i.test(url) ? 'data:,' : url));
   manager.onError = (url) => missing.push(url.startsWith('blob:') ? 'a texture' : decodeURIComponent(url.replace(/^.*\/sandbox\/+/, '')));
-  const res = files ? new Response(files[path]) : await fetch('/' + path);
+  const res = await fetch('/' + path);
   if (!res.ok) throw new Error(path + ': no such file');
   const data = await res.arrayBuffer();
   const base = '/' + path.replace(/[^/]*$/, '');
-  const loader = plugins.reduce((l, plugin) => l.register(plugin), withoutFetch(new GLTFLoader(manager), files));
+  const loader = plugins.reduce((l, plugin) => l.register(plugin), withoutFetch(new GLTFLoader(manager)));
   return new Promise((resolve, reject) => loader.parse(data, base, resolve, (e) => reject(new Error(String((e && e.message) || e)))));
 }
 
@@ -483,44 +478,6 @@ function surfaceOf(model) {
   };
 }
 
-/** What moves a model: the clips chosen, and the pose at a time; the pose it was loaded in is no clip's */
-function player(model, clips) {
-  const mixer = clips.length ? new THREE.AnimationMixer(model) : null;
-  let actions = [];
-  const it = {
-    clips,
-    length: 0,
-    /** Plays these; whether they are others than before */
-    choose(next) {
-      if (!next.length || (next.length === actions.length && actions[0].getClip() === next[0])) return false;
-      mixer.stopAllAction();
-      actions = next.map((c) => mixer.clipAction(c).play());
-      it.length = Math.max(...next.map((c) => c.duration));
-      return true;
-    },
-    pose(time) {
-      // One that ends before the others stands at its end until all start again
-      for (const action of actions) action.time = Math.min(time, action.getClip().duration);
-      mixer?.update(0);
-    }
-  };
-  return it;
-}
-
-/** Another version let go, with what it holds on the GPU */
-function letGo({ model, drawn }) {
-  drawn.as('shaded');
-  drawn.whole.removeFromParent();
-  model.traverse((x) => {
-    if (!x.isMesh) return;
-    x.geometry.dispose();
-    for (const m of [x.material].flat()) {
-      for (const value of Object.values(m)) if (value?.isTexture) value.dispose();
-      m.dispose();
-    }
-  });
-}
-
 /** Whether an object is drawn: it and all that holds it visible */
 const isDrawn = (x) => !x || (x.visible && isDrawn(x.parent));
 
@@ -708,15 +665,12 @@ function withoutGpu(renderer) {
  *   covered: { top, right, bottom, left } what lies over the view's edges, in CSS pixels: the model is framed in the rest
  *   picture: { width, height }: a picture of it that large, made once
  *   style: how it is drawn ('shaded', unless told; 'wireframe', 'through': see drawing())
- *   other: { path, files } another version of the model (its files by their paths from it), or null: beside it, left of
- *     split, the share of the view's width it takes
  *   point: { nodes, picks } the parts with a line around them, and whether a press of the model tells which part is there
  * It draws only when something changes, and tells the app (window.tellApp) { type }:
  *   'shown': its first frame is drawn; size (m), triangles, vertices, materials, lengths (each clip's, in s)
  *   'failed': the model cannot be shown
  *   'turned': the user turned it away from the side it was told
  *   'picture': picture (a PNG, or null when there is none)
- *   'compared': ok, the other version is beside it, or cannot be shown
  *   'pointed': node, the part pressed (its node in the file), or null beside the model
  */
 async function orbit(o) {
@@ -744,24 +698,20 @@ async function orbit(o) {
   document.body.append(canvas);
   const scene = new THREE.Scene();
 
+  // The app tells of the file's sun as it does of any other (sunInFile): the model's own is not drawn beside it
+  let sun = null;
   const thin = thinShadow();
-  const readied = (loaded) => {
-    // The app tells of the file's sun as it does of any other (sunInFile): the model's own is not drawn beside it
-    let sun = null;
-    loaded.traverse((x) => {
-      if (o.sunInFile && !sun && x.isDirectionalLight) sun = x;
-      if (x.isMesh) {
-        x.castShadow = x.receiveShadow = true;
-        if ([x.material].flat().every((m) => m.transmission > 0.5)) x.customDepthMaterial = thin;
-      }
-      // Its bounds are of the pose it was loaded in
-      if (x.isSkinnedMesh) x.frustumCulled = false;
-    });
-    // What hangs under it stays
-    if (sun) sun.isLight = false;
-    return loaded;
-  };
-  readied(model);
+  model.traverse((x) => {
+    if (o.sunInFile && !sun && x.isDirectionalLight) sun = x;
+    if (x.isMesh) {
+      x.castShadow = x.receiveShadow = true;
+      if ([x.material].flat().every((m) => m.transmission > 0.5)) x.customDepthMaterial = thin;
+    }
+    // Its bounds are of the pose it was loaded in
+    if (x.isSkinnedMesh) x.frustumCulled = false;
+  });
+  // What hangs under it stays
+  if (sun) sun.isLight = false;
 
   const box = new THREE.Box3().setFromObject(model);
   if (box.isEmpty()) box.set(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5));
@@ -790,13 +740,11 @@ async function orbit(o) {
   const camera = new THREE.PerspectiveCamera(30, 1, 0.01, 1e5);
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
-  const moves = player(model, clips);
+  const mixer = clips.length ? new THREE.AnimationMixer(model) : null;
   let told = {};
   const surface = surfaceOf(model);
   const drawn = drawing(model);
   scene.add(drawn.whole);
-  /** The other version it is compared with: { model, drawn, moves, surface } */
-  let other = null;
   const nodes = nodesOf(gltf);
   const line = outline(renderer);
   /** Points of the model as it is framed, from its middle: of the pose it stands in, and those its clips take it to */
@@ -936,7 +884,7 @@ async function orbit(o) {
     lamp.intensity = light.intensity;
     lamp.castShadow = shadow;
     // What moves may leave the box it was loaded in
-    const reach = radius * (clips.length ? 1.5 : 1.05);
+    const reach = radius * (mixer ? 1.5 : 1.05);
     lamp.position.copy(center).addScaledVector(new THREE.Vector3(...light.direction), reach * 2);
     const cam = lamp.shadow.camera;
     cam.left = cam.bottom = -reach;
@@ -949,27 +897,31 @@ async function orbit(o) {
     spread.value = Math.max(0.004, Math.tan((Math.min(soft, 40) * Math.PI) / 360) * (radius / reach) * 0.3);
     ground.material.opacity = shade;
   };
+  /** What plays; the pose the model was loaded in is no clip's */
+  let actions = [];
+  let length = 0;
   const pose = (time) => {
-    moves.pose(time);
-    other?.moves.pose(time);
+    // One that ends before the others stands at its end until all start again
+    for (const action of actions) action.time = Math.min(time, action.getClip().duration);
+    mixer.update(0);
     renderer.shadowMap.needsUpdate = true;
   };
-  const timeOf = ({ playing, time, since }) => (playing && moves.length ? (time + (Date.now() - since) / 1000) % moves.length : time);
+  const timeOf = ({ playing, time, since }) => (playing && length ? (time + (Date.now() - since) / 1000) % length : time);
   const play = ({ clip }) => {
-    if (moves.choose(clip === 'all' ? clips : clips.slice(clip, clip + 1))) reframe(measurePoints);
-  };
-  /** The other version plays the clips of the same names */
-  const follow = ({ clip }) => {
-    const names = clip === 'all' ? clips.map((c) => c.name) : [clips[clip]?.name];
-    other.moves.choose(other.moves.clips.filter((c) => names.includes(c.name)));
+    const next = clip === 'all' ? clips : clips.slice(clip, clip + 1);
+    if (!next.length || (next.length === actions.length && actions[0].getClip() === next[0])) return;
+    mixer.stopAllAction();
+    actions = next.map((c) => mixer.clipAction(c).play());
+    length = Math.max(...next.map((c) => c.duration));
+    reframe(measurePoints);
   };
   /** The model's points in the poses it takes as it plays, a few of each: what moves stays in sight */
   function measurePoints() {
-    const poses = moves.length ? [0, 0.2, 0.4, 0.6, 0.8] : [null];
+    const poses = length ? [0, 0.2, 0.4, 0.6, 0.8] : [null];
     points = [];
     for (const share of poses) {
-      if (share !== null) pose(share * moves.length);
-      points.push(...[surface(), ...(other ? [other.surface()] : [])].flat().map((p) => p.sub(center)));
+      if (share !== null) pose(share * length);
+      points.push(...surface().map((p) => p.sub(center)));
     }
   }
   /** A picture of it as it is seen, all of the view in it */
@@ -983,38 +935,11 @@ async function orbit(o) {
     renderer.setPixelRatio(1);
     renderer.transmissionResolutionScale = 1;
     renderer.setSize(width, height, false);
-    render(false);
+    render();
     renderer.domElement.toBlob((blob) => say({ type: 'picture', picture: blob }), 'image/png');
     camera.copy(lens);
     controls.target.copy(target);
     resize();
-  };
-  /** Another version of the model beside it, or none */
-  const compare = async (version) => {
-    let next = null;
-    try {
-      if (version) {
-        const { scene: model, animations } = await loadModel(version.path, [], [], version.files);
-        next = { model, drawn: drawing(readied(model)), moves: player(model, animations), surface: surfaceOf(model) };
-        next.drawn.as(told.style);
-        await renderer.compileAsync(next.drawn.whole, camera, scene);
-      }
-    } catch (e) {
-      console.error(message(e));
-    }
-    // Another was chosen meanwhile
-    if (told.other !== version) return next && letGo(next);
-    if (other) letGo(other);
-    other = next;
-    if (other) {
-      other.drawn.as(told.style);
-      scene.add(other.drawn.whole);
-      if (told.play) follow(told.play);
-    }
-    if (version) say({ type: 'compared', ok: !!other });
-    reframe(measurePoints);
-    if (told.play) pose(timeOf(told.play));
-    request();
   };
   const take = () => {
     news = false;
@@ -1034,9 +959,8 @@ async function orbit(o) {
       shine();
     }
     if (told.covered !== was.covered) resize();
-    if (clips.length && told.play && told.play !== was.play) {
+    if (mixer && told.play && told.play !== was.play) {
       play(told.play);
-      if (other) follow(told.play);
       pose(timeOf(told.play));
     }
     if (told.side && told.side !== was.side) {
@@ -1044,9 +968,8 @@ async function orbit(o) {
       face(side);
     }
     if (told.picture && told.picture !== was.picture) wanted = told.picture;
-    if (told.other !== was.other) void compare(told.other);
     if (!was.look || told.style !== was.style) {
-      for (const each of [drawn, other?.drawn]) each?.as(told.style);
+      drawn.as(told.style);
       build();
     }
     if (told.point !== was.point) {
@@ -1057,33 +980,14 @@ async function orbit(o) {
   };
 
   let wanted = null;
-  /** marked: with the line around the parts pointed at */
-  const render = (marked) => {
+  const render = () => {
     if (disc.visible) {
       const far = camera.far * 0.9;
       disc.position.copy(camera.position).addScaledVector(disc.userData.toward, far);
       disc.scale.setScalar(disc.userData.size * far);
       disc.lookAt(camera.position);
     }
-    if (!other) {
-      renderer.render(scene, camera);
-      if (marked) line.draw(camera);
-      return;
-    }
-    // Each version in its part of the view, with its own shadow
-    const { x: width, y: height } = renderer.getSize(new THREE.Vector2());
-    const at = Math.round(width * (told.split ?? 0.5));
-    const half = (left, right, shows) => {
-      renderer.setScissor(left, 0, right - left, height);
-      for (const each of [drawn, other.drawn]) each.whole.visible = each === shows;
-      renderer.shadowMap.needsUpdate = true;
-      renderer.render(scene, camera);
-    };
-    renderer.setScissorTest(true);
-    half(0, at, other.drawn);
-    half(at, width, drawn);
-    if (marked) line.draw(camera);
-    renderer.setScissorTest(false);
+    renderer.render(scene, camera);
   };
   // Frames asked for right after one another tell how long one takes; one after a pause does not
   let pending = 0;
@@ -1115,13 +1019,14 @@ async function orbit(o) {
       pending = 0;
     }
     if (glide) gliding(now);
-    if (moves.length && told.play.playing) {
+    if (actions.length && told.play.playing) {
       pose(timeOf(told.play));
       request();
     }
     controls.update();
     turned();
-    render(true);
+    render();
+    line.draw(camera);
     last = pending ? now : 0;
     if (shown) return;
     shown = true;
@@ -1135,8 +1040,6 @@ async function orbit(o) {
   canvas.addEventListener('pointerdown', (e) => (pressed = e.isPrimary ? { x: e.clientX, y: e.clientY } : null));
   canvas.addEventListener('pointerup', (e) => {
     if (!pressed || !told.point?.picks || Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > 6) return;
-    // The other version's part of the view tells nothing
-    if (other && e.clientX < innerWidth * (told.split ?? 0.5)) return;
     const ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2), camera);
     // A skinned mesh is looked for where it stood when it was last measured

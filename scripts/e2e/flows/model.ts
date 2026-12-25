@@ -1309,7 +1309,7 @@ export const modelViewer: Flow = {
   // What is not a model, as Chromium and WebKit say it
   expected: ['is not valid JSON', 'JSON Parse error'],
   label:
-    "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and its scenery each change the picture; the cube turns to a side, then to the one behind it; a picture of it is saved beside it; its numbers are told; Esc closes the tools and gives the focus back → one with a light and a background of its own is seen in those → one with two clips that move different things plays both at once, pauses, is put at a time and shows one alone → none of it is written to a file → beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it → a part pressed in the view, or chosen from its list, is named to the model with the next message → the version before stands beside the current one, and is gone back to → while an answer that wrote it goes on, its view says so, and only editing and going back wait → a file that is no model says so → on a phone, the half sheet's tools raise it over the chat's header and closing them lowers it, the handle does the same by the keyboard, and its name's menu folds it",
+    "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and its scenery each change the picture; the cube turns to a side, then to the one behind it; a picture of it is saved beside it; its numbers are told; Esc closes the tools and gives the focus back → one with a light and a background of its own is seen in those → one with two clips that move different things plays both at once, pauses, is put at a time and shows one alone → none of it is written to a file → beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it → a part pressed in the view, or chosen from its list, is named to the model with the next message → while an answer that wrote it goes on, its view says so, and only editing and going back wait; then it goes back to what an answer had made → a file that is no model says so → on a phone, the half sheet's tools raise it over the chat's header and closing them lowers it, the handle does the same by the keyboard, and its name's menu folds it",
   async run({ page, url, a11y, focus, shot, newContext }) {
     await page.goto(url);
     await addVenice(page);
@@ -1533,20 +1533,9 @@ export const modelViewer: Flow = {
     await settled(page);
     await parts.getByRole('button', { name: 'Tap a part to ask about' }).waitFor();
     await a11y('viewer pointing');
-    // The version before the light was written, beside the one after, and gone back to
-    const compare = async () => {
-      // The tools close with the pane that a11y() makes anew at a phone's width; in WebKit it does nothing
-      await seenIn.or(pane.getByRole('button', { name: 'Close tools' })).waitFor();
-      if (await seenIn.isVisible()) await seenIn.click();
-      await tools(pane, 'Compare');
-    };
-    await compare();
-    const border = pane.getByRole('slider', { name: 'Border between the earlier version and this one' });
-    await border.press('ArrowRight');
-    if ((await border.getAttribute('aria-valuetext')) !== 'earlier version 55%') throw new Error('The arrow key did not move the border between the versions');
-    await shot('viewer comparing', { phone: false });
-    await a11y('viewer comparing');
-    await compare();
+    // The tools close with the pane that a11y() makes anew at a phone's width; in WebKit it does nothing
+    await seenIn.or(pane.getByRole('button', { name: 'Close tools' })).waitFor();
+    if (await seenIn.isVisible()) await seenIn.click();
     await tools(pane, 'Style');
     for (const style of ['See-through', 'Wireframe']) {
       await pane.getByRole('group', { name: 'Style' }).getByRole('button', { name: style }).click();
@@ -1561,25 +1550,20 @@ export const modelViewer: Flow = {
     const working = pane.getByRole('status').getByText('Editing waits until the AI is done');
     await working.waitFor();
     await a11y('viewer while the AI works');
-    await compare();
-    const waiting = [
-      pane.getByRole('button', { name: 'Edit', exact: true }),
-      pane.getByRole('button', { name: 'Go back to this point' }),
-      // In the chat, on the answer that made it
-      main.getByRole('button', { name: 'Go back to this point in room/blocks.gltf' }).first()
-    ];
+    // On the answer that made it
+    const back = main.getByRole('button', { name: 'Go back to this point in room/blocks.gltf' }).first();
+    const waiting = [pane.getByRole('button', { name: 'Edit', exact: true }), back];
     const changed = main.getByRole('button', { name: /^Files changed: / }).first();
     if ((await changed.getAttribute('aria-expanded')) !== 'true') await changed.click();
     await main.getByText('Going back waits until the AI is done').first().waitFor();
     for (const button of waiting) if (!(await button.isDisabled())) throw new Error('The model can be written while the answer that wrote it goes on');
-    await border.press('ArrowRight');
     await shot('viewer while the AI works', { phone: false });
     await letGo();
     await settled(page);
     await working.waitFor({ state: 'detached' });
     for (const button of waiting) await until('editing and going back to wait no more', () => button.isEnabled());
-    await waiting[1]?.click();
-    await until('the version before to be the current one', async () => (await saved(pane)) === text);
+    await back.click();
+    await until('the version it made to be the current one', async () => (await saved(pane)) === BLOCKS);
     await pane.getByRole('button', { name: 'Close', exact: true }).click();
 
     await openFilesTab(page);

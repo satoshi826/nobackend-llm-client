@@ -7,7 +7,6 @@ import { Collapse, cx, Icon, IconButton, IconPath, LineTabs, Mark } from '../../
 import type { ModelPart } from '../../../lib/scene/named-parts';
 import { toolsOpen } from '../../../state/screen/pane';
 import { layoutWidth, sheetStop } from '../../../state/screen/ui';
-import { CompareLine } from './CompareLine';
 import { t } from './model-view-messages';
 import { TABS, type ModelTools, type TabId } from './ModelTabs';
 import { ModelTimeline } from './ModelTimeline';
@@ -25,7 +24,6 @@ const ROW_BUTTON = 'flex h-11 items-center gap-2 rounded-full px-3 @min-[24rem]:
 /** clips: their names; together: whether they can play as one; parts: what a press can point at */
 export function ModelControls({ clips, together, parts, working, ...tools }: ModelTools & { clips: readonly string[]; together: boolean; parts: readonly ModelPart[]; working: boolean }) {
   const { f, viewing, onChange, facts } = tools;
-  const tabs = TABS.filter((x) => !('when' in x) || x.when(f));
   const inPane = useContext(InPane);
   const pointing = usePointing(f, parts, onChange);
   const [tab, setTab] = useState<TabId>(TABS[0].id);
@@ -86,7 +84,7 @@ export function ModelControls({ clips, together, parts, working, ...tools }: Mod
     opener.current = from;
     show(true, e.currentTarget instanceof Element ? e.currentTarget : null, id);
   };
-  const { id: shown, Body } = tabs.find((x) => x.id === tab) ?? TABS[0];
+  const Body = TABS.find((x) => x.id === tab)?.Body ?? TABS[0].Body;
   const point = pointing && { 'aria-pressed': pointing.on, onClick: () => pointing.onToggle(!pointing.on) };
   /** What the row below holds, where there is no room for it */
   const all = (
@@ -104,7 +102,6 @@ export function ModelControls({ clips, together, parts, working, ...tools }: Mod
   return (
     <div ref={root} class="pointer-events-none absolute inset-0 text-ink [container-type:size]">
       <SideCube side={viewing.side?.name} onTurn={(name) => onChange({ side: { name } })} class={cx('right-3 [@container_(max-height:20rem)]:hidden', inPane ? 'top-17' : 'top-3', open && 'invisible')} />
-      {facts && viewing.compare && <CompareLine split={viewing.compare.split} above={viewing.covered?.bottom ?? 0} top={inPane ? BAR : MARGIN} onSplit={(split) => viewing.compare && onChange({ compare: { ...viewing.compare, split } })} />}
       <div ref={foot} class="absolute inset-x-2 bottom-2 md:inset-x-3 md:bottom-3">
         <div role="status">
           <Collapse open={working}>
@@ -132,7 +129,7 @@ export function ModelControls({ clips, together, parts, working, ...tools }: Mod
           <Collapse open={!open}>
             <div class="flex justify-between gap-2 pt-2">
               <div class="view-tool pointer-events-auto flex items-center rounded-full p-px">
-                {tabs.map(
+                {TABS.map(
                   (x) =>
                     'icon' in x && (
                       <button key={x.id} type="button" data-opens={x.id} class={ROW_BUTTON} onClick={openFrom(x.id, x.id)}>
@@ -162,14 +159,14 @@ export function ModelControls({ clips, together, parts, working, ...tools }: Mod
             class="view-tool pointer-events-auto mt-2 flex max-h-[max(11rem,100cqh-18rem)] flex-col rounded-[22px] [--tint:82%]"
           >
             <div class="flex shrink-0 items-center border-b border-line pr-1 pl-2">
-              <LineTabs class="min-w-0 flex-1" label={t('tools.label')} panel={PANEL} tabs={tabs.map(({ id }) => ({ id, label: t(`tab.${id}`) }))} value={shown} onChange={setTab} />
+              <LineTabs class="min-w-0 flex-1" label={t('tools.label')} panel={PANEL} tabs={TABS.map(({ id }) => ({ id, label: t(`tab.${id}`) }))} value={tab} onChange={setTab} />
               <IconButton label={t('tools.close')} class="size-11 shrink-0 rounded-full!" onClick={(e) => show(false, e.currentTarget)}>
                 <Icon name="chevron-down" class="size-5" />
               </IconButton>
             </div>
             {/* As high for every tab: another chosen moves neither the drawer nor the model over it */}
             <div id={PANEL} role="tabpanel" aria-labelledby={`${PANEL}-tab`} tabIndex={0} class="scroll-thin @container h-58 min-h-0 overflow-y-auto rounded-b-[21px] @xl:h-40">
-              <div key={shown} class="fade-in p-3 sm:p-4">
+              <div key={tab} class="fade-in p-3 sm:p-4">
                 <Body {...tools} />
               </div>
             </div>

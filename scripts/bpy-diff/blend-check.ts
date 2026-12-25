@@ -29,8 +29,11 @@ const eachStruct = (dna: Sdna, blocks: Block[], see: (struct: Struct, block: Blo
 };
 const held = (b: Block, at: number) => new DataView(b.data.buffer, b.data.byteOffset).getBigUint64(at, true);
 
-/** What Cycles hangs on what it sees, and the F-curves again for the Blenders before layered actions */
-const MAY_BE_EMPTY = /\.id\.system_properties$|^bAction\.curves\./;
+/**
+ * What Cycles hangs on what it sees; the F-curves again for the Blenders before layered actions; what a scene or a world
+ * just made by a script is without; the window, which a file of bpy.data.libraries.write is without
+ */
+const MAY_BE_EMPTY = /\.id\.system_properties$|^bAction\.curves\.|^Scene\.(ed|id\.properties)$|^World\.preview$|^FileGlobal\.curscreen$/;
 
 /** The pointers that always lead somewhere in files of Blender's, by struct */
 export function neverEmpty(files: Uint8Array[]): Set<string> {

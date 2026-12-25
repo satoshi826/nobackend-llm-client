@@ -1,9 +1,9 @@
 // Runs a bpy script in this bpy (Pyodide in Node) and in real Blender, each giving the glTF files it wrote
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { loadPyodide, type PyodideAPI } from 'pyodide';
 import type { PyProxy } from 'pyodide/ffi';
 
@@ -28,6 +28,14 @@ export async function loadParts(): Promise<BpyParts> {
 }
 
 export const BLENDER = process.env.BLENDER ?? join(homedir(), 'Applications/Blender-5.3.0.app/Contents/MacOS/Blender');
+
+const DIR = process.env.BPY_DIFF_DIR ?? 'scripts/bpy-diff/cases';
+const ONLY = process.env.BPY_DIFF_ONLY ?? '';
+/** The scripts of BPY_DIFF_DIR by their names (`01.py`), and whether BPY_DIFF_ONLY, a part of a name, asks for each */
+export function scripts(): { name: string; file: string; asked: boolean }[] {
+  const files = readdirSync(DIR, { withFileTypes: true, recursive: true }).filter((f) => f.isFile() && /^\d+\.py$/.test(f.name));
+  return files.map((f) => join(f.parentPath, f.name)).sort().map((file) => ({ name: relative(DIR, file), file, asked: relative(DIR, file).includes(ONLY) }));
+}
 
 let py: PyodideAPI | undefined;
 let parts: BpyParts | undefined;
@@ -100,13 +108,21 @@ export function written(script: string): string[] {
 
 /** What a survey's script may do in Blender: no network, and files written only to the temporary folders */
 const SANDBOX = '(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/dev"))';
+
+/** Runs a Python file in real Blender, headless, with nothing rendered */
+export function startBlender(file: string, args: string[] = [], env: Record<string, string> = {}) {
+  const all = ['-b', '--factory-startup', '--python-exit-code', '1', '--python', file, ...(args.length ? ['--', ...args] : [])];
+  const [cmd, given] = process.platform === 'darwin' ? ['/usr/bin/sandbox-exec', ['-p', SANDBOX, BLENDER, ...all]] : [BLENDER, all];
+  return spawnSync(cmd, given, { encoding: 'utf8', timeout: 600_000, maxBuffer: 2 ** 28, env: { ...process.env, ...env } });
+}
+
 const CACHE = 'tmp/bpy-diff/blender';
 const INTER = resolve('scripts/bpy-diff/inter.otf');
 
 /**
- * Runs a script in real Blender, headless, with nothing rendered; looks for the files at paths. Blender's side does
- * not change between runs, so what it gave is kept (BPY_DIFF_FRESH=1 runs it again). INTER names the font whose letters
- * this bpy has, for the scripts with text to load
+ * Runs a script in real Blender; looks for the files at paths. Blender's side does not change between runs, so what it
+ * gave is kept (BPY_DIFF_FRESH=1 runs it again). INTER names the font whose letters this bpy has, for the scripts with
+ * text to load
  */
 export function runBlender(paths: string[], file: string): Run {
   const script = readFileSync(file, 'utf8');
@@ -118,9 +134,7 @@ export function runBlender(paths: string[], file: string): Run {
     return { files: new Map(Object.entries(fieldsOf(files)).map(([p, b]) => [p, new Uint8Array(Buffer.from(String(b), 'base64'))])), error: typeof error === 'string' ? error : undefined, out: String(out) };
   }
   for (const p of paths) rmSync(p, { force: true });
-  const args = ['-b', '--factory-startup', '--python-exit-code', '1', '--python', file];
-  const [cmd, all] = process.platform === 'darwin' ? ['/usr/bin/sandbox-exec', ['-p', SANDBOX, BLENDER, ...args]] : [BLENDER, args];
-  const r = spawnSync(cmd, all, { encoding: 'utf8', timeout: 600_000, env: { ...process.env, INTER } });
+  const r = startBlender(file, [], { INTER });
   const files = new Map<string, Uint8Array>();
   for (const p of paths) if (existsSync(p)) files.set(p, readFileSync(p));
   const err = r.status === 0 ? undefined : (r.stderr + r.stdout).split('\n').filter((l) => /^\w+(Error|Exception): /.test(l)).slice(-1)[0] ?? `exit ${r.status}`;

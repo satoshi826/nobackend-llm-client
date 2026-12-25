@@ -1,29 +1,13 @@
-// npm run bpy-diff: each script of BPY_DIFF_DIR (the survey's by default) run in this bpy and in real Blender, their
+// npm run bpy-diff: each script of BPY_DIFF_DIR (cases/ by default) run in this bpy and in real Blender, their
 // glTF compared. Prints a line per script and a summary; writes tmp/bpy-diff/report.json
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { compareGltf, parseGltf, SAME_SURFACE } from './compare';
-import { runBlender, runOurs, written } from './run';
-
-const DIR = process.env.BPY_DIFF_DIR ?? '/private/tmp/claude-501/s/414470717280/scratchpad/bpy-survey';
-const ONLY = process.env.BPY_DIFF_ONLY;
-
-function scripts(dir: string): string[] {
-  const out: string[] = [];
-  for (const name of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, name.name);
-    if (name.isDirectory()) out.push(...scripts(p));
-    else if (/^\d+\.py$/.test(name.name)) out.push(p);
-  }
-  return out.sort();
-}
+import { runBlender, runOurs, scripts, written } from './run';
 
 test('this bpy against Blender 5.3', async () => {
   const report: { script: string; result: string; seconds: number; details: string[] }[] = [];
-  for (const file of scripts(DIR)) {
-    const name = relative(DIR, file);
-    if (ONLY && !name.includes(ONLY)) continue;
+  for (const { name, file } of scripts().filter((s) => s.asked)) {
     const src = readFileSync(file, 'utf8');
     const start = performance.now();
     const ours = await runOurs(src);

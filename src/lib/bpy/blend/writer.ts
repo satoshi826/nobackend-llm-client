@@ -160,7 +160,7 @@ export class BlendWriter {
   id(code: string, rec: Rec, address = this.address()): void {
     this.push(this.blocks, code, [rec], address);
     this.heads.add(address);
-    this.blocks.push(...this.waiting);
+    for (const b of this.waiting) this.blocks.push(b);
     this.waiting = [];
   }
   file(version: number): BlendFile {

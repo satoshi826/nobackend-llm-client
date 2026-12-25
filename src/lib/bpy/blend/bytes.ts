@@ -40,21 +40,22 @@ export class Reader {
   }
 }
 
+/** Takes many values as one array: as arguments of a call they would fill the small stack a browser's worker has */
 export class Writer {
   private readonly out: number[] = [];
   text(s: string): this {
-    this.out.push(...new TextEncoder().encode(s));
+    for (const byte of new TextEncoder().encode(s)) this.out.push(byte);
     return this;
   }
   lines(list: string[]): this {
     return this.text(list.map((s) => `${s}\0`).join(''));
   }
-  u16(...values: number[]): this {
+  u16(values: number[]): this {
     for (const v of values) this.out.push(v & 255, v >> 8);
     return this;
   }
   u32(v: number): this {
-    return this.u16(v & 65535, v >>> 16);
+    return this.u16([v & 65535, v >>> 16]);
   }
   align(n: number): this {
     while (this.out.length % n) this.out.push(0);

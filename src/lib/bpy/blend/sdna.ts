@@ -82,8 +82,8 @@ export class Sdna {
     const w = new Writer();
     w.text('SDNANAME').u32(names.list.length).lines(names.list).align(4);
     w.text('TYPE').u32(types.list.length).lines(types.list).align(4);
-    w.text('TLEN').u16(...lengths).align(4);
-    w.text('STRC').u32(parts.length).u16(...parts.flat()).align(4);
+    w.text('TLEN').u16(lengths).align(4);
+    w.text('STRC').u32(parts.length).u16(parts.flat()).align(4);
     return w.bytes();
   }
 

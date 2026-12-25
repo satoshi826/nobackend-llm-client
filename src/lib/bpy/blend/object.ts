@@ -1,5 +1,5 @@
 // Objects with their modifiers and constraints
-import { Armature, CONSTRAINT_RNA, Curve, defaultSettings, isObjectData, Material, Mesh, MODIFIER_RNA, Obj, SMOOTH_BY_ANGLE, type Constraint, type ID, type Modifier, type ObjectType, type PropRna } from './core';
+import { Armature, CONSTRAINT_RNA, Curve, defaultSettings, isObjectData, Material, Mesh, MetaBall, MODIFIER_RNA, Obj, SMOOTH_BY_ANGLE, type Constraint, type ID, type Modifier, type ObjectType, type PropRna } from './core';
 import { writeAnimation, readAnimation } from './action';
 import { columns, fromColumns, readPose, three, writePose } from './armature';
 import type { Fields, Rec } from './rec';
@@ -7,7 +7,8 @@ import { readSmooth, writeSmooth } from './smooth';
 import { constraintKind, constraintType, getProps, modifierKind, modifierType, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';
 
-const TYPES: Record<ObjectType, number> = { EMPTY: 0, MESH: 1, CURVE: 2, FONT: 4, LIGHT: 10, CAMERA: 11, ARMATURE: 25 };
+// A metaball's data is not written yet, so its object is an empty
+const TYPES: Record<ObjectType, number> = { EMPTY: 0, MESH: 1, CURVE: 2, FONT: 4, META: 0, LIGHT: 10, CAMERA: 11, ARMATURE: 25 };
 /** What looks along its own -Z with Y up, for the constraints that track */
 const LOOKING: ObjectType[] = ['CAMERA', 'LIGHT'];
 const placeProps = (o: Obj): [string, unknown][] => [
@@ -20,7 +21,7 @@ export function writeObject(w: BlendWriter, o: Obj, id: Fields, left: Set<string
   const [angle, ...axis] = o.rotationAxisAngle;
   const slots = Array.from({ length: o.slotCount }, (_, i) => i);
   const rec = w.one('Object', {
-    id, type: TYPES[o.type], ...(LOOKING.includes(o.type) && { trackflag: 5, upflag: 1 }), ...(o.type === 'EMPTY' && { ima_ofs: [-0.5, -0.5] }), adt: writeAnimation(w, o.animation, 'object'), data: w.of(o.data), parent: w.of(o.parent), parsubstr: o.parentBone, rotAxis: axis, rotAngle: angle, parentinv: columns(o.matrixParentInverse), shapenr: o.activeShape + (o.data instanceof Mesh && o.data.data.shapes.length ? 1 : 0),
+    id, type: TYPES[o.type], ...(LOOKING.includes(o.type) && { trackflag: 5, upflag: 1 }), ...(o.type === 'EMPTY' && { ima_ofs: [-0.5, -0.5] }), adt: writeAnimation(w, o.animation, 'object'), data: o.data instanceof MetaBall ? 0n : w.of(o.data), parent: w.of(o.parent), parsubstr: o.parentBone, rotAxis: axis, rotAngle: angle, parentinv: columns(o.matrixParentInverse), shapenr: o.activeShape + (o.data instanceof Mesh && o.data.data.shapes.length ? 1 : 0),
     mat: w.pointers(slots.map((i) => (o.slotLink[i] === 'OBJECT' ? w.of(o.slotMaterial[i]) : 0n))), matbits: w.raw(Uint8Array.from(slots, (i) => Number(o.slotLink[i] === 'OBJECT'))), totcol: slots.length, actcol: slots.length ? o.activeMaterialIndex + 1 : 0,
     modifiers: w.list(o.modifiers.flatMap((m, i) => writeModifier(w, m, i + 1, left) ?? [])), constraints: constraintList(w, o.constraints.filter((c) => c.bone === undefined))
   });

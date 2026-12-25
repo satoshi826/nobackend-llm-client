@@ -1,5 +1,5 @@
 // Mesh.attributes and Mesh.color_attributes
-import { addAttribute, attributeNames, attributesOf, domainSize, DOMAINS, isBuiltIn, isDomain, isRequired, isType, removeAttribute, SIZES, type AttributeType, type Domain, type Held } from '../attributes';
+import { addAttribute, attributeNames, attributesOf, CREASE_EDGE, domainSize, DOMAINS, isBuiltIn, isDomain, isRequired, isType, removeAttribute, SIZES, type AttributeType, type Domain, type Held } from '../attributes';
 import { newColors } from '../colors';
 import { f32 } from '../math';
 import type { MeshData } from '../mesh';
@@ -40,9 +40,7 @@ const NORMALS_HINT = 'Read mesh.corner_normals and set mesh.normals_split_custom
 const REFUSED: Record<string, string | undefined> = {
   [CUSTOM_NORMAL]: NORMALS_HINT,
   bevel_weight_edge: 'Bevel the edges with bmesh.ops.bevel(bm, geom=edges, …), or by limit_method ANGLE.',
-  bevel_weight_vert: 'Bevel the edges with bmesh.ops.bevel(bm, geom=edges, …), or by limit_method ANGLE.',
-  crease_edge: 'Add an edge loop close to the edge that is to stay sharp: a Bevel modifier with 2 segments before the Subdivision Surface.',
-  crease_vert: 'Add an edge loop close to the vertex that is to stay sharp.'
+  bevel_weight_vert: 'Bevel the edges with bmesh.ops.bevel(bm, geom=edges, …), or by limit_method ANGLE.'
 };
 
 /** An attribute as a reference names it: by its name on its mesh */
@@ -94,6 +92,14 @@ function newAttribute(o: Mesh, p: Place, a: unknown[]): unknown {
   }
   if (!isType(type)) throw unsupported(`An attribute with type='${type}'`, `Supported: ${Object.keys(SIZES).join(', ')}, FLOAT_COLOR, BYTE_COLOR.`);
   if (!addAttribute(data, name, type, domain)) throw unsupported(`The attribute ${name} with type='${type}' and domain='${domain}'`, 'Give it another name.');
+  return p.s.ref(viewOf(o, name), 'Attribute');
+}
+
+/** Mesh.edge_creases and vertex_creases: the attribute where it is as Subdivision Surface reads it, made first where that is asked */
+export function creases(o: Mesh, p: Place, name: string, make = false): unknown {
+  const domain = name === CREASE_EDGE ? 'EDGE' : 'POINT';
+  const has = () => attributesOf(o.data).some((a) => a.name === name && a.type === 'FLOAT' && a.domain === domain);
+  if (!has() && !(make && !attributeNames(o.data).includes(name) && addAttribute(o.data, name, 'FLOAT', domain))) return null;
   return p.s.ref(viewOf(o, name), 'Attribute');
 }
 

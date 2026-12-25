@@ -19,7 +19,7 @@ export const edgeKey = (a: number, b: number): number => (a < b ? a * 0x4000000 
 /** The two vertices of an edge key, the lower first */
 export const edgeEnds = (k: number): [number, number] => [Math.floor(k / 0x4000000), k % 0x4000000];
 
-/** How much each vertex belongs to a group, which moves it with the bone of its name */
+/** How much each vertex belongs to a group: the bone of its name moves it, and a modifier that names it acts on it, as much */
 export interface VertexGroup {
   /** Its own in the mesh for good: what refers to it goes on doing so when it is renamed or another is removed */
   id: number;
@@ -27,6 +27,8 @@ export interface VertexGroup {
   name?: string;
   /** From 0 to 1 per vertex, or -1 for one that is not in it */
   w: number[];
+  /** A modifier left vertices on no face, whose weights are not kept, so nothing may go by them */
+  partial?: true;
 }
 
 export interface SkinVertex {
@@ -34,6 +36,12 @@ export interface SkinVertex {
   root: boolean;
 }
 export const copySkin = (v: SkinVertex): SkinVertex => ({ radius: [...v.radius], root: v.root });
+
+/** What an edge has beside its ends */
+export interface EdgeMark {
+  sharp: number;
+  crease: number;
+}
 
 export class MeshData {
   readonly columns = {
@@ -44,7 +52,8 @@ export class MeshData {
     loopVert: new Column(INTS),
     materialIndex: new Column(INTS),
     sharpFace: new Column(FLAGS),
-    sharpEdge: new Column(FLAGS)
+    sharpEdge: new Column(FLAGS),
+    crease: new Column(FLOATS)
   };
   uvLayers: UvLayer[] = [];
   activeUv = 0;
@@ -85,6 +94,12 @@ export class MeshData {
   }
   set edges(v: ArrayLike<number>) {
     this.columns.edges.set(v);
+    this.fitEdges();
+  }
+  /** Every edge has a number in the columns of the edges */
+  private fitEdges(): void {
+    this.columns.sharpEdge.fit(this.edges.length / 2);
+    this.columns.crease.fit(this.edges.length / 2);
   }
   /** The first corner of each face, and how many it has */
   get loopStart(): Int32Array {
@@ -127,6 +142,13 @@ export class MeshData {
   set sharpEdge(v: ArrayLike<number | boolean>) {
     this.columns.sharpEdge.set(Uint8Array.from(v, Number));
   }
+  /** Per edge, how far Subdivision Surface leaves it sharp, from 0 to 1 */
+  get crease(): Float32Array {
+    return this.columns.crease.data;
+  }
+  set crease(v: ArrayLike<number>) {
+    this.columns.crease.set(v);
+  }
 
   get vertCount(): number {
     return this.co.length / 3;
@@ -159,9 +181,10 @@ export class MeshData {
   addVert(x: number, y: number, z: number): void {
     this.columns.co.add([x, y, z]);
   }
-  addEdge(a: number, b: number, sharp: number | boolean = false): void {
+  addEdge(a: number, b: number, sharp: number | boolean = false, crease = 0): void {
     this.columns.edges.add([a, b]);
     this.columns.sharpEdge.add([Number(sharp)]);
+    this.columns.crease.add([crease]);
   }
   /** A face on vertices that are there; the caller gives its corners their UVs */
   addFace(verts: ArrayLike<number>, sharp: number | boolean = false, material = 0): void {
@@ -182,6 +205,7 @@ export class MeshData {
     m.sharpFace = this.sharpFace;
     m.materialIndex = this.materialIndex;
     m.sharpEdge = this.sharpEdge;
+    m.crease = this.crease;
     m.uvLayers = this.uvLayers.map((l) => new UvLayer(l.name, l.uv));
     m.activeUv = this.activeUv;
     m.renderUv = this.renderUv;
@@ -241,17 +265,26 @@ export class MeshData {
         this.addEdge(Math.min(a, b), Math.max(a, b));
       }
     }
-    this.columns.sharpEdge.fit(this.edges.length / 2);
   }
 
-  /** The vertex pairs of the edges marked sharp */
-  sharpPairs(): [number, number][] {
-    return Array.from(this.sharpEdge).flatMap((sharp, e): [number, number][] => (sharp ? [[at(this.edges, e * 2), at(this.edges, e * 2 + 1)]] : []));
+  /** The edges that are sharp or creased, by their two vertices */
+  edgeMarks(): Map<number, EdgeMark> {
+    const marks = new Map<number, EdgeMark>();
+    const [edges, sharps, creases] = [this.edges, this.sharpEdge, this.crease];
+    for (let e = 0; e < sharps.length; e++) {
+      const [sharp, crease] = [at(sharps, e), at(creases, e)];
+      if (sharp || crease) marks.set(edgeKey(at(edges, e * 2), at(edges, e * 2 + 1)), { sharp, crease });
+    }
+    return marks;
   }
-  /** Marks the edges between these pairs of vertices sharp */
-  sharpen(pairs: [number, number][]): void {
-    const keys = new Set(pairs.map(([a, b]) => edgeKey(a, b)));
-    for (let e = 0; keys.size && e < this.sharpEdge.length; e++) if (keys.has(edgeKey(at(this.edges, e * 2), at(this.edges, e * 2 + 1)))) this.sharpEdge[e] = 1;
+  /** Makes the edges between two vertices as sharp and as creased as it says of them */
+  markEdges(marks: Map<number, EdgeMark>): void {
+    if (!marks.size) return;
+    const [edges, sharps, creases] = [this.edges, this.sharpEdge, this.crease];
+    for (let e = 0; e < sharps.length; e++) {
+      const mark = marks.get(edgeKey(at(edges, e * 2), at(edges, e * 2 + 1)));
+      if (mark) [sharps[e], creases[e]] = [mark.sharp, mark.crease];
+    }
   }
 
   /** The face of each corner */
@@ -459,6 +492,7 @@ export class MeshData {
     }
     this.columns.edges.add(other.edges.map((v) => v + base));
     this.columns.sharpEdge.add(other.sharpEdge);
+    this.columns.crease.add(other.crease);
     this.columns.sharpFace.add(other.sharpFace);
     this.columns.loopStart.add(other.loopStart.map((l) => l + loopBase));
     this.columns.loopTotal.add(other.loopTotal);

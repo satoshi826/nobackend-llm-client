@@ -2,7 +2,7 @@
 import { channelsOf, encodePicture, jpegQuality, pixelsOf, readImage } from '../image-file';
 import { at, f32, f32v } from '../math';
 import { missing, titled } from '../rna';
-import { BpyError, Collection, COLORSPACES, copyInto, ID, Image, leadsTo, linkedInput, Material, NODE_TYPES, NodeGroup, numbered, Obj, ShaderNode, socketClass, unsupported, type Curve, type GroupPanel, type GroupSocket, type Mesh, type NodeLink, type NodeTree, type RampStop, type SocketType, type SocketValue, type Texture, type World } from '../scene';
+import { BpyError, Collection, COLORSPACES, copyInto, ID, Image, leadsTo, linkedInput, Material, NODE_TYPES, NodeGroup, numbered, Obj, ShaderNode, socketClass, unsupported, type GroupPanel, type GroupSocket, type NodeLink, type NodeTree, type RampStop, type SocketType, type SocketValue, type Surfaced, type Texture, type World } from '../scene';
 import { textureAt } from '../texture';
 import { argument, ASSIGN, bool, decimal, enumOf, floats, fromBase64, int, mathValue, num, pointer, pyType, refOf, str, toBase64, vec3, type Ref } from '../values';
 import { always, choice, color, datablock, fixed, flag, float, ids, integer, itemOf, nothing, objects, ofKind, onlyAs, places, text, type List, type Place, type Prop, type Props, type Struct } from './struct';
@@ -16,8 +16,8 @@ export const textureType = (v: unknown, what: string): Texture['type'] => {
 const weight = (i: number): Prop<Texture> => ({ get: (o) => o.weights[i], set: (o, v, p) => (o.weights[i] = f32(Math.min(2, Math.max(-2, num(v, p.what))))) });
 const textureClass = (o: Texture): string => `${titled(o.type)}Texture`;
 const ofTexture = ofKind(textureClass);
-/** The materials of a mesh or curve */
-export const materials = (p: Place, o: Mesh | Curve, ops: List['ops'] = {}): List =>
+/** The materials of a mesh, curve or metaball */
+export const materials = (p: Place, o: Surfaced, ops: List['ops'] = {}): List =>
   ids(p, o.materials, {
     append: (a) => void o.materials.push(a[0] === null ? null : argument(a[0], Material, 'Material', 'IDMaterials.append()', 'material')),
     clear: () => {

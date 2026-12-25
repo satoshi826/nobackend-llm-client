@@ -12,7 +12,8 @@ export interface Known {
 export const OURS: Known[] = [
   { in: ['45', '64', '90', '95', '134', '135', '136', '137', '138', '140', '141', '142'], what: /\.picture: /, why: 'Blender does not save the pixels a script gave an image that is neither packed nor saved; ours holds them' },
   { in: ['60'], what: /^(node|mesh) Text\b/, why: 'bpy lays out and fills text a little apart from Blender, with letters of another font' },
-  { in: ['69', '76'], what: new RegExp(SAME_SURFACE.replace(/[()]/g, '\\$&')), why: 'Boolean cuts its faces into other triangles' }
+  { in: ['69', '76'], what: new RegExp(SAME_SURFACE.replace(/[()]/g, '\\$&')), why: 'Boolean cuts its faces into other triangles' },
+  { in: ['149'], what: /^mesh /, why: 'The creases of edges are not in our files yet' }
 ];
 
 /** What is in a file of Blender's, and in that file read and written by us; and what Blender exports of both */
@@ -40,5 +41,6 @@ export const ROUND: Known[] = [
   { in: ['97'], what: /\/active_shape_key_index:/, why: 'The index left on an object whose mesh has no shape keys, which selects nothing' },
   { in: ['118'], what: /\/use_(raytrace|screen)_refraction:/, why: 'bpy does not have these of a material' },
   { in: ['119'], what: /custom_normals?:/, why: 'Custom normals of a mesh without faces, which are none' },
-  { in: ['121'], what: /\/keyframe_points\/\d+\/(back|amplitude|period):/, why: 'bpy does not have these: they are written as those of a new key' }
+  { in: ['121'], what: /\/keyframe_points\/\d+\/(back|amplitude|period):/, why: 'bpy does not have these: they are written as those of a new key' },
+  { in: ['149'], what: /^meshes:.*crease_edge:|^evaluated:|^mesh /, why: 'The creases of edges are not in our files yet' }
 ];

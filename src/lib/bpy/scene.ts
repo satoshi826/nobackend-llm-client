@@ -27,10 +27,10 @@ export class BpyError extends Error {
 /** What is not supported: it fails at once, naming what and what to use instead */
 export const unsupported = (what: string, instead: string): BpyError => new BpyError('NotImplementedError', `${what} is not supported by this bpy (Blender 5.3 compatible). ${instead}`);
 
-export type IdKind = 'objects' | 'actions' | 'images' | 'meshes' | 'curves' | 'armatures' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'textures' | 'node_groups' | 'collections' | 'scenes';
+export type IdKind = 'objects' | 'actions' | 'images' | 'meshes' | 'curves' | 'metaballs' | 'armatures' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'textures' | 'node_groups' | 'collections' | 'scenes';
 
 /** Blender's name for each kind */
-export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', actions: 'Action', images: 'Image', meshes: 'Mesh', curves: 'Curve', armatures: 'Armature', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', textures: 'Texture', node_groups: 'NodeGroup', collections: 'Collection', scenes: 'Scene' };
+export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', actions: 'Action', images: 'Image', meshes: 'Mesh', curves: 'Curve', metaballs: 'MetaBall', armatures: 'Armature', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', textures: 'Texture', node_groups: 'NodeGroup', collections: 'Collection', scenes: 'Scene' };
 export const isIdKind = (k: string): k is IdKind => Object.hasOwn(ID_TYPES, k);
 
 export abstract class ID {
@@ -134,6 +134,39 @@ export class Curve extends ID {
 export const FACTOR_MAPPINGS = ['RESOLUTION', 'SEGMENTS', 'SPLINE'] as const;
 export type FactorMapping = (typeof FACTOR_MAPPINGS)[number];
 export type FillMode = 'FULL' | 'BACK' | 'FRONT' | 'HALF' | 'NONE' | 'BOTH';
+
+export const META_TYPES = ['BALL', 'CAPSULE', 'PLANE', 'ELLIPSOID', 'CUBE'] as const;
+export interface MetaElement {
+  type: (typeof META_TYPES)[number];
+  co: Vec3;
+  rotation: Quat;
+  radius: number;
+  sizeX: number;
+  sizeY: number;
+  sizeZ: number;
+  stiffness: number;
+  useNegative: boolean;
+  useScaleStiffness: boolean;
+  select: boolean;
+  hide: boolean;
+}
+export function newMetaElement(type: MetaElement['type'] = 'BALL'): MetaElement {
+  const [sizeX, sizeY, sizeZ] = type === 'ELLIPSOID' ? [f32(1.2), f32(0.8), 1] : [1, 1, 1];
+  return { type, co: [0, 0, 0], rotation: [1, 0, 0, 0], radius: 2, sizeX, sizeY, sizeZ, stiffness: 2, useNegative: false, useScaleStiffness: true, select: false, hide: false };
+}
+export const META_UPDATES = ['UPDATE_ALWAYS', 'HALFRES', 'FAST', 'NEVER'] as const;
+
+/** Metaballs (bpy.data.metaballs): elements that melt into one surface with those of the objects of the same name (metaball.ts) */
+export class MetaBall extends ID {
+  readonly kind = 'metaballs';
+  resolution = f32(0.4);
+  /** The resolution of a render; nothing here renders metaballs */
+  renderResolution = f32(0.2);
+  threshold = f32(0.6);
+  updateMethod: (typeof META_UPDATES)[number] = 'UPDATE_ALWAYS';
+  elements: MetaElement[] = [];
+  materials: (Material | null)[] = [];
+}
 
 export const ALIGN_X = ['LEFT', 'CENTER', 'RIGHT', 'JUSTIFY', 'FLUSH'] as const;
 export const ALIGN_Y = ['TOP', 'TOP_BASELINE', 'CENTER', 'BOTTOM_BASELINE', 'BOTTOM'] as const;
@@ -593,10 +626,19 @@ export class Collection extends ID {
   hideRender = false;
 }
 
-export type ObjectType = 'MESH' | 'CURVE' | 'FONT' | 'ARMATURE' | 'CAMERA' | 'LIGHT' | 'EMPTY';
-export type ObjectData = Mesh | Curve | Armature | Camera | Light | null;
+/** An object's data as Blender's messages name it */
+export const dataType = (d: ID): string => (d instanceof MetaBall ? 'Metaball' : ID_TYPES[d.kind]);
+
+export type ObjectType = 'MESH' | 'CURVE' | 'FONT' | 'META' | 'ARMATURE' | 'CAMERA' | 'LIGHT' | 'EMPTY';
+export type ObjectData = Mesh | Curve | MetaBall | Armature | Camera | Light | null;
+/** What an object with this data is */
+export const typeWith = (d: ObjectData): ObjectType =>
+  d instanceof Mesh ? 'MESH' : d instanceof TextCurve ? 'FONT' : d instanceof Curve ? 'CURVE' : d instanceof MetaBall ? 'META' : d instanceof Armature ? 'ARMATURE' : d instanceof Camera ? 'CAMERA' : d instanceof Light ? 'LIGHT' : 'EMPTY';
 /** Whether an ID is data that an object can have */
-export const isObjectData = (d: unknown): d is NonNullable<ObjectData> => d instanceof Mesh || d instanceof Curve || d instanceof Armature || d instanceof Camera || d instanceof Light;
+export const isObjectData = (d: unknown): d is NonNullable<ObjectData> => d instanceof Mesh || d instanceof Curve || d instanceof MetaBall || d instanceof Armature || d instanceof Camera || d instanceof Light;
+/** The data that has a surface, and so materials */
+export type Surfaced = Mesh | Curve | MetaBall;
+export const isSurfaced = (d: unknown): d is Surfaced => d instanceof Mesh || d instanceof Curve || d instanceof MetaBall;
 
 /** A modifier on an object's stack: evaluated in order when the object's mesh is asked for with modifiers */
 export interface Modifier {
@@ -734,8 +776,7 @@ export class Obj extends ID implements Placed {
   }
   /** What the object is, by its data; a curve object converted to a mesh becomes a mesh object */
   get type(): ObjectType {
-    const d = this.data;
-    return d instanceof Mesh ? 'MESH' : d instanceof TextCurve ? 'FONT' : d instanceof Curve ? 'CURVE' : d instanceof Armature ? 'ARMATURE' : d instanceof Camera ? 'CAMERA' : d instanceof Light ? 'LIGHT' : 'EMPTY';
+    return typeWith(this.data);
   }
 
   /** location, rotation and scale as a matrix (matrix_basis) */
@@ -766,10 +807,10 @@ export class Obj extends ID implements Placed {
   /** The material of a slot, from the data or the object as the slot links */
   slotMaterialAt(i: number): Material | null {
     if (this.slotLink[i] === 'OBJECT') return this.slotMaterial[i] ?? null;
-    return this.data instanceof Mesh || this.data instanceof Curve ? (this.data.materials[i] ?? null) : null;
+    return isSurfaced(this.data) ? (this.data.materials[i] ?? null) : null;
   }
   get slotCount(): number {
-    return this.data instanceof Mesh || this.data instanceof Curve ? this.data.materials.length : 0;
+    return isSurfaced(this.data) ? this.data.materials.length : 0;
   }
 }
 
@@ -867,6 +908,7 @@ export class Blend {
   objects: Obj[] = [];
   meshes: Mesh[] = [];
   curves: Curve[] = [];
+  metaballs: MetaBall[] = [];
   armatures: Armature[] = [];
   images: Image[] = [];
   actions: Action[] = [];
@@ -969,6 +1011,9 @@ export class Blend {
   }
   newCurve(name: string, type: 'CURVE' | 'FONT' = 'CURVE'): Curve {
     return this.add(type === 'FONT' ? new TextCurve() : new Curve(), name);
+  }
+  newMetaBall(name: string): MetaBall {
+    return this.add(new MetaBall(), name);
   }
   newArmature(name: string): Armature {
     return this.add(new Armature(), name);
@@ -1103,7 +1148,7 @@ export class Blend {
     } else if (isObjectData(id)) {
       for (const o of this.objects.filter((x) => x.data === id)) this.remove(o);
     } else if (id instanceof Material) {
-      for (const m of [...this.meshes, ...this.curves]) m.materials = m.materials.map((x) => (x === id ? null : x));
+      for (const m of this.surfaced) m.materials = m.materials.map((x) => (x === id ? null : x));
       for (const o of this.objects) o.slotMaterial = o.slotMaterial.map((x) => (x === id ? null : x));
     } else if (id instanceof Image) {
       for (const n of this.shaderNodes()) if (n.props.get('image') === id) n.props.set('image', null);
@@ -1130,6 +1175,9 @@ export class Blend {
     me.keyName = numbered(name, (n) => this.meshes.some((m) => m !== me && m.data.shapes.length > 0 && m.keyName === n));
   }
 
+  private get surfaced(): Surfaced[] {
+    return [...this.meshes, ...this.curves, ...this.metaballs];
+  }
   trees(): (Material | World | NodeGroup)[] {
     return [...this.materials, ...this.worlds, ...this.node_groups];
   }
@@ -1149,7 +1197,7 @@ export class Blend {
   /** How many users an ID has, as Blender counts them for the cases scripts read */
   users(id: ID): number {
     if (isObjectData(id)) return this.objects.filter((o) => o.data === id).length + (id.useFakeUser ? 1 : 0);
-    if (id instanceof Material) return [...this.meshes, ...this.curves].reduce((n, m) => n + m.materials.filter((x) => x === id).length, 0) + this.objects.reduce((n, o) => n + o.slotMaterial.filter((x) => x === id).length, 0) + (id.useFakeUser ? 1 : 0);
+    if (id instanceof Material) return this.surfaced.reduce((n, m) => n + m.materials.filter((x) => x === id).length, 0) + this.objects.reduce((n, o) => n + o.slotMaterial.filter((x) => x === id).length, 0) + (id.useFakeUser ? 1 : 0);
     if (id instanceof Obj) return this.everyCollection().filter((c) => c.objects.includes(id)).length;
     if (id instanceof Image) return this.shaderNodes().filter((n) => n.props.get('image') === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof NodeGroup) return this.shaderNodes().filter((n) => n.props.get('node_tree') === id).length + (id.useFakeUser ? 1 : 0);

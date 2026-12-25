@@ -1,13 +1,18 @@
 // The Solidify modifier, simple (EXTRUDE) mode: each vertex gets a copy along its normal, the original moved by
 // thickness·(offset+1)/2 and the copy by thickness·(offset−1)/2 (swapped when the normals flip; with even thickness,
-// each scaled by its faces' angle-weighted 1/cos to its normal). The copies make a shell with the faces reversed, and
-// each edge of a single face gets a rim face joining it to its copy
+// each scaled by the mean of 1/cos from its faces to its normal, a face with a narrower corner there counting more). The
+// copies make a shell with the faces reversed, and each edge of a single face gets a rim face joining it to its copy. A
+// vertex group makes it thinner, down to the share of the thickness outside the group; the copies and the vertices of the
+// rim may be put in groups of their own
+import { faceless, groupLayer } from './carry';
 import { UvLayer } from './columns';
+import { groupNamed, influence } from './influence';
 import { angle, at, dot, scale, sub, UP } from './math';
 import { edgeKey, MeshData } from './mesh';
-import type { Settings } from './modifiers';
+import type { EvalContext, Settings } from './modifiers';
+import { unsupported, type Obj } from './scene';
 
-export function solidify(me: MeshData, s: Settings): MeshData {
+export function solidify(me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, { groups }: MeshData): MeshData {
   const n = me.vertCount;
   const t = s.num('thickness');
   const ofs = s.num('offset');
@@ -26,7 +31,7 @@ export function solidify(me: MeshData, s: Settings): MeshData {
         const p = me.vert(at(vs, (i + vs.length - 1) % vs.length));
         const q = me.vert(at(vs, (i + 1) % vs.length));
         const c = me.vert(v);
-        const a = angle(sub(p, c), sub(q, c));
+        const a = Math.PI - angle(sub(p, c), sub(q, c));
         const d = Math.abs(dot(nrm[v] ?? [0, 0, 1], fn));
         sum[v] = at(sum, v) + (d > 1e-6 ? 1 / d : 1e6) * a;
         acc[v] = at(acc, v) + a;
@@ -34,11 +39,13 @@ export function solidify(me: MeshData, s: Settings): MeshData {
     }
     for (let v = 0; v < n; v++) if (at(acc, v) > 0) factor[v] = at(sum, v) / at(acc, v);
   }
+  const share = influence(groups, s);
+  const least = s.num('thickness_vertex_group');
   const out = new MeshData();
   const place = (k: number) => (v: number) => {
     const p = me.vert(v);
     const d = nrm[v] ?? [0, 0, 1];
-    const w = t * k * at(factor, v);
+    const w = t * k * at(factor, v) * (least + (1 - least) * share(v));
     out.addVert(p[0] + d[0] * w, p[1] + d[1] * w, p[2] + d[2] * w);
   };
   for (let v = 0; v < n; v++) place(ofsOrig)(v);
@@ -63,8 +70,17 @@ export function solidify(me: MeshData, s: Settings): MeshData {
   }
   out.edges = [...me.edges, ...me.edges.map((v) => v + n)];
   out.sharpEdge = [...me.sharpEdge, ...me.sharpEdge];
+  out.crease = [...me.crease, ...me.crease];
   const rimVerts = new Set(boundary.flatMap((x) => [x.a, x.b]));
-  if (rim) for (let v = 0; v < n; v++) if (rimVerts.has(v)) out.addEdge(v, v + n);
+  if (rim) {
+    for (let v = 0; v < n; v++) if (rimVerts.has(v)) out.addEdge(v, v + n, false, s.num('edge_crease_rim'));
+    const sides = [s.num('edge_crease_outer'), s.num('edge_crease_inner')];
+    const [outer = 0, inner = 0] = t < 0 ? sides.reverse() : sides;
+    if (outer || inner) for (let e = 0; e < edges; e++) if (uses.get(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)))?.count === 1) {
+      out.crease[e] = Math.min(1, at(me.crease, e) + outer);
+      out.crease[e + edges] = Math.min(1, at(me.crease, e) + inner);
+    }
+  }
   out.uvLayers = me.uvLayers.map((l) => new UvLayer(l.name, l.uv));
   out.activeUv = me.activeUv;
   out.renderUv = me.renderUv;
@@ -96,6 +112,16 @@ export function solidify(me: MeshData, s: Settings): MeshData {
       out.uvLayers[i]?.add(...ub, ...ua, ...ua, ...ub);
     });
   }
+  const join = (setting: string, takes: (v: number) => boolean): void => {
+    const group = groupNamed(groups, s, setting);
+    const layer = group && out.uvLayers.find((l) => l.name === groupLayer(group));
+    if (layer) out.loopVert.forEach((v, l) => {
+      if (takes(v)) layer.uv.fill(1, l * 2, l * 2 + 2);
+    });
+  };
+  if (groupNamed(groups, s, 'shell_vertex_group') && faceless(me).length) throw unsupported('shell_vertex_group on a mesh with vertices on no face', 'Remove the loose vertices and edges, or keep them in an object of their own.');
+  join('shell_vertex_group', (v) => v >= n);
+  if (rim) join('rim_vertex_group', (v) => rimVerts.has(v % n));
   if (me.hasCustomNormals) {
     // The other side has them turned round; the rim has those of its faces
     const own = me.cornerNormals();

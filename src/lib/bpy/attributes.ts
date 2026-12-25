@@ -26,6 +26,10 @@ export interface Held extends Omit<Attribute, 'v'> {
 
 export const domainSize = (me: MeshData, domain: Domain): number => ({ POINT: me.vertCount, EDGE: me.edges.length / 2, FACE: me.faceCount, CORNER: me.loopCount })[domain];
 
+/** The names by which Subdivision Surface finds how far edges and vertices stay sharp */
+export const CREASE_EDGE = 'crease_edge';
+export const CREASE_VERT = 'crease_vert';
+
 /** Those that are the mesh itself; one of flags or slots that are all off is not listed until it is made or set */
 const BUILT_IN: (Omit<Held, 'v'> & { required?: true; of: (me: MeshData) => Values })[] = [
   { name: 'position', type: 'FLOAT_VECTOR', domain: 'POINT', required: true, of: (me) => me.co },
@@ -33,6 +37,7 @@ const BUILT_IN: (Omit<Held, 'v'> & { required?: true; of: (me: MeshData) => Valu
   { name: '.corner_vert', type: 'INT', domain: 'CORNER', required: true, of: (me) => me.loopVert },
   { name: 'sharp_face', type: 'BOOLEAN', domain: 'FACE', of: (me) => me.sharpFace },
   { name: 'sharp_edge', type: 'BOOLEAN', domain: 'EDGE', of: (me) => me.sharpEdge },
+  { name: CREASE_EDGE, type: 'FLOAT', domain: 'EDGE', of: (me) => me.crease },
   { name: 'material_index', type: 'INT', domain: 'FACE', of: (me) => me.materialIndex }
 ];
 const builtIn = (name: string) => BUILT_IN.find((b) => b.name === name);
@@ -67,6 +72,7 @@ export function removeAttribute(me: MeshData, name: string): void {
   me.attributes = me.attributes.filter((a) => a.name !== name);
   if (name === 'sharp_face') me.sharpFace.fill(0);
   else if (name === 'sharp_edge') me.sharpEdge.fill(0);
+  else if (name === CREASE_EDGE) me.crease.fill(0);
   else if (name === 'material_index') me.materialIndex.fill(0);
 }
 

@@ -17,7 +17,7 @@ import { blenderDna, newOne, rnaPlaces, setProps, smooth, VERSION } from './tabl
 import { BlendWriter, listOf, type Known } from './writer';
 
 /** The two letters each kind of ID goes by in a file */
-export const CODES: Record<IdKind, string> = { objects: 'OB', actions: 'AC', images: 'IM', meshes: 'ME', curves: 'CU', armatures: 'AR', materials: 'MA', cameras: 'CA', lights: 'LA', worlds: 'WO', textures: 'TE', node_groups: 'NT', collections: 'GR', scenes: 'SC' };
+export const CODES: Record<IdKind, string> = { objects: 'OB', actions: 'AC', images: 'IM', meshes: 'ME', curves: 'CU', metaballs: 'MB', armatures: 'AR', materials: 'MA', cameras: 'CA', lights: 'LA', worlds: 'WO', textures: 'TE', node_groups: 'NT', collections: 'GR', scenes: 'SC' };
 const FAKE_USER = 512;
 const FILE_CODE = 'GLOB';
 export const BASE = { selected: 1, shown: 214, hidden: 448 };
@@ -66,6 +66,8 @@ export function writeBlendFile(b: Blend, known?: Known): Written {
   for (const m of b.meshes.filter((x) => x.data.shapes.length)) w.id('KE', writeKeys(w, m, { name: `KE${m.keyName}` }, writeAnimation(w, m.animation, 'shapes')), w.keysOf(m));
   put(b.curves, (c, id) => writeCurve(w, c, id).set(slots(w, c)));
   if (b.curves.some((c) => c instanceof TextCurve)) w.id('VF', writeFont(w), w.font);
+  for (const m of b.metaballs) left.add(`the metaball ${m.name}`);
+  for (const m of b.meshes) if (m.data.crease.some(Boolean)) left.add(`the creases of the edges of ${m.name}`);
   put(b.armatures, (a, id) => writeArmature(w, a, id));
   put(b.materials, (m, id) => {
     const [r, g, bl, a] = m.diffuseColor;

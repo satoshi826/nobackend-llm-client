@@ -726,6 +726,141 @@ except NotImplementedError as e:
     expect(r).toEqual([[960, true, 4.1], [480, true, 4.1], [96, true, 3.9], expect.stringMatching(/decimate_type.*COLLAPSE with ratio/)]);
   });
 
+  test('a crease holds an edge or a vertex as it is under Subdivision Surface, goes with copies of the edge, and is kept in the main file', () => {
+    const r = run(`import bpy, bmesh
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+o = bpy.context.object
+me = o.data
+result = [me.edge_creases]
+bm = bmesh.new()
+bm.from_mesh(me)
+layer = bm.edges.layers.float.new("crease_edge")
+for e in bm.edges:
+    e[layer] = 1 if all(v.co.z > 0 for v in e.verts) else 0
+bm.to_mesh(me)
+me.vertex_creases_ensure().data[0].value = 1
+m = o.modifiers.new("S", "SUBSURF")
+def shape():
+    r = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    return [round(max(v.co.z for v in r.vertices), 3), round(min(v.co.z for v in r.vertices), 3), r.edge_creases and sum(d.value for d in r.edge_creases.data)]
+result.append(shape())
+bpy.ops.wm.save_mainfile(filepath="a.gltf")
+bpy.ops.wm.open_mainfile(filepath="a.gltf")
+o = bpy.data.objects["Cube"]
+result.append(shape())
+o.data.edge_creases_remove()
+o.data.vertex_creases_remove()
+result.append(shape())`);
+    expect(r).toEqual([null, [1, -1, 8], [1, -1, 8], [0.84, -0.84, null]]);
+  });
+
+  test('Shrinkwrap moves vertices onto another object, and leaves them where there is nothing to move onto', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+target = bpy.context.object
+bpy.ops.mesh.primitive_plane_add(size=1, location=(0, 0, 3))
+o = bpy.context.object
+m = o.modifiers.new("S", "SHRINKWRAP")
+def heights():
+    r = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    return sorted({round(v.co.z + 3, 3) for v in r.vertices})
+result = [heights()]
+m.target = target
+result.append(heights())
+m.offset = 0.25
+result.append(heights())
+m.wrap_method = "PROJECT"
+result.append(heights())
+m.use_negative_direction = True
+result.append(heights())
+m.project_limit = 1
+result.append(heights())
+try:
+    m.subsurf_levels = 2
+except NotImplementedError as e:
+    result.append(str(e))`);
+    expect(r).toEqual([[3], [1], [1.25], [3], [1.25], [3], expect.stringContaining('Subdivision Surface modifier before it')]);
+  });
+
+  test('metaballs of one family melt into the mesh of the first, which the main file shows and converting makes, and an export says they are not in it', () => {
+    const r = run(`import bpy, contextlib, io, json
+bpy.ops.wm.read_factory_settings(use_empty=True)
+for x in (0, 1):
+    bpy.ops.object.metaball_add(radius=1, location=(x, 0, 0))
+first, second = bpy.data.objects
+second.data.resolution = 0.2
+def shape(o):
+    e = o.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    n = len(e.to_mesh().vertices)
+    e.to_mesh_clear()
+    return [n, [round(x, 2) for x in o.dimensions]]
+result = [round(first.data.resolution, 2), shape(first), shape(second), len(first.to_mesh().vertices)]
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    bpy.ops.export_scene.gltf(filepath="a.glb")
+result.append("Mball, Mball.001 are not in the file" in said.getvalue())
+bpy.ops.wm.save_mainfile(filepath="a.gltf")
+result.append([[n["name"], "mesh" in n] for n in json.load(open("a.gltf"))["nodes"]])
+bpy.ops.wm.open_mainfile(filepath="a.gltf")
+first, second = bpy.data.objects
+result.append(shape(first))
+second.data.elements[0].use_negative = True
+result.append(shape(first))
+second.select_set(True)
+bpy.context.view_layer.objects.active = second
+bpy.ops.object.convert(target="MESH")
+result.append([[o.name, o.type, len(o.data.vertices)] for o in bpy.data.objects])`);
+    const both = [256, [2.12, 1.12, 1.12]];
+    expect(r).toEqual([0.2, both, [0, [0, 0, 0]], 0, true, [['Mball', true], ['Mball.001', false]], both, [136, [0.96, 1.12, 1.12]], [['Mball.002', 'MESH', 136]]]);
+  });
+
+  test('a vertex group says how much a modifier moves each vertex, and a name no group has leaves it whole', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_plane_add()
+o = bpy.context.object
+o.vertex_groups.new(name="G").add([1], 0.25, "REPLACE")
+o.vertex_groups["G"].add([2], 1, "REPLACE")
+result = []
+for kind, settings in (("DISPLACE", {"strength": 2}), ("SOLIDIFY", {"thickness": 1, "offset": 1, "thickness_vertex_group": 0.5})):
+    for group, invert in (("G", False), ("G", True), ("None", True)):
+        m = o.modifiers.new("M", kind)
+        for k, v in {**settings, "vertex_group": group, "invert_vertex_group": invert}.items():
+            setattr(m, k, v)
+        me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        result.append([round(v.co.z, 3) for v in me.vertices][:4])
+        o.modifiers.remove(m)`);
+    expect(r).toEqual([[0, 0.25, 1, 0], [1, 0.75, 0, 1], [1, 1, 1, 1], [0.5, 0.625, 1, 0.5], [1, 0.875, 0.5, 1], [1, 1, 1, 1]]);
+  });
+
+  test('a vertex group says which vertices weld, which edges bevel and which part a Decimate leaves alone', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+def made(kind, weights, **settings):
+    o = bpy.context.object
+    o.vertex_groups.clear()
+    g = o.vertex_groups.new(name="G")
+    for i, w in weights.items():
+        g.add([i], w, "REPLACE")
+    o.modifiers.clear()
+    m = o.modifiers.new("M", kind)
+    for k, v in {"vertex_group": "G", **settings}.items():
+        setattr(m, k, v)
+    return o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+bpy.ops.mesh.primitive_plane_add()
+me = made("WELD", {0: 1, 1: 0.5}, merge_threshold=2.5)
+result = [[(v.co[:], [g.weight for g in v.groups]) for v in me.vertices]]
+bpy.ops.mesh.primitive_cube_add()
+result += [len(made("BEVEL", {0: 1, 1: w}, limit_method="VGROUP").polygons) for w in (0.5, 0.49)]
+bpy.ops.mesh.primitive_grid_add(x_subdivisions=8, y_subdivisions=8)
+left = {v.index: 1 for v in bpy.context.object.data.vertices if v.co.x < 0}
+me = made("DECIMATE", left, ratio=0.6)
+result.append(sum(v.co.x >= 0 for v in me.vertices))`);
+    expect(r).toEqual([[[[0, -1, 0], [0.75]], [[-1, 1, 0], []], [[1, 1, 0], []]], 7, 6, 45]);
+  });
+
   test('shade_auto_smooth leaves a modifier that marks the edges, last on the stack, saved with the file and changed by the next call', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -1672,7 +1807,7 @@ result = [opened, state(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).d
     const r = run(`import bpy
 A = bpy.context.object.data.attributes
 result = []
-for what in (lambda: A.new("a", "QUATERNION", "POINT"), lambda: A.new("a", "FLOAT_COLOR", "FACE"), lambda: A.new("crease_edge", "FLOAT", "EDGE"), lambda: A.new("a", "FLOAT", "CURVE"), lambda: A.remove(A["position"])):
+for what in (lambda: A.new("a", "QUATERNION", "POINT"), lambda: A.new("a", "FLOAT_COLOR", "FACE"), lambda: A.new("bevel_weight_edge", "FLOAT", "EDGE"), lambda: A.new("a", "FLOAT", "CURVE"), lambda: A.remove(A["position"])):
     try:
         what()
         result.append(None)
@@ -1681,7 +1816,7 @@ for what in (lambda: A.new("a", "QUATERNION", "POINT"), lambda: A.new("a", "FLOA
     expect(r).toEqual([
       expect.stringMatching(/^NotImplementedError: .*QUATERNION/),
       expect.stringMatching(/^NotImplementedError: /),
-      expect.stringMatching(/^NotImplementedError: .*crease_edge/),
+      expect.stringMatching(/^NotImplementedError: .*bevel_weight_edge/),
       expect.stringMatching(/^RuntimeError: .*domain not supported/),
       expect.stringMatching(/^RuntimeError: .*required and cannot be removed/)
     ]);

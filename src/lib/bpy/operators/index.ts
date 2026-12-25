@@ -10,10 +10,11 @@ import { CONSTRAINT_OPS } from './constraint';
 import { CURVE_OPS } from './curve';
 import { FILE_OPS } from './file';
 import { MESH_OPS } from './mesh';
+import { METABALL_OPS } from './metaball';
 import { OBJECT_OPS } from './object';
 import { pollFailed, type OpFn } from './operator';
 
-const OPERATORS: Record<string, OpFn | undefined> = { ...OBJECT_OPS, ...MESH_OPS, ...FILE_OPS, ...CURVE_OPS, ...CONSTRAINT_OPS, ...BAKE_OPS };
+const OPERATORS: Record<string, OpFn | undefined> = { ...OBJECT_OPS, ...MESH_OPS, ...FILE_OPS, ...CURVE_OPS, ...METABALL_OPS, ...CONSTRAINT_OPS, ...BAKE_OPS };
 /** Operators Blender runs in object mode only */
 const OBJECT_MODE_ONLY = new Set(['object.select_all', 'object.shade_smooth', 'object.shade_flat', 'object.shade_smooth_by_angle', 'object.shade_auto_smooth', 'object.transform_apply']);
 /** Operators that change nothing of bpy.data, or set whether it is saved themselves */

@@ -106,8 +106,7 @@ function cutEdge(bm: BMesh, e: BMEdge, cuts: number): { verts: BMVert[]; parts: 
   bm.setEdgeVerts(e, last, b);
   const parts = verts.map((v, i) => {
     const part = bm.newEdge(verts[i - 1] ?? a, v);
-    part.smooth = e.smooth;
-    part.seam = e.seam;
+    bm.copyTo(part, e);
     part.select = e.select;
     return part;
   });

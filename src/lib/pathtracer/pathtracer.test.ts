@@ -9,11 +9,12 @@ import { EMITTER, LIGHT_WORDS, MATERIAL, MATERIAL_WORDS, PUNCTUAL, TRIANGLE_WORD
 import { chooseLight, halfMean, judgedAt, judgedLight, judgedRows, LIGHT_CHOSEN_AT, LIGHT_HALF } from './gpu/light.ts';
 import { EYE_GROUP, layoutEntries, LIGHT_GROUP, SCENE_GROUP } from './gpu/wgsl/bindings.ts';
 import { aimShares } from './gpu/aims.ts';
-import { ballsAround, CAUSTIC_BALLS, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, placeScene, prepareScene, readTables, sceneParts, SKY_LAMP_PEAK } from './prepare.ts';
+import { ballsAround, CAUSTIC_BALLS, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, placeScene, prepareScene, skyParts, readTables, sceneParts, SKY_LAMP_PEAK } from './prepare.ts';
+import { makeReady } from './preparing.ts';
 import { punctualAt, spotShare } from './punctual.ts';
 import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
 import type { Camera, Scene } from './scene.ts';
-import { environmentPdf, environmentRadiance, environmentTable, packColor, sampleEnvironment, unpackColor } from './environment.ts';
+import { environmentPdf, environmentRadiance, environmentTable, packColor, pictureTable, sampleEnvironment, unpackColor } from './environment.ts';
 import { cornell, furnace, lampsLit, mean, OPTIONS, skyMap } from './test-scenes.ts';
 import { WAVELENGTHS } from './spectrum.ts';
 import { at, type Vec3 } from './vec.ts';
@@ -370,6 +371,24 @@ describe('taking a scene from three.js', () => {
     // Numbers that have changed, as three.js counts it: read anew
     shape.attributes.position.version = 1;
     expect(read(5).meshes[0]).not.toBe(first.meshes[0]);
+  });
+
+  it('makes a scene with another sky ready over the meshes it had', async () => {
+    const skyOf = (red: number): NonNullable<Scene['environmentMap']> => ({ width: 4, height: 2, data: new Float32Array(4 * 2 * 3).map((_, i) => (i % 3 === 0 ? red : 1)) });
+    // (the second sky is the background too: its picture is the table's texels)
+    const first: Scene = { ...cornell().scene, environmentMap: skyOf(1) };
+    const other = skyOf(3);
+    const second: Scene = { ...first, environmentMap: other, backgroundMap: other };
+    expect(Array.from(new Uint32Array(skyParts(second).picture ?? new ArrayBuffer(0)))).toEqual(Array.from(new Uint32Array(pictureTable(other))));
+    const whole = prepareScene(second);
+    const before = await makeReady(first);
+    const placed = await makeReady(second, { scene: first, tables: { bytes: before.tables.byteLength, head: before.head } });
+    expect('triangles' in placed).toBe(false);
+    expect(Array.from(new Uint32Array(placed.tables))).toEqual(Array.from(new Uint32Array(whole.tables)));
+    // The same sky again, a lamp changed: the head alone
+    const third: Scene = { ...second, environment: [0.5, 0.5, 0.5] };
+    const head = await makeReady(third, { scene: second, tables: { bytes: placed.tables.byteLength, head: placed.head } });
+    expect(head.tables.byteLength).toBe(whole.head);
   });
 
   it('makes an unlit material a surface that only emits its colour, its map\'s alpha still cutting it', () => {

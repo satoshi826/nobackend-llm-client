@@ -16,7 +16,7 @@
 // (sceneFeatures), what a material's numbers say, then the stages in their order, and last how the tables are read
 // back. The first three buffers are made in geometry.ts.
 import { ALBEDO_SIZE, ALBEDO_WORDS, albedoTable, glassTable } from './albedo.ts';
-import { environmentTable, pictureTable } from './environment.ts';
+import { environmentTable, pictureOf, pictureTable } from './environment.ts';
 import { joinMeshes, type Placed, placeMeshes, type Placing, prepareMeshes, type PreparedMesh, worldTriangles } from './geometry.ts';
 import { BACKDROP, BACKDROP_WORDS, BALLS, BALL_WORDS, EMITTER, EXTRA_WORDS, FOG, FOG_WORDS, HEADER, HEADER_WORDS, INSTANCE, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL, MATERIAL_WORDS, PUNCTUAL, TEXTURE, TEXTURE_WORDS, TRIANGLE, TRIANGLE_WORDS, put } from './layout.ts';
 import type { AreaLight, Material, PunctualLight, Rotation, Scene, Texture, Wrap } from './scene.ts';
@@ -61,9 +61,14 @@ export interface SceneParts {
 }
 
 export function sceneParts(scene: Scene): SceneParts {
-  const sky = scene.environmentMap && environmentTable(scene.environmentMap);
-  const picture = scene.backgroundMap && pictureTable(scene.backgroundMap);
-  return { meshes: prepareMeshes(scene.meshes), ...(sky ? { sky } : {}), ...(picture ? { picture } : {}) };
+  return { meshes: prepareMeshes(scene.meshes), ...skyParts(scene) };
+}
+
+/** What a scene's sky and its background's picture give; `sky`, `picture`: those at hand, which are the scene's */
+export function skyParts(scene: Scene, sky = scene.environmentMap && environmentTable(scene.environmentMap), picture?: ArrayBuffer): Pick<SceneParts, 'sky' | 'picture'> {
+  // (a background that is the sky's own map has the texels of its table)
+  const seen = picture ?? (scene.backgroundMap && (sky && scene.backgroundMap === scene.environmentMap ? pictureOf(sky.table) : pictureTable(scene.backgroundMap)));
+  return { ...(sky ? { sky } : {}), ...(seen ? { picture: seen } : {}) };
 }
 
 /**

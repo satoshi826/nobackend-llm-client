@@ -77,7 +77,7 @@ plt.savefig("bars.png")
 print(open("bars.png", "rb").read()[1:4].decode())
 EOF`;
 
-/** bpy's Boolean modifier, on the Manifold the app hands the Python worker: a cube with a corner cut out */
+/** bpy's Boolean modifier, on the Manifold the app hands the Python worker: a cube with a corner cut out, saved as a .blend file */
 const BOOLEAN = `python3 - <<'EOF'
 import bpy
 cube = bpy.data.objects["Cube"]
@@ -86,8 +86,10 @@ m = cube.modifiers.new("B", "BOOLEAN")
 m.object = bpy.context.object
 bpy.context.view_layer.objects.active = cube
 bpy.ops.object.modifier_apply(modifier="B")
+bpy.ops.wm.save_as_mainfile(filepath="cut.blend")
 print("vertices", len(cube.data.vertices))
 EOF`;
+const OPEN_BLEND = `blender -b cut.blend --python-expr 'import bpy; print("opened", len(bpy.data.objects["Cube"].data.vertices))'`;
 
 /** Python's synchronous request (pyodide.http.open_url; requests goes the same way), printing what it got or why not */
 const OPEN_URL = `python3 - <<'EOF'
@@ -402,7 +404,7 @@ test('adds wrong', () => {
 
 export const bpyBoolean: Flow = {
   name: 'bpy',
-  label: "a python3 line importing bpy, once Python is installed, applies a Boolean modifier on the Manifold the app hands the Python worker: a cube with a corner cut out has 14 vertices",
+  label: "a python3 line importing bpy, once Python is installed, applies a Boolean modifier on the Manifold the app hands the Python worker: a cube with a corner cut out has 14 vertices, and still has them when blender -b opens the .blend file the line saved it to",
   async run({ page, url }) {
     await page.goto(url);
     await addVenice(page);
@@ -410,7 +412,11 @@ export const bpyBoolean: Flow = {
     await settled(page);
     await send(page, bash(BOOLEAN));
     await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Run', exact: true }).click();
-    await latest(page).getByText(/^結果: vertices 14$/).waitFor({ timeout: 90_000 });
+    await latest(page).getByText(/^結果: vertices 14\b/).waitFor({ timeout: 90_000 });
+    await settled(page);
+    await send(page, bash(OPEN_BLEND));
+    await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Run', exact: true }).click();
+    await latest(page).getByText(/opened 14/).first().waitFor({ timeout: 90_000 });
     await settled(page);
   }
 };

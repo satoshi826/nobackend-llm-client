@@ -8,7 +8,7 @@ import { closePane, moveSheet } from '../../state/screen/pane';
 import { pane, sheetStop, sidebarFolded, type SheetStop } from '../../state/screen/ui';
 import { CHAT_MIN_WIDTH, DEFAULT_SETTINGS, PANE_MIN_WIDTH, saveSettings, settings } from '../../state/settings';
 import { filePreview } from '../extensions';
-import { Chevron, Icon, IconButton, cx } from '../ui';
+import { Chevron, Icon, IconButton, cx, pointerDrag } from '../ui';
 import { WidthHandle } from '../WidthHandle';
 import { InPane, Slots } from './Preview';
 import { mayLeave } from './unsaved';
@@ -109,14 +109,14 @@ export function PaneSheet() {
   const step = (by: 1 | -1) => move(STOPS[Math.max(0, Math.min(2, STOPS.indexOf(stop) + by))] ?? stop);
   // A drag on the handle or the bar follows the finger, then settles at the stop nearest, or the next one the way a
   // quick flick went
-  const onPointerDown = (e: PointerEvent) => {
+  const onPointerDown = pointerDrag((down) => {
     const el = root.current;
-    if (e.button !== 0 || !el?.parentElement || e.target instanceof HTMLInputElement) return;
-    const from = { y: e.clientY, h: el.offsetHeight, at: performance.now() };
+    if (down.button !== 0 || !el?.parentElement || down.target instanceof HTMLInputElement) return null;
+    const from = { y: down.clientY, h: el.offsetHeight, at: performance.now() };
     // The whole screen but what is under the sheet (the input box)
     const under = [...el.parentElement.children].reduce((sum, x) => sum + (x instanceof HTMLElement && x !== el ? x.offsetHeight : 0), 0);
     const heights = { bar: 0, half: innerHeight / 2, full: innerHeight - under };
-    let last = { y: e.clientY, at: from.at };
+    let last = { y: down.clientY, at: from.at };
     let speed = 0;
     let moved = false;
     const follow = (m: PointerEvent) => {
@@ -128,9 +128,6 @@ export function PaneSheet() {
       setHeld(Math.max(48, Math.min(heights.full, from.h - (m.clientY - from.y))));
     };
     const up = (u: PointerEvent) => {
-      removeEventListener('pointermove', follow);
-      removeEventListener('pointerup', up);
-      removeEventListener('pointercancel', up);
       setHeld(null);
       if (!moved) return;
       // What the drag began on is not pressed by it
@@ -142,10 +139,8 @@ export function PaneSheet() {
       const nearest = STOPS.reduce((a, b) => (Math.abs(heights[b] - h) < Math.abs(heights[a] - h) ? b : a));
       move(nearest);
     };
-    addEventListener('pointermove', follow);
-    addEventListener('pointerup', up);
-    addEventListener('pointercancel', up);
-  };
+    return { move: follow, end: up };
+  });
   const folded = stop === 'bar' && held === null;
   const whole = stop === 'full' ? t('pane.half') : t('pane.full');
   const toggle = () => move(stop === 'full' ? 'half' : 'full');

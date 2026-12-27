@@ -20,8 +20,11 @@ interface Made {
 
 /** The numbers from 0 to n - 1 */
 const upTo = (n: number): number[] => Array.from({ length: Math.max(0, n) }, (_, i) => i);
-/** Where the i-th of n vertices is along a side around the origin; a single one is in the middle */
-const along = (size: number, n: number, i: number): number => (n > 1 ? (i / (n - 1) - 0.5) * size : 0);
+/** Where the i-th of n vertices is along a side of a grid around the origin; a single one is in the middle. In Blender's
+ * 32-bit steps, here from the middle: where faces are folded, a vertex's normal can turn a thousand times as far as the last bit */
+const along = (size: number, n: number, i: number): number => (n > 1 ? f32((i - (n - 1) / 2) * f32(size / (n - 1))) : 0);
+/** The same along a side of a cube: from its start */
+const alongCube = (size: number, n: number, i: number): number => f32(f32(-size / 2) + f32(i * f32(size / (n - 1))));
 
 /** A mesh under way: the vertices, edges and faces in the order they are added */
 class Draft {
@@ -102,7 +105,7 @@ export function cube([sx, sy, sz]: Vec3, [vx, vy, vz]: Vec3): Made {
   const d = new Draft();
   // Layers from the bottom up, each in rows along X; those between the first and the last have only their rim
   const rim = 2 * (vx + vy) - 4;
-  for (const z of upTo(vz)) for (const y of upTo(vy)) for (const x of upTo(vx)) if (z % (vz - 1) === 0 || y % (vy - 1) === 0 || x % (vx - 1) === 0) d.co.push(along(sx, vx, x), along(sy, vy, y), along(sz, vz, z));
+  for (const z of upTo(vz)) for (const y of upTo(vy)) for (const x of upTo(vx)) if (z % (vz - 1) === 0 || y % (vy - 1) === 0 || x % (vx - 1) === 0) d.co.push(alongCube(sx, vx, x), alongCube(sy, vy, y), alongCube(sz, vz, z));
   const id = (x: number, y: number, z: number): number => {
     const layer = z && vx * vy + (z - 1) * rim;
     if (z % (vz - 1) === 0 || y === 0) return layer + y * vx + x;

@@ -338,6 +338,18 @@ describe('a script', () => {
     expect(said('bpy.ops.wm.save_as_mainfile(filepath="/tmp/b/x.gltf")')).toMatch(/^Warning: "x\.gltf" is without what this bpy did not take from "again\.blend": the modifier Fine of Cube\.$/m);
   });
 
+  test('is told what shows of the things bpy does have and is lost', () => {
+    const file = readBlend(bytes.slice());
+    const all = new Records(file);
+    const by = (field: string) => all.ids.filter((r) => r.has(field));
+    by('restrictflag')[0]?.set({ restrictflag: 1024 });
+    by('view_settings')[0]?.inner('view_settings').set({ view_transform: 'Filmic', exposure: 0.5 });
+    by('dof')[0]?.inner('dof').set({ flag: 1 });
+    by('strip_keyframe_data_array')[0]?.each('strip_keyframe_data_array')[0]?.each('channelbag_array')[0]?.each('fcurve_array')[0]?.set({ extend: 1 });
+    const { left } = openBlend('a.blend', writeBlend(file));
+    expect(left.map((x) => x.replace(/(Armature|Camera|CubeAction)$/, '…')).sort()).toEqual(['the depth of field of the camera …', 'the look (Filmic, exposure 0.5) of Scene', 'the straight way on beyond the keys of the action …', 'which rays see …']);
+  });
+
   test('has geometry nodes and what their modifier gives them; those bpy cannot work out are named, and are kept', () => {
     expect(said(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)

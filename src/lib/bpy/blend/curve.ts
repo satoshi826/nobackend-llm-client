@@ -5,7 +5,7 @@ import type { Fields, Rec } from './rec';
 import { getProps, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';
 
-const TYPES = { CURVE: 2, FONT: 4 };
+const TYPES = { CURVE: 2, SURFACE: 3, FONT: 4 };
 const SPLINES = { POLY: 0, BEZIER: 1, NURBS: 4 } as const;
 /** A curve's fields and its names in Blender */
 const CURVE: [keyof Curve, string][] = [
@@ -62,8 +62,9 @@ function knots({ points, orderU, useCyclicU, useEndpointU, useBezierU }: Spline)
   });
 }
 
-/** Whether a curve's record is a text's; surfaces are neither */
+/** Whether a curve's record is a text's, or a surface's */
 export const isText = (r: Rec): boolean => r.num('type') === TYPES.FONT;
+export const isSurface = (r: Rec): boolean => r.num('type') === TYPES.SURFACE;
 
 export function readCurve(r: Rec, c: Curve, idOf: (r: Rec | undefined) => ID | null): void {
   const props = getProps([r], rnaPlaces('Curve'));

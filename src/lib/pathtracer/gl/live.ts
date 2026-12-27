@@ -11,7 +11,7 @@ import type { PreparedScene } from '../prepare.ts';
 import { makeReady } from '../preparing.ts';
 import type { Scene } from '../scene.ts';
 import { RR_START, SEED, type Picture } from '../shot.ts';
-import type { GlLook, GlRenderer } from './renderer.ts';
+import { mostAt, type GlLook, type GlRenderer } from './renderer.ts';
 import { leftOut, type LeftOut } from './scene.ts';
 
 export interface GlLive extends Live {
@@ -49,7 +49,7 @@ const MOST = 16;
 export function live(renderer: GlRenderer, picture: Picture, look: GlLook, moving: { target: number; steps: number[]; bands?: number } = { target: FRAME_MS, steps: MOVING_STEPS }): GlLive {
   const { width, height } = picture;
   renderer.room(width, height);
-  const options = { width, height, maxBounces: picture.bounces, rrStart: RR_START, seed: SEED, frame: 0, clear: true };
+  const options = { width, height, maxBounces: picture.bounces, rrStart: RR_START, seed: SEED, frame: 0, clear: true, most: mostAt(look.exposure) };
   let of: { scene: Scene; camera: string } | undefined;
   // The scene made ready (prepare.ts), and the one it was made of
   let held: { scene: Scene; prepared: PreparedScene } | undefined;
@@ -115,7 +115,7 @@ export function live(renderer: GlRenderer, picture: Picture, look: GlLook, movin
       renderer.show(look);
       await renderer.done();
       each.standing = fitted(each.standing, performance.now() - began);
-      return renderer.samples;
+      return Math.floor(renderer.samples);
     },
     close: () => renderer.close(),
     leftOut: () => (held ? leftOut(held.prepared) : []),

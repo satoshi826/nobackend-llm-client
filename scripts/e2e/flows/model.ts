@@ -107,7 +107,7 @@ export const model3d: Flow = {
     // (in the shell's output: the mock provider's echo of the line is cut where it is long)
     await send(page, bash('render scene.gltf --shot Front --size 320x240'));
     await latest(page)
-      .getByText(/wrote \/user\/table\/scene-Front\.png \(320×240 px, (path traced with \d+ (of its \d+ samples: the line's timeout allowed no more|samples?)(; by WebGL2[^)]+)?|rasterized, without shadows or refraction: [^)]+)\), the scene going past its bottom edge/)
+      .getByText(/wrote \/user\/table\/scene-Front\.png \(320×240 px, (path traced with \d+ (of its \d+ samples: the line's timeout allowed no more|samples?)(, the scene's [^)]+ left out)?|rasterized, without shadows or refraction: [^)]+)\), the scene going past its bottom edge/)
       .first()
       .waitFor({ timeout: 60_000 });
     await settled(page);
@@ -455,7 +455,7 @@ export const gpuLost: Flow = {
       await said.waitFor({ timeout: 60_000 });
       const text = (await said.textContent()) ?? '';
       const [above = [], below = []] = await colours(page, `data:image/png;base64,${/iVBOR[\w+/=]+/.exec(text)?.[0] ?? ''}`, [[0.5, 0.35], [0.5, 0.65]]);
-      if (!(gpu ? why : /; by WebGL2, as this browser has no WebGPU|rasterized, without shadows or refraction: WebGL2 path tracing gives/).test(text)) throw new Error(`The line does not say why it was rasterized: ${text.slice(0, 200)} (${above.join(',')} above and ${below.join(',')} below)`);
+      if (!(gpu ? why : /path traced with \d+ samples?\)|rasterized, without shadows or refraction: this browser draws WebGL2 without a GPU/).test(text)) throw new Error(`The line does not say why it was rasterized: ${text.slice(0, 200)} (${above.join(',')} above and ${below.join(',')} below)`);
       if ((above[0] ?? 0) < (above[2] ?? 0) + 60 || (below[2] ?? 0) < (below[0] ?? 0) + 60) throw new Error(`Not painted: ${above.join(',')} above and ${below.join(',')} below`);
       await settled(page);
     }
@@ -478,7 +478,7 @@ export const gpuLost: Flow = {
 export const renderWebgl2: Flow = {
   name: 'render-webgl2',
   draws3d: true,
-  label: "in a browser without WebGPU, render's picture is path traced by WebGL2: the line says so, and that its noise is left in, and the picture is painted as the wall is",
+  label: "in a browser without WebGPU, render's picture is path traced by WebGL2, or by three.js at once where the browser draws without a GPU, and is painted as the wall is",
   async run({ page, url }) {
     // (in every frame: the sandbox's page draws)
     await page.addInitScript(() => Reflect.deleteProperty(Navigator.prototype, 'gpu'));
@@ -490,12 +490,11 @@ export const renderWebgl2: Flow = {
     await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Run', exact: true }).click();
     await latest(page).getByText(/wrote 1/).first().waitFor({ timeout: 60_000 });
     await settled(page);
-    // (a browser that draws without a GPU, as CI's does, builds the shaders for longer than a line has unasked)
-    await send(page, `#call bash ${JSON.stringify({ command: 'render wall.glb --shot Front --size 32x24 -o shot.png && base64 -w0 shot.png', timeout: 240 })}`);
+    await send(page, bash('render wall.glb --shot Front --size 32x24 -o shot.png && base64 -w0 shot.png'));
     const said = latest(page).locator('pre').filter({ hasText: 'iVBOR' }).first();
-    await said.waitFor({ timeout: 300_000 });
+    await said.waitFor({ timeout: 60_000 });
     const text = (await said.textContent()) ?? '';
-    if (!/path traced with \d+ [^;)]*; by WebGL2, as this browser has no WebGPU: its noise is left in\)/.test(text)) throw new Error(`The line does not say that WebGL2 path traced the picture: ${text.slice(0, 300)}`);
+    if (!/\((32×24 px, )?(path traced with \d+ samples?|rasterized, without shadows or refraction: this browser draws WebGL2 without a GPU)\)/.test(text)) throw new Error(`The line does not say that WebGL2 path traced the picture, or why not: ${text.slice(0, 300)}`);
     const [above = [], below = []] = await colours(page, `data:image/png;base64,${/iVBOR[\w+/=]+/.exec(text)?.[0] ?? ''}`, [[0.5, 0.35], [0.5, 0.65]]);
     if ((above[0] ?? 0) < (above[2] ?? 0) + 60 || (below[2] ?? 0) < (below[0] ?? 0) + 60) throw new Error(`Not painted: ${above.join(',')} above and ${below.join(',')} below`);
     await settled(page);

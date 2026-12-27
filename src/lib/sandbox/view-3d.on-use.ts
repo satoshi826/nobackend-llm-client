@@ -260,7 +260,9 @@ export async function shotPictures(shots: Shots, left: () => number, signal: Abo
     if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? (r.scriptTimedOut || (r.closed && 'stuck' in r.closed) ? 'drawing took too long: ask for fewer or smaller pictures, or make the scene of fewer triangles' : 'the 3D view did not answer'));
     const drawn = parseShots(r.scriptResult);
     if (typeof drawn === 'string') throw new Error(drawn);
-    if (told(r.scriptResult).slow === true) slowAt = Math.max(slowAt, each);
+    const { slow } = told(r.scriptResult);
+    if (slow === 'always') slowAt = Infinity;
+    else if (slow === true) slowAt = Math.max(slowAt, each);
     return drawn;
   } finally {
     free();

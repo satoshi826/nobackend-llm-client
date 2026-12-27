@@ -471,7 +471,7 @@ async function picture(name: string, width: number, height: number, standing: nu
  * denoiser, or by three.js. Gives the time it took from its start, the scene's making ready and the shaders in it,
  * and the samples it has, or why it has none
  */
-async function still(name: string, width: number, height: number, by: 'gl' | 'gpu' | 'three', samples: number, ms = 0): Promise<{ ms: number; samples?: number; leftOut?: string[]; why?: string }> {
+async function still(name: string, width: number, height: number, by: 'gl' | 'gpu' | 'three', samples: number, ms = 0): Promise<{ ms: number; samples?: number; leftOut?: string[]; kept?: number; why?: string }> {
   const { scene, camera, look, three } = sceneOf(name);
   const picture = { width, height, samples, bounces: BOUNCES };
   const shown = new THREE.WebGLRenderer({ canvas: canvasOf(width, height), antialias: true, preserveDrawingBuffer: true });
@@ -493,9 +493,11 @@ async function still(name: string, width: number, height: number, by: 'gl' | 'gp
       const renderer = Gl.create(document.createElement('canvas'));
       try {
         const time = ms > 0 ? { clock: { now: () => performance.now(), after: (wait: number, fn: () => void) => setTimeout(fn, wait) }, until: began + ms, shots: 1 } : undefined;
-        const shot = await renderShot(renderer, scene, camera, picture, time ? { time } : {});
+        const shot = await renderShot(renderer, scene, camera, picture, { exposure: look.exposure, ...(time ? { time } : {}) });
         show(shot.pixels);
-        return { ms: performance.now() - began, samples: shot.samples, leftOut: shot.leftOut };
+        // The light the filter leaves of the samples' own, over the picture
+        const mean = (pixels: Float32Array): number => pixels.reduce((sum, v, i) => (i % 4 === 3 ? sum : sum + Math.min(v, 100)), 0) / pixels.length;
+        return { ms: performance.now() - began, samples: shot.samples, leftOut: shot.leftOut, kept: mean(shot.pixels) / mean(renderer.read()) };
       } finally {
         renderer.close();
       }

@@ -94,6 +94,15 @@ describe('a browser that says it has no WebGPU', () => {
     expect(pages.map((p) => p.includes('"tracer":"webgl2"'))).toEqual([true, false, false, true]);
   });
 
+  it('does not try WebGL2 again where the browser draws it without a GPU, whatever the time', async () => {
+    const { shotPictures, scene } = await opened();
+    vi.stubGlobal('navigator', {});
+    answers = [{ shots: [{ image, rasterized: 'no GPU' }], slow: 'always' }, { shots: [{ image, rasterized: '' }] }];
+    await shotPictures(scene, () => 10_000, new AbortController().signal);
+    await shotPictures(scene, () => 600_000, new AbortController().signal);
+    expect(pages.map((p) => p.includes('"tracer":"webgl2"'))).toEqual([true, false]);
+  });
+
   it('has three.js draw after a lost GPU', async () => {
     const { shotPictures, scene } = await opened();
     vi.stubGlobal('navigator', {});

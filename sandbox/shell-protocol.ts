@@ -234,8 +234,7 @@ export const LEFT_OUT = ['caustics', 'dispersion'] as const;
 /**
  * How a shot was drawn: by the path tracer, with `samples` samples for each pixel `of` those the scene's render
  * settings ask for (fewer where the line's time allowed no more), `webgl2` where the WebGL2 one drew it, for want of
- * WebGPU: its noise is left in, and what it names of the scene is left out; or by three.js, and why ('' when it is not
- * known)
+ * WebGPU: what it names of the scene is left out; or by three.js, and why ('' when it is not known)
  */
 export type DrawnBy = { samples: number; of: number; webgl2?: (typeof LEFT_OUT)[number][] } | { rasterized: string };
 /**

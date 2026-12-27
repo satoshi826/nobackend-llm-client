@@ -43,6 +43,11 @@ async function simpler(input: RenderInput, progress: Parameters<FinalRenderer['r
   } catch (e) {
     throw new NoRenderer(e instanceof Error ? e.message : String(e));
   }
+  // Drawn without a GPU, a picture would take minutes
+  if (renderer.software) {
+    renderer.close();
+    throw new NoRenderer('this browser draws WebGL2 without a GPU');
+  }
   try {
     const shown = (shot: { samples: number; pixels: Float32Array }) => progress({ samples: shot.samples, pixels: shot.pixels, simpler: true });
     shown(await renderShot(renderer, sceneOf(input, extractScene), cameraOf(input.camera), pictureOf(input), { shown, signal }));

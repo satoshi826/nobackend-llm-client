@@ -19,14 +19,14 @@
 //     width × height px, as a PNG, lit and finished as the scene editor's preview has it (look and sky: see finish()),
 //     drawn by the app's path tracer where it can (tracer: 'webgpu', its module, src/lib/pathtracer, is the site's
 //     pathtracer.js, and what takes the noise out of its pictures, sandbox/denoiser.ts, the site's denoiser.js;
-//     'webgl2', that file is the one for a browser without WebGPU, src/lib/pathtracer/webgl2.ts, which has no denoiser;
+//     'webgl2', that file is the one for a browser without WebGPU, src/lib/pathtracer/webgl2.ts, which takes the noise out itself;
 //     state: the scene as the app read it, a file of the site's, where its lens blurs; sunAngle: the angle its sun's
 //     disc spans, in radians; samples and bounces: the scene's render settings; lost: why it is not tried again, once
 //     the GPU was lost while it drew) in the time the app says is left, in ms, by nbl.files.read('left') (the
 //     clock is sandbox/clock.js, the site's clock.js), else by three.js. window.view3dResult resolves to JSON: { shots:
 //     [{ image (a data: URL), past?, and samples and of (those each pixel got from the path tracer, of those asked;
 //     webgl2: what of the scene the WebGL2 one left out) or rasterized (why three.js drew it) }] }, or { error }; with
-//     lost where the GPU was lost, and slow where the WebGL2 one gave up as too slow for the time.
+//     lost where the GPU was lost, and slow where the WebGL2 one gave up as too slow for the time ('always': for any).
 //   - 'video' (the shell's render --frames): the scene's animation (clip: the clip played, else all) through one camera
 //     (shot, else its first), played as the scene editor plays it (state, as above), frames from to to (n / fps
 //     seconds in), as H.264 (codec, bitrate): lit as a shot is, by the path tracer as a film (each frame joined with
@@ -375,12 +375,15 @@ const message = (e) => String((e && e.message) || e);
 
 /** Why the path tracer draws nothing more: the GPU was lost while it drew (src/lib/pathtracer/gpu-lost.ts) */
 let lost;
-/** Whether the WebGL2 path tracer gave up a picture as too slow for its time (src/lib/pathtracer/gl/shot.ts) */
+/**
+ * Whether the WebGL2 path tracer gave up a picture as too slow for its time, or ('always') for any
+ * (src/lib/pathtracer/gl/shot.ts)
+ */
 let slow = false;
 /** What an error says, a lost GPU and a picture given up as too slow remembered */
 function said(e) {
   if (e?.name === 'GpuLost') lost = message(e);
-  if (e?.name === 'TooSlow') slow = true;
+  if (e?.name === 'TooSlow') slow = e.always ? 'always' : slow || true;
   return message(e);
 }
 
@@ -1144,14 +1147,8 @@ function finish(renderer, scene, look, sky) {
  * of it), the scene as it takes it (sunAngle: the angle its sun's disc spans, in radians; sceneNow(sunAngle): as it
  * is posed now), and what takes the noise out of its pictures (the site's denoiser.js, sandbox/denoiser.ts, loaded at
  * the first picture), for a shot and for a film's frames; the WebGL2 one (its module has a GlRenderer) for a shot
- * only, without a denoiser (more: the samples it takes for each one asked); or { why } it draws none
+ * only, its noise taken out by itself; or { why } it draws none
  */
-/**
- * The samples a picture takes on WebGL2 for each one the scene asks for: nothing takes its noise out, which a scene's
- * count reckons with
- */
-const UNDENOISED = 4;
-
 async function tracerOf(tracer, scene, sunAngle) {
   const sceneNow = (sunAngle) => tracer.extractScene(scene, [0, 0, 0], { sunAngle });
   let close;
@@ -1159,7 +1156,7 @@ async function tracerOf(tracer, scene, sunAngle) {
     if (tracer.GlRenderer) {
       const renderer = tracer.GlRenderer.create(document.createElement('canvas'));
       close = () => renderer.close();
-      return { renderer, close, shot: tracer.renderShot, more: UNDENOISED, scene: sceneNow(sunAngle), sceneNow, cameraOf: tracer.extractCamera };
+      return { renderer, close, shot: tracer.renderShot, scene: sceneNow(sunAngle), sceneNow, cameraOf: tracer.extractCamera };
     }
     const renderer = await tracer.Renderer.create();
     close = () => renderer.destroy();
@@ -1175,7 +1172,7 @@ async function tracerOf(tracer, scene, sunAngle) {
 
 /**
  * The scene through a camera by the path tracer (t: tracerOf's), width × height px, with o.samples samples for each
- * pixel at most (t.more times as many) and o.bounces bounces: { pixels (linear light, r, g, b, 1, rows from the top), samples, of }, or
+ * pixel at most and o.bounces bounces: { pixels (linear light, r, g, b, 1, rows from the top), samples, of }, or
  * { why } it drew nothing (the scene is larger than the device's memory, its time allowed no sample or, on WebGL2,
  * too few to look at, the GPU was lost: the tracer draws no more then); leftOut: what of the scene the WebGL2 one
  * left out. Its samples end when its share of the time is over: of what is left until
@@ -1186,7 +1183,7 @@ async function trace(t, camera, o, width, height, time) {
   if (t.why) return t;
   if (!camera.isPerspectiveCamera) return { why: 'the path tracer has no orthographic camera' };
   try {
-    return await t.shot(t.renderer, t.scene, t.cameraOf(camera), { width, height, samples: (o.samples || 64) * (t.more ?? 1), bounces: Math.max(1, Math.round(o.bounces || 12)) }, { time, denoise: t.denoise });
+    return await t.shot(t.renderer, t.scene, t.cameraOf(camera), { width, height, samples: o.samples || 64, bounces: Math.max(1, Math.round(o.bounces || 12)) }, { time, denoise: t.denoise, exposure: o.look?.exposure ?? 1 });
   } catch (e) {
     t.close();
     t.why = said(e);

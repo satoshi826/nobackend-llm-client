@@ -132,13 +132,14 @@ const even = ([w, h]: readonly [number, number]): [number, number] => [w - (w % 
 
 /**
  * How the picture was drawn, after its size. Fewer samples than the scene asks for name what gives more; what
- * three.js's picture lacks, or the WebGL2 path tracer's, is said, so it is not taken for the scene's fault
+ * three.js's picture lacks, or what the WebGL2 path tracer left out of the scene, is said, so it is not taken for the
+ * scene's fault
  */
 function howOf(drawn: DrawnBy): string {
   if ('rasterized' in drawn) return `rasterized, without shadows or refraction${drawn.rasterized ? `: ${drawn.rasterized}` : ''}`;
   const { samples, of, webgl2 } = drawn;
   const how = samples < of ? `path traced with ${samples} of its ${of} samples: the line's timeout allowed no more` : `path traced with ${samples} sample${samples === 1 ? '' : 's'}`;
-  return webgl2 ? `${how}; by WebGL2, as this browser has no WebGPU: its noise is left in${webgl2.length ? `, and the scene's ${webgl2.join(' and ')} left out` : ''}` : how;
+  return webgl2?.length ? `${how}, the scene's ${webgl2.join(' and ')} left out` : how;
 }
 
 /** Where the scene's objects fall outside the picture, as a clause after its size; nothing when all are in it */

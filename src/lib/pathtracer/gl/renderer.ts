@@ -34,11 +34,19 @@ export interface GlOptions {
    */
   clear?: boolean;
   /**
+   * With clear: the most light a path brings that came upon it by itself after a rough surface, as the brightest of
+   * its r, g, b (glsl/path.ts cameUpon); none: any
+   */
+  most?: number;
+  /**
    * With paths a segment at a time: the samples each pixel takes and no more, and read() draws until each has them
    * (a picture to compare with another). Without it a pixel takes a sample whenever its path has ended.
    */
   samples?: number;
 }
+
+/** GlOptions.most for a picture shown at an exposure: so many times the light that shows as white */
+export const mostAt = (exposure: number): number => 8 / exposure;
 
 /** How a picture's light is shown: how many times it counts, and whether it is tone mapped (Khronos PBR Neutral) */
 export interface GlLook {
@@ -210,13 +218,24 @@ export class GlRenderer {
     this.whole = Number(gl.getParameter(gl.MAX_DRAW_BUFFERS)) < 6;
   }
 
-  /** A renderer that shows its pictures on the canvas. Refused with a reason where the browser cannot run it. */
+  /**
+   * A renderer that shows its pictures on the canvas, which keeps the last one (it can be copied at any time).
+   * Refused with a reason where the browser cannot run it.
+   */
   static create(canvas: HTMLCanvasElement | OffscreenCanvas): GlRenderer {
-    const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+    const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: true });
     if (!(gl instanceof WebGL2RenderingContext)) throw new Error('This browser has no WebGL2');
     // The sums are 32-bit floats, which a context renders to only with this extension
     if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('This device does not render to float textures (EXT_color_buffer_float)');
     return new GlRenderer(canvas, gl);
+  }
+
+  /** Whether the browser draws this context without a GPU, by the name it gives its renderer: far too slow to trace paths */
+  get software(): boolean {
+    const { gl } = this;
+    const named = gl.getExtension('WEBGL_debug_renderer_info');
+    const name: unknown = gl.getParameter(named ? named.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+    return typeof name === 'string' && /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
   }
 
   /** Whether the context is lost now: nothing is drawn until the browser gives it back */
@@ -521,6 +540,7 @@ export class GlRenderer {
     gl.uniform3f(uniform('params.camUp'), ...basis.up);
     gl.uniform1f(uniform('params.lens'), basis.lens);
     gl.uniform1f(uniform('params.focus'), basis.focus);
+    gl.uniform1f(uniform('params.most'), options.most ?? 0);
     gl.uniform1ui(uniform('params.width'), options.width);
     gl.uniform1ui(uniform('params.height'), options.height);
     gl.uniform1ui(uniform('params.maxBounces'), Math.min(options.maxBounces, MAX_BOUNCES));
@@ -722,8 +742,8 @@ export class GlRenderer {
     this.carried = { width, height, camera, at, shown: true };
   }
 
-  /** The filter over its first input, by those guides, and the result on the canvas */
-  private filtered(look: GlLook, light: WebGLTexture, albedo: WebGLTexture, normal: WebGLTexture, samples: number, width: number, height: number): void {
+  /** The filter over its first input, by those guides */
+  private filter(light: WebGLTexture, albedo: WebGLTexture, normal: WebGLTexture, samples: number, width: number, height: number): void {
     const { gl } = this;
     const filtered = this.held.filtered;
     if (!filtered) return;
@@ -738,21 +758,27 @@ export class GlRenderer {
       gl.bindFramebuffer(gl.FRAMEBUFFER, to.frame);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
-    this.onCanvas(look, false, light, albedo, normal, samples, width, height);
   }
 
-  private onCanvas(look: GlLook, plain: boolean, light: WebGLTexture, albedo: WebGLTexture, normal: WebGLTexture, samples: number, width: number, height: number): void {
+  /**
+   * The filter's result (plain: the samples' own mean) as a picture: on the canvas by a look, or without one as the
+   * light itself, in the filter's target that does not hold the result
+   */
+  private onCanvas(look: GlLook | undefined, plain: boolean, light: WebGLTexture, albedo: WebGLTexture, normal: WebGLTexture, samples: number, width: number, height: number): void {
     const { gl } = this;
     const filtered = this.held.filtered;
     if (!filtered) return;
+    const [result, other] = PASSES % 2 === 0 ? [filtered[0], filtered[1]] : [filtered[1], filtered[0]];
+    const [across, down] = look ? [this.canvas.width, this.canvas.height] : [width, height];
     const show = this.use('show', () => SHOW);
     this.guided(show, light, albedo, normal, samples, width, height);
-    gl.uniform1i(show('uFrom'), this.bind(8, filtered[PASSES % 2 === 0 ? 0 : 1].texture));
+    gl.uniform1i(show('uFrom'), this.bind(8, result.texture));
     gl.uniform1i(show('uPlain'), plain ? 1 : 0);
-    gl.uniform2f(show('uCanvas'), this.canvas.width, this.canvas.height);
-    gl.uniform2f(show('uLook'), look.exposure, look.neutral ? 1 : 0);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.uniform2f(show('uCanvas'), across, down);
+    gl.uniform1i(show('uLinear'), look ? 0 : 1);
+    gl.uniform2f(show('uLook'), look?.exposure ?? 1, look?.neutral ? 1 : 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, look ? null : other.frame);
+    gl.viewport(0, 0, across, down);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -762,13 +788,16 @@ export class GlRenderer {
    * plain: the samples' mean as it is.
    */
   show(look: GlLook, plain = false): void {
-    const { gl, of, held, carried } = this;
+    const { of, held, carried } = this;
     const filtered = held.filtered;
     if (this.lost || !of || !filtered) return;
     if (carried?.shown && !plain) {
       const found = held.guides?.[carried.at];
       const joined = held.history?.[carried.at];
-      if (found && joined) this.filtered(look, joined.light, found.albedo, found.normal, 1, carried.width, carried.height);
+      if (found && joined) {
+        this.filter(joined.light, found.albedo, found.normal, 1, carried.width, carried.height);
+        this.onCanvas(look, false, joined.light, found.albedo, found.normal, 1, carried.width, carried.height);
+      }
       return;
     }
     const sums = held.sums?.[this.current];
@@ -780,14 +809,23 @@ export class GlRenderer {
       return;
     }
     const joined = carried && carried.width === width && carried.height === height && JSON.stringify(carried.camera) === JSON.stringify(of.camera) ? held.history?.[carried.at] : undefined;
+    this.clean(sums, joined);
+    this.onCanvas(look, false, sums.light, sums.albedo, sums.normal, this.summed, width, height);
+  }
+
+  /** The noise taken out of the picture begun (its sums), with what was carried to the same camera beside its samples */
+  private clean(sums: Sums, joined?: History): void {
+    const { gl, of, held } = this;
+    if (!of || !held.filtered) return;
+    const { width, height } = of.options;
     const moments = this.use('moments', () => MOMENTS);
     this.guided(moments, sums.light, sums.albedo, sums.normal, this.summed, width, height);
     gl.uniform1i(moments('uHistory'), this.bind(10, joined?.light ?? sums.light));
     gl.uniform1f(moments('uWorth'), joined ? CARRIED_WORTH / FRAMES : 0);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, filtered[0].frame);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, held.filtered[0].frame);
     gl.viewport(0, 0, width, height);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    this.filtered(look, sums.light, sums.albedo, sums.normal, this.summed, width, height);
+    this.filter(sums.light, sums.albedo, sums.normal, this.summed, width, height);
   }
 
   /** Ends when the device has done all that was asked of it so far */
@@ -837,24 +875,31 @@ export class GlRenderer {
 
   /**
    * The picture's light: r, g, b, 1 for each pixel as floats, rows from the top, the mean of the samples (of all of
-   * the picture's count, where it has one)
+   * the picture's count, where it has one). cleaned: with the noise taken out, as show() shows it
    */
-  read(): Float32Array {
-    const { gl, of } = this;
-    const sums = this.held.sums?.[this.current];
+  read(cleaned = false): Float32Array {
+    const { gl, of, held } = this;
+    const sums = held.sums?.[this.current];
     if (!of || !sums || this.lost) throw new Error('No picture to read');
     this.finish();
     this.resolve();
     const { width, height } = of.options;
     const rows = new Float32Array(width * height * 4);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, sums.frame);
+    const other = held.filtered?.[PASSES % 2 === 0 ? 1 : 0];
+    let times = this.summed;
+    if (cleaned && other) {
+      this.clean(sums);
+      this.onCanvas(undefined, false, sums.light, sums.albedo, sums.normal, this.summed, width, height);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, other.frame);
+      times = 1;
+    } else gl.bindFramebuffer(gl.FRAMEBUFFER, sums.frame);
     gl.readBuffer(gl.COLOR_ATTACHMENT0);
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, rows);
     const pixels = new Float32Array(width * height * 4);
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const [to, from] = [(y * width + x) * 4, ((height - 1 - y) * width + x) * 4];
-        for (let k = 0; k < 3; k++) pixels[to + k] = (rows[from + k] ?? 0) / this.summed;
+        for (let k = 0; k < 3; k++) pixels[to + k] = (rows[from + k] ?? 0) / times;
         pixels[to + 3] = 1;
       }
     }

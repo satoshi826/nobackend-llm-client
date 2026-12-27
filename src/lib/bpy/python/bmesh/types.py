@@ -226,6 +226,8 @@ class BMElemSeq:
 
     def __getitem__(self, i):
         if isinstance(i, slice):
+            if i.step not in (None, 1):
+                raise TypeError("BMElemSeq[slice]: slice steps not supported")
             return self._all()[i]
         if not isinstance(i, int):
             raise AttributeError("BMElemSeq[key]: invalid key, key must be an int")

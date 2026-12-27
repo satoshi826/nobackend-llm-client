@@ -321,3 +321,29 @@ export function normalMatrix(m: Mat4): Mat4 {
   const i = invert(m);
   return [at(i, 0), at(i, 4), at(i, 8), 0, at(i, 1), at(i, 5), at(i, 9), 0, at(i, 2), at(i, 6), at(i, 10), 0, 0, 0, 0, 1];
 }
+
+// The axes of a matrix, by themselves ----------------------------------------------------------------------------------
+
+export const column = (m: Mat4, k: number): Vec3 => [at(m, k), at(m, 4 + k), at(m, 8 + k)];
+export const fromColumns = (x: Vec3, y: Vec3, z: Vec3, p: Vec3): Mat4 => [x[0], y[0], z[0], p[0], x[1], y[1], z[1], p[1], x[2], y[2], z[2], p[2], 0, 0, 0, 1];
+export const sizes = (m: Mat4): Vec3 => [length(column(m, 0)), length(column(m, 1)), length(column(m, 2))];
+/** Its rotation alone */
+export const turnOf = (m: Mat4): Mat4 => fromColumns(normalize(column(m, 0)), normalize(column(m, 1)), normalize(column(m, 2)), [0, 0, 0]);
+/** What of a direction is across another, at length 1 */
+export const across = (v: Vec3, along: Vec3): Vec3 => normalize(sub(v, scale(along, dot(v, along))));
+/** The rotation of a matrix whose axes are not at right angles: Y stays, and the others give way as much */
+export function upright(m: Mat4): Mat4 {
+  const y = normalize(column(m, 1));
+  const [x, z] = [across(column(m, 0), y), across(column(m, 2), y)];
+  const [half, rest] = [normalize(add(x, z)), normalize(sub(x, z))];
+  return fromColumns(scale(add(half, rest), Math.SQRT1_2), y, scale(sub(half, rest), Math.SQRT1_2), [0, 0, 0]);
+}
+
+/** A space that places are told in, as a place in the world goes into it and comes out */
+export interface Space {
+  /** Where it is, and its axes */
+  at: Mat4;
+  into(world: Mat4): Mat4;
+  out(local: Mat4): Mat4;
+}
+export const spaceAt = (at: Mat4): Space => ({ at, into: (world) => mul(invert(at), world), out: (local) => mul(at, local) });

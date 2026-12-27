@@ -2,9 +2,9 @@
 // way to where the curve goes
 import { boneLength, type Bone } from './bones';
 import { pathOf } from './constraint-path';
-import { between, moved, placed, shortest, sizes, turnOf, type Constraint } from './constraints';
+import { between, moved, placed, shortest, type Constraint } from './constraints';
 import { evalNotes } from './eval-notes';
-import { add, at, invert, length, mul, normalize, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
+import { add, at, invert, length, mul, normalize, scale, sizes, sub, transformPoint, turnOf, type Mat4, type Vec3 } from './math';
 import type { Obj } from './scene';
 
 const origin = (m: Mat4): Vec3 => [at(m, 3), at(m, 7), at(m, 11)];

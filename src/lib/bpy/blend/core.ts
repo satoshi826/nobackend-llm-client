@@ -2,7 +2,7 @@
 // the core it joins: this module is then the core's own, which has it from the start (blend-door in vite.config.ts)
 export { isDomain, isOwn, isType, SIZES, type Domain } from '../attributes';
 export { SELECT_MODES, type SelectMode } from '../bmesh';
-export { boneLength, childrenOf, newBone, parentOf, posedMatrix, restMatrix, type Bone, type PoseBone } from '../bones';
+export { boneLength, childrenOf, INHERITED, newBone, parentOf, posedMatrix, restMatrix, type Bone, type PoseBone } from '../bones';
 export { keptColor, toLinear, toSrgb } from '../colors';
 export { UvLayer } from '../columns';
 export { carries, CONSTRAINT_RNA, type Constraint, type ConstraintTarget } from '../constraints';

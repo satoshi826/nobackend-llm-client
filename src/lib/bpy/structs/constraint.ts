@@ -20,11 +20,8 @@ const nameOf = (type: string): string => ({ IK: 'IK', SPLINE_IK: 'Spline IK', TR
 
 /** Settings that must keep Blender's default, each with what to do instead */
 const FIXED: Record<string, string | undefined> = {
-  ik_type: 'Leave it COPY_POSE.',
-  reference_axis: 'Leave it BONE.',
   bulge_smooth: 'Leave it 0.',
-  remove_target_shear: 'Leave it off.',
-  ...Object.fromEntries(['location', 'rotation'].flatMap((k) => ['x', 'y', 'z'].map((x) => [`lock_${k}_${x}`, 'Leave it on.'])))
+  remove_target_shear: 'Leave it off.'
 };
 const SPACES = ['WORLD', 'CUSTOM', 'LOCAL'];
 const BONE_SPACES = ['WORLD', 'CUSTOM', 'POSE', 'LOCAL_WITH_PARENT', 'LOCAL'];

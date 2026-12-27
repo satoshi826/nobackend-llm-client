@@ -4,9 +4,11 @@ import { add, mulQuat, sub, type Quat, type Vec3 } from './math';
 
 const axes = Array.from({ length: 3 }, () => ({ locked: false, min: -Infinity, max: Infinity, stiffness: 0 }));
 const STILL: Quat = [1, 0, 0, 0];
+/** Y laid along -Z */
+const DOWN: Quat = [Math.SQRT1_2, -Math.SQRT1_2, 0, 0];
 /** Where a leg of two bones, from (0, 0, 1) over the knee to the origin, ends when it reaches for a place */
 function footAt(knee: Vec3, goal: Vec3): Vec3 {
-  const joints: Joint[] = [{ parent: -1, head: [0, 0, 1], turn: STILL, rest: STILL, axes }, { parent: 0, head: knee, turn: STILL, rest: STILL, axes }];
+  const joints: Joint[] = [{ parent: -1, head: [0, 0, 1], turn: STILL, rest: STILL, axes, stretch: 0, long: 0.5 }, { parent: 0, head: knee, turn: STILL, rest: STILL, axes, stretch: 0, long: 0.5 }];
   const shin = reach(joints, [{ joint: 1, tip: [0, 0, 0], weight: 1, goal, turnWeight: 0, turn: STILL, part: 1 }], 500)[1];
   if (!shin) throw new Error('no shin');
   const [w, x, y, z] = shin.by;
@@ -23,4 +25,11 @@ test('a leg reaches what is near enough, and is stretched out towards the rest, 
       expect(Math.hypot(...sub(at, goal)) - left).toBeLessThan(0.01);
     }
   }
+});
+
+test('a leg that may stretch grows as far as a place out of its reach, both bones as much', () => {
+  const joints: Joint[] = [{ parent: -1, head: [0, 0, 1], turn: DOWN, rest: DOWN, axes, stretch: 0.1, long: 0.5 }, { parent: 0, head: [0, 0, 0.5], turn: DOWN, rest: DOWN, axes, stretch: 0.1, long: 0.5 }];
+  const [thigh, shin] = reach(joints, [{ joint: 1, tip: [0, 0, 0], weight: 1, goal: [0, 0, -1], turnWeight: 0, turn: STILL, part: 1 }], 500);
+  expect(shin?.head[2]).toBeCloseTo(0, 3);
+  expect([thigh?.grown, shin?.grown].map((x) => x?.toFixed(3))).toEqual(['0.500', '0.500']);
 });

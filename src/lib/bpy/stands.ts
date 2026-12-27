@@ -1,12 +1,12 @@
 // Where objects and posed bones stand, their constraints worked out. A thing that is asked for while it is being worked
 // out, as one that follows what follows it, stands there as if it had none
-import { atRest, boneLength, parentOf, posedMatrix, poseMatrix, restMatrix, type Bone } from './bones';
+import { atRest, boneLength, hangOf, parentOf, posedMatrix, poseMatrix, restMatrix, type Bone, type Hang } from './bones';
 import { alongCurve } from './constraint-spline';
 import { evalNotes } from './eval-notes';
 import { carried, inEnvelope, type Carrier } from './deform';
-import { constrain, settleConstraint, turnOf, type Constraint, type ConstraintTarget, type Stand } from './constraints';
+import { constrain, settleConstraint, type Constraint, type ConstraintTarget, type Stand } from './constraints';
 import { reach, type Joint, type Reach, type Turned } from './ik';
-import { at, cross, identity, invert, matToQuat, mul, normalize, quatToMat, scale, sub, transformPoint, translation, type Mat4, type Quat, type Vec3 } from './math';
+import { at, cross, identity, invert, length, matToQuat, mul, normalize, quatToMat, scale, scaling, sub, spaceAt, transformPoint, translation, turnOf, type Mat4, type Quat, type Space, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 import type { Armature, Obj } from './scene';
 
@@ -88,7 +88,7 @@ const standOf = (o: Obj, world: Mat4): Stand => ({
   obj: o,
   world,
   // One that hangs on nothing is told along its own axes, as in Blender
-  space: (name) => (name === 'WORLD' ? identity() : o.parent ? parentMatrix(o) : quatToMat(facing(o.matrixBasis))),
+  space: (name) => spaceAt(name === 'WORLD' ? identity() : o.parent ? parentMatrix(o) : quatToMat(facing(o.matrixBasis))),
   order: o.rotationMode.length === 3 ? o.rotationMode : 'XYZ'
 });
 
@@ -100,13 +100,13 @@ function spaced(c: Constraint, stand: Stand): Stand {
     space: (name) => {
       if (name !== 'CUSTOM') return stand.space(name);
       const o = c.settings.get('space_object');
-      if (!isObject(o)) return identity();
+      if (!isObject(o)) return spaceAt(identity());
       const armature = armatureOf(o);
       const bone = armature?.bones.find((b) => b.name === c.settings.get('space_subtarget'));
       const at3 = bone && armature ? mul(worldOf(o), posedAt(o, armature, bone)) : worldOf(o);
       const [x = 0, y = 0, z = 0] = [0, 1, 2].map((k) => Math.hypot(at(at3, k), at(at3, 4 + k), at(at3, 8 + k)));
       if (c.type === 'LIMIT_ROTATION' && Math.max(x, y, z) - Math.min(x, y, z) > 1e-4) evalNotes.add(`Warning: Limit Rotation in the space of "${o.name}", whose scale differs between its axes, may turn otherwise than in Blender. Give it one scale on all axes.`);
-      return at3;
+      return spaceAt(at3);
     }
   };
 }
@@ -119,7 +119,7 @@ function targetOf(c: Constraint, owner: Obj, by = ''): Stand | undefined {
   const armature = armatureOf(o);
   if (!armature || !name) return armature && o === owner ? undefined : spaced(c, standOf(o, worldOf(o)));
   const bone = armature.bones.find((b) => b.name === name);
-  return bone && spaced(c, boneStand(o, armature, bone, posedAt(o, armature, bone), () => posedFrom(o, armature, bone)));
+  return bone && spaced(c, boneStand(o, bone, posedAt(o, armature, bone), () => posedFrom(o, armature, bone)));
 }
 const constrained = (c: Constraint, o: Obj, at: Stand): Mat4 => {
   const stand = spaced(c, at);
@@ -128,7 +128,7 @@ const constrained = (c: Constraint, o: Obj, at: Stand): Mat4 => {
 /** What the bones of an Armature constraint make of its owner's place. One that is not there leaves it without any */
 function carryOf(c: Constraint, targets: ConstraintTarget[], owner: Obj, stand: Stand): Mat4 | undefined {
   // An envelope, and what keeps volumes, look at where a bone is without its pose, unless told to look at where it is now
-  const here = origin(stand.rest && c.settings.get('use_current_location') !== true ? mul(worldOf(owner), stand.rest) : mul(invert(stand.space(c.ownerSpace)), stand.world));
+  const here = origin(stand.rest && c.settings.get('use_current_location') !== true ? mul(worldOf(owner), stand.rest) : stand.space(c.ownerSpace).into(stand.world));
   const all = targets.map(({ target: o, subtarget, weight }): Carrier | undefined => {
     const a = o && armatureOf(o);
     const bone = a?.bones.find((b) => b.name === subtarget);
@@ -144,38 +144,33 @@ const isObject = (v: unknown): v is Obj => typeof v === 'object' && v !== null &
 
 // Bones ---------------------------------------------------------------------------------------------------------------
 
-/** Where a bone's pose is told from: its rest beside its parent's, moved with that */
-function fromParent(a: Armature, b: Bone, parentAt: Mat4 | undefined): Mat4 {
-  const parent = parentOf(a.bones, b);
-  return parent && parentAt ? mul(mul(parentAt, invert(restMatrix(parent))), restMatrix(b)) : restMatrix(b);
-}
 function parentPosed(o: Obj, a: Armature, b: Bone): Mat4 | undefined {
   const parent = parentOf(a.bones, b);
   return parent && posedAt(o, a, parent);
 }
 /** A posed bone in the world, from where its pose is in the armature */
-function boneStand(o: Obj, a: Armature, b: Bone, pose: Mat4, from: () => Mat4): Stand {
+function boneStand(o: Obj, b: Bone, pose: Mat4, from: () => Hang): Stand {
   const place = worldOf(o);
   const rest = restMatrix(b);
-  const parent = parentOf(a.bones, b);
   const mode = o.pose.find((p) => p.bone === b.id)?.rotationMode ?? '';
-  const space = (name: string): Mat4 => {
-    if (name === 'WORLD') return identity();
-    if (name === 'POSE') return place;
-    if (name === 'LOCAL_WITH_PARENT') return mul(place, rest);
-    return mul(place, parent ? from() : rest);
+  const space = (name: string): Space => {
+    if (name === 'WORLD') return spaceAt(identity());
+    if (name === 'POSE') return spaceAt(place);
+    if (name === 'LOCAL_WITH_PARENT') return spaceAt(mul(place, rest));
+    const [own, back] = [from(), invert(place)];
+    return { at: mul(place, own.at), into: (world) => own.into(mul(back, world)), out: (local) => mul(place, own.out(local)) };
   };
   return { obj: o, world: mul(place, pose), space, order: mode.length === 3 ? mode : 'XYZ', rest, tail: transformPoint(mul(place, pose), [0, boneLength(b), 0]) };
 }
 /** A bone as its pose and its constraints but IK put it, in the armature's space */
 function held(o: Obj, a: Armature, b: Bone, parentAt: Mat4 | undefined): Mat4 {
-  const from = fromParent(a, b, parentAt);
+  const from = hangOf(a.bones, b, parentAt);
   const p = o.pose.find((x) => x.bone === b.id);
-  const pose = p ? mul(from, poseMatrix(p, b)) : from;
+  const pose = p ? from.out(poseMatrix(p, b)) : from.at;
   const all = constraintsOf(o, b.id).filter((c) => works(c) && c.type !== 'IK');
   if (!all.length) return pose;
   const place = worldOf(o);
-  return mul(invert(place), all.reduce((world, c) => constrained(c, o, { ...boneStand(o, a, b, pose, () => from), world }), mul(place, pose)));
+  return mul(invert(place), all.reduce((world, c) => constrained(c, o, { ...boneStand(o, b, pose, () => from), world }), mul(place, pose)));
 }
 /** Where a bone stands, in its armature's space */
 export function posedAt(o: Obj, a: Armature, b: Bone): Mat4 {
@@ -199,20 +194,20 @@ export function posedAt(o: Obj, a: Armature, b: Bone): Mat4 {
 }
 
 /** What a posed bone's place is told from now */
-export const posedFrom = (o: Obj, a: Armature, b: Bone): Mat4 => fromParent(a, b, parentPosed(o, a, b));
+export const posedFrom = (o: Obj, a: Armature, b: Bone): Hang => hangOf(a.bones, b, parentPosed(o, a, b));
 
 /** Where an object or a posed bone of it is, for a driver: in the world, by its own numbers alone, or with its constraints beside what it hangs on */
 export function placeFor(o: Obj, boneName: string, name: string): { m: Mat4; mode: string; euler: Vec3 } | undefined {
   const armature = armatureOf(o);
   if (!armature || !boneName) {
     const stand = standOf(o, worldOf(o));
-    return { m: name === 'WORLD_SPACE' ? stand.world : name === 'TRANSFORM_SPACE' ? o.matrixBasis : mul(invert(stand.space('LOCAL')), stand.world), mode: o.rotationMode, euler: o.rotationEuler };
+    return { m: name === 'WORLD_SPACE' ? stand.world : name === 'TRANSFORM_SPACE' ? o.matrixBasis : stand.space('LOCAL').into(stand.world), mode: o.rotationMode, euler: o.rotationEuler };
   }
   const bone = armature.bones.find((b) => b.name === boneName);
   if (!bone) return undefined;
   const pose = o.pose.find((p) => p.bone === bone.id) ?? atRest({ bone: bone.id, rotationMode: 'QUATERNION' });
-  const stand = boneStand(o, armature, bone, posedAt(o, armature, bone), () => posedFrom(o, armature, bone));
-  return { m: name === 'WORLD_SPACE' ? stand.world : name === 'TRANSFORM_SPACE' ? poseMatrix(pose, bone) : mul(invert(stand.space('LOCAL')), stand.world), mode: pose.rotationMode, euler: pose.rotationEuler };
+  const stand = boneStand(o, bone, posedAt(o, armature, bone), () => posedFrom(o, armature, bone));
+  return { m: name === 'WORLD_SPACE' ? stand.world : name === 'TRANSFORM_SPACE' ? poseMatrix(pose, bone) : stand.space('LOCAL').into(stand.world), mode: pose.rotationMode, euler: pose.rotationEuler };
 }
 
 // Chains --------------------------------------------------------------------------------------------------------------
@@ -312,16 +307,19 @@ function reached(o: Obj, a: Armature, { bones, groups }: Chain): Map<Bone, Mat4>
 function turnedBy(o: Obj, a: Armature, start: Map<Bone, Mat4>, ends: End[]): Map<Bone, Mat4> {
   const bones = [...start.keys()].filter((b) => ends.some((e) => e.bones.includes(b)));
   const place = invert(worldOf(o));
+  const stretches = (b: Bone): boolean => ends.some((e) => e.bones.includes(b) && e.c.settings.get('use_stretch') === true);
   const joints = bones.map((b): Joint => {
     const parent = parentOf(a.bones, b);
     const ik = o.pose.find((p) => p.bone === b.id)?.ik;
-    const from = fromParent(a, b, parent && (start.get(parent) ?? posedAt(o, a, parent)));
+    const from = hangOf(a.bones, b, parent && (start.get(parent) ?? posedAt(o, a, parent))).at;
     return {
       parent: parent ? bones.indexOf(parent) : -1,
       head: origin(start.get(b) ?? from),
       turn: facing(start.get(b) ?? from),
       rest: facing(from),
-      axes: [0, 1, 2].map((k) => ({ locked: ik?.lock[k] === true, min: ik?.limit[k] ? at(ik.min, k) : -Infinity, max: ik?.limit[k] ? at(ik.max, k) : Infinity, stiffness: at(ik?.stiffness ?? [], k) }))
+      axes: [0, 1, 2].map((k) => ({ locked: ik?.lock[k] === true, min: ik?.limit[k] ? at(ik.min, k) : -Infinity, max: ik?.limit[k] ? at(ik.max, k) : Infinity, stiffness: at(ik?.stiffness ?? [], k) })),
+      stretch: stretches(b) ? (ik?.stretch ?? 0) : 0,
+      long: length(sub(transformPoint(start.get(b) ?? from, [0, boneLength(b), 0]), origin(start.get(b) ?? from)))
     };
   });
   const reaches = ends.map(({ c, owner, bones: own, target }): Reach => {
@@ -351,8 +349,10 @@ function turnedBy(o: Obj, a: Armature, start: Map<Bone, Mat4>, ends: End[]): Map
   const got = kept?.asked === asked ? kept.got : reach(joints, reaches, iterations);
   if (first) solved.set(first.c, { asked, got });
   return new Map(bones.flatMap((b, i): [Bone, Mat4][] => {
-    const [from, to] = [start.get(b), got[i]];
-    return from && to ? [[b, placed(mul(quatToMat(to.by), from), to.head)]] : [];
+    const [from, to, long] = [start.get(b), got[i], joints[i]?.long];
+    if (!from || !to) return [];
+    const k = long ? 1 + to.grown / long : 1;
+    return [[b, placed(mul(mul(quatToMat(to.by), from), scaling([k, k, k])), to.head)]];
   }));
 }
 
@@ -365,7 +365,7 @@ export function settleConstraints(objects: Obj[]): void {
       const a = armatureOf(o);
       const bone = a?.bones.find((b) => b.id === c.bone);
       if (!target || (c.bone !== undefined && !bone)) continue;
-      const owner = spaced(c, a && bone ? boneStand(o, a, bone, posedAt(o, a, bone), () => posedFrom(o, a, bone)) : standOf(o, worldOf(o)));
+      const owner = spaced(c, a && bone ? boneStand(o, bone, posedAt(o, a, bone), () => posedFrom(o, a, bone)) : standOf(o, worldOf(o)));
       settleConstraint(c, owner, target);
     }
   }

@@ -2653,7 +2653,7 @@ bpy.ops.object.mode_set(mode="OBJECT")
 result = [failure(f) for f in (
     lambda: bones.new("B"), lambda: old.head, lambda: bones["Low"], lambda: tube.vertex_groups.new("x"), lambda: rig.vertex_groups.new(name="x"),
     lambda: group.add([0], 1), lambda: group.add([0], 1, "SET"), lambda: gone.name, lambda: setattr(rig, "parent_type", "BONE"), lambda: setattr(tube, "parent_type", "ARMATURE"),
-    lambda: setattr(rig.data.bones["Low"], "head", (0, 0, 0)), lambda: setattr(bend, "ik_stretch", 0.1), lambda: setattr(rig.data.bones["Low"], "bbone_segments", 4), lambda: bpy.ops.object.parent_set(type="ARMATURE_ENVELOPE"),
+    lambda: setattr(rig.data.bones["Low"], "head", (0, 0, 0)), lambda: setattr(rig.data.bones["Low"], "bbone_segments", 4), lambda: bpy.ops.object.parent_set(type="ARMATURE_ENVELOPE"),
     lambda: bend.keyframe_insert("rotation"), lambda: bpy.ops.pose.armature_apply())]
 bpy.context.view_layer.objects.active = tube
 result.append(failure(lambda: bpy.ops.object.mode_set(mode="POSE")))
@@ -2671,7 +2671,6 @@ bpy.ops.wm.read_factory_settings()`);
       expect.stringContaining('enum "BONE" not found in (\'OBJECT\')'),
       expect.stringContaining('Armature modifier'),
       expect.stringMatching(/^AttributeError: .*"head".* read-only/),
-      expect.stringContaining('PoseBone.ik_stretch = 0.1 is not supported'),
       expect.stringContaining('Make a chain of bones'),
       expect.stringContaining("NotImplementedError"),
       'TypeError: bpy_struct.keyframe_insert() property "rotation" not found',
@@ -2845,7 +2844,6 @@ result = [
     error(lambda: box.constraints.new('GEOMETRY_ATTRIBUTE')),
     error(lambda: box.constraints.new('IK')),
     error(lambda: setattr(hold, 'subtarget', 'Top')),
-    error(lambda: setattr(ik, 'ik_type', 'DISTANCE')),
     error(lambda: bpy.ops.nla.bake()),
 ]
 shin.constraints.remove(ik)
@@ -2854,7 +2852,6 @@ result += [error(lambda: ik.influence), len(shin.constraints)]`);
       expect.stringMatching(/^NotImplementedError: Constraint 'GEOMETRY_ATTRIBUTE' is not supported .*COPY_LOCATION/),
       expect.stringMatching(/^NotImplementedError: An 'IK' constraint on an object .*pose\.bones/),
       expect.stringMatching(/^NotImplementedError: .*vertex group.*Add an empty/),
-      expect.stringMatching(/^NotImplementedError: .*ik_type/),
       expect.stringMatching(/^NotImplementedError: .*nla\.bake .*export_scene\.gltf/),
       'ReferenceError: StructRNA of type KinematicConstraint has been removed',
       0

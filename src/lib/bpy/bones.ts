@@ -1,6 +1,6 @@
 // The bones of an armature: where each stands at rest, where a pose puts it, and what editing one does to the others.
 // A bone lies along the Y axis of its own space, its head at the origin
-import { add, at, f32, f32v, invert, length, mul, normalize, scale, sub, transformDir, transformPoint, translation, type Mat4, type Vec3 } from './math';
+import { add, at, column, det3, dot, f32, f32v, fromColumns, identity, invert, length, mul, normalize, scale, scaling, sizes, sub, transformDir, transformPoint, translation, turnOf, upright, type Mat4, type Space, type Vec3 } from './math';
 import { placeOf, type Placed } from './placed';
 
 /** A bone at rest, in its armature's space */
@@ -22,13 +22,20 @@ export interface Bone {
   tailRadius: number;
   envelopeDistance: number;
   envelopeWeight: number;
+  /** What it takes from the bone it hangs on: its turn, and its size in one of Blender's ways */
+  inheritRotation: boolean;
+  inheritScale: Inherited;
+  /** Its pose moves it along its own axes, not those of the bone it hangs on */
+  localLocation: boolean;
 }
+export const INHERITED = ['FULL', 'FIX_SHEAR', 'ALIGNED', 'AVERAGE', 'NONE', 'NONE_LEGACY'] as const;
+export type Inherited = (typeof INHERITED)[number];
 /** How an object poses one of its armature's bones: its place beside its rest */
 export interface PoseBone extends Placed {
   /** The bone's id */
   bone: number;
   /** What IK may do with it about each of its axes, once a script says so */
-  ik?: { lock: boolean[]; limit: boolean[]; min: number[]; max: number[]; stiffness: number[] };
+  ik?: { lock: boolean[]; limit: boolean[]; min: number[]; max: number[]; stiffness: number[]; stretch: number };
 }
 /** An armature's bones as they are out of edit mode */
 interface Skeleton {
@@ -36,7 +43,7 @@ interface Skeleton {
   posePosition: 'POSE' | 'REST';
 }
 
-export const newBone = (id: number, name: string): Bone => ({ id, name, parent: 0, head: [0, 0, 0], tail: [0, 0, 0], roll: 0, connect: false, deform: true, headRadius: f32(0.1), tailRadius: f32(0.05), envelopeDistance: 0.25, envelopeWeight: 1 });
+export const newBone = (id: number, name: string): Bone => ({ id, name, parent: 0, head: [0, 0, 0], tail: [0, 0, 0], roll: 0, connect: false, deform: true, headRadius: f32(0.1), tailRadius: f32(0.05), envelopeDistance: 0.25, envelopeWeight: 1, inheritRotation: true, inheritScale: 'FULL', localLocation: true });
 /** A bone's pose in a list of them, made where there is none */
 export function poseOf(pose: PoseBone[], bone: number): PoseBone {
   let p = pose.find((x) => x.bone === bone);
@@ -64,16 +71,62 @@ function along(dir: Vec3, roll: number): Mat4 {
 /** Where a bone stands at rest, in the armature's space */
 export const restMatrix = (b: Bone): Mat4 => mul(translation(b.head), along(sub(b.tail, b.head), b.roll));
 
-/** Where a bone's pose is told from: its rest beside its parent's, moved with that */
-function basisFrom(a: Skeleton, pose: PoseBone[], b: Bone): Mat4 {
-  const parent = parentOf(a.bones, b);
-  return parent ? mul(mul(posedMatrix(a, pose, parent), invert(restMatrix(parent))), restMatrix(b)) : restMatrix(b);
+/** What a bone's pose is told from */
+export interface Hang extends Space {
+  /** Where the pose moves it, and what it turns and sizes */
+  place: Mat4;
+  turn: Mat4;
+  /** What sizes it along its own axes once it is posed */
+  after: Vec3;
 }
+/** The same matrix with its size across Y shared so that it has no shear and the volume it had */
+function withoutShear(m: Mat4): Mat4 {
+  const turn = upright(m);
+  const [x, y, z] = [0, 1, 2].map((k) => Math.abs(dot(column(turn, k), column(m, k))));
+  const k = Math.sqrt(Math.abs(det3(m)) / ((x ?? 1) * (y ?? 1) * (z ?? 1) || 1));
+  return mul(turn, scaling([(x ?? 1) * k, y ?? 1, (z ?? 1) * k]));
+}
+const NO_SIZE: Vec3 = [1, 1, 1];
+/** Hangs a bone on its parent as that is posed: where it is comes from all of the parent, how it is turned and sized from what it inherits */
+export function hangOf(bones: Bone[], b: Bone, parentAt: Mat4 | undefined): Hang {
+  const parent = parentOf(bones, b);
+  const rest = restMatrix(b);
+  if (!parent || !parentAt) return hung(rest, b.localLocation ? rest : moved(identity(), rest), rest, NO_SIZE);
+  const [parentRest, how] = [restMatrix(parent), b.inheritScale];
+  const beside = mul(invert(parentRest), rest);
+  const at = mul(parentAt, beside);
+  const place = b.localLocation ? at : moved(parentAt, at);
+  if (b.inheritRotation && how === 'FULL') return hung(at, place, at, NO_SIZE);
+  const plain = b.inheritRotation ? (how === 'NONE_LEGACY' ? turnOf(parentAt) : upright(parentAt)) : parentRest;
+  const volume = Math.cbrt(Math.abs(det3(parentAt)));
+  // Without the parent's turn its sizes are along the axes it has at rest
+  const own = sizes(parentAt);
+  const even = volume / (Math.cbrt(own[0] * own[1] * own[2]) || 1);
+  const sized = (k: number): Mat4 => (b.inheritRotation ? parentAt : mul(parentRest, scaling([own[0] * k, own[1] * k, own[2] * k])));
+  if (how === 'FULL') return hung(at, place, mul(sized(1), beside), NO_SIZE);
+  if (how === 'FIX_SHEAR') return hung(at, place, withoutShear(mul(sized(even), beside)), NO_SIZE);
+  if (how === 'ALIGNED') return hung(at, place, mul(plain, beside), b.inheritRotation ? sizes(withoutShear(parentAt)) : [own[0] * even, own[1] * even, own[2] * even]);
+  return hung(at, place, mul(plain, how === 'AVERAGE' ? mul(scaling([volume, volume, volume]), beside) : beside), NO_SIZE);
+}
+/** head: a matrix that stands where the bone does before its pose */
+function hung(head: Mat4, place: Mat4, turn: Mat4, after: Vec3): Hang {
+  const [own, back, size, less] = [moved(turn, head), invert(turn), scaling(after), scaling([1 / after[0], 1 / after[1], 1 / after[2]])];
+  return {
+    at: mul(own, size), place, turn, after,
+    out: (local) => moved(mul(mul(turn, local), size), translation(transformPoint(place, origin(local)))),
+    into: (pose) => moved(mul(mul(back, pose), less), translation(transformPoint(invert(place), origin(pose))))
+  };
+}
+const origin = (m: Mat4): Vec3 => [at(m, 3), at(m, 7), at(m, 11)];
+/** A matrix's axes, standing where another does */
+const moved = (m: Mat4, to: Mat4): Mat4 => fromColumns(column(m, 0), column(m, 1), column(m, 2), origin(to));
+
 /** Where a pose alone puts a bone, in the armature's space: stands.ts has it with its constraints */
 export function posedMatrix(a: Skeleton, pose: PoseBone[], b: Bone): Mat4 {
   const p = a.posePosition === 'REST' ? undefined : pose.find((x) => x.bone === b.id);
-  const from = basisFrom(a, pose, b);
-  return p ? mul(from, poseMatrix(p, b)) : from;
+  const parent = parentOf(a.bones, b);
+  const from = hangOf(a.bones, b, parent && posedMatrix(a, pose, parent));
+  return p ? from.out(poseMatrix(p, b)) : from.at;
 }
 /** A bone's pose beside its rest: one that is connected does not leave its parent's tail */
 export const poseMatrix = (p: PoseBone, b: Bone): Mat4 => placeOf(b.connect ? { ...p, location: [0, 0, 0] } : p);

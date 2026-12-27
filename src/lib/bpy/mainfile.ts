@@ -11,7 +11,7 @@ import { Materials } from './import-material';
 import { importMesh } from './import-mesh';
 import { nodeMatrix } from './gltf-node';
 import { importGltf, UNCORRECT, WHOLE } from './importer';
-import { parentOf as parentBone, poseOf, restMatrix } from './bones';
+import { newBone, parentOf as parentBone, poseOf, restMatrix } from './bones';
 import { f32v, invert, mul, translation, type Mat4 } from './math';
 import { MeshData } from './mesh';
 import { newModifier } from './fmodifiers';
@@ -354,6 +354,9 @@ function restore(blend: Blend, data: Json): void {
     }
     // A group's inputs were all it had once
     if (target instanceof NodeGroup) target.sockets = target.sockets.map((s) => ({ ...s, out: s.out ?? false, props: s.props ?? new Map() }));
+    if (target instanceof Obj) for (const { ik } of target.pose) if (ik) ik.stretch ??= 0;
+    // Bones once took all from their parents
+    if (target instanceof Armature) target.bones = target.bones.map((b) => ({ ...newBone(b.id, b.name), ...b }));
     if (target instanceof Action) {
       // A slot once said only whether it was of shape keys or a curve
       target.slots.forEach((slot, i) => {

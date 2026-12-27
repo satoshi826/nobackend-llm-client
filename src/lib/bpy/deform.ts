@@ -1,7 +1,7 @@
 // What several bones make together of what they carry: the mean of their moves, or one that keeps volumes. Shared by the
 // Armature modifier and the Armature constraint
 import { boneLength, restMatrix, type Bone } from './bones';
-import { add, at, dot, invert, length, matToQuat, mul, mulQuat, normalize, quatToMat, scale, sub, transformPoint, type Mat4, type Quat, type Vec3 } from './math';
+import { across, add, at, column, cross, dot, fromColumns, invert, length, matToQuat, mul, mulQuat, normalize, quatToMat, scale, sub, transformPoint, type Mat4, type Quat, type Vec3 } from './math';
 
 /** A bone that carries something: how much it counts, how it has moved from its rest, and its axes there, all in one space */
 export interface Carrier {
@@ -30,16 +30,14 @@ interface Rigid {
   dual: Quat;
   size: Mat4;
 }
-const column = (m: Mat4, k: number): Vec3 => normalize([at(m, k), at(m, 4 + k), at(m, 8 + k)]);
 /** The turn of a bone's matrix, by its length and what is left of X across it */
-function turnOf(m: Mat4): Mat4 {
-  const y = column(m, 1);
-  const x = normalize(sub(column(m, 0), scale(y, dot(column(m, 0), y))));
-  const z: Vec3 = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
-  return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, 0, 0, 0, 1];
+function turned(m: Mat4): Mat4 {
+  const y = normalize(column(m, 1));
+  const x = across(column(m, 0), y);
+  return fromColumns(x, y, cross(x, y), [0, 0, 0]);
 }
 function rigid({ move, rest }: Carrier, here: Vec3): Rigid {
-  const turn = mul(turnOf(mul(move, rest)), invert(turnOf(rest)));
+  const turn = mul(turned(mul(move, rest)), invert(turned(rest)));
   // The place goes where the move takes it, and what the turn does not do is left to the sizes about it
   const p = sub(transformPoint(move, here), transformPoint(turn, here));
   const whole: Mat4 = [...turn];

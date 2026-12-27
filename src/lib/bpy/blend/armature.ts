@@ -1,5 +1,5 @@
 // Armatures: their bones, one inside the other as they hang together, and how an object poses them
-import { at, boneLength, childrenOf, invert, mul, newBone, parentOf, posedMatrix, restMatrix, transformPoint, type Armature, type Bone, type Mat4, type Obj, type PoseBone, type Vec3 } from './core';
+import { at, boneLength, INHERITED, childrenOf, invert, mul, newBone, parentOf, posedMatrix, restMatrix, transformPoint, type Armature, type Bone, type Mat4, type Obj, type PoseBone, type Vec3 } from './core';
 import type { Fields, Rec } from './rec';
 import { getProps, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';
@@ -30,7 +30,8 @@ export function writeArmature(w: BlendWriter, a: Armature, id: Fields): Rec {
         name: b.name, parent: w.of(under), head: local(b.head), tail: local(b.tail), arm_head: b.head, arm_tail: b.tail, arm_mat: columns(rest), bone_mat: turn(from ?? rest), roll: b.roll, arm_roll: b.roll, length: boneLength(b),
         childbase: childrenOf(a.bones, b).length ? level(b) : {}
       });
-      setProps([rec], rnaPlaces('Bone'), [['use_deform', b.deform], ['head_radius', b.headRadius], ['tail_radius', b.tailRadius], ['envelope_distance', b.envelopeDistance], ['envelope_weight', b.envelopeWeight]]);
+      setProps([rec], rnaPlaces('Bone'), [['use_deform', b.deform], ['head_radius', b.headRadius], ['tail_radius', b.tailRadius], ['envelope_distance', b.envelopeDistance], ['envelope_weight', b.envelopeWeight],
+        ['use_inherit_rotation', b.inheritRotation], ['inherit_scale', b.inheritScale], ['use_local_location', b.localLocation]]);
       return rec.set({ flag: b.connect ? rec.num('flag') | CONNECTED : rec.num('flag') });
     }), bones.map((b) => w.of(b)));
   };
@@ -57,7 +58,7 @@ export function writePose(w: BlendWriter, o: Obj, a: Armature, constraints: (bon
 const axisAngle = ({ rotationAxisAngle: [angle, ...axis] }: Pick<PoseBone, 'rotationAxisAngle'>): Fields => ({ rotAxis: axis, rotAngle: angle });
 const poseProps = (p: PoseBone): [string, unknown][] => [
   ['location', p.location], ['rotation_mode', p.rotationMode], ['rotation_euler', p.rotationEuler], ['rotation_quaternion', p.rotationQuaternion], ['scale', p.scale],
-  ...(p.ik ? AXES.flatMap((x, i): [string, unknown][] => [[`lock_ik_${x}`, p.ik?.lock[i]], [`use_ik_limit_${x}`, p.ik?.limit[i]], [`ik_min_${x}`, p.ik?.min[i]], [`ik_max_${x}`, p.ik?.max[i]], [`ik_stiffness_${x}`, p.ik?.stiffness[i]]]) : [])
+  ...(p.ik ? AXES.flatMap((x, i): [string, unknown][] => [[`lock_ik_${x}`, p.ik?.lock[i]], [`use_ik_limit_${x}`, p.ik?.limit[i]], [`ik_min_${x}`, p.ik?.min[i]], [`ik_max_${x}`, p.ik?.max[i]], [`ik_stiffness_${x}`, p.ik?.stiffness[i]]]) : []), ...(p.ik ? [['ik_stretch', p.ik.stretch] satisfies [string, unknown]] : [])
 ];
 
 export function readArmature(r: Rec, a: Armature): void {
@@ -69,7 +70,8 @@ export function readArmature(r: Rec, a: Armature): void {
       const p = getProps([b], rnaPlaces('Bone'));
       const bone: Bone = {
         ...newBone(++a.last, b.text('name')), parent, head: three(b, 'arm_head'), tail: three(b, 'arm_tail'), roll: b.num('arm_roll'), connect: (b.num('flag') & CONNECTED) !== 0, deform: p.get('use_deform') === true,
-        headRadius: Number(p.get('head_radius')), tailRadius: Number(p.get('tail_radius')), envelopeDistance: Number(p.get('envelope_distance')), envelopeWeight: Number(p.get('envelope_weight'))
+        headRadius: Number(p.get('head_radius')), tailRadius: Number(p.get('tail_radius')), envelopeDistance: Number(p.get('envelope_distance')), envelopeWeight: Number(p.get('envelope_weight')),
+        inheritRotation: p.get('use_inherit_rotation') === true, inheritScale: INHERITED.find((x) => x === p.get('inherit_scale')) ?? 'FULL', localLocation: p.get('use_local_location') === true
       };
       a.bones.push(bone);
       level(b.list('childbase'), bone.id);
@@ -85,8 +87,8 @@ export function readPose(pose: Rec, o: Obj, a: Armature, constraints: (list: Rec
     if (!bone) continue;
     const props = getProps([c], rnaPlaces('PoseBone'));
     const axes = <T>(name: string, of: (v: unknown) => T) => AXES.map((x) => of(props.get(name + x)));
-    const ik = { lock: axes('lock_ik_', (v) => v === true), limit: axes('use_ik_limit_', (v) => v === true), min: axes('ik_min_', Number), max: axes('ik_max_', Number), stiffness: axes('ik_stiffness_', Number) };
-    const set = ik.lock.some(Boolean) || ik.limit.some(Boolean) || ik.stiffness.some(Boolean);
+    const ik = { lock: axes('lock_ik_', (v) => v === true), limit: axes('use_ik_limit_', (v) => v === true), min: axes('ik_min_', Number), max: axes('ik_max_', Number), stiffness: axes('ik_stiffness_', Number), stretch: Number(props.get('ik_stretch')) };
+    const set = ik.lock.some(Boolean) || ik.limit.some(Boolean) || ik.stiffness.some(Boolean) || ik.stretch > 0;
     o.pose.push({
       bone: bone.id, ...(set && { ik }), location: three(c, 'loc'), rotationMode: String(props.get('rotation_mode')), rotationEuler: three(c, 'eul'), rotationQuaternion: [c.num('quat'), c.num('quat', 1), c.num('quat', 2), c.num('quat', 3)],
       rotationAxisAngle: [c.num('rotAngle'), ...three(c, 'rotAxis')], scale: three(c, 'size')

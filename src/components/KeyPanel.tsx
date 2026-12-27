@@ -1,14 +1,13 @@
 // Screens for registering and deleting keys. The content is the key vault page (iframe), so typed keys never reach the main app.
 // - KeyPanel: the key for one provider
+// - MakeKey: where to make one
 // - ClearKeysPanel: deleting all keys
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { VAULT_ORIGIN, vaultViewUrl } from '../lib/vault/client';
 import { parseFromVaultView } from '../lib/vault/protocol';
-import { PRESETS } from '../lib/providers/registry';
-import { serviceById } from '../lib/tools/services';
+import { getPreset } from '../lib/providers/registry';
 import { connectKeys } from '../state/keys';
 import { modal } from '../state/screen/ui';
-import { Icon } from './ui';
 import { t } from './messages';
 
 function VaultFrame({ params, title }: { params: Record<string, string>; title: string }) {
@@ -47,24 +46,24 @@ function VaultFrame({ params, title }: { params: Record<string, string>; title: 
   );
 }
 
-/**
- * Key setup form + guidance for using it safely.
- * compact: for places such as inside settings, where the storage location is explained elsewhere
- */
-export function KeyPanel({ accountId, showGuide = true, compact }: { accountId: string; showGuide?: boolean; compact?: boolean }) {
-  const guide = (PRESETS[accountId] ?? serviceById(accountId))?.keyGuide;
+/** Key setup form. compact: inside a card of the settings, where it does not say where keys are kept */
+export function KeyPanel({ accountId, compact }: { accountId: string; compact?: boolean }) {
+  return <VaultFrame params={{ view: 'keys', provider: accountId, ...(compact ? { compact: '1' } : {}) }} title={t('keys.frameKeys')} />;
+}
+
+/** For someone with no key yet: the provider's page where one is made, and the one thing to set there */
+export function MakeKey({ providerId }: { providerId: string }) {
+  const { keyUrl } = getPreset(providerId);
   return (
-    <div class="space-y-3">
-      <VaultFrame params={{ view: 'keys', provider: accountId, ...(compact ? { compact: '1' } : {}) }} title={t('keys.frameKeys')} />
-      {showGuide && guide && (
-        <div class="rounded-lg bg-warn-soft p-3 text-xs leading-5 text-warn">
-          <div class="mb-1 flex items-center gap-1 font-semibold">
-            <Icon name="shield" class="size-3.5" />
-            {t('keys.guideTitle')}
-          </div>
-          {guide}
-        </div>
+    <div class="space-y-1">
+      {keyUrl && (
+        <p class="text-sm">
+          <a href={keyUrl} target="_blank" rel="noopener noreferrer" class="text-accent-text underline">
+            {t('keys.make', { host: new URL(keyUrl).host })}
+          </a>
+        </p>
       )}
+      <p class="text-xs leading-5 text-muted">{t('keys.limit')}</p>
     </div>
   );
 }

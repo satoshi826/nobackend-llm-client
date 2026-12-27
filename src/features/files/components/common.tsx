@@ -27,7 +27,7 @@ export interface MenuAction {
 }
 
 /** The items of a menu of actions: what deletes last, apart, in red */
-function Actions({ actions, anchor, onClose, placement, label }: { actions: MenuAction[]; anchor: HTMLElement | null; onClose(): void; placement: Placement; label: string }) {
+export function Actions({ actions, anchor, onClose, placement, label }: { actions: MenuAction[]; anchor: HTMLElement | null; onClose(): void; placement: Placement; label: string }) {
   const firstDanger = actions.findIndex((a) => a.danger);
   return (
     <Popover anchor={anchor} onClose={onClose} placement={placement} label={label} class="w-64">
@@ -110,10 +110,12 @@ export function ActionMenu({
   );
 }
 
+/** When something changed, short: the time today, the day this year, else with the year */
 export function formatDate(ts: number): string {
   const d = new Date(ts);
   const today = new Date();
-  return d.toDateString() === today.toDateString() ? formatTime(ts) : fmtDate(ts, { year: 'numeric', month: 'numeric', day: 'numeric' });
+  if (d.toDateString() === today.toDateString()) return formatTime(ts);
+  return fmtDate(ts, { month: 'numeric', day: 'numeric', ...(d.getFullYear() !== today.getFullYear() && { year: 'numeric' }) });
 }
 
 /** Short type label from the file's path */
@@ -305,10 +307,9 @@ export function FileName({ f }: { f: FileEntry }) {
 
 /**
  * Attach files of the Files tab to a conversation's next message. Over a chat (the preview opened from one), to that
- * conversation, which shows again; elsewhere the user chooses which, and it opens with them. compact: in a toolbar of
- * small buttons
+ * conversation, which shows again; elsewhere the user chooses which, and it opens with them
  */
-export function UseInChat({ files, compact, disabled }: { files: readonly FileEntry[]; compact?: boolean; disabled?: boolean }) {
+export function UseInChat({ files }: { files: readonly FileEntry[] }) {
   const [choosing, setChoosing] = useState(false);
   const attach = () => {
     // A conversation is on screen behind: the files go to the one the user sees
@@ -317,8 +318,8 @@ export function UseInChat({ files, compact, disabled }: { files: readonly FileEn
   };
   return (
     <>
-      <Button class={compact ? 'text-xs' : 'text-sm'} disabled={disabled} aria-label={t('useInChat')} title={t('useInChatTitle')} onClick={attach}>
-        <Icon name="paperclip" class={compact ? 'size-3.5' : undefined} />
+      <Button class="text-sm" aria-label={t('useInChat')} title={t('useInChatTitle')} onClick={attach}>
+        <Icon name="paperclip" />
         <span class="hidden sm:inline">{t('useInChat')}</span>
       </Button>
       {choosing && <ConversationPicker title={t('attachTo')} onPick={(to) => void attachTo(files, to)} onClose={() => setChoosing(false)} />}

@@ -92,6 +92,8 @@ struct PunctualPick {
   at: u32,
   scale: f32,
   disc: f32,
+  // Of a point or spot light with a size: its ball's radius (0: none)
+  radius: f32,
 }
 fn punctualPick(pos: vec3f, ng: vec3f, farSide: bool, pick0: f32) -> PunctualPick {
   let first = (tableWord(${HEADER.lights}u) >> 2u) + tableWord(${HEADER.lightCount}u) * ${LIGHT_WORDS / 4}u;
@@ -110,7 +112,7 @@ fn punctualPick(pos: vec3f, ng: vec3f, farSide: bool, pick0: f32) -> PunctualPic
     total += weight;
     let share = weight / total;
     if (pick < share) {
-      out = PunctualPick(one, lb, weight, w);
+      out = PunctualPick(one, lb, weight, w, select(${f32('lb', PUNCTUAL.radius)}, 0.0, one.dist == INF));
       pick /= share;
     } else {
       pick = (pick - share) / (1.0 - share);
@@ -118,6 +120,20 @@ fn punctualPick(pos: vec3f, ng: vec3f, farSide: bool, pick0: f32) -> PunctualPic
   }
   if (out.scale > 0.0) { out.scale = total / out.scale; }
   return out;
+}
+
+// From the middle of a lamp with a size to a point of it, every one alike on the disc of its ball that faces 'facing'
+fn lampDisc(facing: vec3f, radius: f32, u1: f32, u2: f32) -> vec3f {
+  let r = radius * sqrt(u1);
+  let phi = 2.0 * PI * u2;
+  return around(facing, vec3f(r * cos(phi), r * sin(phi), 0.0));
+}
+
+// The direction and the distance (w) to a point of the lamp picked, where it has a size: else to its middle
+fn lampSeen(picked: PunctualPick, u1: f32, u2: f32) -> vec4f {
+  if (!(picked.radius > 0.0)) { return vec4f(picked.light.wi, picked.light.dist); }
+  let to = picked.light.wi * picked.light.dist + lampDisc(picked.light.wi, picked.radius, u1, u2);
+  return vec4f(normalize(to), length(to));
 }
 
 // A direction to a sun with a size, every one in its disc alike: 'towards' its middle, w 1 − the cosine of its half

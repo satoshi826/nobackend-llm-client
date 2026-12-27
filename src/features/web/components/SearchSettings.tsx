@@ -6,7 +6,7 @@ import { useState } from 'preact/hooks';
 import { saveSettings, settings } from '../../../state/settings';
 import { enabledProviders } from '../../../state/models';
 import { accountById } from '../../../lib/keys/accounts';
-import { SERVICE_ORDER } from '../../../lib/tools/services';
+import { SERVICE_ORDER, SERVICES } from '../../../lib/tools/services';
 import { getPreset } from '../../../lib/providers/registry';
 import { FETCH_ROUTES } from '../../../lib/fetcher/config';
 import { fetchSettingsOpen } from '../../../state/fetch-page';
@@ -88,7 +88,10 @@ export function SearchSettings() {
               if (!a) return null;
               return (
                 <AccountRow key={id} id={id} title={a.label} host={a.host} open={open === id} onToggle={() => setOpen(open === id ? '' : id)}>
-                  <KeyPanel accountId={id} compact />
+                  <div class="space-y-3">
+                    <p class="text-xs leading-5 text-muted">{SERVICES[id].keyGuide}</p>
+                    <KeyPanel accountId={id} compact />
+                  </div>
                 </AccountRow>
               );
             })}

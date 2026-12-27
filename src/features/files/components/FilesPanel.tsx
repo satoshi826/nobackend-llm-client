@@ -1,18 +1,22 @@
 // The Files tab in the sidebar: the file manager's three ways of showing things, by folder (from the top), by type
 // (with the trash after the types) and by chat
-import { useMemo, useRef } from 'preact/hooks';
+import { useMemo, useRef, useState } from 'preact/hooks';
 import { conversationTitles } from '../../../state/conversations';
 import { mainView } from '../../../state/screen/ui';
 import { towardIn, type Toward } from '../../../state/screen/motion';
 import { Icon, MoreMark, RowHighlight, cx, useBatches, useSelectedBox, type IconName } from '../../../components/ui';
-import { conversationsWithItems, foldersIn, inView } from '../filer/items';
-import { filerConversation, filerFolder, filerView, folderList, openFiler, openFolder, trashList, type FilerView } from '../state';
+import { conversationsWithItems, foldersIn, inView, type FilerItem } from '../filer/items';
+import { useDropTarget } from '../filer/drag';
+import type { FolderEntry } from '../../../lib/db/catalog';
+import { baseName, isInside } from '../../../lib/paths';
+import { filerConversation, filerFolder, filerView, folderList, moveEntries, openFiler, openFolder, trashList, type FilerView } from '../state';
 import { useFilerItems, viewLabel, VIEW_ICONS } from '../filer/use-items';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
 
 /** The types listed, each across every folder ('all' is the top of the folders) */
 const VIEWS: FilerView[] = ['text', 'image', 'other', 'document', 'upload'];
+const NO_ITEMS: FilerItem[] = [];
 /** Folders and chats drawn at once (more as the panel scrolls: a chat that made files makes a folder, so both run to thousands) */
 const BATCH = 100;
 
@@ -38,9 +42,50 @@ function ViewRow({ active, icon, label, count, onClick }: { active: boolean; ico
   );
 }
 
+/** Entries dropped on a folder of the sidebar move there (their keys: 'd:' and a folder's path, 'f:' and a file's id) */
+const moveInto = (target: string, keys: string[]) => {
+  const of = (kind: string) => keys.flatMap((k) => (k.startsWith(kind) ? [k.slice(kind.length)] : []));
+  void moveEntries(of('d:').map((path) => ({ path, name: baseName(path.slice(0, -1)) })), of('f:'), target);
+};
+
+/** A folder in the sidebar, with those inside it when opened */
+function FolderNode({ f, depth, active, dirs, items, opened, onOpen }: { f: { path: string; name: string; count: number }; depth: number; active: string | null; dirs: FolderEntry[]; items: FilerItem[]; opened: ReadonlyMap<string, boolean>; onOpen(path: string, open: boolean): void }) {
+  const inside = useMemo(() => foldersIn(dirs, items, f.path).sort((a, b) => b.updatedAt - a.updatedAt), [dirs, items, f.path]);
+  const within = !!active && active !== f.path && isInside(active, f.path);
+  const open = opened.get(f.path) ?? within;
+  const drop = useDropTarget(f.path, moveInto);
+  const current = active === f.path;
+  return (
+    <>
+      <li class={cx('flex items-center rounded-[10px]', drop.over && 'bg-accent-soft ring-1 ring-accent')} style={{ paddingLeft: `${depth * 14}px` }} {...drop.handlers}>
+        {inside.length ? (
+          <button type="button" class="grid h-8 w-5 shrink-0 place-items-center rounded-md text-faint hover:text-ink" aria-expanded={open} aria-label={t('panel.inside', { name: f.name })} onClick={() => onOpen(f.path, !open)}>
+            <Icon name="chevron-right" class={cx('size-3.5 transition-transform', open && 'rotate-90')} />
+          </button>
+        ) : (
+          <span class="w-5 shrink-0" />
+        )}
+        <button
+          type="button"
+          aria-current={current ? 'page' : undefined}
+          class={cx('flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-2.5 pl-0.5 text-left text-sm', current ? 'text-ink-strong' : 'text-muted hover:text-ink')}
+          onClick={(e) => openFolder(f.path, towardIn(e.currentTarget.closest('nav')?.querySelector('[aria-current="page"]'), e.currentTarget, 'y'))}
+        >
+          <Icon name="folder" class="size-4 shrink-0" />
+          <span class="flex-1 truncate">{f.name}</span>
+          <span class={cx('text-xs tabular-nums', current ? 'text-ink' : 'text-muted')}>{formatNumber(f.count)}</span>
+        </button>
+      </li>
+      {open && inside.map((x) => <FolderNode key={x.path} f={x} depth={depth + 1} active={active} dirs={dirs} items={items} opened={opened} onOpen={onOpen} />)}
+    </>
+  );
+}
+
 export function FilesPanel() {
   const items = useFilerItems();
   const navRef = useRef<HTMLElement>(null);
+  // Folders the user opened or closed; one never touched is open while the open folder is in it
+  const [opened, setOpened] = useState<ReadonlyMap<string, boolean>>(new Map());
   // The open view's background slides to it (like the conversation list)
   const current = useSelectedBox(navRef, '[aria-current="page"]');
   const onFiler = mainView.value.kind === 'files';
@@ -74,7 +119,7 @@ export function FilesPanel() {
         <ul>
           <ViewRow active={onFiler && view === 'all' && !conv && !folder} icon={VIEW_ICONS.all} label={viewLabel('all')} count={items ? formatNumber(items.length) : ''} onClick={(to) => openFolder(null, to)} />
           {folders.slice(0, batches.limit).map((f) => (
-            <ViewRow key={f.path} active={onFiler && folder === f.path && !conv && view === 'all'} icon="folder" label={f.name} count={formatNumber(f.count)} onClick={(to) => openFolder(f.path, to)} />
+            <FolderNode key={f.path} f={f} depth={0} active={onFiler && !conv && view === 'all' ? folder : null} dirs={dirs} items={items ?? NO_ITEMS} opened={opened} onOpen={(path, open) => setOpened((o) => new Map(o).set(path, open))} />
           ))}
         </ul>
       </section>

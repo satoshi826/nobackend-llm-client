@@ -9,14 +9,11 @@ import { formatBytes, formatNumber } from '../../../lib/i18n';
 import { hasPageThumb } from '../../../lib/db/files';
 import { previewText, type FilerItem, type FolderItem } from './items';
 import { filerFolder, type FilerPrefs } from '../state';
-import { ActionMenu, formatDate, PathName, type MenuAction } from '../components/common';
+import { ActionMenu, Actions, formatDate, PathName, type MenuAction } from '../components/common';
 import { SortHead } from './SortMenu';
 import { convTitle, KIND_ICONS, VIEW_ICONS } from './use-items';
+import { carry, DRAG_TYPE, useDropTarget } from './drag';
 import { t } from '../messages';
-import { stringsOf } from '../../../lib/parse';
-
-/** What an entry dragged inside the file manager carries: the keys of the entries it moves */
-const DRAG_TYPE = 'application/x-filer-entries';
 
 export const folderKey = (f: FolderItem) => `d:${f.path}`;
 const kindIcon = (it: FilerItem): IconName => (it.kind === 'text' ? VIEW_ICONS[it.source] : KIND_ICONS[it.kind]);
@@ -36,40 +33,53 @@ export interface EntryApi {
   toggle(key: string, range: boolean): void;
   /** Open an entry: a folder, a file, an image */
   open(key: string): void;
+  /** Whether this entry is picked */
+  picked(key: string): boolean;
   /** Whether entries are being picked (a click picks then) */
   selecting(): boolean;
 }
 
 /**
  * Long press on touch screens starts selecting (there is no hover there to show the checks). consume() tells the
- * click that ends a long press not to open the item as well.
+ * click that ends a long press not to open the item as well. Only the finger that presses ends the press: a mouse
+ * resting on the entry sends events of its own whenever something moves under it.
  */
-function useLongPress(onLong: () => void) {
+function useLongPress(onLong: (el: HTMLElement, down: PointerEvent) => void) {
   const timer = useRef(0);
-  const start = useRef<{ x: number; y: number } | null>(null);
+  const start = useRef<{ id: number; x: number; y: number } | null>(null);
   const fired = useRef(false);
   const cancel = () => {
     clearTimeout(timer.current);
     start.current = null;
   };
+  const end = (e: PointerEvent) => {
+    if (e.pointerId === start.current?.id) cancel();
+  };
   return {
     handlers: {
       onPointerDown: (e: PointerEvent) => {
         fired.current = false;
-        if (e.pointerType !== 'touch') return;
-        start.current = { x: e.clientX, y: e.clientY };
+        const touch = e.pointerType === 'touch';
+        // The browser's own drag is the mouse's: a finger carries entries itself (drag.ts)
+        const el = e.currentTarget;
+        if (!(el instanceof HTMLElement)) return;
+        el.draggable = !touch;
+        if (!touch) return;
+        cancel();
+        start.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
         timer.current = window.setTimeout(() => {
           fired.current = true;
           start.current = null;
-          onLong();
+          navigator.vibrate?.(10);
+          onLong(el, e);
         }, 450);
       },
       onPointerMove: (e: PointerEvent) => {
-        if (start.current && Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) > 10) cancel();
+        if (start.current && Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) > 10) end(e);
       },
-      onPointerUp: cancel,
-      onPointerCancel: cancel,
-      onPointerLeave: cancel
+      onPointerUp: end,
+      onPointerCancel: end,
+      onPointerLeave: end
     },
     /** A long press already happened: the browser's own menu stays shut */
     pressed: () => fired.current || !!start.current,
@@ -86,7 +96,10 @@ function useLongPress(onLong: () => void) {
  * click opens it, it can be dragged onto a folder, and a right click opens its menu (the browser's own otherwise)
  */
 function useEntry(key: string, api: EntryApi) {
-  const press = useLongPress(() => api.toggle(key, false));
+  const press = useLongPress((el, down) => {
+    if (!api.picked(key)) api.toggle(key, false);
+    carry(el, down, () => api.dragKeys(key), api.dropInto);
+  });
   const [menu, setMenu] = useState(false);
   return {
     menu,
@@ -115,37 +128,12 @@ function useEntry(key: string, api: EntryApi) {
   };
 }
 
-/** Where entries of the file manager can be dropped: a folder tile or row, or a part of the open folder's path */
-export function useDropTarget(folder: string, api: EntryApi) {
-  const [over, setOver] = useState(false);
-  return {
-    over,
-    handlers: {
-      onDragOver: (e: DragEvent) => {
-        if (!e.dataTransfer?.types.includes(DRAG_TYPE)) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
-        setOver(true);
-      },
-      onDragLeave: () => setOver(false),
-      onDrop: (e: DragEvent) => {
-        setOver(false);
-        const raw = e.dataTransfer?.getData(DRAG_TYPE);
-        if (!raw) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const keys: unknown = JSON.parse(raw);
-        api.dropInto(folder, stringsOf(keys));
-      }
-    }
-  };
-}
-
 /**
- * An entry's "…" menu, named after the entry: shown under the pointer, while open, and always on touch screens. A
- * function, not a component, so an entry mounts and draws nothing more for it
+ * An entry's "…" menu, named after the entry: always there on a card (`always`, at its left), else shown under the
+ * pointer, while open, and always on touch screens. A function, not a component, so an entry mounts and draws nothing
+ * more for it
  */
-function entryMenu(entry: ReturnType<typeof useEntry>, name: string, cls?: string) {
+function entryMenu(entry: ReturnType<typeof useEntry>, name: string, cls?: string, always?: boolean) {
   return (
     <ActionMenu
       compact
@@ -153,7 +141,8 @@ function entryMenu(entry: ReturnType<typeof useEntry>, name: string, cls?: strin
       actions={entry.actions}
       open={entry.menu}
       onOpenChange={entry.setMenu}
-      class={cx(cls, !entry.menu && 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100')}
+      start={always}
+      class={cx(cls, !always && !entry.menu && 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100')}
     />
   );
 }
@@ -164,7 +153,7 @@ const hoverCheck = (picked: boolean) => !picked && 'opacity-0 group-focus-within
 /** A folder among the entries: a compact tile above the cards, to open, select, drag or drop onto */
 export const FolderTile = memo(function FolderTile({ f, picked, api }: { f: FolderItem; picked: boolean; api: EntryApi }) {
   const entry = useEntry(folderKey(f), api);
-  const drop = useDropTarget(f.path, api);
+  const drop = useDropTarget(f.path, api.dropInto);
   return (
     <div
       data-entry={folderKey(f)}
@@ -244,25 +233,52 @@ export const Card = memo(function Card({ it, picked, api }: { it: FilerItem; pic
             <Icon name={KIND_ICONS[it.kind]} class="size-10" />
           </span>
         )}
-        {it.ext && <span class="absolute top-2 right-2 rounded-md bg-black/60 px-1.5 py-0.5 text-[11px] font-semibold tracking-wide text-white uppercase">{it.ext}</span>}
+        {/* Its kind, or where a text came from, with its extension */}
+        <span class="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[11px] font-semibold tracking-wide text-white uppercase">
+          <Icon name={kindIcon(it)} class="size-3 shrink-0" />
+          {it.ext}
+        </span>
       </div>
-      <div class="flex min-w-0 flex-1 items-start">
-        <button type="button" class="flex min-w-0 flex-1 items-start gap-2 py-2 pl-2.5 text-left" onClick={entry.click}>
-          <Icon name={kindIcon(it)} class="mt-0.5 size-4 shrink-0 text-muted" />
-          <span class="min-w-0">
-            <span class="line-clamp-2 text-sm leading-snug text-ink-strong [overflow-wrap:anywhere]">
-              <PathName name={it.name} from={filerFolder.value} />
-            </span>
-            <span class="mt-0.5 block truncate text-xs text-muted tabular-nums">
-              {formatBytes(it.size)} · {formatDate(it.updatedAt)}
-            </span>
+      <div class="relative flex min-w-0 flex-1">
+        <button type="button" class="flex min-w-0 flex-1 flex-col gap-2.5 px-3 pt-2.5 pb-3 text-left" onClick={entry.click}>
+          <span class="line-clamp-2 text-sm leading-snug text-ink-strong [overflow-wrap:anywhere]">
+            <PathName name={it.name} from={filerFolder.value} />
+          </span>
+          <span class="mt-auto block truncate pl-6 text-right text-xs text-muted tabular-nums">
+            {formatBytes(it.size)} · {formatDate(it.updatedAt)}
           </span>
         </button>
-        {entryMenu(entry, it.name, 'mt-1 mr-1')}
+        {entryMenu(entry, it.name, 'absolute bottom-1.5 left-1.5 [&>button]:text-faint [&>button:hover]:text-ink', true)}
       </div>
     </div>
   );
 });
+
+/** What can be added to the open folder, at the end of its entries: as a card, or as a row under the list */
+export function AddButton({ add, card }: { add: MenuAction[]; card?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        class={cx(
+          'hover:bg-glass hover:text-ink',
+          card ? 'grid min-h-48 place-items-center rounded-[18px] border border-dashed border-line text-faint hover:border-line-strong' : 'flex w-full items-center gap-2 rounded-lg py-2.5 pl-9 text-left text-sm text-muted'
+        )}
+        aria-label={t('folder.addHere')}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <Icon name="plus" class={card ? 'size-6' : 'size-4'} />
+        {!card && t('folder.addHere')}
+      </button>
+      {open && <Actions actions={add} anchor={button.current} onClose={() => setOpen(false)} placement="bottom-start" label={t('folder.addHere')} />}
+    </>
+  );
+}
 
 /** A row of the list: a folder or an item, with its check, its name, its details and its menu */
 function ListRow({
@@ -287,7 +303,7 @@ function ListRow({
   dropFolder?: string;
 }) {
   const entry = useEntry(rowKey, api);
-  const drop = useDropTarget(dropFolder ?? '', api);
+  const drop = useDropTarget(dropFolder ?? '', api.dropInto);
   return (
     <tr
       data-entry={rowKey}
@@ -298,7 +314,7 @@ function ListRow({
       <td class="py-1.5 pl-1">
         <Checkbox checked={picked} label={t('filer.select', { name: label })} onChange={(_, e) => entry.pick(e)} />
       </td>
-      <td class="py-1.5">
+      <td class="py-1.5 pr-2">
         <button type="button" class="flex w-full min-w-0 items-center gap-2 rounded-md text-left hover:text-ink-strong" onClick={entry.click}>
           <Icon name={icon} class="size-4 shrink-0 text-muted" />
           <span class="truncate">{name}</span>

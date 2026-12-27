@@ -47,8 +47,8 @@ code,
   font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
 }
 
-/* Grouped lists, as in the app's settings (docs/design-system.md, "Settings are grouped lists"): a heading and a
-   note, the rows in one card divided by lines, a footnote. Groups stand 32 px apart */
+/* Grouped lists, as in the app's settings (docs/design-system.md, "Settings"): a heading and a note, the rows in one
+   card divided by lines. Groups stand 32 px apart */
 .group + .group {
   margin-top: 20px;
 }
@@ -69,9 +69,6 @@ code,
 }
 .group > :first-child {
   margin-top: 0;
-}
-.group > .list + .note {
-  margin-top: 8px;
 }
 .list {
   background: var(--glass);

@@ -2,7 +2,7 @@
 // install the app
 import { join } from 'node:path';
 import type { Page } from 'playwright';
-import { addVenice, answer, ask, composer, conversation, deflatedZip, exportBackup, type Flow, found, importBackup, openSettings, pickFiles, settled, stored, until, vault } from './helpers.ts';
+import { addVenice, answer, ask, composer, conversation, deflatedZip, exportBackup, type Flow, found, importBackup, openConnection, openSettings, pickFiles, settled, stored, until, vault } from './helpers.ts';
 import { fieldsOf, listOf, stringsOf } from '../../../src/lib/parse.ts';
 
 declare global {
@@ -704,7 +704,7 @@ export const keysMovedLater: Flow = {
     await ask(page, 'Before the leave');
     await letPersist(page, url);
     const inBucket = async () => ((await places(page))['key-vault bucket'] ?? '').startsWith('1,');
-    await openSettings(page, 'Connections and keys');
+    await openConnection(page, 'Venice');
     const keys = vault(page, 'Key settings');
     await keys.getByText(/^Saved key/).first().waitFor();
     // Time for the move that must not be
@@ -712,7 +712,7 @@ export const keysMovedLater: Flow = {
     if (await inBucket()) throw new Error('The keys were moved while the app had them open');
     await page.keyboard.press('Escape');
     await ask(page, 'After the key settings were open');
-    await openSettings(page, 'Connections and keys');
+    await openConnection(page, 'Venice');
     await keys.getByRole('textbox').first().fill('mock-key');
     await keys.getByRole('button', { name: 'Check and save' }).first().click();
     await keys.getByText('Key saved.').waitFor();

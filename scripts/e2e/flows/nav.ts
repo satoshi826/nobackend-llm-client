@@ -4,7 +4,7 @@
 // under reduced motion
 import type { Locator, Page } from 'playwright';
 import { back, drawerOpen, settings, sidebar } from './back.ts';
-import { addVenice, ask, entryName, type Flow, type FlowContext, previewLayer, send, settled, until, WAIT_MS } from './helpers.ts';
+import { addVenice, ask, askNewFolder, entryName, type Flow, type FlowContext, previewLayer, send, settled, until, WAIT_MS } from './helpers.ts';
 
 declare global {
   interface Window {
@@ -167,7 +167,7 @@ async function slowed(page: Page, shot: FlowContext['shot'], name: string, act: 
 const lines = async (page: Page) => (await page.evaluate(() => sessionStorage.getItem('e2e-motion') ?? '')).split('\n').filter(Boolean);
 
 /** Waits until what moves has moved, as a person, slower than a flow, does before the next press */
-async function calm(page: Page) {
+export async function calm(page: Page) {
   await page.evaluate(async (moving) => {
     // One starts on the press (a swap from a list a frame later, a part coming in a frame after its copy)
     const since = performance.now();
@@ -217,8 +217,7 @@ const inFolder = (page: Page, path: string) => until(`the folder /${path}`, asyn
 /** A new folder named `name` where the Files tab is: its dialog comes and goes */
 async function newFolder(page: Page, name: string) {
   const main = page.getByRole('main');
-  await main.getByRole('button', { name: 'Add here' }).click();
-  await page.getByRole('menuitem', { name: 'New folder' }).click();
+  await askNewFolder(page);
   await page.getByLabel('Folder name').fill(name);
   await calm(page);
   await page.getByLabel('Folder name').press('Enter');
@@ -404,8 +403,7 @@ export const motionWide: Flow = {
     await midway(page, shot, 'swap-tab-midway', () => side.getByRole('tab', { name: 'Files' }).click());
     await main.getByRole('tablist', { name: 'Layout' }).waitFor();
     await calm(page);
-    await main.getByRole('button', { name: 'Add here' }).click();
-    await midway(page, shot, 'layer-dialog-in-midway', () => page.getByRole('menuitem', { name: 'New folder' }).click());
+    await midway(page, shot, 'layer-dialog-in-midway', () => askNewFolder(page));
     await page.getByLabel('Folder name').fill('notes');
     await calm(page);
     await midway(page, shot, 'layer-dialog-out-midway', () => page.getByLabel('Folder name').press('Enter'));

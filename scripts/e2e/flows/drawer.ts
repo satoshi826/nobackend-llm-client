@@ -26,7 +26,8 @@ declare global {
 /** Each page's way into Chromium's input: one session, which keeps a touch down between calls */
 const sessions = new WeakMap<Page, CDPSession>();
 
-async function swipe(page: Page, from: Point, to: Point, { ms = 300, steps = 12, down = true, lift = true } = {}) {
+/** A finger that goes from a point to another; `down` false goes on with one left down, `lift` false leaves it down */
+export async function swipe(page: Page, from: Point, to: Point, { ms = 300, steps = 12, down = true, lift = true } = {}) {
   const at = (i: number) => ({ x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps });
   if (page.context().browser()?.browserType().name() === 'chromium') {
     const cdp = sessions.get(page) ?? (await page.context().newCDPSession(page));

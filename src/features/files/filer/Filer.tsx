@@ -7,14 +7,14 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { memo } from 'preact/compat';
-import { baseName, folderOf, isInside, pathKey } from '../../../lib/paths';
+import { baseName, folderOf, pathKey } from '../../../lib/paths';
 import { confirmDeleteMedia } from '../../../components/media/Viewer';
 import { askConfirm } from '../../../components/ConfirmDialog';
 import { FilesHeader } from '../components/FilesHeader';
 import { openConversation } from '../../../state/screen/open';
 import { openPreview } from '../../../state/screen/preview';
 import { reflow } from '../../../state/screen/motion';
-import { Button, EmptyState, Icon, IconButton, Later, MoreMark, ScrollArea, Segmented, Spinner, cx, useBatches, useDebounced } from '../../../components/ui';
+import { Button, EmptyState, Icon, Later, MoreMark, ScrollArea, Segmented, Spinner, cx, useBatches, useDebounced } from '../../../components/ui';
 import { EntriesPlaceholder } from '../components/placeholders';
 import { filterItems, foldersIn, sortItems, type FilerItem, type FolderItem } from './items';
 import {
@@ -50,10 +50,12 @@ import {
   type FilerSort,
   type FilerView
 } from '../state';
-import { ActionMenu, Crumb, SubBar, UseInChat, type MenuAction } from '../components/common';
+import { ActionMenu, Crumb, SubBar, type MenuAction } from '../components/common';
 import { formatList, formatNumber } from '../../../lib/i18n';
 import { convTitle, KIND_ICONS, useFilerItems, viewLabel, VIEW_ICONS } from './use-items';
-import { Card, folderKey, FolderTile, ListView, useDropTarget, type EntryApi } from './entries';
+import { AddButton, Card, folderKey, FolderTile, ListView, type EntryApi } from './entries';
+import { useDropTarget } from './drag';
+import { Carried, SelectionBar } from './SelectionBar';
 import { MoveDialog, RenameDialog } from './dialogs';
 import { FolderChats } from './FolderChats';
 import { SortMenu } from './SortMenu';
@@ -238,6 +240,7 @@ function Files() {
       const it = itemOfKey(key);
       if (it) open(it);
     },
+    picked: (key) => picked.has(key),
     selecting: () => picked.size > 0
   };
   const latest = useRef(current);
@@ -249,11 +252,18 @@ function Files() {
       dragKeys: (k) => latest.current.dragKeys(k),
       toggle: (k, r) => latest.current.toggle(k, r),
       open: (k) => latest.current.open(k),
+      picked: (k) => latest.current.picked(k),
       selecting: () => latest.current.selecting()
     }),
     []
   );
   const selecting = picked.size > 0;
+  // At the end of a folder's own entries, not of what a search finds
+  const adds = inFolder !== null && !query && !batches.more;
+  const add: MenuAction[] = [
+    { icon: 'folder-plus', label: t('folder.new'), run: () => setDialog({ kind: 'newFolder' }) },
+    { icon: 'upload', label: t('filer.uploadHere'), run: () => input.current?.click() }
+  ];
   const emptyNew = here !== null && !!folder && folders.length === 0 && list.length === 0;
   const count = items ? items.length + folders.length : null;
 
@@ -276,17 +286,8 @@ function Files() {
         void importFromDevice([...e.dataTransfer.files], inFolder);
       }}
     >
-      {/* While entries are selected, their actions cover the header (no layout shift under the pointer) */}
       <FilesHeader
-        title={
-          <FilerTitle
-            api={api}
-            add={[
-              { icon: 'folder-plus', label: t('folder.new'), run: () => setDialog({ kind: 'newFolder' }) },
-              { icon: 'upload', label: t('filer.uploadHere'), run: () => input.current?.click() }
-            ]}
-          />
-        }
+        title={<FilerTitle api={api} />}
         searchIn={inFolder}
       >
         {/* Opened from "Add here" and the empty folder's button */}
@@ -302,34 +303,6 @@ function Files() {
             if (files.length && inFolder !== null) void importFromDevice(files, inFolder);
           }}
         />
-        {selecting && (
-          <div class="panel fade-in absolute inset-0 flex items-center gap-2 overflow-x-auto rounded-2xl px-2 text-sm whitespace-nowrap" role="toolbar" aria-label={t('filer.selectionActions')}>
-            <IconButton label={t('filer.clearSelection')} onClick={() => setPicked(new Set())}>
-              <Icon name="x" />
-            </IconButton>
-            <span class="tabular-nums">{t('filer.selected', { n: formatNumber(picked.size) })}</span>
-            <Button class="text-xs" onClick={toggleAll} aria-label={picked.size === keys.length ? t('filer.deselectAll') : t('filer.selectAll')}>
-              <Icon name="check" class="size-3.5" />
-              <span class="hidden sm:inline">{picked.size === keys.length ? t('filer.deselectAll') : t('filer.selectAll')}</span>
-            </Button>
-            <div class="ml-auto flex items-center gap-1">
-              {/* On phones the actions are icons only, so all of them fit */}
-              <UseInChat compact disabled={!selected.length} files={selected.map((i) => i.file)} />
-              <Button class="text-xs" title={t('filer.moveTitle')} aria-label={t('filer.move')} onClick={() => setDialog({ kind: 'move', keys: [...picked] })}>
-                <Icon name="folder" class="size-3.5" />
-                <span class="hidden sm:inline">{t('filer.move')}</span>
-              </Button>
-              <Button class="text-xs" disabled={!selected.length} title={t('download')} aria-label={t('download')} onClick={() => void Promise.all(selected.map((i) => downloadFile(i.file)))}>
-                <Icon name="download" class="size-3.5" />
-                <span class="hidden sm:inline">{t('download')}</span>
-              </Button>
-              <Button variant="danger" class="py-1! text-xs" title={t('delete')} aria-label={t('delete')} onClick={() => void remove([...picked])}>
-                <Icon name="trash" class="size-3.5" />
-                <span class="hidden sm:inline">{t('delete')}</span>
-              </Button>
-            </div>
-          </div>
-        )}
       </FilesHeader>
       {folderAccess.value === 'needed' && <FolderAccessNote />}
       <SubBar
@@ -341,7 +314,7 @@ function Files() {
 
       {/* Room at the top for a card that lifts on hover (the scroll area clips it otherwise) */}
       {/* .selecting shows every entry's check (entries are not drawn again for it) */}
-      <div ref={scrollArea} data-reflow-frame class={cx('scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-3 sm:px-4 sm:pb-4 md:pr-4 md:pl-1', selecting && 'selecting')}>
+      <div ref={scrollArea} data-reflow-frame class={cx('scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-3 sm:px-4 sm:pb-4 md:pr-4 md:pl-1', selecting && 'selecting pb-36! sm:pb-24!')}>
         <ScrollArea.Provider value={scrollArea}>
         {!items ? (
           <Later>
@@ -350,17 +323,14 @@ function Files() {
         ) : emptyNew && !importing.value.length ? (
           <EmptyState icon="folder" class="mx-auto mt-16 max-w-sm">
             <p>{t('folder.empty')}</p>
-            <Button variant="outline" class="mt-4" onClick={() => input.current?.click()}>
-              <Icon name="upload" />
-              {t('upload')}
-            </Button>
+            <AddButtons add={add} />
           </EmptyState>
         ) : items.length === 0 && folders.length === 0 && !importing.value.length ? (
-          <FilerEmpty view={view} filtered={!!conv || !!folder || !!filerQuery.value.trim()} onUpload={inFolder === null ? undefined : () => input.current?.click()} />
+          <FilerEmpty view={view} filtered={!!conv || !!folder || !!filerQuery.value.trim()} add={inFolder === null ? undefined : add} />
         ) : prefs.layout === 'grid' ? (
           <>
             {folders.length > 0 && (
-              <div class="mb-3 grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2">
+              <div class="mb-3 grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2">
                 {folders.map((f) => (
                   <FolderTile key={f.path} f={f} picked={picked.has(folderKey(f))} api={api} />
                 ))}
@@ -376,19 +346,35 @@ function Files() {
               {shown.map((it) => (
                 <Card key={it.key} it={it} picked={picked.has(it.key)} api={api} />
               ))}
+              {adds && <AddButton add={add} card />}
             </div>
           </>
         ) : (
           <ListView folders={folders} items={shown} prefs={prefs} picked={picked} all={picked.size > 0 && picked.size === keys.length} onAll={toggleAll} api={api} />
         )}
+        {adds && prefs.layout !== 'grid' && !!items && items.length + folders.length > 0 && <AddButton add={add} />}
         <MoreMark batches={batches} />
         </ScrollArea.Provider>
       </div>
 
+      {selecting && (
+        <SelectionBar
+          n={picked.size}
+          all={picked.size === keys.length}
+          files={selected.map((i) => i.file)}
+          one={picked.size === 1 ? [...picked].flatMap((k) => api.actions(k)) : []}
+          onClear={() => setPicked(new Set())}
+          onAll={toggleAll}
+          onMove={() => setDialog({ kind: 'move', keys: [...picked] })}
+          onRemove={() => void remove([...picked])}
+        />
+      )}
+      <Carried />
+
       {dialog?.kind === 'move' && (
         <MoveDialog
-          folders={dirs.map((d) => d.path).sort((a, b) => a.localeCompare(b)).filter((p) => !dialog.keys.some((k) => k.startsWith('d:') && isInside(p, k.slice(2))))}
-          count={dialog.keys.length}
+          moving={dialog.keys}
+          from={inFolder ?? ''}
           onClose={() => setDialog(null)}
           onMove={async (to) => {
             await moveInto(to, dialog.keys);
@@ -430,7 +416,7 @@ const ListControls = memo(function ListControls({ prefs }: { prefs: FilerPrefs }
 });
 
 /** What the Files tab shows, as the header's title: the open folder's path (with its menu and what can be added), the type, or the chat */
-function FilerTitle({ api, add }: { api: EntryApi; add: MenuAction[] }) {
+function FilerTitle({ api }: { api: EntryApi }) {
   const view = filerView.value;
   const conv = filerConversation.value;
   if (conv) {
@@ -460,14 +446,14 @@ function FilerTitle({ api, add }: { api: EntryApi; add: MenuAction[] }) {
     );
   return (
     <div class="flex min-w-0 flex-1 items-center px-1">
-      <FolderPath folder={filerFolder.value ?? ''} api={api} add={add} />
+      <FolderPath folder={filerFolder.value ?? ''} api={api} />
     </div>
   );
 }
 
 /** One part of the open folder's path: a way back up, and a place to drop entries */
 function DropCrumb({ folder, api, children }: { folder: string; api: EntryApi; children: ComponentChildren }) {
-  const drop = useDropTarget(folder, api);
+  const drop = useDropTarget(folder, api.dropInto);
   return (
     <Crumb folder={folder} highlight={drop.over} {...drop.handlers}>
       {children}
@@ -475,8 +461,8 @@ function DropCrumb({ folder, api, children }: { folder: string; api: EntryApi; c
   );
 }
 
-/** The open folder's path (the top too), each part a way back up, the folder's own menu, and what can be added to it */
-function FolderPath({ folder, api, add }: { folder: string; api: EntryApi; add: MenuAction[] }) {
+/** The open folder's path (the top too), each part a way back up, and the folder's own menu */
+function FolderPath({ folder, api }: { folder: string; api: EntryApi }) {
   const parts = folder ? folder.slice(0, -1).split('/') : [];
   // The folder's menu, but not "open" (it is open); the top has none
   const actions = folder ? api.actions(`d:${folder}`).slice(1) : [];
@@ -506,13 +492,12 @@ function FolderPath({ folder, api, add }: { folder: string; api: EntryApi; add: 
         </span>
       ))}
       <ActionMenu compact start label={t('filer.itemActions', { name: parts.at(-1) ?? '' })} actions={actions} />
-      <ActionMenu compact start icon="plus" label={t('folder.addHere')} actions={add} />
     </nav>
   );
 }
 
 /** Nothing to list; where files can be brought in (an open folder), how */
-function FilerEmpty({ view, filtered, onUpload }: { view: FilerView; filtered: boolean; onUpload?: () => void }) {
+function FilerEmpty({ view, filtered, add }: { view: FilerView; filtered: boolean; add?: MenuAction[] }) {
   return (
     <EmptyState icon={filtered ? 'search' : view === 'image' ? 'image' : 'files'} class="mx-auto mt-16 max-w-sm">
       {filtered ? (
@@ -522,18 +507,29 @@ function FilerEmpty({ view, filtered, onUpload }: { view: FilerView; filtered: b
       ) : (
         <>
           <p>{t('empty.files')}</p>
-          {onUpload && (
+          {add && (
             <>
               <p class="mt-1">{t('empty.hint')}</p>
-              <Button variant="outline" class="mt-4" onClick={onUpload}>
-                <Icon name="upload" />
-                {t('upload')}
-              </Button>
+              <AddButtons add={add} />
             </>
           )}
         </>
       )}
     </EmptyState>
+  );
+}
+
+/** What can be added to an empty folder, each as a button */
+function AddButtons({ add }: { add: MenuAction[] }) {
+  return (
+    <div class="mt-4 flex flex-wrap justify-center gap-2">
+      {add.map((a) => (
+        <Button key={a.label} variant="outline" onClick={() => void a.run()}>
+          <Icon name={a.icon} />
+          {a.label}
+        </Button>
+      ))}
+    </div>
   );
 }
 

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <title>箱</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./page.css" />
+  </head>
+  <body>
+    <div id="view"></div>
+    <div id="says" class="panel"><strong id="way"></strong><span id="speed"></span><br /><span id="note"></span></div>
+    <div id="tools" class="panel">
+      <div class="row"><a href="./">部屋</a><a href="./box.html" aria-current="page">箱</a></div>
+      <div id="ways"></div>
+      <div id="lamps"></div>
+      <div>
+        <div class="row"><span>露出</span><button id="auto">自動</button><button id="fixed">固定</button></div>
+        <div class="row"><span id="ev"></span><input id="stops" type="range" min="-4" max="4" step="0.1" aria-label="露出（段）" /></div>
+      </div>
+      <div id="effects" class="row"></div>
+      <div class="row"><button id="back">全部を元に戻す</button><button id="save">眺めを保存</button></div>
+      <div id="told" role="status"></div>
+      <div id="keys">1 2 描き方　H 表示を消す<br />W A S D 歩く　Shift 速く　E/Q 目の高さ<br />何もない所をドラッグ 見回す<br />ホイール 望遠<br />物や光をドラッグ 前後左右へ動かす<br />Shift + ドラッグ、つかんでホイール 上下</div>
+    </div>
+    <script type="module" src="./box/main.ts"></script>
+  </body>
+</html>

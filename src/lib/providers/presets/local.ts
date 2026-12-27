@@ -40,8 +40,6 @@ export const localPreset = definePreset(builtin('local'), {
       return tp('local.cloudNote');
     }
   },
-  // Nothing to warn of: no account, no spending. The vault's own note says the key is optional
-  keyGuide: undefined,
   corsHint: undefined,
   unreached: (address) => import('../local-servers.on-use').then((m) => m.whyUnreached(address))
 });

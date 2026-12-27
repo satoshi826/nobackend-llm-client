@@ -331,9 +331,6 @@ export function customPreset(e: Endpoint): ProviderPreset {
       return tp('custom.tagline', { host });
     },
     reasoningResend: 'never',
-    get keyGuide() {
-      return e.keyOptional ? tp('custom.keyGuideOptional') : tp('custom.keyGuide', { name: e.label });
-    },
     get corsHint() {
       return tp('custom.corsHint', { host });
     },

@@ -14,6 +14,7 @@ import { gridFill } from '../grid-fill';
 import { fillHoles } from '../holes';
 import { convexHull } from '../hull';
 import { CENTERS, insetIndividual, insetRegion, poke, type Inset } from '../inset';
+import { joinTriangles } from '../join-triangles';
 import { invert, mul, normalize, scaling, translation, type Mat4 } from '../math';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, type Fill } from '../primitives';
 import { BpyError, unsupported } from '../scene';
@@ -136,6 +137,15 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     // Left out it is not the empty set
     const delimit = a.kw.delimit === undefined ? new Set<Delimit>(['NORMAL']) : a.flags<Delimit>('delimit', ['NORMAL', 'MATERIAL', 'SEAM', 'SHARP', 'UV']);
     return { region: out(s, dissolveLimited(bm, verts, edges, a.num('angle_limit', 0), a.bool('use_dissolve_boundaries', false), delimit)) };
+  },
+  join_triangles: (s, bm, a) => {
+    a.onlyDefault('topology_influence', 0, 'Leave it out.');
+    a.onlyDefault('cmp_vcols', false, 'Leave it out.');
+    a.onlyDefault('deselect_joined', false, 'Leave it out.');
+    const by = { cmp_uvs: 'UV', cmp_seam: 'SEAM', cmp_sharp: 'SHARP', cmp_materials: 'MATERIAL' } as const;
+    const alike = new Set((['cmp_uvs', 'cmp_seam', 'cmp_sharp', 'cmp_materials'] as const).flatMap((k) => (a.bool(k, false) ? [by[k]] : [])));
+    const made = joinTriangles(bm, a.elems('faces', BMFace), { face: a.num('angle_face_threshold', 0), shape: a.num('angle_shape_threshold', 0), alike });
+    return { faces: out(s, made.sort(inOrder)) };
   },
   dissolve_faces: (s, bm, a) => ({ region: out(s, dissolveFaces(bm, a.elems('faces', BMFace), a.bool('use_verts', false)).sort(inOrder)) }),
   split_edges: (s, bm, a) => {

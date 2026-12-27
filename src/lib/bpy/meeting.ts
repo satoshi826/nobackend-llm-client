@@ -15,7 +15,7 @@ export function isManifold(v: BMVert): boolean {
 }
 
 /** The angle between two normals as Blender works it out, whatever their lengths */
-function between(a: Vec3, b: Vec3): number {
+export function between(a: Vec3, b: Vec3): number {
   const half = (v: Vec3) => 2 * Math.asin(Math.min(1, length(v) / 2));
   return dot(a, b) >= 0 ? half(sub(a, b)) : Math.PI - half(add(a, b));
 }

@@ -95,9 +95,9 @@ function fillTriangle(bm: BMesh, [a, b]: BMVert[], [base = [], right = [], left 
   });
 }
 
-/** Cuts an edge into equal parts, and with it the corners of the faces on it; the edge keeps its last part */
-function cutEdge(bm: BMesh, e: BMEdge, cuts: number): { verts: BMVert[]; parts: BMEdge[] } {
-  const { v1: a, v2: b } = e;
+/** Cuts an edge into equal parts from one end on, and with it the corners of the faces on it; the edge keeps its last part */
+export function cutEdge(bm: BMesh, e: BMEdge, cuts: number, a = e.v1): { verts: BMVert[]; parts: BMEdge[] } {
+  const b = e.other(a);
   const faces = bm.facesOfEdge(e);
   const verts = Array.from({ length: cuts }, (_, i) => bm.newVert(add(scale(a.co, 1 - (i + 1) / (cuts + 1)), scale(b.co, (i + 1) / (cuts + 1)))));
   for (const v of verts) v.select = e.select;
@@ -127,7 +127,7 @@ function cutEdge(bm: BMesh, e: BMEdge, cuts: number): { verts: BMVert[]; parts: 
 }
 
 /** Joins two vertices of a face with an edge: the face keeps what runs from the first to the second */
-function joinTo(bm: BMesh, a: BMVert | undefined, b: BMVert | undefined, made?: Made): BMEdge | undefined {
+export function joinTo(bm: BMesh, a: BMVert | undefined, b: BMVert | undefined, made?: Made): BMEdge | undefined {
   const f = a && b && a.faces.find((x) => x.verts.includes(b));
   if (!f) return undefined;
   const { verts, uv } = f;

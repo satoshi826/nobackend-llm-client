@@ -115,7 +115,7 @@ export function joinFaces(bm: BMesh, faces: BMFace[]): BMFace | undefined {
   const inner = new Set(faces.flatMap((f) => bm.faceEdges(f)).filter((e) => bm.facesOfEdge(e).filter((f) => own.has(f)).length > 1));
   const outline = new Set(faces.flatMap((f) => bm.faceEdges(f)).filter((e) => !inner.has(e)));
   const at = (f: BMFace, i: number) => ({ f, i, v: f.verts[i % f.verts.length], e: bm.faceEdges(f)[i % f.verts.length] });
-  let corner = first.verts.map((_, i) => at(first, i)).find(({ e }) => e && outline.has(e));
+  let corner = faces.flatMap((f) => f.verts.map((_, i) => at(f, i))).find(({ e }) => e && outline.has(e));
   const loop: { f: BMFace; i: number; v: BMVert }[] = [];
   while (corner?.v && corner.e && outline.delete(corner.e)) {
     const { f, i, v, e } = corner;
@@ -220,7 +220,7 @@ export function copyUvs(bm: BMesh, f: BMFace, begins = false): void {
   for (const name of bm.cornerLayers) {
     const uv: number[] = [];
     f.verts.forEach((v, i) => {
-      const w = f.verts[(begins ? i + 1 : i + n - 1) % n];
+      const w = f.verts[(begins || !i ? i + 1 : i + n - 1) % n];
       const across = bm.facesOfVert(v).find((g) => g !== f && w !== undefined && g.verts.includes(w));
       const k = across ? across.verts.indexOf(v) : -1;
       const src = across?.uv.get(name);

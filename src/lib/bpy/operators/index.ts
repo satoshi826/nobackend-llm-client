@@ -17,12 +17,14 @@ import { pollFailed, type OpFn } from './operator';
 import { ORIGIN_OPS } from './origin';
 import { PRIMITIVE_OPS } from './primitive';
 import { SELECT_OPS } from './select';
+import { FILL_OPS } from './fill';
+import { JOIN_OPS } from './join';
 import { separateOp } from './separate';
 import { SLOT_OPS } from './slots';
 import { TRANSFORM_OPS } from './transform';
 import { UV_OPS } from './uv';
 
-const OPERATORS: Record<string, OpFn | undefined> = { ...OBJECT_OPS, ...DUPLICATE_OPS, ...ORIGIN_OPS, ...SLOT_OPS, ...MESH_OPS, ...PRIMITIVE_OPS, ...SELECT_OPS, 'mesh.separate': separateOp, ...TRANSFORM_OPS, ...UV_OPS, ...FILE_OPS, ...CURVE_OPS, ...METABALL_OPS, ...CONSTRAINT_OPS, ...BAKE_OPS };
+const OPERATORS: Record<string, OpFn | undefined> = { ...OBJECT_OPS, ...DUPLICATE_OPS, ...ORIGIN_OPS, ...SLOT_OPS, ...MESH_OPS, ...PRIMITIVE_OPS, ...SELECT_OPS, ...JOIN_OPS, ...FILL_OPS, 'mesh.separate': separateOp, ...TRANSFORM_OPS, ...UV_OPS, ...FILE_OPS, ...CURVE_OPS, ...METABALL_OPS, ...CONSTRAINT_OPS, ...BAKE_OPS };
 /** Operators Blender runs in object mode only */
 const OBJECT_MODE_ONLY = new Set(['object.select_all', 'object.shade_smooth', 'object.shade_flat', 'object.shade_smooth_by_angle', 'object.shade_auto_smooth', 'object.transform_apply', 'object.delete']);
 /** Operators that change nothing of bpy.data, or set whether it is saved themselves */
@@ -31,25 +33,7 @@ const KNOWN_OP_MODULES = new Set(['object', 'mesh', 'wm', 'export_scene', 'impor
 
 /** What does the same as an edit mode operator */
 const IN_BMESH: Record<string, string> = {
-  bridge_edge_loops: 'bridge_loops(bm, edges=…)',
   fill: 'triangle_fill(bm, edges=…)',
-  fill_grid: 'grid_fill(bm, edges=…)',
-  fill_holes: 'holes_fill(bm, edges=…, sides=…)',
-  dissolve_limited: 'dissolve_limit(bm, angle_limit=…, verts=bm.verts, edges=bm.edges)',
-  dissolve_verts: 'dissolve_verts(bm, verts=…)',
-  dissolve_edges: 'dissolve_edges(bm, edges=…)',
-  dissolve_faces: 'dissolve_faces(bm, faces=…)',
-  quads_convert_to_tris: 'triangulate(bm, faces=bm.faces)',
-  beautify_fill: 'beautify_fill(bm, faces=…, edges=…)',
-  symmetrize: "symmetrize(bm, input=[*bm.verts, *bm.edges, *bm.faces], direction='X')",
-  merge: 'weld_verts(bm, targetmap={v: into, …}) or remove_doubles(bm, verts=…, dist=…)',
-  vertices_smooth: 'smooth_vert(bm, verts=…, factor=…, use_axis_x=True, use_axis_y=True, use_axis_z=True)',
-  vert_connect_path: 'connect_verts(bm, verts=…)',
-  vert_connect: 'connect_verts(bm, verts=…)',
-  convex_hull: 'convex_hull(bm, input=bm.verts)',
-  poke: 'poke(bm, faces=…)',
-  edge_split: 'split_edges(bm, edges=…)',
-  solidify: 'solidify(bm, geom=bm.faces, thickness=…)',
   loopcut_slide: 'subdivide_edges(bm, edges=…, cuts=…) with the edges the cut runs across'
 };
 

@@ -196,8 +196,33 @@ result = [normal(0, 0.5), normal(0, -0.5), normal(5, 0.5), normal(-5, 0.5)]`);
   });
 
   test('an edit mode operator that is not there names the bmesh.ops that does the same', () => {
-    expect(() => run('import bpy\nbpy.ops.mesh.solidify(thickness=0.1)')).toThrow('bmesh.ops.solidify(bm, geom=bm.faces');
+    expect(() => run('import bpy\nbpy.ops.mesh.fill()')).toThrow('bmesh.ops.triangle_fill(bm, edges=');
     expect(() => run('import bpy\nbpy.ops.mesh.sort_elements()')).toThrow('Edit meshes with bmesh instead');
+  });
+
+  test('edit mode operators that dissolve, join, fill and cut what is selected, and number what they leave', () => {
+    const r = run(`import bpy, bmesh
+M = bpy.ops.mesh
+def edited(kind, **kw):
+    if bpy.context.mode != 'OBJECT': bpy.ops.object.mode_set(mode='OBJECT')
+    getattr(M, f'primitive_{kind}_add')(**kw)
+    bpy.ops.object.mode_set(mode='EDIT')
+def counts():
+    bm = bmesh.from_edit_mesh(bpy.context.object.data)
+    assert [v.index for v in bm.verts] == list(range(len(bm.verts)))
+    return [len(bm.verts), len(bm.edges), len(bm.faces)]
+result = []
+edited('grid', x_subdivisions=4, y_subdivisions=4); M.dissolve_limited(); result.append(counts())
+edited('cube'); M.quads_convert_to_tris(); result.append(counts()); M.tris_convert_to_quads(); result.append(counts())
+edited('cube'); M.merge(type='CENTER'); result.append(counts())
+edited('circle', vertices=16); M.fill_grid(); result.append(counts())
+edited('cylinder', vertices=8, end_fill_type='NOTHING')
+bm = bmesh.from_edit_mesh(bpy.context.object.data)
+M.select_mode(type='EDGE'); M.select_all(action='DESELECT')
+for e in bm.edges: e.select_set(abs(e.verts[0].co.z - e.verts[1].co.z) > 1)
+M.subdivide_edgering(number_cuts=3, interpolation='LINEAR', smoothness=0); result.append(counts())
+bpy.ops.object.mode_set(mode='OBJECT')`);
+    expect(r).toEqual([[4, 4, 1], [8, 18, 12], [8, 12, 6], [1, 0, 0], [25, 40, 16], [40, 72, 32]]);
   });
 
   test('bmesh.ops that make faces between edges: a bridge, a filled rim, a loop, and a mirrored half', () => {

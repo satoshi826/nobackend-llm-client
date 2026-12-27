@@ -39,6 +39,7 @@ export const edit =
     const results = all.map(({ bm, o }) => {
       const result = run(bm, a, s, o) ?? FINISHED;
       bm.normalUpdate();
+      bm.index();
       return result;
     });
     return results.find((r) => r === FINISHED) ?? CANCELLED;
@@ -137,6 +138,8 @@ export const MESH_OPS: Record<string, OpFn> = {
     return made.length ? FINISHED : CANCELLED;
   }),
   'mesh.extrude_region': extrudeRegion,
+  'mesh.extrude_context': extrudeRegion,
+  'mesh.extrude_context_move': withMove('mesh.extrude_context', 'transform.translate', extrudeRegion),
   'mesh.extrude_region_move': withMove('mesh.extrude_region', 'transform.translate', extrudeRegion),
   'mesh.extrude_region_shrink_fatten': withMove('mesh.extrude_region', 'transform.shrink_fatten', extrudeRegion),
   'mesh.extrude_faces_indiv': extrudeFaces,

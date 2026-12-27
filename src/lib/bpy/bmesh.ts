@@ -294,7 +294,7 @@ export class BMesh {
     return polygonNormal(f.verts.map((v) => v.co));
   }
 
-  /** Numbers the elements in order, as every bmesh.ops call leaves them */
+  /** Numbers the elements in order, as every bmesh.ops call and every operator of edit mode leaves them */
   index(): void {
     for (const { all } of [this.verts, this.edges, this.faces]) all.forEach((x, i) => (x.index = i));
   }

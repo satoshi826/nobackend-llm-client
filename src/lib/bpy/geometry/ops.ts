@@ -403,33 +403,48 @@ export function adapted(me: MeshData, a: Attr, to: Domain): Row {
   const w = WIDTH[a.t];
   const sizes = meshSize(me);
   const n = sizes(to);
-  // Each pair: an element of the target and one of the source that goes into it
-  const pairs: [number, number][] = [];
   const corners = me.loopCount;
+  const edges = me.edges.length / 2;
+  // Each pair: an element of the target and one of the source that goes into it
+  const pairs = new Int32Array(2 * Math.max(2 * edges, 2 * corners));
+  let size = 0;
+  const pair = (t: number, s: number): void => {
+    pairs[size++] = t;
+    pairs[size++] = s;
+  };
   const faceOf = from === 'FACE' || to === 'FACE' ? me.loopFaces() : undefined;
   const edgeOf = from === 'EDGE' || to === 'EDGE' ? edgeOfCorners(me) : undefined;
   const el = (d: Domain, c: number): number => (d === 'CORNER' ? c : d === 'POINT' ? at(me.loopVert, c) : d === 'FACE' ? at(faceOf ?? [], c) : at(edgeOf ?? [], c));
   let all = false;
   if (from === 'POINT' && to === 'EDGE') {
-    for (let e = 0; e < n; e++) pairs.push([e, at(me.edges, e * 2)], [e, at(me.edges, e * 2 + 1)]);
+    for (let e = 0; e < n; e++) {
+      pair(e, at(me.edges, e * 2));
+      pair(e, at(me.edges, e * 2 + 1));
+    }
     all = true;
   } else if (from === 'EDGE' && to === 'POINT') {
-    for (let e = 0; e < me.edges.length / 2; e++) pairs.push([at(me.edges, e * 2), e], [at(me.edges, e * 2 + 1), e]);
+    for (let e = 0; e < edges; e++) {
+      pair(at(me.edges, e * 2), e);
+      pair(at(me.edges, e * 2 + 1), e);
+    }
   } else if (from === 'EDGE' && to === 'CORNER') {
     // The two edges of the face that meet at the corner
     for (let f = 0; f < me.faceCount; f++) {
       const s = at(me.loopStart, f);
       const k = at(me.loopTotal, f);
-      for (let i = 0; i < k; i++) pairs.push([s + i, at(edgeOf ?? [], s + i)], [s + i, at(edgeOf ?? [], s + ((i + k - 1) % k))]);
+      for (let i = 0; i < k; i++) {
+        pair(s + i, at(edgeOf ?? [], s + i));
+        pair(s + i, at(edgeOf ?? [], s + ((i + k - 1) % k)));
+      }
     }
     all = true;
   } else {
-    for (let c = 0; c < corners; c++) pairs.push([el(to, c), el(from, c)]);
+    for (let c = 0; c < corners; c++) pair(el(to, c), el(from, c));
     // An edge has the corners at both its ends
     if (from === 'CORNER' && to === 'EDGE') for (let f = 0; f < me.faceCount; f++) {
       const s = at(me.loopStart, f);
       const k = at(me.loopTotal, f);
-      for (let i = 0; i < k; i++) pairs.push([at(edgeOf ?? [], s + i), s + ((i + 1) % k)]);
+      for (let i = 0; i < k; i++) pair(at(edgeOf ?? [], s + i), s + ((i + 1) % k));
     }
     all = from === 'CORNER' || to === 'FACE' || to === 'CORNER';
   }
@@ -437,7 +452,8 @@ export function adapted(me: MeshData, a: Attr, to: Domain): Row {
   const count = new Int32Array(n);
   const flags = a.t === 'BOOLEAN';
   if (flags && all) sum.fill(1);
-  for (const [t, s] of pairs) {
+  for (let p = 0; p < size; p += 2) {
+    const [t, s] = [at(pairs, p), at(pairs, p + 1)];
     if (t < 0 || s < 0) continue;
     count[t] = at(count, t) + 1;
     if (flags) sum[t] = all ? Math.min(at(sum, t), at(a.a, s)) : Math.max(at(sum, t), at(a.a, s));

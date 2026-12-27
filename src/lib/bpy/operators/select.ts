@@ -1,6 +1,7 @@
 // bpy.ops.mesh: the operators of edit mode that select
 import { SELECT_MODES, type BMEdge, type BMElem, type BMesh, type BMFace, type BMVert } from '../bmesh';
 import { groupLayer, layersOf } from '../carry';
+import { interiorFaces } from '../interior';
 import { at, length, sub, type Vec3 } from '../math';
 import { faceAngle, isManifold } from '../meeting';
 import { unsupported } from '../scene';
@@ -81,6 +82,12 @@ export const SELECT_OPS: Record<string, OpFn> = {
       return more.length ? many : turned && one.face.verts[one.i] === two.face.verts[two.i];
     });
     select(bm, [...(verts ? bm.verts.all.filter((v) => !isManifold(v)) : []), ...edges], a.bool('extend', true));
+  }),
+  'mesh.select_interior_faces': edit((bm, a) => {
+    const inside = interiorFaces(bm);
+    if (!inside) throw unsupported(`${a.op} on this mesh, where the parts that meet are too alike to tell which is inside,`, 'Select the faces yourself in a bmesh: those with all(len(e.link_faces) > 2 for e in f.edges).');
+    // As in Blender, what else has all its corners selected by this is not
+    for (const f of inside) setSelect(f, true);
   }),
   'mesh.select_face_by_sides': edit((bm, a) => {
     const fits = compared(a, a.int('number', 4, 3), 'EQUAL');

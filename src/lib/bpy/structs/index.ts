@@ -8,6 +8,7 @@ import { bmeshStructs } from './bmesh';
 import { bvhStructs } from './bvhtree';
 import { constraintStructs } from './constraint';
 import { curveStructs } from './curve';
+import { curveMappingStructs } from './curve-mapping';
 import { materialStructs } from './material';
 import { meshStructs } from './mesh';
 import { metaballStructs } from './metaball';
@@ -27,6 +28,7 @@ export const STRUCTS: Record<string, Struct<unknown> | undefined> = {
   ...metaballStructs,
   ...latticeStructs,
   ...materialStructs,
+  ...curveMappingStructs,
   ...animationStructs,
   ...driverStructs,
   ...bmeshStructs,

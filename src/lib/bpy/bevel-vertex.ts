@@ -197,7 +197,15 @@ export function bevelVertices(me: MeshData, picked: number[], asked: number, n: 
   for (const [v, w] of moved) out.addEdge(...(rings.has(v) ? [end(v, w), end(w, v)] as const : [end(w, v), end(v, w)] as const));
   out.calcEdges();
   const marks = new Map<number, EdgeMark>();
-  for (const [key, mark] of me.edgeMarks()) {
+  const before = me.edgeMarks();
+  // The profile on a face between two edges has the marks both have
+  for (const r of before.size ? rings.values() : []) r.lines.forEach((line, k) => {
+    if (at(r.faces, k) < 0) return;
+    const [a, b] = [k, (k + 1) % r.ring.length].map((i) => before.get(edgeKey(r.v, at(r.ring, i))));
+    const mark = { sharp: Math.min(a?.sharp ?? 0, b?.sharp ?? 0), seam: Math.min(a?.seam ?? 0, b?.seam ?? 0), crease: 0 };
+    if (mark.sharp || mark.seam) line.slice(1).forEach((v, i) => marks.set(edgeKey(at(line, i), v), mark));
+  });
+  for (const [key, mark] of before) {
     const [a, b] = edgeEnds(key);
     marks.set(edgeKey(end(a, b), end(b, a)), mark);
   }

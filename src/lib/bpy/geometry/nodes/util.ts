@@ -21,7 +21,7 @@ export function changed(g: Geo, change: (c: Comp) => void, kinds?: Comp['k'][]):
 
 /** A geometry changed by a function, and so is what its instances show, to any depth: how the nodes that work on
  * meshes, points and curves treat instances. Those the function makes come after the ones that are there */
-export function everywhere(c: NodeCall, g: Geo, change: (own: Geo) => Geo): Geo {
+export function everywhere(c: Pick<NodeCall, 'shown'>, g: Geo, change: (own: Geo) => Geo): Geo {
   const out = change(g.with({ instances: undefined }));
   const { instances: from } = g;
   if (!from) return out;

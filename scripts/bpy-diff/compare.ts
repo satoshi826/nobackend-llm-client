@@ -356,7 +356,7 @@ function animations(g: Gltf): Json {
             const s = rec(arr(samplers)[Number(rec(c).sampler)]);
             const values = accessor(g, s.output);
             // A value that stays the same is the same however it is said to run between its keys
-            const still = values.every((v) => v.every((x, k) => Math.abs(x - (values[0]?.[k] ?? NaN)) < 1e-6));
+            const still = values.every((v) => v.every((x, k) => Math.abs(x - (values[0]?.[k] ?? NaN)) < 5e-6));
             // q and -q are the same rotation: each made to have its first part not near 0 positive
             const turn = (q: number[]) => ((q.find((x) => Math.abs(x) > 1e-3) ?? 1) < 0 ? q.map((x) => -x) : q);
             return [

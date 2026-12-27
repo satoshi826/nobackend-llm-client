@@ -139,7 +139,7 @@ export function wireframe(me: MeshData, s: Settings, ctx: EvalContext): MeshData
     }
   }
   out.calcEdges();
-  if (s.bool('use_crease')) out.markEdges(new Map(creased.map(([a, b]) => [edgeKey(a, b), { sharp: 0, crease: f32(s.num('crease_weight')) }])));
+  if (s.bool('use_crease')) out.markEdges(new Map(creased.map(([a, b]) => [edgeKey(a, b), { sharp: 0, seam: 0, crease: f32(s.num('crease_weight')) }])));
   out.fitAttributes();
   return out;
 }

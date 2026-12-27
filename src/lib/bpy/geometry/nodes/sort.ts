@@ -1,6 +1,6 @@
 // Sort Elements: the elements of a domain put in another order, with all that belongs to them
 import { at } from '../../math';
-import { ctxOf, pick } from '../field';
+import { ctxOf, pick, type Vals } from '../field';
 import type { NodeCall, NodeFn } from '../node';
 import { attrsOf, Cloud, Curves, domainsOf, Instances, type Comp, type Domain, type Geo } from '../set';
 import { Remade } from './remade';
@@ -9,8 +9,10 @@ import { domainOf, everywhere, taken } from './util';
 /** Which old element comes at each place: the selected ones by their group, then their weight, in the places they had together */
 function orderOf(c: NodeCall, comp: Comp, domain: Domain): number[] {
   const ctx = ctxOf(comp, domain);
-  const [sel, group, weight] = [c.field('Selection').at(ctx), c.field('Group ID').at(ctx), c.field('Sort Weight').at(ctx)];
-  const order = Array.from({ length: ctx.n }, (_, i) => i);
+  return sortedPlaces(ctx.n, c.field('Selection').at(ctx), c.field('Group ID').at(ctx), c.field('Sort Weight').at(ctx));
+}
+export function sortedPlaces(n: number, sel: Vals, group: Vals, weight: Vals): number[] {
+  const order = Array.from({ length: n }, (_, i) => i);
   const places = order.filter((i) => pick(sel, i));
   const sorted = places.toSorted((a, b) => pick(group, a) - pick(group, b) || pick(weight, a) - pick(weight, b));
   places.forEach((place, k) => (order[place] = at(sorted, k)));

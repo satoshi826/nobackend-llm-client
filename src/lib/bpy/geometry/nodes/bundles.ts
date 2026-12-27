@@ -1,27 +1,16 @@
 // Bundles (values under names, carried as one), the bundle a geometry carries along, and one part of a geometry
 import { unsupported, type SocketType } from '../../scene';
-import { convert, Field, flag } from '../field';
+import { flag } from '../field';
 import type { NodeCall, NodeFn, Out, Value } from '../node';
-import { Closure, Thing } from '../node';
+import { Closure } from '../node';
 import { Bundle, Geo } from '../set';
-import { kindOf, socketValue } from '../socket';
+import { fitted, socketValue } from '../socket';
 
-const isValue = (v: unknown): v is Value => v instanceof Geo || v instanceof Field || v instanceof Thing || v instanceof Bundle || v instanceof Closure;
 const own = (sockets: SocketType[]): SocketType[] => sockets.filter((s) => s.id !== '__extend__' && s.id !== 'Bundle');
 const bundle = (c: NodeCall, id = 'Bundle'): Bundle => {
   const v = c.raw(id);
   return v instanceof Bundle ? v : new Bundle();
 };
-
-/** What a socket of a type takes of a value: a field as its kind, anything of another sort as the type's own nothing */
-function fitted(t: string, v: unknown): Value | undefined {
-  const kind = kindOf(t);
-  if (v instanceof Field) return kind ? convert(v, kind) : undefined;
-  if (v instanceof Geo) return t === 'GEOMETRY' ? v : undefined;
-  if (v instanceof Bundle) return t === 'BUNDLE' ? v : undefined;
-  if (v instanceof Closure) return t === 'CLOSURE' ? v : undefined;
-  return isValue(v) && !kind && !['GEOMETRY', 'BUNDLE', 'CLOSURE'].includes(t) ? v : undefined;
-}
 
 /** An item by its path, names apart by "/": each but the last is a bundle in the one before */
 function itemAt(b: Bundle, path: string[]): unknown {

@@ -209,7 +209,7 @@ _VALUES = {
 _ELEMENTS = {"verts": "BMVert", "edges": "BMEdge", "faces": "BMFace", "loops": "BMLoop"}
 _LAYERS = {
     "verts": ("float", "int", "bool", "float_vector", "float_color", "color", "deform", "skin"),
-    "edges": ("float",),
+    "edges": ("float", "int", "bool", "float_vector"),
     "faces": ("float", "int", "bool", "float_vector"),
     "loops": ("float", "int", "bool", "float_vector", "float_color", "color", "uv"),
 }
@@ -303,7 +303,7 @@ class Layers:
             raise unsupported("bm.verts.layers.shape", "Shape keys go through bmesh as they are: write a key's places into mesh.shape_keys.key_blocks[name].data[i].co after bm.to_mesh(mesh).")
         if name in ("float", "int", "bool", "string", "float_vector", "float_color", "color"):
             has = ", ".join(_LAYERS[self._seq])
-            raise unsupported(f"bm.{self._seq}.layers.{name}", f"Supported on {self._seq}: {has}." if self._seq != "edges" else "Write a mesh attribute after bm.to_mesh(mesh): mesh.attributes.new(name, type, 'EDGE').")
+            raise unsupported(f"bm.{self._seq}.layers.{name}", f"Supported on {self._seq}: {has}.")
         raise AttributeError(f"'BMLayerAccess{_ELEMENTS[self._seq][2:]}' object has no attribute '{name}'")
 
 

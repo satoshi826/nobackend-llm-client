@@ -2,8 +2,11 @@
 import { loadPyodide, type PyodideAPI } from 'pyodide';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { BPY_PATH, installBpy } from './index';
+import { fsOf } from '../../../sandbox/pyodide';
+import interUrl from '../../../scripts/bpy-diff/inter.otf?url&inline';
 import { loadParts } from '../../../scripts/bpy-diff/run';
 
+const interFont = new Uint8Array(Buffer.from(interUrl.slice(interUrl.indexOf(',') + 1), 'base64'));
 let py: PyodideAPI;
 
 beforeAll(async () => {
@@ -268,6 +271,34 @@ except NotImplementedError as e: result.append('three faces or more' in str(e))`
     expect(r).toEqual([[[0, 0, 0], [0.75, 0, 0], [1, 0.25, 0], [1, 1, 0]], 3, true]);
   });
 
+  test('what is set on mesh data in edit mode is told once as lost, and what a script reads or sets elsewhere is not', () => {
+    const r = run(`import bpy, bmesh, io, contextlib
+said = io.StringIO()
+mode = lambda m: bpy.ops.object.mode_set(mode=m)
+bpy.ops.wm.read_factory_settings()
+with contextlib.redirect_stdout(said):
+    me = bpy.context.object.data
+    mode('EDIT')
+    bpy.ops.mesh.select_all(action='DESELECT')
+    bm = bmesh.from_edit_mesh(me)
+    for v in bm.verts: v.co.z += 1
+    bm.verts.ensure_lookup_table()
+    bm.verts[0].select = True
+    where = [v.co.x for v in me.vertices]
+    mode('OBJECT')
+    me.vertices[1].select = True
+    me.vertices[1].co.x = 5
+    quiet = said.getvalue()
+    for _ in range(2):
+        mode('EDIT')
+        for p in me.polygons: p.select = False
+        me.vertices[0].co.x = 9
+        me.polygons[0].select = True
+        mode('OBJECT')
+result = [quiet, me.vertices[0].co.x, said.getvalue().splitlines()]`);
+    expect(r).toEqual(['', 1, ['Warning: co and select set on the mesh data of "Cube" in edit mode are lost, as in Blender: edit mode works on a copy. Set them through bmesh.from_edit_mesh(mesh), or in object mode.']]);
+  });
+
   test('the active face is one from the mesh to edit mode and back', () => {
     const r = run(`import bpy, bmesh
 bpy.ops.mesh.primitive_cube_add()
@@ -412,6 +443,26 @@ result = [beveled(0, False, 1), beveled(0.5, False, 1), beveled(0.5, True, 1), b
       [[[46.21, 1.36], [46.36, 1.48], [46.22, 1.41]], [[2.8, -0.38], [2.7, -0.3], [2.8, 1.18], [2.6, 1.3]]],
       [[[46.35, 1.43], [46.45, 1.5], [46.33, 1.44]], [[2.9, -0.44], [2.83, -0.42], [2.9, -0.34], [2.8, -0.31]]],
     ]);
+  });
+
+  test('a bevel on a sheet leaves its border edges and cuts the ends open, and its UVs stay in place at the end of an edge inside', () => {
+    const r = run(`
+import bpy, bmesh
+def beveled(ends, **settings):
+    bm = bmesh.new()
+    vs = [bm.verts.new((x, y, 0)) for y in range(4) for x in range(4)]
+    uv = bm.loops.layers.uv.new("UVMap")
+    for i in (0, 1, 2, 4, 5, 6, 8, 9, 10):
+        for l in bm.faces.new((vs[i], vs[i + 1], vs[i + 5], vs[i + 4])).loops: l[uv].uv = l.vert.co.xy
+    bm.verts.index_update()
+    edges = [e for e in bm.edges if ends is None or {v.index for v in e.verts} in ends]
+    bmesh.ops.bevel(bm, geom=edges, offset=0.25, affect="EDGES", profile=0.5, **settings)
+    return [len(bm.verts), len(bm.faces), max((l[uv].uv - l.vert.co.xy).length for f in bm.faces for l in f.loops) < 1e-5]
+def refused(**settings):
+    try: beveled([{5, 9}, {5, 6}], **settings)
+    except Exception as e: return str(e)[:60]
+result = [beveled(None, segments=1), beveled([{0, 1}], segments=2), beveled([{5, 9}], segments=2), beveled([{1, 5}, {5, 9}, {9, 13}], segments=2), refused(offset_type="DEPTH")]`);
+    expect(r).toEqual([[36, 25, true], [16, 9, true], [22, 15, true], [24, 15, true], expect.stringContaining('DEPTH')]);
   });
 
   test('the strips of a beveled rim share their points, also where an edge meets the rim, and its sharp edges stay sharp', () => {
@@ -1198,8 +1249,8 @@ result.append([new.name, new.node_group.name, new.node_group.is_modifier, [n.nam
     ]);
   });
 
-  test('text is a mesh of its letters, laid out by its settings; a character without an outline is refused, naming it', () => {
-    const r = run(`import bpy
+  test('text is a mesh of its letters, laid out by its settings; a character its font lacks is told, and left out', () => {
+    const r = run(`import bpy, contextlib, io
 bpy.ops.wm.read_factory_settings(use_empty=True)
 def text(body, **settings):
     cu = bpy.data.curves.new("Text", "FONT")
@@ -1214,8 +1265,14 @@ def size(ob):
 def error(f):
     try:
         f()
-    except (AttributeError, NotImplementedError, TypeError) as e:
+    except (AttributeError, NotImplementedError, RuntimeError, TypeError) as e:
         return str(e)
+def told(f):
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+        f()
+        bpy.ops.export_scene.gltf(filepath="/tmp/told.glb")
+    return said.getvalue()
 plain = text("HI")
 deep = text("HI", size=2, extrude=0.1, bevel_depth=0.01, bevel_resolution=2)
 right = text("A\\nBC", align_x="RIGHT", align_y="CENTER")
@@ -1230,7 +1287,7 @@ cut.object = deep
 deep.location.z = 2
 result.append(len(bpy.context.object.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices) > 30)
 line = bpy.data.curves.new("Line", "CURVE")
-result += [error(lambda: setattr(plain.data, "body", "\u65e5\u672c")), plain.data.body, error(lambda: line.body), error(lambda: bpy.data.fonts.load("/x.ttf")), error(lambda: setattr(line, "body", "x"))]
+result += [told(lambda: setattr(plain.data, "body", "I\u65e5\u672cI")), size(plain), plain.data.body, error(lambda: line.body), error(lambda: bpy.data.fonts.load("/x.ttf")), error(lambda: setattr(line, "body", "x"))]
 bpy.ops.wm.save_as_mainfile(filepath="/tmp/text.glb")
 bpy.ops.wm.open_mainfile(filepath="/tmp/text.glb")
 right = bpy.data.objects["Text.002"]
@@ -1240,8 +1297,59 @@ bpy.ops.wm.read_factory_settings()`);
     expect(r).toEqual([
       'FONT', true, [0.784, 0.682, 0], [1.587, 1.384, 0.22], [1.192, 1.691, 0],
       'MESH', 136, true,
-      expect.stringMatching(/'日', '本'.*Latin/), 'HI', expect.stringMatching(/'Curve' object has no attribute 'body'/), expect.stringMatching(/Inter/), expect.stringMatching(/'Curve' object has no attribute 'body'/),
+      expect.stringMatching(/Text\b.*without them: 日 本\..*bpy\.data\.fonts\.load/), [0.339, 0.682, 0], 'I日本I', expect.stringMatching(/'Curve' object has no attribute 'body'/), "Error: Cannot read '/x.ttf': No such file or directory", expect.stringMatching(/'Curve' object has no attribute 'body'/),
       ['FONT', 'RIGHT', [1.868, 1.691, 0]]
+    ]);
+  });
+
+  test('a text has its own fonts, looks per character, boxes and a curve it follows, laid out as in Blender', () => {
+    fsOf(py).writeFile('/tmp/inter.otf', interFont);
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+inter = bpy.data.fonts.load("/tmp/inter.otf")
+def text(body, **settings):
+    cu = bpy.data.curves.new("Text", "FONT")
+    cu.font = inter
+    cu.body = body
+    for k, v in settings.items():
+        setattr(cu, k, v)
+    ob = bpy.data.objects.new("Text", cu)
+    bpy.context.collection.objects.link(ob)
+    return ob
+def box(ob):
+    bpy.context.view_layer.update()
+    return [round(c, 3) + 0.0 for corner in (ob.bound_box[0], ob.bound_box[6]) for c in corner[:2]]
+again = bpy.data.fonts.load(inter.filepath, check_existing=True)
+result = [again == inter, inter.name, bpy.data.curves.new("T", "FONT").font.filepath]
+wrapped = text("one two three")
+wrapped.data.text_boxes[0].width = 2.5
+marked = text("ab")
+marked.data.body_format[0].use_underline = True
+marked.data.body_format[1].material_index = 1
+result += [box(wrapped), box(marked), [f.use_underline for f in marked.data.body_format]]
+marked.data.body = "abc"
+result.append([f.use_underline for f in marked.data.body_format])
+way = bpy.data.curves.new("Way", "CURVE")
+way.dimensions = "3D"
+s = way.splines.new("POLY")
+s.points.add(1)
+s.points[1].co = (0, 4, 0, 1)
+w = bpy.data.objects.new("Way", way)
+bpy.context.collection.objects.link(w)
+result.append(box(text("up", follow_curve=w)))
+tight = text("far too long", overflow="SCALE")
+tight.data.text_boxes[0].width = 2
+tight.data.text_boxes[0].height = 1
+result.append(box(tight))
+bpy.ops.object.select_all(action="DESELECT")
+marked.select_set(True)
+bpy.context.view_layer.objects.active = marked
+bpy.ops.object.convert(target="CURVE")
+result.append([marked.type, len(marked.data.splines), marked.data.splines[0].bezier_points[0].handle_left_type])
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual([
+      true, 'Inter outlines Regular', '<builtin>', [0.009, -2.011, 2.261, 0.518], [0, -0.1, 1.053, 0.682], [true, false], [false, false, false],
+      [-0.518, 0.072, 0.191, 1.081], [0.005, -0.601, 1.436, 0.357], ['CURVE', 5, 'FREE']
     ]);
   });
 
@@ -2716,7 +2824,7 @@ bpy.ops.object.mode_set(mode="OBJECT")
 result = [failure(f) for f in (
     lambda: bones.new("B"), lambda: old.head, lambda: bones["Low"], lambda: tube.vertex_groups.new("x"), lambda: rig.vertex_groups.new(name="x"),
     lambda: group.add([0], 1), lambda: group.add([0], 1, "SET"), lambda: gone.name, lambda: setattr(rig, "parent_type", "BONE"), lambda: setattr(tube, "parent_type", "ARMATURE"),
-    lambda: setattr(rig.data.bones["Low"], "head", (0, 0, 0)), lambda: setattr(bend, "ik_stretch", 0.1), lambda: setattr(rig.data.bones["Low"], "bbone_segments", 4), lambda: bpy.ops.object.parent_set(type="ARMATURE_ENVELOPE"),
+    lambda: setattr(rig.data.bones["Low"], "head", (0, 0, 0)), lambda: setattr(rig.data.bones["Low"], "bbone_segments", 4), lambda: bpy.ops.object.parent_set(type="ARMATURE_ENVELOPE"),
     lambda: bend.keyframe_insert("rotation"), lambda: bpy.ops.pose.armature_apply())]
 bpy.context.view_layer.objects.active = tube
 result.append(failure(lambda: bpy.ops.object.mode_set(mode="POSE")))
@@ -2734,7 +2842,6 @@ bpy.ops.wm.read_factory_settings()`);
       expect.stringContaining('enum "BONE" not found in (\'OBJECT\')'),
       expect.stringContaining('Armature modifier'),
       expect.stringMatching(/^AttributeError: .*"head".* read-only/),
-      expect.stringContaining('PoseBone.ik_stretch = 0.1 is not supported'),
       expect.stringContaining('Make a chain of bones'),
       expect.stringContaining("NotImplementedError"),
       'TypeError: bpy_struct.keyframe_insert() property "rotation" not found',
@@ -2865,6 +2972,35 @@ result.append(state())`);
     expect(r).toEqual([[[0, -0.233, 0.555], [0, 0.2, 0.3], [1, 1, 1], [0.425, 0.82, -0.34, -0.176], names(1)], half, half]);
   });
 
+  test('the bones of an Armature constraint carry an object as much as each counts, also in a saved scene', () => {
+    const r = run(`${SCENE}
+import contextlib, io
+box.constraints.remove(hold)
+c = box.constraints.new('ARMATURE')
+for bone, weight in (('Thigh', 1), ('Shin', 3)):
+    t = c.targets.new()
+    t.target, t.subtarget, t.weight = rig, bone, weight
+c.targets[0].target = eye
+c.targets[0].weight = 0.5
+c.targets[0].driver_add('weight').driver.expression = '1'
+rig.data.bones['Shin'].name = 'Calf'
+def carried():
+    bpy.context.view_layer.update()
+    c = bpy.data.objects['Box'].constraints[0]
+    return [r(bpy.data.objects['Box'].matrix_world.translation), c.is_valid, [[t.target.name, t.subtarget, round(t.weight, 3)] for t in c.targets], bpy.data.objects['Box'].animation_data.drivers[0].data_path]
+result = [carried()]
+for path in ('/tmp/carried.gltf', '/tmp/carried.blend'):
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    result.append(carried())
+c = bpy.data.objects['Box'].constraints[0]
+d = bpy.data.objects['Box'].constraints.copy(c)
+c.targets.remove(c.targets[0])
+result += [len(c.targets), len(d.targets)]`);
+    const now = [[1, 0.455, 1.162], true, [['Rig', 'Thigh', 1], ['Rig', 'Calf', 1]], 'constraints["Armature"].targets[0].weight'];
+    expect(r).toEqual([now, now, now, 1, 2]);
+  });
+
   test('what is left out names what to use, and what has gone says so', () => {
     const r = run(`${SCENE}
 def error(f):
@@ -2876,19 +3012,17 @@ ball = add('Ball', bpy.data.meshes.new('Ball'))
 ball.vertex_groups.new(name='Top')
 hold.target = ball
 result = [
-    error(lambda: box.constraints.new('ARMATURE')),
+    error(lambda: box.constraints.new('GEOMETRY_ATTRIBUTE')),
     error(lambda: box.constraints.new('IK')),
     error(lambda: setattr(hold, 'subtarget', 'Top')),
-    error(lambda: setattr(ik, 'ik_type', 'DISTANCE')),
     error(lambda: bpy.ops.nla.bake()),
 ]
 shin.constraints.remove(ik)
 result += [error(lambda: ik.influence), len(shin.constraints)]`);
     expect(r).toEqual([
-      expect.stringMatching(/^NotImplementedError: Constraint 'ARMATURE' is not supported .*COPY_LOCATION/),
+      expect.stringMatching(/^NotImplementedError: Constraint 'GEOMETRY_ATTRIBUTE' is not supported .*COPY_LOCATION/),
       expect.stringMatching(/^NotImplementedError: An 'IK' constraint on an object .*pose\.bones/),
       expect.stringMatching(/^NotImplementedError: .*vertex group.*Add an empty/),
-      expect.stringMatching(/^NotImplementedError: .*ik_type/),
       expect.stringMatching(/^NotImplementedError: .*nla\.bake .*export_scene\.gltf/),
       'ReferenceError: StructRNA of type KinematicConstraint has been removed',
       0
@@ -3031,6 +3165,123 @@ result = '; '.join(map(str, [export('a.glb'), export('a.glb'), export('b.glb')])
   });
 
 
+  test('a path of edges becomes a curve and a pipe, and a closed mesh stays a mesh', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+me = bpy.data.meshes.new("Path")
+me.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0)], [(0, 1), (1, 2)], [])
+ob = bpy.data.objects.new("Pipe", me)
+bpy.context.scene.collection.objects.link(ob)
+bpy.context.view_layer.objects.active = ob
+ob.select_set(True)
+bpy.ops.object.convert(target="CURVE")
+spline = ob.data.splines[0]
+result = [ob.type, ob.data.name, spline.type, spline.use_cyclic_u, [tuple(p.co)[:3] for p in spline.points]]
+ob.data.bevel_depth = 0.1
+bpy.ops.object.convert(target="MESH")
+result += [ob.type, len(ob.data.polygons) > 0]
+bpy.ops.mesh.primitive_cube_add()
+bpy.ops.object.convert(target="CURVE")
+result.append(bpy.context.object.type)`);
+    expect(r).toEqual(['CURVE', 'Pipe', 'POLY', false, [[0, 0, 0], [1, 0, 0], [1, 1, 0]], 'MESH', true, 'MESH']);
+  });
+
+  test('dissolve_degenerate joins the ends of short edges, and a corner with the edge it lies on', () => {
+    const r = run(`import bpy, bmesh
+def left(verts, faces):
+    bm = bmesh.new()
+    vs = [bm.verts.new(v) for v in verts]
+    for f in faces:
+        bm.faces.new([vs[i] for i in f])
+    bmesh.ops.dissolve_degenerate(bm, dist=0.05, edges=bm.edges)
+    bm.verts.index_update()
+    return [[[round(c, 3) for c in v.co] for v in bm.verts], [[v.index for v in f.verts] for f in bm.faces]]
+result = [left([(0, 0, 0), (1, 0, 0), (1, 0.01, 0), (0, 1, 0)], [(0, 1, 2, 3)]),
+    left([(0, 0, 0), (2, 0, 0), (1, 0.01, 0), (1, 1, 0)], [(0, 1, 2), (1, 3, 2)])]`);
+    expect(r).toEqual([
+      [[[0, 0, 0], [1, 0.005, 0], [0, 1, 0]], [[0, 1, 2]]],
+      [[[0, 0, 0], [2, 0, 0], [1, 0.005, 0], [1, 1, 0]], [[1, 3, 2]]]
+    ]);
+  });
+
+  test('seams stay with the mesh, and unwrap rolls the pieces between them out flat, each at its true size', () => {
+    const r = run(`import bpy, contextlib, io
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cylinder_add(vertices=16)
+me = bpy.context.object.data
+def cut(back):
+    for e in me.edges:
+        a, b = (me.vertices[v].co for v in e.vertices)
+        e.use_seam = a.z == b.z or (back and a.y > 0.999 and b.y > 0.999)
+def unwrap():
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.unwrap(margin=0.01)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    uv = [d.uv for d in me.uv_layers.active.data]
+    def sides(p):
+        ls = list(p.loop_indices)
+        return [(uv[a] - uv[b]).length / (me.vertices[me.loops[a].vertex_index].co - me.vertices[me.loops[b].vertex_index].co).length for a, b in zip(ls, ls[1:] + ls[:1])]
+    scales = [x for p in me.polygons for x in sides(p)]
+    return [sum(e.use_seam for e in me.edges), round(max(scales) / min(scales), 3), min(min(c) for c in uv) >= 0, max(max(c) for c in uv) <= 1]
+cut(True)
+result = [unwrap()]
+cut(False)
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    result.append(unwrap()[:1])
+result.append(said.getvalue())`);
+    expect(r).toEqual([[33, 1, true, true], [32], expect.stringMatching(/^Warning: uv\.unwrap cut 1 piece that does not lie flat into patches\./)]);
+  });
+
+  test('seams go through modifiers, geometry nodes and the main file as the edges do', () => {
+    const r = run(`import bpy
+bpy.ops.mesh.primitive_grid_add(x_subdivisions=2, y_subdivisions=2, size=2)
+ob = bpy.context.object
+for e in ob.data.edges:
+    e.use_seam = all(abs(ob.data.vertices[v].co.x) < 1e-4 for v in e.vertices)
+group = bpy.data.node_groups.new("Same", "GeometryNodeTree")
+group.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+group.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+group.links.new(group.nodes.new("NodeGroupInput").outputs[0], group.nodes.new("NodeGroupOutput").inputs[0])
+seams = lambda: sum(e.use_seam for e in bpy.context.object.data.edges)
+result = [seams()]
+for t, kw in (("NODES", {"node_group": group}), ("SUBSURF", {"levels": 1}), ("ARRAY", {"count": 3})):
+    m = ob.modifiers.new(t, t)
+    for k, v in kw.items():
+        setattr(m, k, v)
+    bpy.ops.object.modifier_apply(modifier=t)
+    result.append(seams())
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/seams.blend")
+bpy.ops.wm.open_mainfile(filepath="/tmp/seams.blend")
+result.append(seams())
+result.append("uv_seam" in bpy.context.object.data.attributes)
+bpy.context.object.data.attributes.remove(bpy.context.object.data.attributes["uv_seam"])
+result.append(seams())`);
+    expect(r).toEqual([2, 2, 4, 12, 12, true, 0]);
+  });
+
+  test('what is hidden in edit mode is not selected or edited, and stays hidden until it is revealed', () => {
+    const r = run(`import bpy
+bpy.ops.mesh.primitive_grid_add(x_subdivisions=2, y_subdivisions=1, size=2)
+me = bpy.context.object.data
+me.polygons.foreach_set("select", [True, False])
+me.edges.foreach_set("select", [False] * 7)
+me.vertices.foreach_set("select", [False] * 6)
+hidden = lambda: [[x.index for x in s if x.hide] for s in (me.vertices, me.edges, me.polygons)]
+bpy.ops.object.mode_set(mode="EDIT")
+bpy.ops.mesh.hide()
+bpy.ops.mesh.select_all(action="SELECT")
+bpy.ops.transform.translate(value=(0, 0, 1))
+bpy.ops.object.mode_set(mode="OBJECT")
+result = [hidden(), [v.co.z for v in me.vertices]]
+bpy.ops.object.mode_set(mode="EDIT")
+bpy.ops.mesh.reveal(select=False)
+bpy.ops.object.mode_set(mode="OBJECT")
+result.append([hidden(), sum(p.select for p in me.polygons)])`);
+    expect(r).toEqual([[[0, 1, 3, 4], [0, 1, 2, 3, 4, 6], [0, 1]], [0, 0, 1, 0, 0, 1], [[[], [], []], 0]]);
+  });
+
   test('what objects show beside themselves is in the main file, and no object of its own when it opens again', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -3061,5 +3312,64 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath="/tmp/shows.glb")
 result = [refused, *kept, len([o for o in bpy.data.objects if o.type == "MESH"]), len(bpy.data.meshes)]`);
     expect(r).toEqual([true, ['Brick', 'Shows0', 'Shows1', 'Shows2'], [[0, 0, 0], [2, 0, 0], [4, 0, 0]], [0, 0, 1], true, false, 4, 4, 1]);
+  });
+
+  test('the curves of a node say what is wrong as Blender does', () => {
+    expect(run(`import bpy
+t = bpy.data.materials.new("Curves").node_tree
+m = t.nodes.new("ShaderNodeFloatCurve").mapping
+other = t.nodes.new("ShaderNodeVectorCurve").mapping
+curve = m.curves[0]
+out = []
+def fails(f):
+    try:
+        f()
+        out.append("no error")
+    except Exception as e:
+        out.append(f"{type(e).__name__}: {str(e).strip()}")
+fails(lambda: curve.points.new("a", 1))
+fails(lambda: curve.points.new(0.5))
+fails(lambda: curve.points.remove(curve.points[0]))
+fails(lambda: curve.points.remove(None))
+fails(lambda: curve.points.remove(1))
+fails(lambda: setattr(curve.points[0], "handle_type", "FREE"))
+fails(lambda: setattr(curve.points[0], "location", (0, 0, 0)))
+fails(lambda: setattr(m, "extend", "LINEAR"))
+fails(lambda: setattr(m, "use_clip", 0.5))
+fails(lambda: setattr(m, "clip_min_x", "a"))
+fails(lambda: setattr(m, "curves", []))
+fails(lambda: m.evaluate(0.3))
+fails(lambda: m.evaluate(curve))
+fails(lambda: m.evaluate(position=0.3))
+fails(lambda: m.evaluate(None, 0.3))
+fails(lambda: m.evaluate(other.curves[0], 0.3))
+fails(lambda: curve.evaluate(0.3))
+fails(lambda: m.curves[1])
+fails(lambda: curve.points.clear())
+fails(lambda: setattr(t.nodes["Float Curve"], "mapping", m))
+fails(lambda: t.nodes.new("ShaderNodeTexNoise").mapping)
+result = out`)).toEqual([
+      'TypeError: CurveMapPoints.new(): error with argument 1, "position" -  Function.position expected a float type, not str',
+      'TypeError: CurveMapPoints.new(): required parameter "value" not specified',
+      'RuntimeError: Error: Unable to remove curve point',
+      'TypeError: CurveMapPoints.remove(): error with argument 1, "point" -  Function.point does not support a \'None\' assignment CurveMapPoint type',
+      'TypeError: CurveMapPoints.remove(): error with argument 1, "point" -  Function.point expected a CurveMapPoint type, not int',
+      'TypeError: bpy_struct: item.attr = val: enum "FREE" not found in (\'AUTO\', \'AUTO_CLAMPED\', \'VECTOR\')',
+      'ValueError: bpy_struct: item.attr = val: sequences of dimension 0 should contain 2 items, not 3',
+      'TypeError: bpy_struct: item.attr = val: enum "LINEAR" not found in (\'HORIZONTAL\', \'EXTRAPOLATED\')',
+      'TypeError: bpy_struct: item.attr = val: CurveMapping.use_clip expected True/False or 0/1, not float',
+      'TypeError: bpy_struct: item.attr = val: CurveMapping.clip_min_x expected a float type, not str',
+      'AttributeError: bpy_struct: attribute "curves" from "CurveMapping" is read-only',
+      'TypeError: CurveMapping.evaluate(): error with argument 1, "curve" -  Function.curve expected a CurveMap type, not float',
+      'TypeError: CurveMapping.evaluate(): required parameter "position" not specified',
+      'TypeError: CurveMapping.evaluate(): required parameter "curve" not specified',
+      'TypeError: CurveMapping.evaluate(): error with argument 1, "curve" -  Function.curve does not support a \'None\' assignment CurveMap type',
+      'RuntimeError: Error: CurveMapping does not own CurveMap',
+      'AttributeError: \'CurveMap\' object has no attribute \'evaluate\'',
+      'IndexError: bpy_prop_collection[index]: index 1 out of range, size 1',
+      'AttributeError: bpy_prop_collection: attribute "clear" not found',
+      'AttributeError: bpy_struct: attribute "mapping" from "ShaderNodeFloatCurve" is read-only',
+      'AttributeError: \'ShaderNodeTexNoise\' object has no attribute \'mapping\''
+    ]);
   });
 });

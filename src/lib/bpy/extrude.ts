@@ -183,17 +183,16 @@ export function solidify(bm: BMesh, geom: BMElem[], thickness: number): BMElem[]
   return made;
 }
 
-/** The face between an edge and its copy. It looks as the face beside the edge does, or beside the copy, and its texture is drawn out from there */
+/** The face between an edge and its copy. It looks as the face beside the edge does, whose texture is drawn out over it; without one it is flat, of the first material */
 function wall(bm: BMesh, e: BMEdge, n: BMEdge, flip: boolean): BMFace {
   const f = bm.newFace(flip ? [e.v2, e.v1, n.v1, n.v2] : [e.v1, e.v2, n.v2, n.v1], false, true);
-  const from = [...bm.loopsOfEdge(e), ...bm.loopsOfEdge(n)].find((l) => l.face !== f);
+  const from = bm.loopsOfEdge(e).find((l) => l.face !== f);
   if (!from) return f;
   f.smooth = from.face.smooth;
   f.materialIndex = from.face.materialIndex;
-  // Its corner at the first end of the edge or of the copy, then the one at the other end
+  // Its corner at the first end of the edge, then the one at the other end
   const next = (from.i + 1) % from.face.verts.length;
-  const first = from.face.verts[from.i];
-  const ends = first === e.v1 || first === n.v1 ? [from.i, next] : [next, from.i];
+  const ends = from.face.verts[from.i] === e.v1 ? [from.i, next] : [next, from.i];
   for (const [layer, uv] of from.face.uv) f.uv.set(layer, f.verts.flatMap((v) => [0, 1].map((k) => at(uv, at(ends, v === e.v1 || v === n.v1 ? 0 : 1) * 2 + k))));
   return f;
 }

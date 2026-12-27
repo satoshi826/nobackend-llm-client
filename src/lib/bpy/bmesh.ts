@@ -7,8 +7,8 @@ import { attributeLayers, carriedAttributes, carriedLayers, carriedValues, group
 import { meanValue } from './bevel-uv';
 import { UvLayer } from './columns';
 import { doubleTargets } from './doubles';
-import { add, angle, at, cornerWeight, cross, dot, f32, length, length32, newell, normalize, polygonNormal, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
-import { copySkin, MeshData, type SkinVertex } from './mesh';
+import { add, angle, at, cornerWeight, cross, dot, f32, length, length32, newell, normalize, polygonNormal, scale, sub, transformPoint, zeros, type Mat4, type Vec3 } from './math';
+import { copySkin, MeshData, type SkinVertex, type Standing } from './mesh';
 import { shadedNormals } from './normals';
 import { BpyError, unsupported } from './scene';
 
@@ -179,6 +179,8 @@ export class BMesh {
   creased = false;
   /** The shape key its vertices are at, when that is not the first */
   openedAt: string | undefined;
+  /** What the mesh it edits had when it took from it, or last gave to it */
+  opened: Standing | undefined;
   freed = false;
   /** Whether it is what edit mode edits */
   wrapped = false;
@@ -200,6 +202,7 @@ export class BMesh {
   }
   /** Gives an element what another of its kind has beside its place and corners */
   copyTo(to: BMElem, from: unknown): void {
+    if (from instanceof BMVert || from instanceof BMEdge || from instanceof BMFace) to.hide = from.hide;
     if (to instanceof BMVert && from instanceof BMVert) {
       to.normal = [...from.normal];
       to.skin = from.skin && copySkin(from.skin);
@@ -279,7 +282,7 @@ export class BMesh {
       if (a && b) this.newEdge(a, b, false);
     }
     const f = this.faces.add(new BMFace(this, [...verts]));
-    for (const l of this.uvLayers) f.uv.set(l, Array.from({ length: verts.length * 2 }, () => 0));
+    for (const l of this.uvLayers) f.uv.set(l, zeros(verts.length * 2));
     for (const l of layersOf(this.carried)) f.uv.set(l.name, verts.flatMap((v) => (l.domain === 'POINT' ? this.ofVert(v, l) : l.start(v.co))));
     for (const v of verts) v.faces.push(f);
     f.normal = this.calcNormal(f);
@@ -426,13 +429,15 @@ export class BMesh {
     for (const v of vs) m.addVert(...v.co);
     if (this.skinned) m.skin = vs.map((v) => (v.skin ? copySkin(v.skin) : { radius: [0, 0], root: false }));
     m.select = { vert: vs.map((v) => v.select), edge: this.edges.all.map((e) => e.select), face: this.faces.all.map((f) => f.select) };
+    const hidden = (all: readonly BMElem[]) => all.map((x) => x.hide);
+    if ([vs, this.edges.all, this.faces.all].some((all) => hidden(all).includes(true))) m.hide = { vert: hidden(vs), edge: hidden(this.edges.all), face: hidden(this.faces.all) };
     m.activeFace = this.active?.alive ? this.active.index : -1;
-    for (const e of this.edges.all) m.addEdge(e.v1.index, e.v2.index, !e.smooth, e.crease);
+    for (const e of this.edges.all) m.addEdge(e.v1.index, e.v2.index, { sharp: Number(!e.smooth), seam: Number(e.seam), crease: e.crease });
     m.uvLayers = this.cornerLayers.map((name) => new UvLayer(name));
     for (const f of this.faces.all) {
       f.loopStart = m.loopCount;
       m.addFace(f.verts.map((v) => v.index), !f.smooth, f.materialIndex);
-      for (const l of m.uvLayers) l.add(...(f.uv.get(l.name) ?? Array.from({ length: f.verts.length * 2 }, () => 0)));
+      for (const l of m.uvLayers) l.add(...(f.uv.get(l.name) ?? zeros(f.verts.length * 2)));
     }
     if (this.faces.all.some((f) => f.custom)) {
       m.customCo = vs.flatMap((v) => v.from ?? v.co);
@@ -459,7 +464,8 @@ export class BMesh {
     for (let i = 0; i < m.vertCount; i++) vs.push(this.newVert(m.vert(i)));
     vs.forEach((v, i) => {
       v.index = i;
-      v.select = m.select?.vert[i] ?? true;
+      v.hide = m.hide?.vert[i] ?? false;
+      v.select = !v.hide && (m.select?.vert[i] ?? true);
       v.skin = m.skin?.[i] && copySkin(m.skin[i]);
       if (custom) v.from = v.co;
     });
@@ -483,21 +489,29 @@ export class BMesh {
       const edge = this.newEdge(a, b, false);
       edge.index = e;
       edge.smooth = !m.sharpEdge[e];
+      edge.seam = m.seam[e] === 1;
       edge.crease = at(m.crease, e);
-      edge.select = m.select?.edge[e] ?? true;
+      edge.hide = m.hide?.edge[e] ?? false;
+      edge.select = !edge.hide && (m.select?.edge[e] ?? true);
       if (ofEdges.length) edge.held = new Map(ofEdges.map(({ name, type, v }) => [name, v.slice(e * SIZES[type], (e + 1) * SIZES[type])]));
     }
     for (let f = 0; f < m.faceCount; f++) {
       const face = this.newFace(m.faceVerts(f).map((i) => vs[i]).filter((v): v is BMVert => v !== undefined), false);
       face.index = this.faces.size - 1;
       face.smooth = !m.sharpFace[f];
-      face.select = m.select?.face[f] ?? true;
+      face.hide = m.hide?.face[f] ?? false;
+      face.select = !face.hide && (m.select?.face[f] ?? true);
       face.materialIndex = at(m.materialIndex, f);
       if (f === m.activeFace) this.active = face;
       const s = at(m.loopStart, f);
       face.loopStart = s;
       face.custom = custom?.slice(s, s + face.verts.length);
       for (const l of layers) face.uv.set(l.name, [...l.uv.subarray(s * 2, (s + at(m.loopTotal, f)) * 2)]);
+    }
+    // A selected face or edge selects what it is made of
+    if (m.select) {
+      for (const f of this.faces.all) if (f.select) for (const e of this.faceEdges(f)) e.select = true;
+      for (const e of this.edges.all) if (e.select) for (const v of [e.v1, e.v2]) v.select = !v.hide;
     }
     const loose = vs.filter((v) => !v.faces.length);
     if (loose.length) for (const { name, domain, v: values } of carriedValues(m)) if (domain === 'POINT') for (const v of loose) this.setOfVert(v, own.get(name) ?? name, values.slice(v.index * 2, v.index * 2 + 2));

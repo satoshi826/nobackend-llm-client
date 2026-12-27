@@ -1,10 +1,10 @@
 // The layers of a bmesh: what bm.verts.layers, bm.faces.layers and bm.loops.layers add and what an element has in them.
 // They are the UV maps, vertex groups, color attributes and attributes of the mesh (../carry.ts)
-import { CREASE_EDGE, isBuiltIn, type Attribute } from '../attributes';
+import { CREASE_EDGE, isBuiltIn, SIZES, type Attribute } from '../attributes';
 import { BMFace, BMVert, type BMEdge, type BMesh } from '../bmesh';
 import { attributeLayers, colorLayers, groupLayer, layersOf, type CarriedLayer } from '../carry';
 import type { ColorAttribute } from '../colors';
-import { f32 } from '../math';
+import { f32, zeros } from '../math';
 import type { VertexGroup } from '../mesh';
 import { BpyError, numbered, unsupported } from '../scene';
 import { bool, decimal, floats, int, num, str } from '../values';
@@ -16,14 +16,12 @@ const VALUES: Record<string, Attribute['type']> = { float: 'FLOAT', int: 'INT', 
 const NAMES: Record<string, string> = { uv: 'Float2', color: 'Col', float_color: 'Color', float: 'Float', int: 'Int', bool: 'Boolean', float_vector: 'Float3' };
 const DOMAINS: Record<string, CarriedLayer['domain']> = { verts: 'POINT', faces: 'FACE', loops: 'CORNER' };
 
-const EDGE_LAYERS = "Edges have their creases as a layer, bm.edges.layers.float.new('crease_edge'); write another attribute after bm.to_mesh(mesh): mesh.attributes.new(name, type, 'EDGE').";
-
 /** What a script may put a group's weight in: one past it would need every group up to it */
 const MOST_GROUPS = 4096;
 
 const named = (o: BMesh, seq: string, kind: string): string[] => {
   const domain = DOMAINS[seq];
-  if (seq === 'edges') return o.creased ? [CREASE_EDGE] : [];
+  if (seq === 'edges') return [...o.edgeAttributes.filter((x) => x.type === VALUES[kind]).map((x) => x.name), ...(kind === 'float' && o.creased ? [CREASE_EDGE] : [])];
   if (kind === 'uv') return o.uvLayers;
   if (kind === 'deform') return o.weighted ? [''] : [];
   if (kind === 'skin') return o.skinned ? ['skin_modifier_radius'] : [];
@@ -32,24 +30,27 @@ const named = (o: BMesh, seq: string, kind: string): string[] => {
 };
 
 function add(o: BMesh, seq: string, kind: string, asked: string): string {
-  if (seq === 'edges') {
-    if (asked !== CREASE_EDGE || o.creased) throw unsupported(`The layer "${asked}" of bm.edges`, EDGE_LAYERS);
+  if (seq === 'edges' && kind === 'float' && asked === CREASE_EDGE && !o.creased) {
     o.creased = true;
     return CREASE_EDGE;
   }
-  const domain = DOMAINS[seq] ?? 'CORNER';
+  const domain = seq === 'edges' ? 'EDGE' : (DOMAINS[seq] ?? 'CORNER');
   if (kind === 'deform') return ((o.weighted = true), '');
   if (kind === 'skin') return ((o.skinned = true), 'skin_modifier_radius');
   const { colors, attributes } = o.carried;
-  const taken = [...o.uvLayers.map((name) => ({ name, domain: 'CORNER' })), ...colors, ...attributes];
+  const taken = [...o.uvLayers.map((name) => ({ name, domain: 'CORNER' })), ...colors, ...attributes, ...o.edgeAttributes];
   const name = numbered(asked || (NAMES[kind] ?? ''), (n) => taken.some((x) => x.name === n && x.domain === domain));
   if (isBuiltIn(name) || taken.some((x) => x.name === name)) throw unsupported(`A layer of bm.${seq} with the name of another layer of the mesh ("${name}")`, 'Give it a name of its own.');
   if (kind === 'uv') {
     o.uvLayers.push(name);
-    for (const f of o.faces.all) f.uv.set(name, Array.from({ length: f.verts.length * 2 }, () => 0));
+    for (const f of o.faces.all) f.uv.set(name, zeros(f.verts.length * 2));
     return name;
   }
   const [color, type] = [COLORS[kind], VALUES[kind]];
+  if (domain === 'EDGE') {
+    if (type) o.edgeAttributes.push({ name, type, domain });
+    return name;
+  }
   if (color && domain !== 'FACE') {
     colors.push({ name, type: color, domain });
     o.begin(colorLayers(name));
@@ -59,9 +60,12 @@ function add(o: BMesh, seq: string, kind: string, asked: string): string {
 
 function remove(o: BMesh, seq: string, kind: string, name: string): void {
   const kept = (x: { name: string; domain: string }): boolean => x.name !== name || x.domain !== DOMAINS[seq];
-  if (seq === 'edges') {
+  if (seq === 'edges' && name === CREASE_EDGE) {
     o.creased = false;
     for (const e of o.edges.all) e.crease = 0;
+  } else if (seq === 'edges') {
+    o.edgeAttributes = o.edgeAttributes.filter((x) => x.name !== name);
+    for (const e of o.edges.all) e.held?.delete(name);
   } else if (kind === 'uv') o.uvLayers = o.uvLayers.filter((n) => n !== name);
   else if (kind === 'skin') {
     o.skinned = false;
@@ -73,10 +77,22 @@ function remove(o: BMesh, seq: string, kind: string, name: string): void {
   else o.carried.attributes = o.carried.attributes.filter(kept);
 }
 
+/** How many numbers an edge has in a layer */
+function edgeLayer(bm: BMesh, name: string): number {
+  const a = bm.edgeAttributes.find((x) => x.name === name);
+  if (!a) throw new BpyError('ReferenceError', 'BMesh layer has been removed');
+  return SIZES[a.type];
+}
 export const edgeValueMethods = {
-  layer_get: (o) => [decimal(o.crease)],
+  layer_get: (o, a) => {
+    const name = str(a[1], 'name');
+    return name === CREASE_EDGE ? [decimal(o.crease)] : decimal(o.held?.get(name) ?? Array.from({ length: edgeLayer(o.bm, name) }, () => 0));
+  },
   layer_set: (o, a) => {
-    o.crease = f32(floats(a[2], 1, 'BMElem[layer]')[0] ?? 0);
+    const name = str(a[1], 'name');
+    const v = floats(a[2], name === CREASE_EDGE ? 1 : edgeLayer(o.bm, name), 'BMElem[layer]').map(f32);
+    if (name === CREASE_EDGE) o.crease = v[0] ?? 0;
+    else (o.held ??= new Map()).set(name, v);
   }
 } satisfies Record<string, Method<BMEdge>>;
 

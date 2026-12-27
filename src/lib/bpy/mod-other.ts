@@ -321,6 +321,7 @@ export function edgeSplit(me: MeshData, s: Settings): MeshData {
   const loose = Array.from({ length: me.edges.length / 2 }, (_, e) => e).filter((e) => !used.has(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1))));
   out.edges = loose.flatMap((e) => [at(me.edges, e * 2), at(me.edges, e * 2 + 1)]);
   out.sharpEdge = loose.map((e) => at(me.sharpEdge, e));
+  out.seam = loose.map((e) => at(me.seam, e));
   out.crease = loose.map((e) => at(me.crease, e));
   out.calcEdges();
   const copied = new Map<number, EdgeMark>();

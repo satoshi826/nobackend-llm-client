@@ -6,6 +6,7 @@ import { BMEdge, BMFace, deleteGeom, recalcFaceNormals, removeDoubles, type BMEl
 import { attributeLayers, layersOf } from '../carry';
 import { closedLoops, contextualCreate, copyUvs, fillLoops } from '../edit';
 import { bevelEdges, bevelVerts } from '../edit-bevel';
+import { marksAcross } from '../bevel';
 import { duplicate, extrudeDiscrete, extrudeEdges, extrudeFaceRegion } from '../extrude';
 import { insetIndividual, insetRegion } from '../inset';
 import { at, dot, f32, invert, normalize, normalMatrix, transformDir, transformPoint, type Vec3 } from '../math';
@@ -171,7 +172,6 @@ export const MESH_OPS: Record<string, OpFn> = {
     const kind = a.enum('offset_type', ['OFFSET', 'WIDTH', 'DEPTH', 'PERCENT', 'ABSOLUTE'], 'OFFSET', ofVerts ? ['OFFSET', 'PERCENT'] : ['OFFSET', 'WIDTH', 'DEPTH', 'PERCENT']);
     const [offset, percent] = [a.num('offset', 0, 0), a.num('offset_pct', 0, 0, 100)];
     a.enum('profile_type', ['SUPERELLIPSE', 'CUSTOM'], 'SUPERELLIPSE', ['SUPERELLIPSE']);
-    a.onlyDefault('mark_seam', false, 'Leave it out.');
     a.onlyDefault('harden_normals', false, 'Leave it out.');
     a.enum('face_strength_mode', ['NONE', 'NEW', 'AFFECTED', 'ALL'], 'NONE', ['NONE']);
     a.enum('miter_outer', ['SHARP', 'PATCH', 'ARC'], 'SHARP', ['SHARP']);
@@ -179,7 +179,7 @@ export const MESH_OPS: Record<string, OpFn> = {
     a.any('spread');
     a.enum('vmesh_method', ['ADJ', 'CUTOFF'], 'ADJ', ['ADJ']);
     a.any('release_confirm');
-    const o = { kind, profile: a.num('profile', 0.5, 0, 1), slide: a.bool('loop_slide', true), clamp: a.bool('clamp_overlap', false), markSharp: a.bool('mark_sharp', false), material: a.int('material', -1, -1) };
+    const o = { kind, profile: a.num('profile', 0.5, 0, 1), slide: a.bool('loop_slide', true), clamp: a.bool('clamp_overlap', false), across: marksAcross(a.bool('mark_sharp', false), a.bool('mark_seam', false)), material: a.int('material', -1, -1) };
     const [width, segments] = [kind === 'PERCENT' ? percent : offset, a.int('segments', 1, 1, 1000)];
     selectOnly(bm, ofVerts ? bevelVerts(bm, chosen(bm.verts), width, segments, o).verts : bevelEdges(bm, chosen(bm.edges), width, segments, o).faces);
   }, 'verts'),

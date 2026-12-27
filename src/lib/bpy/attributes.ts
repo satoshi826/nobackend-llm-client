@@ -37,6 +37,7 @@ const BUILT_IN: (Omit<Held, 'v'> & { required?: true; of: (me: MeshData) => Valu
   { name: '.corner_vert', type: 'INT', domain: 'CORNER', required: true, of: (me) => me.loopVert },
   { name: 'sharp_face', type: 'BOOLEAN', domain: 'FACE', of: (me) => me.sharpFace },
   { name: 'sharp_edge', type: 'BOOLEAN', domain: 'EDGE', of: (me) => me.sharpEdge },
+  { name: 'uv_seam', type: 'BOOLEAN', domain: 'EDGE', of: (me) => me.seam },
   { name: CREASE_EDGE, type: 'FLOAT', domain: 'EDGE', of: (me) => me.crease },
   { name: 'material_index', type: 'INT', domain: 'FACE', of: (me) => me.materialIndex }
 ];
@@ -72,6 +73,7 @@ export function removeAttribute(me: MeshData, name: string): void {
   me.attributes = me.attributes.filter((a) => a.name !== name);
   if (name === 'sharp_face') me.sharpFace.fill(0);
   else if (name === 'sharp_edge') me.sharpEdge.fill(0);
+  else if (name === 'uv_seam') me.seam.fill(0);
   else if (name === CREASE_EDGE) me.crease.fill(0);
   else if (name === 'material_index') me.materialIndex.fill(0);
 }

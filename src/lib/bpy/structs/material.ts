@@ -3,7 +3,7 @@ import { channelsOf, encodePicture, floatsOf, jpegQuality, readImage } from '../
 import { at, f32, f32v } from '../math';
 import { missing, titled } from '../rna';
 import { writeExr } from '../pictures/write-exr';
-import { BpyError, Collection, COLORSPACES, copyInto, ID, Image, leadsTo, linkedInput, Material, NODE_TYPES, NodeGroup, nodesOf, numbered, Obj, outputIn, ShaderNode, socketClass, unsupported, type GroupPanel, type GroupSocket, type NodeLink, type NodeTree, type RampStop, type SocketType, type SocketValue, toByte, type Surfaced, type Texture, type World } from '../scene';
+import { BpyError, Collection, COLORSPACES, copyInto, ID, Image, leadsTo, linkedInput, Material, NODE_TYPES, NodeGroup, nodesOf, numbered, Obj, outputIn, ShaderNode, socketClass, unsupported, VectorFont, type GroupPanel, type GroupSocket, type NodeLink, type NodeTree, type RampStop, type SocketType, type SocketValue, toByte, type Surfaced, type Texture, type World } from '../scene';
 import { firstOr, menuAt, menuOf, onward, startMenus, type Menu } from '../menus';
 import { textureAt } from '../texture';
 import { itemLists, linkedItem, NodeItemStruct, refit, zones } from './node-items';
@@ -57,13 +57,13 @@ const socketType = (k: SocketType | undefined): string => (k ? socketClass(k) : 
 const plainType = (k: Pick<SocketType, 't'>): string => socketClass({ t: k.t });
 
 /** What a socket of an ID takes */
-const POINTED = { OBJECT: Obj, MATERIAL: Material, IMAGE: Image, COLLECTION: Collection };
+const POINTED = { OBJECT: Obj, MATERIAL: Material, IMAGE: Image, COLLECTION: Collection, FONT: VectorFont };
 /** A value given to a socket, as the one it had is */
 export const socketValue = (k: SocketType, old: SocketValue, v: unknown, p: Place, menu?: Menu): SocketValue => {
   if (old === null || old instanceof ID) {
     const [, kind] = Object.entries(POINTED).find(([t]) => t === k.t) ?? [];
     if (!kind) throw unsupported(`A value of a socket of the type ${plainType(k)}`, 'Leave it as it is.');
-    return pointer<ID>(v, kind, titled(k.t), p.what);
+    return pointer<ID>(v, kind, k.t === 'FONT' ? 'VectorFont' : titled(k.t), p.what);
   }
   if (k.t === 'MENU') return enumOf(v, [...(menu?.keys() ?? [])], ASSIGN);
   return Array.isArray(old) ? floats(v, old.length, ASSIGN).map((x) => (k.t === 'RGBA' ? Math.max(0, x) : x)) : typeof old === 'boolean' ? bool(v, p.what, p.float) : typeof old === 'string' ? str(v, p.what) : k.t === 'INT' ? int(v, p.what, p.float) : f32(num(v, p.what));
@@ -310,6 +310,8 @@ const treeLists: NonNullable<Struct<Material | World | NodeGroup>['lists']> = {
           n.group = o;
           n.fillInputs();
         }
+        // Only a new node's own: a font socket of a group or of a Switch starts with none
+        if (type === 'GeometryNodeStringToCurves') n.inputs.set('Font', p.s.blend.plainFont());
         o.nodes.push(n);
         return ref(n);
       },
@@ -620,6 +622,12 @@ export const materialStructs = {
           return p.s.ref(o, 'ColorRamp');
         }
       },
+      mapping: {
+        get: (o, p) => {
+          if (!o.mapping) throw missing(o.idname, 'mapping');
+          return p.s.ref(o, 'CurveMapping');
+        }
+      },
       node_tree: {
         get: (o, p) => {
           const group = o.props.get('node_tree');
@@ -884,7 +892,7 @@ export const materialStructs = {
     }
   } satisfies Struct<Image>,
 
-  PackedFile: { props: { size: { get: (o) => (o.held ? o.file?.bytes : o.packed)?.length ?? 0 } } } satisfies Struct<Image>,
+  PackedFile: { props: { size: { get: (o) => (o instanceof VectorFont ? o.bytes : o.held ? o.file?.bytes : o.packed)?.length ?? 0 } } } satisfies Struct<Image | VectorFont>,
 
   Texture: movable<Texture>((b, name) => b.newTexture(name), {
     type: textureClass,

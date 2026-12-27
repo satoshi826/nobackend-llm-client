@@ -243,6 +243,7 @@ face = classes.interface.items_tree[0]
 face_panel = classes.interface.new_panel("P")
 modifiers = {t: ob.modifiers.new(t, t) for t in [*MODIFIERS, "NODES"]}
 constraints = {t: ob.constraints.new(t) for t in CONSTRAINTS}
+constraints["ARMATURE"].targets.new()
 bone_constraint = pose_bone.constraints.new("IK")
 
 # The group of geometry nodes that shades by the angle of the edges, as bpy.ops.object.shade_auto_smooth has it: made
@@ -521,14 +522,15 @@ rna = {
     "Driver": mapped("Driver", driver, "type expression use_self".split(), Memory(driver.as_pointer(), "ChannelDriver")),
     "DriverVariable": mapped("DriverVariable", variable, "type name".split(), Memory(variable.as_pointer(), "DriverVar")),
     "Curve": mapped("Curve", curve, "dimensions bevel_depth bevel_resolution bevel_mode bevel_object taper_object taper_radius_mode use_map_taper bevel_factor_start bevel_factor_end bevel_factor_mapping_start bevel_factor_mapping_end use_fill_caps resolution_u extrude offset fill_mode fill_solver fill_rule twist_mode twist_smooth use_radius use_stretch use_deform_bounds use_path use_path_follow path_duration eval_time".split(), Memory(curve.as_pointer(), "Curve")),
-    "TextCurve": mapped("TextCurve", text, "size align_x align_y space_character space_word space_line offset_x offset_y shear fill_mode".split(), Memory(text.as_pointer(), "Curve")),
+    "TextCurve": mapped("TextCurve", text, "size align_x align_y space_character space_word space_line offset_x offset_y shear fill_mode overflow small_caps_scale underline_position underline_height".split(), Memory(text.as_pointer(), "Curve")),
+    "TextCharacterFormat": mapped("TextCharacterFormat", text.body_format[0], "use_bold use_italic use_underline use_small_caps material_index kerning".split(), Memory(text.body_format[0].as_pointer(), "CharInfo")),
     "Spline": mapped("Spline", spline, "resolution_u use_cyclic_u use_smooth material_index".split(), Memory(spline.as_pointer(), "Nurb")),
     "Nurbs": mapped("Nurbs", poly, "order_u use_endpoint_u use_bezier_u".split(), Memory(poly.as_pointer(), "Nurb")),
     "BezierSplinePoint": mapped("BezierSplinePoint", spline.bezier_points[0], "handle_left_type handle_right_type radius tilt".split(), Memory(spline.bezier_points[0].as_pointer(), "BezTriple")),
     "Keyframe": mapped("Keyframe", fcurve.keyframe_points[0], "interpolation handle_left_type handle_right_type easing back amplitude period".split(), Memory(fcurve.keyframe_points[0].as_pointer(), "BezTriple")),
     "Armature": mapped("Armature", armature, "pose_position display_type".split(), Memory(armature.as_pointer(), "bArmature")),
-    "Bone": mapped("Bone", armature.bones[0], "use_deform head_radius tail_radius envelope_distance envelope_weight".split(), Memory(armature.bones[0].as_pointer(), "Bone")),
-    "PoseBone": mapped("PoseBone", pose_bone, "rotation_mode location rotation_euler rotation_quaternion scale lock_ik_x lock_ik_y lock_ik_z use_ik_limit_x use_ik_limit_y use_ik_limit_z ik_min_x ik_min_y ik_min_z ik_max_x ik_max_y ik_max_z ik_stiffness_x ik_stiffness_y ik_stiffness_z".split(), Memory(pose_bone.as_pointer(), "bPoseChannel")),
+    "Bone": mapped("Bone", armature.bones[0], "use_deform head_radius tail_radius envelope_distance envelope_weight use_inherit_rotation inherit_scale use_local_location".split(), Memory(armature.bones[0].as_pointer(), "Bone")),
+    "PoseBone": mapped("PoseBone", pose_bone, "rotation_mode location rotation_euler rotation_quaternion scale lock_ik_x lock_ik_y lock_ik_z use_ik_limit_x use_ik_limit_y use_ik_limit_z ik_min_x ik_min_y ik_min_z ik_max_x ik_max_y ik_max_z ik_stiffness_x ik_stiffness_y ik_stiffness_z ik_stretch".split(), Memory(pose_bone.as_pointer(), "bPoseChannel")),
     "ShapeKey": mapped("ShapeKey", ob.data.shape_keys.key_blocks[0], "value slider_min slider_max mute lock_shape vertex_group".split(), Memory(ob.data.shape_keys.key_blocks[0].as_pointer(), "KeyBlock")),
     "FCurve": mapped("FCurve", fcurve, "extrapolation mute auto_smoothing".split(), Memory(fcurve.as_pointer(), "FCurve")),
     "FModifier": mapped("FModifier", curve_modifiers["NOISE"], "mute use_restricted_range frame_start frame_end blend_in blend_out use_influence influence".split(), Memory(curve_modifiers["NOISE"].as_pointer(), "FModifier")),
@@ -685,7 +687,7 @@ start = next(i for i, b in enumerate(file.blocks) if b[0] == "AC")
 first["FCurve"] = next(b for b in file.blocks[start:] if file.name(b) == "FCurve")
 start = next(i for i, b in enumerate(file.blocks) if b[0] == "CU")
 first["BezTriple"] = next(b for b in file.blocks[start:] if file.name(b) == "BezTriple")
-new = {name: holds(dna, name, first[name][4], 0) for name in "Object Camera Lamp World Material Tex Collection Curve Nurb BezTriple BPoint bArmature Bone bPoseChannel bPose KeyBlock Key bAction FCurve FModifier NlaTrack NlaStrip ViewLayer Base LayerCollection bNodeTree bNodeSocket Mesh Image AnimData ActionSlot ActionLayer ActionStrip ActionChannelbag ActionStripKeyframeData bDeformGroup ImagePackedFile PackedFile ImageTile CharInfo MetaBall MetaElem Lattice ChannelDriver DriverVar".split() if name in first}
+new = {name: holds(dna, name, first[name][4], 0) for name in "Object Camera Lamp World Material Tex Collection Curve Nurb BezTriple BPoint bArmature Bone bPoseChannel bPose KeyBlock Key bAction FCurve FModifier NlaTrack NlaStrip ViewLayer Base LayerCollection bNodeTree bNodeSocket Mesh Image AnimData ActionSlot ActionLayer ActionStrip ActionChannelbag ActionStripKeyframeData bDeformGroup ImagePackedFile PackedFile ImageTile CharInfo MetaBall MetaElem Lattice ChannelDriver DriverVar bConstraintTarget".split() if name in first}
 for name, own in {"Mesh": "loc size totvert totedge totpoly totloop attribute_storage vdata vertex_group_active_index face_sets_color_seed", "bAction": "layer_array_num slot_array_num last_slot_handle strip_keyframe_data_array_num idroot", "Key": "totkey uidgen", "KeyBlock": "curval totelem uid name", "AnimData": "slot_handle slot_name", "ActionSlot": "name idtype handle", "NlaStrip": "action_slot_handle action_slot_name name start end actstart actend", "ActionLayer": "strip_array_num", "ActionStripKeyframeData": "channelbag_array_num", "Bone": "name tail bone_mat arm_tail arm_mat length", "bPoseChannel": "name chan_mat pose_mat pose_tail flag", "bNodeSocket": "identifier name type flag limit in_out idname", "Lamp": "type energy", "BPoint": "vec", "FCurve": "totvert flag", "ImageTile": "gen_x gen_y", "bNodeTree": "next_node_identifier_seed", "FModifier": "name", "NlaTrack": "name", "Base": "flag", "Curve": "type", "Nurb": "type pntsu", "Camera": ""}.items():
     for field in own.split():
         new.get(name, {}).pop(field, None)

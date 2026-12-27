@@ -135,7 +135,7 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['EDGE_SPLIT', { fixed: {}, apply: edgeSplit }],
   [NODES, { fixed: {}, whole: true, apply: nodesModifier }],
   ['SKIN', { fixed: { branch_smoothing: 'Leave it 0; a Subdivision Surface modifier after the skin rounds the branches.' }, groups: 'none', apply: skin }],
-  ['ARMATURE', { fixed: { use_bone_envelopes: 'Give the vertices to groups named after the bones.', use_deform_preserve_volume: 'Leave it off: glTF has no such skinning.', use_multi_modifier: 'Use one Armature modifier.' }, whole: true, apply: deform }],
+  ['ARMATURE', { fixed: { use_multi_modifier: 'Use one Armature modifier.' }, whole: true, apply: deform }],
   ['WIREFRAME', { fixed: {}, apply: wireframe }],
   ['MASK', { fixed: { mode: 'Use VERTEX_GROUP with a group of the vertices to keep.', armature: 'Use VERTEX_GROUP with a group of the vertices to keep.' }, whole: true, apply: mask }],
   ['SCREW', { fixed: {}, colors: 'none', groups: 'none', apply: screw }],
@@ -275,11 +275,11 @@ export function evalContext(self: Obj, busy = new Set<Obj>()): EvalContext {
 /** The mesh a curve or text object shows: what the curve makes, its points moved by what works on them, then the other modifiers. Geometry nodes are given the mesh where the curve makes a surface, as in Blender, and the curve itself where it makes none and nothing above asks for a mesh */
 export function evaluatedCurve(o: Obj, c: Curve, busy = new Set<Obj>()): MeshData {
   const mods = o.modifiers.filter((m) => m.showViewport && CURVE_MODIFIERS.has(m.type));
-  if (!mods.length) return curveToMesh(c);
+  if (!mods.length) return curveToMesh(c, shapesOf(c, o));
   if (busy.has(o)) throw new BpyError('RuntimeError', `Modifier dependency cycle through "${o.name}"`);
   const ctx = evalContext(o, busy);
   const first = onSpline(mods);
-  const shapes = first.length ? movedSplines(shapesOf(c), (points) => first.reduce((data, mod) => attempted(data, mod, o, ctx), points)) : shapesOf(c);
+  const shapes = first.length ? movedSplines(shapesOf(c, o), (points) => first.reduce((data, mod) => attempted(data, mod, o, ctx), points)) : shapesOf(c, o);
   const made = curveToMesh(c, shapes);
   // A line has a UV map too for what makes faces of it
   if (first.length < mods.length && !made.uvLayers.length) made.uvLayers = [new UvLayer('UVMap', [])];

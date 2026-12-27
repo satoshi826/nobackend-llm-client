@@ -186,7 +186,9 @@ export function joinCurves(parts: { curves: Curves; m?: Mat4 }[]): Curves {
     for (let i = 0; i < curves.curveCount; i++) offsets[++c] = from + at(curves.offsets, i + 1);
     from += curves.pointCount;
   }
-  return new Curves(offsets, joinAttrs(parts.map((p) => curvePart(p.curves, withPlaces(p.curves.attrs, p.m, ['position', 'handle_left', 'handle_right'])))));
+  // Ids kept on whole curves are lost: Blender has them on the points
+  const attrs = (p: (typeof parts)[number]): Attrs => new Map([...withPlaces(p.curves.attrs, p.m, ['position', 'handle_left', 'handle_right'])].map(([name, a]) => [name, name === 'id' && a.domain === 'CURVE' ? { ...a, domain: 'POINT', a: rowOf(a.t, p.curves.pointCount) } : a]));
+  return new Curves(offsets, joinAttrs(parts.map((p) => curvePart(p.curves, attrs(p)))));
 }
 
 /** A matrix times each of a row of matrices */

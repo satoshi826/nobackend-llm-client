@@ -24,6 +24,8 @@ export interface CornerShape {
   angles: number[];
   bounds: Vec3[];
   even: boolean;
+  /** Whether there are edges that stay between the two at each bound vertex */
+  across?: boolean[];
   /** The corners the borders are round in, where these are not on the edges: a bevel of the vertex itself has them at v */
   middles?: Vec3[];
 }
@@ -76,15 +78,16 @@ function superellipse(r: number, n: number): [number, number][] {
   return walk(high).points.map((p, j) => (j === n ? [0, 1] : p));
 }
 
-/** The n + 1 points of a profile from s to e in the parallelogram with corner m: round at 0.5, else its superellipse */
+/** The n + 1 points of a profile from s to e in the parallelogram with corner m: round at 0.5, straight in at 0, else its superellipse */
 export function profileLine(s: Vec3, m: Vec3, e: Vec3, n: number, profile: number): Vec3[] {
-  if (profile === 0.5 || profile === 0 || n === 1 || isFlat(s, m, e)) return arc(s, m, e, n);
+  if (profile === 0) return legs(s, m, e, n);
+  if (profile === 0.5 || n === 1 || isFlat(s, m, e)) return arc(s, m, e, n);
   return superellipse(exponent(profile), n).map(([x, y], j) => (j === 0 ? s : j === n ? e : add(add(m, scale(sub(s, m), 1 - y)), scale(sub(e, m), 1 - x))));
 }
 
 /** The points of a corner with n segments; straightIn: its borders run straight in to a corner, at one unlike a box's */
 export function roundCorner(shape: CornerShape, n: number, profile: number): RoundCorner {
-  const { v, edges, angles, bounds, middles } = shape;
+  const { v, edges, angles, bounds, middles, across } = shape;
   const half = Math.floor(n / 2);
   const straightIn = profile === 0;
   if (!straightIn && profile !== 0.5) {
@@ -111,7 +114,7 @@ export function roundCorner(shape: CornerShape, n: number, profile: number): Rou
   if (full === undefined) throw unsupported('Bevel with that many segments at a corner where beveled edges meet', `Use at most ${Object.keys(round).at(-1)} segments.`);
   const borders = bounds.map((s, k): Border => {
     const e = turn(bounds, k + 1);
-    const m = middles ? turn(middles, k) : cornerOf(v, s, e, turn(edges, k), turn(edges, k + edges.length - 1), turn(edges, k + 1));
+    const m = middles ? turn(middles, k) : cornerOf(v, s, e, turn(edges, k), across && (turn(across, k) || turn(across, k + 1)) ? undefined : [turn(edges, k + edges.length - 1), turn(edges, k + 1)]);
     return { points: (count) => (straightIn ? legs : arc)(s, m, e, count), center: straightIn || isFlat(s, m, e) ? undefined : sub(add(s, e), m) };
   });
   // The surface has a power of two segments, at least four; the points of other numbers are read off the next of those
@@ -159,9 +162,12 @@ export function roundCorner(shape: CornerShape, n: number, profile: number): Rou
  * The corner of the parallelogram the border over an edge at v is round in: on the edge, or where that lies between two
  * faces in one plane, where the lines through its ends along the edges before and after meet, if they do
  */
-function cornerOf(v: Vec3, s: Vec3, e: Vec3, along: Vec3, before: Vec3, after: Vec3): Vec3 {
+function cornerOf(v: Vec3, s: Vec3, e: Vec3, along: Vec3, beside: [Vec3, Vec3] | undefined): Vec3 {
   const m = closestOnLine(v, along, s, e);
-  if (!isFlat(s, m, e) || Math.abs(dot(normalize(before), normalize(after))) > 1 - 1e-6) return m;
+  if (!isFlat(s, m, e)) return m;
+  if (!beside) return v;
+  const [before, after] = beside;
+  if (Math.abs(dot(normalize(before), normalize(after))) > 1 - 1e-6) return m;
   return closestOnLine(s, before, e, add(e, after));
 }
 

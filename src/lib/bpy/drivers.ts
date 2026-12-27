@@ -1,10 +1,9 @@
 // Drivers: properties that get their values from others, by the places of objects and bones or by an expression
 import { held } from './held';
-import { sizes, turnOf } from './constraints';
 import { evalNotes } from './eval-notes';
 import { Beyond, expression, Failed, type Names } from './expression';
 import { sampler } from './fcurve';
-import { at, det3, f32, invert, length, matToEuler, matToQuat, mul, sub, type Mat4, type Quat, type Vec3 } from './math';
+import { at, det3, f32, invert, length, matToEuler, matToQuat, mul, sizes, sub, turnOf, type Mat4, type Quat, type Vec3 } from './math';
 import { compatibleEuler } from './placed';
 import type { Held } from './reach';
 import { Material, Mesh, Movable, nodesOf, Obj, OwnNodes, Scene, World, type Animated, type Blend, type Driver, type DriverTarget, type DriverVariable, type FCurve } from './scene';

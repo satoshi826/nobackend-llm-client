@@ -2,6 +2,7 @@
 import { BpyError, unsupported, type Material, type NodeLink, type ShaderNode } from '../scene';
 import { BSDFS, type Shading } from './bsdf';
 import { COLOR_NODES } from './color';
+import { CURVE_NODES } from './curves';
 import { INPUT_NODES } from './input';
 import { MATH_NODES } from './math';
 import type { NodeCall, NodeFn, Outputs } from './node';
@@ -9,7 +10,7 @@ import { NOISE_NODES } from './noise';
 import { PATTERN_NODES } from './pattern';
 import { filled, type Column, type Columns, type Points } from './points';
 
-const NODES: Record<string, NodeFn | undefined> = { ...INPUT_NODES, ...MATH_NODES, ...COLOR_NODES, ...PATTERN_NODES, ...NOISE_NODES };
+const NODES: Record<string, NodeFn | undefined> = { ...INPUT_NODES, ...MATH_NODES, ...COLOR_NODES, ...CURVE_NODES, ...PATTERN_NODES, ...NOISE_NODES };
 export const canBake = (n: ShaderNode): boolean => n.idname in NODES || n.idname in BSDFS;
 
 const isColumns = (v: Column | Columns): v is Columns => Array.isArray(v);

@@ -54,10 +54,6 @@ const INSTEAD: Record<string, string | undefined> = {
   'Bone.color': "Leave it out: it only shows in Blender's window.",
   'EditBone.color': "Leave it out: it only shows in Blender's window.",
   'Armature.collections': "Leave them out: they only sort the bones in Blender's window.",
-  'BlendData.fonts': 'Leave out loading a font: text is drawn in the one font here, Inter.',
-  'TextCurve.font': 'Leave it out: text is drawn in the one font here, Inter.',
-  'TextCurve.text_boxes': 'Break the lines with \\n in curve.body.',
-  'TextCurve.body_format': 'Make a text object for each part that looks different.',
   'BlendData.lattices': 'Move the vertices with bmesh.',
   'BlendData.libraries': 'Open glTF files with bpy.ops.import_scene.gltf.'
 };
@@ -76,7 +72,7 @@ const COLLECTIONS: Record<string, string | undefined> = {
   'Mesh.vertices': 'MeshVertices', 'Mesh.edges': 'MeshEdges', 'Mesh.polygons': 'MeshPolygons', 'Mesh.loops': 'MeshLoops', 'Mesh.uv_layers': 'UVLoopLayers', 'Mesh.materials': 'IDMaterials',
   'Curve.materials': 'IDMaterials', 'Curve.splines': 'CurveSplines', 'Spline.bezier_points': 'SplineBezierPoints', 'Spline.points': 'SplinePoints',
   'Object.modifiers': 'ObjectModifiers', 'Object.constraints': 'ObjectConstraints', 'PoseBone.constraints': 'PoseBoneConstraints', 'Collection.objects': 'CollectionObjects', 'Collection.children': 'CollectionChildren', 'Scene.objects': 'SceneObjects', 'ViewLayer.objects': 'LayerObjects',
-  'NodeTree.nodes': 'Nodes', 'NodeTree.links': 'NodeLinks', 'NodeGroup.nodes': 'Nodes', 'NodeGroup.links': 'NodeLinks', 'ColorRamp.elements': 'ColorRampElements', 'Mesh.color_attributes': 'AttributeGroupMesh', 'Mesh.attributes': 'AttributeGroupMesh',
+  'NodeTree.nodes': 'Nodes', 'NodeTree.links': 'NodeLinks', 'NodeGroup.nodes': 'Nodes', 'NodeGroup.links': 'NodeLinks', 'ColorRamp.elements': 'ColorRampElements', 'CurveMap.points': 'CurveMapPoints', 'Mesh.color_attributes': 'AttributeGroupMesh', 'Mesh.attributes': 'AttributeGroupMesh',
   'MetaBall.elements': 'MetaBallElements', 'MetaBall.materials': 'IDMaterials', 'BlendData.metaballs': 'BlendDataMetaBalls', 'BlendData.lattices': 'BlendDataLattices', 'BlendData.node_groups': 'BlendDataNodeTrees', 'Object.vertex_groups': 'VertexGroups', 'Armature.bones': 'ArmatureBones', 'Armature.edit_bones': 'ArmatureEditBones'
 };
 /** The same for a collection, whose own errors Blender words differently */

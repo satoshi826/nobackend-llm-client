@@ -4,8 +4,8 @@ import { moves } from './animation';
 import { partsOf } from './held';
 import { sampler } from './fcurve';
 import { poseOf } from './bones';
-import { combined, handIn, turnOf, type Task } from './constraints';
-import { f32, matToEuler, type Mat4 } from './math';
+import { combined, handIn, type Task } from './constraints';
+import { f32, matToEuler, turnOf, type Mat4 } from './math';
 import { placeOf, type Placed } from './placed';
 import { Action, Armature } from './scene';
 

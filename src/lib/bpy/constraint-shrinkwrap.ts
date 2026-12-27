@@ -1,7 +1,7 @@
 // The Shrinkwrap constraint: puts the owner's origin where the modifier would put a vertex there, on another object's
 // mesh as its modifiers leave it
-import { handIn, moved, shortest, turnOf, type Task } from './constraints';
-import { add, at, dot, invert, length, mul, normalize, normalMatrix, scale, sub, transformDir, transformPoint, UP, type Mat4, type Vec3 } from './math';
+import { handIn, moved, shortest, type Task } from './constraints';
+import { add, at, dot, invert, length, mul, normalize, normalMatrix, scale, sub, transformDir, transformPoint, turnOf, UP, type Mat4, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import { shrinkwrap } from './mod-shrinkwrap';
 import { evalContext, evaluatedMesh, Settings } from './modifiers';
@@ -21,7 +21,7 @@ handIn('SHRINKWRAP', ({ c, m, owner, aim, num, on }: Task) => {
   const from = new Obj(null);
   const p = origin(m);
   const along = 'XYZ'.indexOf(axis.slice(-1));
-  const turn = turnOf(owner.space(set('project_axis_space')));
+  const turn = turnOf(owner.space(set('project_axis_space')).at);
   from.matrixBasis = moved(axis.startsWith('NEG') ? mul(turn, half((along + 1) % 3)) : turn, p);
   const vertex = new MeshData();
   vertex.addVert(0, 0, 0);

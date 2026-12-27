@@ -144,6 +144,7 @@ export const itemLists: NonNullable<Struct<ShaderNode>['lists']> = Object.fromEn
       clear: () => {
         change(p, o, () => (list.all = []));
         activate(o, kind, 0);
+        if (o.idname === 'GeometryNodeMenuSwitch') o.inputs.set('Menu', '');
       },
       move: (a) => {
         const [from, to] = [int(a[0], `${fn('move')}: from_index`), int(a[1], `${fn('move')}: to_index`)];

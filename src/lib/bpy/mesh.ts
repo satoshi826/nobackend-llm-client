@@ -3,7 +3,7 @@
 import { domainSize, fitted, isOwn, SIZES, type Attribute } from './attributes';
 import type { ColorAttribute } from './colors';
 import { Column, FLAGS, FLOATS, INTS, UvLayer } from './columns';
-import { add, angle32, at, cornerWeight, det3, dot32, f32, normalize, normalMatrix, newell, polygonCenter, polygonNormal, scale, sub, transformDir, transformPoint, unit32, type Mat4, type Vec3 } from './math';
+import { add, angle32, at, cornerWeight, det3, dot32, f32, f32v, normalize, normalMatrix, newell, over32, polygonCenter, polygonNormal, scale, sub, transformDir, transformPoint, unit32, type Mat4, type Vec3 } from './math';
 import { customNormals, shadedNormals } from './normals';
 import { Edges } from './rows';
 import type { Material } from './scene';
@@ -51,9 +51,21 @@ export const copySkin = (v: SkinVertex): SkinVertex => ({ radius: [...v.radius],
 /** What an edge has beside its ends */
 export interface EdgeMark {
   sharp: number;
+  seam: number;
   crease: number;
 }
+export const UNMARKED: EdgeMark = { sharp: 0, seam: 0, crease: 0 };
 
+/** Where the vertices of a mesh stand and what is selected of it, at one time */
+export type Standing = { co: Float32Array } & Pick<MeshData, 'select'>;
+
+/** What is so of the vertices, edges and faces of a mesh, one by one */
+export interface Flags {
+  vert: boolean[];
+  edge: boolean[];
+  face: boolean[];
+}
+const copyFlags = ({ vert, edge, face }: Flags): Flags => ({ vert: [...vert], edge: [...edge], face: [...face] });
 export class MeshData {
   readonly columns = {
     co: new Column(FLOATS),
@@ -64,6 +76,7 @@ export class MeshData {
     materialIndex: new Column(INTS),
     sharpFace: new Column(FLAGS),
     sharpEdge: new Column(FLAGS),
+    seam: new Column(FLAGS),
     crease: new Column(FLOATS)
   };
   uvLayers: UvLayer[] = [];
@@ -90,7 +103,9 @@ export class MeshData {
   /** The material slots a modifier gave the evaluated mesh, in place of the object's */
   slots: (Material | null)[] | undefined;
   /** What is selected, per vertex, edge and face; none: all of it, as a new primitive has it */
-  select: { vert: boolean[]; edge: boolean[]; face: boolean[] } | undefined;
+  select: Flags | undefined;
+  /** What is hidden in edit mode, in the same way; none: nothing */
+  hide: Flags | undefined;
   /** The index of the active face, -1 for none */
   activeFace = -1;
 
@@ -112,6 +127,7 @@ export class MeshData {
   /** Every edge has a number in the columns of the edges */
   private fitEdges(): void {
     this.columns.sharpEdge.fit(this.edges.length / 2);
+    this.columns.seam.fit(this.edges.length / 2);
     this.columns.crease.fit(this.edges.length / 2);
   }
   /** The first corner of each face, and how many it has */
@@ -146,7 +162,9 @@ export class MeshData {
     return this.columns.sharpFace.data;
   }
   set sharpFace(v: ArrayLike<number | boolean>) {
-    this.columns.sharpFace.set(Uint8Array.from(v, Number));
+    const flags = new Uint8Array(v.length);
+    for (let f = 0; f < flags.length; f++) flags[f] = Number(v[f]);
+    this.columns.sharpFace.set(flags);
   }
   /** Per edge, 1 for one marked sharp */
   get sharpEdge(): Uint8Array {
@@ -154,6 +172,13 @@ export class MeshData {
   }
   set sharpEdge(v: ArrayLike<number | boolean>) {
     this.columns.sharpEdge.set(Uint8Array.from(v, Number));
+  }
+  /** Per edge, 1 for one along which a UV map may part */
+  get seam(): Uint8Array {
+    return this.columns.seam.data;
+  }
+  set seam(v: ArrayLike<number | boolean>) {
+    this.columns.seam.set(Uint8Array.from(v, Number));
   }
   /** Per edge, how far Subdivision Surface leaves it sharp, from 0 to 1 */
   get crease(): Float32Array {
@@ -195,9 +220,10 @@ export class MeshData {
   addVert(x: number, y: number, z: number): void {
     this.columns.co.add([x, y, z]);
   }
-  addEdge(a: number, b: number, sharp: number | boolean = false, crease = 0): void {
+  addEdge(a: number, b: number, { sharp, seam, crease }: EdgeMark = UNMARKED): void {
     this.columns.edges.add([a, b]);
-    this.columns.sharpEdge.add([Number(sharp)]);
+    this.columns.sharpEdge.add([sharp]);
+    this.columns.seam.add([seam]);
     this.columns.crease.add([crease]);
   }
   /** A face on vertices that are there; the caller gives its corners their UVs */
@@ -219,6 +245,7 @@ export class MeshData {
     m.sharpFace = this.sharpFace;
     m.materialIndex = this.materialIndex;
     m.sharpEdge = this.sharpEdge;
+    m.seam = this.seam;
     m.crease = this.crease;
     m.uvLayers = this.uvLayers.map((l) => new UvLayer(l.name, l.uv));
     m.activeUv = this.activeUv;
@@ -235,13 +262,19 @@ export class MeshData {
     m.customNormals = [...this.customNormals];
     m.customCo = [...this.customCo];
     m.activeFace = this.activeFace;
-    if (this.select) m.select = { vert: [...this.select.vert], edge: [...this.select.edge], face: [...this.select.face] };
+    m.select = this.select && copyFlags(this.select);
+    m.hide = this.hide && copyFlags(this.hide);
     return m;
   }
 
+  /** The same said of every vertex, edge and face */
+  flags(on: boolean): Flags {
+    const all = (length: number) => Array.from({ length }, () => on);
+    return { vert: all(this.vertCount), edge: all(this.edges.length / 2), face: all(this.faceCount) };
+  }
+
   deselect(): void {
-    const none = (n: number) => Array.from({ length: n }, () => false);
-    this.select = { vert: none(this.vertCount), edge: none(this.edges.length / 2), face: none(this.faceCount) };
+    this.select = this.flags(false);
   }
 
   /** Adds faces, each a list of vertex indices; their attributes start as Blender's (smooth, material 0) */
@@ -290,23 +323,23 @@ export class MeshData {
     this.fitEdges();
   }
 
-  /** The edges that are sharp or creased, by their two vertices */
+  markOf(e: number): EdgeMark {
+    return { sharp: at(this.sharpEdge, e), seam: at(this.seam, e), crease: at(this.crease, e) };
+  }
+  /** The edges that are sharp, seams or creased, by their two vertices */
   edgeMarks(): Map<number, EdgeMark> {
     const marks = new Map<number, EdgeMark>();
-    const [edges, sharps, creases] = [this.edges, this.sharpEdge, this.crease];
-    for (let e = 0; e < sharps.length; e++) {
-      const [sharp, crease] = [at(sharps, e), at(creases, e)];
-      if (sharp || crease) marks.set(edgeKey(at(edges, e * 2), at(edges, e * 2 + 1)), { sharp, crease });
-    }
+    const [edges, sharps, seams, creases] = [this.edges, this.sharpEdge, this.seam, this.crease];
+    for (let e = 0; e < sharps.length; e++) if (sharps[e] || seams[e] || creases[e]) marks.set(edgeKey(at(edges, e * 2), at(edges, e * 2 + 1)), this.markOf(e));
     return marks;
   }
-  /** Makes the edges between two vertices as sharp and as creased as it says of them */
+  /** Marks the edges between two vertices as it says of them */
   markEdges(marks: Map<number, EdgeMark>): void {
     if (!marks.size) return;
-    const [edges, sharps, creases] = [this.edges, this.sharpEdge, this.crease];
+    const [edges, sharps, seams, creases] = [this.edges, this.sharpEdge, this.seam, this.crease];
     for (let e = 0; e < sharps.length; e++) {
       const mark = marks.get(edgeKey(at(edges, e * 2), at(edges, e * 2 + 1)));
-      if (mark) [sharps[e], creases[e]] = [mark.sharp, mark.crease];
+      if (mark) [sharps[e], seams[e], creases[e]] = [mark.sharp, mark.seam, mark.crease];
     }
   }
 
@@ -341,7 +374,7 @@ export class MeshData {
   /** Each vertex's normal: its faces' normals, or the custom ones of its corners, weighted by the angles there */
   vertexNormals(): Vec3[] {
     const { loopStart, loopVert, vertCount } = this;
-    const sum = new Float64Array(vertCount * 3);
+    const sum = new Float32Array(vertCount * 3);
     const used = new Uint8Array(vertCount);
     const own = this.hasCustomNormals ? customNormals(this) : undefined;
     for (let f = 0; f < loopStart.length; f++) {
@@ -352,12 +385,12 @@ export class MeshData {
         const v = loopVert[s + i] ?? 0;
         const w = weightAt(points, i);
         const n = own?.[s + i] ?? faceNormal;
-        for (let k = 0; k < 3; k++) sum[v * 3 + k] = (sum[v * 3 + k] ?? 0) + (n[k] ?? 0) * w;
+        for (let k = 0; k < 3; k++) sum[v * 3 + k] = (sum[v * 3 + k] ?? 0) + f32((n[k] ?? 0) * w);
         used[v] = 1;
       }
     }
     // A vertex with no face takes its position's direction, as Blender does
-    return Array.from({ length: vertCount }, (_, v) => normalize(used[v] ? [sum[v * 3] ?? 0, sum[v * 3 + 1] ?? 0, sum[v * 3 + 2] ?? 0] : this.vert(v)));
+    return Array.from({ length: vertCount }, (_, v) => over32(used[v] ? [sum[v * 3] ?? 0, sum[v * 3 + 1] ?? 0, sum[v * 3 + 2] ?? 0] : this.vert(v)));
   }
 
   /** The corners at each vertex, two numbers for each: a face and which of its corners */
@@ -371,9 +404,9 @@ export class MeshData {
     let sum: Vec3 = [0, 0, 0];
     for (let k = 0; k < corners.length; k += 2) {
       const points = this.facePoints(at(corners, k));
-      sum = add(sum, scale(shadedNormal(points), weightAt(points, at(corners, k + 1))));
+      sum = f32v(add(sum, f32v(scale(shadedNormal(points), weightAt(points, at(corners, k + 1))))));
     }
-    return normalize(corners.length ? sum : this.vert(v));
+    return over32(corners.length ? sum : this.vert(v));
   }
 
   /** The normal of each corner: the custom ones, or those of the shading */
@@ -506,6 +539,10 @@ export class MeshData {
         k.co = together(k.co, src?.co ?? moved.shapes[0]?.co ?? moved.co);
       }
     }
+    if (this.hide || other.hide) {
+      const [a, b] = [this.hide ?? this.flags(false), other.hide ?? other.flags(false)];
+      this.hide = { vert: [...a.vert, ...b.vert], edge: [...a.edge, ...b.edge], face: [...a.face, ...b.face] };
+    }
     const base = this.vertCount;
     const loopBase = this.loopCount;
     // Custom normals join too: the mesh without them gives its own
@@ -521,6 +558,7 @@ export class MeshData {
     }
     this.columns.edges.add(other.edges.map((v) => v + base));
     this.columns.sharpEdge.add(other.sharpEdge);
+    this.columns.seam.add(other.seam);
     this.columns.crease.add(other.crease);
     this.columns.sharpFace.add(other.sharpFace);
     this.columns.loopStart.add(other.loopStart.map((l) => l + loopBase));

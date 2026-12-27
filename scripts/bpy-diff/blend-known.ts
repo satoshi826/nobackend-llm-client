@@ -30,7 +30,7 @@ export const ROUND: Known[] = [
   { what: /\/collections(_all)?:/, why: 'bpy has no collections of bones' },
   { what: /\/(bbone_[xz]|custom_shape_scale_xyz|use_custom_shape_bone_size|relation_line_position|show_in_front):/, why: 'How bones are drawn in Blender’s window' },
   { what: /\/pose\/bones\/\d+\/child:/, why: 'Blender sets it when it first works a pose out; the evaluated bones are the same' },
-  { what: /^curves:.*\/(point_count_v|order_v|weight_softbody|points\/\d+\/select):/, why: 'Not in bpy, and not in the shape of the curve' },
+  { what: /^curves:.*\/(point_count_v|order_v|resolution_v|weight_softbody|points\/\d+\/select):/, why: 'Not in bpy, and not in the shape of the curve' },
   { what: /^meshes:.*\/attribute position: added, \["POINT","FLOAT_VECTOR",\[\]\]/, why: 'A mesh without vertices has places for none, or none, by how it was made' },
   { in: ['45', '90', '95', ...Array.from({ length: 9 }, (_, i) => `${134 + i}`), '145', '202'], what: /^images:|Texture: /, why: 'An image Blender generates anew, having saved no pixels of it, is written with those pixels as its file' },
   { in: ['62'], what: /\/mesh\/uv:/, why: 'No UV map is the one to render: bpy takes the first' },
@@ -41,4 +41,5 @@ export const ROUND: Known[] = [
   { in: ['119'], what: /custom_normals?:/, why: 'Custom normals of a mesh without faces, which are none' },
   { in: ['174'], what: /\/modifiers\/\d+\/seed: 1, not 0/, why: 'A new Build has a seed below the least there is, which does nothing until it is random' },
   { in: ['geometry-40'], what: /^node_groups:compares\/nodes\/\d+\/operation: "", /, why: 'Set to what Blender itself has no name for' },
+  { in: ['geometry-93'], what: /^node_groups:[^/]*\/nodes\/\d+\/(paired_output\/)?outputs\/\d+\/default_value: "", not "A"$/, why: 'What a menu that a node gives holds in itself, which nothing reads: we write that nothing is chosen' },
 ];

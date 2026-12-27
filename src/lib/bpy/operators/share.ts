@@ -1,5 +1,5 @@
 // bpy.ops.object: what several objects share, made one's own or given from the active object to the others
-import { copyInto, dataType, isSurfaced, Obj, type Material } from '../scene';
+import { copyInto, dataType, FONTS_OF_TEXT, isSurfaced, Obj, TextCurve, type Material } from '../scene';
 import { copied } from './duplicate';
 import { FINISHED, pollFailed, type OpFn } from './operator';
 
@@ -40,12 +40,13 @@ export const SHARE_OPS: Record<string, OpFn> = {
     const { blend } = s;
     const from = blend.viewLayer.active;
     if (!from || blend.mode !== 'OBJECT') throw pollFailed(a.op);
-    const type = a.enum('type', ['OBDATA', 'MATERIAL', 'ANIMATION', 'GROUPS', 'DUPLICOLLECTION', 'FONTS', 'MODIFIERS', 'CONSTRAINTS', 'EFFECTS', 'LIGHT_LINKING', 'SHADOW_LINKING'], 'OBDATA', ['OBDATA', 'MATERIAL', 'ANIMATION', 'MODIFIERS']);
+    const type = a.enum('type', ['OBDATA', 'MATERIAL', 'ANIMATION', 'GROUPS', 'DUPLICOLLECTION', 'FONTS', 'MODIFIERS', 'CONSTRAINTS', 'EFFECTS', 'LIGHT_LINKING', 'SHADOW_LINKING'], 'OBDATA', ['OBDATA', 'MATERIAL', 'ANIMATION', 'FONTS', 'MODIFIERS']);
     for (const o of blend.selectedObjects()) {
       if (o === from) continue;
       const alike = o.data && from.data && dataType(o.data) === dataType(from.data);
       if (type === 'OBDATA' && alike) o.data = from.data;
       if (type === 'MATERIAL') setSlots(o, Array.from({ length: from.slotCount }, (_, i) => from.slotMaterialAt(i)));
+      if (type === 'FONTS' && o.data instanceof TextCurve && from.data instanceof TextCurve) for (const k of FONTS_OF_TEXT) o.data[k] = from.data[k];
       const copy = copyInto(from, new Obj(null));
       if (type === 'ANIMATION') o.animation = copy.animation;
       if (type === 'MODIFIERS' && alike) {

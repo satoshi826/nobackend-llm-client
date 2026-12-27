@@ -157,3 +157,20 @@ it('tells the app that the keys cannot be read, instead of leaving it without an
   expect(await answer).toEqual({ type: 'unreadable' });
   port1.close();
 });
+
+it('answers only the app: not a page of another origin, nor a sandboxed frame, whose origin is null', async () => {
+  await open('view=transport');
+  const answers = (origin: string) => {
+    const { port1, port2 } = new MessageChannel();
+    const heard = vi.fn();
+    port1.onmessage = heard;
+    dispatchEvent(new MessageEvent('message', { data: { type: 'connect', protocol: VAULT_PROTOCOL }, origin, ports: [port2] }));
+    port1.postMessage({ type: 'status' });
+    return { heard, close: () => port1.close() };
+  };
+  const others = ['https://evil.example', 'null', `${location.origin}.evil.example`].map(answers);
+  const app = answers(location.origin);
+  await vi.waitFor(() => expect(app.heard).toHaveBeenCalled());
+  for (const o of others) expect(o.heard).not.toHaveBeenCalled();
+  for (const o of [app, ...others]) o.close();
+});

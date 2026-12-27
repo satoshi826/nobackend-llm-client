@@ -1,12 +1,12 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it, vi } from 'vitest';
 import { allowedHosts, handle } from './core';
-import { keyedFetch, label, refusal } from './store';
+import { keyedFetch, label, refusal, remove, saveKey } from './store';
 import { t } from './messages';
 import { ACCOUNTS } from '../src/lib/keys/accounts';
 import { formatList } from '../src/lib/i18n';
 import { LOOPBACK_HOSTS } from '../src/lib/providers/loopback';
-import { parseToVault, type FromVault, type ToVault } from '../src/lib/vault/protocol';
+import { parseToVault, PASSTHROUGH_HEADERS, type FromVault, type ToVault } from '../src/lib/vault/protocol';
 
 const req = (over: Partial<{ providerId: string; url: string }> = {}): ToVault & { type: 'fetch' } => ({
   type: 'fetch',
@@ -59,6 +59,36 @@ describe('key vault: web search services', () => {
   });
 });
 
+
+describe('a request with a key', () => {
+  it('follows no redirect, sends no cookie and no address of the app, and is not kept in the HTTP cache', async () => {
+    const fetched = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}'));
+    try {
+      // Whatever the app asks for
+      await keyedFetch('groq', 'https://api.groq.com/openai/v1/models', { redirect: 'follow', credentials: 'include', referrerPolicy: 'unsafe-url', cache: 'force-cache' }, 'gsk');
+      expect(fetched.mock.calls[0]?.[1]).toMatchObject({ redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' });
+    } finally {
+      fetched.mockRestore();
+    }
+  });
+
+  it('gives the app only the headers of the answer it has a use for', async () => {
+    const headers = { 'content-type': 'application/json', 'x-request-id': 'r', 'set-cookie': 's=1', 'x-api-key': 'gsk', authorization: 'Bearer gsk' };
+    const fetched = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { headers }));
+    try {
+      await saveKey('groq', 'gsk');
+      const out: FromVault[] = [];
+      await handle(req({ providerId: 'groq', url: 'https://api.groq.com/openai/v1/chat/completions' }), (m) => out.push(m));
+      const head = out.find((m) => m.type === 'head');
+      const passed: readonly string[] = PASSTHROUGH_HEADERS;
+      expect(head?.headers.map(([k]) => k)).toEqual(Object.keys(headers).filter((k) => passed.includes(k)));
+      expect(JSON.stringify(out)).not.toContain('gsk');
+    } finally {
+      fetched.mockRestore();
+      await remove('groq');
+    }
+  });
+});
 
 describe('keyed fetch uses the provider key header', () => {
   it('Anthropic gets x-api-key, others Bearer; app-supplied auth headers are dropped', async () => {

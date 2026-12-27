@@ -18,6 +18,7 @@
     "vault/**/*.test.ts",
     "fetch/**/*.test.ts",
     "sandbox/**/*.test.ts",
+    "sw/**/*.test.ts",
     "scripts/**/*.ts",
     "cli/*.ts",
     "cli/e2e/*.ts",

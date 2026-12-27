@@ -37,10 +37,16 @@ export const angle = (a: Vec3, b: Vec3): number => {
  * it, with the cubic of OpenImageIO's fast_acos (up to 0.00005 off)
  */
 export const cornerWeight = (a: Vec3, b: Vec3): number => {
-  const d = dot(normalize(a), normalize(b));
-  const m = Math.min(1, Math.abs(d));
-  const w = Math.sqrt(1 - m) * (1.5707963267 + m * (-0.213300989 + m * (0.077980478 + m * -0.02164095)));
-  return d < 0 ? Math.PI - w : w;
+  const d = dot32(over32(a), over32(b));
+  const m = Math.abs(d) < 1 ? f32(1 - f32(1 - Math.abs(d))) : 1;
+  const w = f32(f32(Math.sqrt(f32(1 - m))) * f32(f32(1.5707963267) + f32(m * f32(f32(-0.213300989) + f32(m * f32(f32(0.077980478) + f32(m * f32(-0.02164095))))))));
+  return d < 0 ? f32(f32(Math.PI) - w) : w;
+};
+/** A vector in 32 bits over its length; unit32 gives it times one over its length, which rounds otherwise */
+export const over32 = (v: Vec3): Vec3 => {
+  const a: Vec3 = [f32(v[0]), f32(v[1]), f32(v[2])];
+  const l = f32(Math.sqrt(square(a)));
+  return l > 1e-35 ? [f32(a[0] / l), f32(a[1] / l), f32(a[2] / l)] : [0, 0, 0];
 };
 
 /** 32-bit vectors' dot product */

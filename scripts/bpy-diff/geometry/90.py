@@ -58,3 +58,4 @@ def folded(n, x, y, seed):
 
 case("folded", lambda n: folded(n, 24, 20, 167))
 case("folded larger", lambda n: folded(n, 31, 25, 763))
+case("folded 70 58", lambda n: folded(n, 70, 58, 0))

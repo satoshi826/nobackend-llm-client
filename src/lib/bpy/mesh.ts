@@ -3,7 +3,7 @@
 import { domainSize, fitted, isOwn, SIZES, type Attribute } from './attributes';
 import type { ColorAttribute } from './colors';
 import { Column, FLAGS, FLOATS, INTS, UvLayer } from './columns';
-import { add, angle32, at, cornerWeight, det3, dot32, f32, normalize, normalMatrix, newell, polygonCenter, polygonNormal, scale, sub, transformDir, transformPoint, unit32, type Mat4, type Vec3 } from './math';
+import { add, angle32, at, cornerWeight, det3, dot32, f32, f32v, normalize, normalMatrix, newell, over32, polygonCenter, polygonNormal, scale, sub, transformDir, transformPoint, unit32, type Mat4, type Vec3 } from './math';
 import { customNormals, shadedNormals } from './normals';
 import { Edges } from './rows';
 import type { Material } from './scene';
@@ -341,7 +341,7 @@ export class MeshData {
   /** Each vertex's normal: its faces' normals, or the custom ones of its corners, weighted by the angles there */
   vertexNormals(): Vec3[] {
     const { loopStart, loopVert, vertCount } = this;
-    const sum = new Float64Array(vertCount * 3);
+    const sum = new Float32Array(vertCount * 3);
     const used = new Uint8Array(vertCount);
     const own = this.hasCustomNormals ? customNormals(this) : undefined;
     for (let f = 0; f < loopStart.length; f++) {
@@ -352,12 +352,12 @@ export class MeshData {
         const v = loopVert[s + i] ?? 0;
         const w = weightAt(points, i);
         const n = own?.[s + i] ?? faceNormal;
-        for (let k = 0; k < 3; k++) sum[v * 3 + k] = (sum[v * 3 + k] ?? 0) + (n[k] ?? 0) * w;
+        for (let k = 0; k < 3; k++) sum[v * 3 + k] = (sum[v * 3 + k] ?? 0) + f32((n[k] ?? 0) * w);
         used[v] = 1;
       }
     }
     // A vertex with no face takes its position's direction, as Blender does
-    return Array.from({ length: vertCount }, (_, v) => normalize(used[v] ? [sum[v * 3] ?? 0, sum[v * 3 + 1] ?? 0, sum[v * 3 + 2] ?? 0] : this.vert(v)));
+    return Array.from({ length: vertCount }, (_, v) => over32(used[v] ? [sum[v * 3] ?? 0, sum[v * 3 + 1] ?? 0, sum[v * 3 + 2] ?? 0] : this.vert(v)));
   }
 
   /** The corners at each vertex, two numbers for each: a face and which of its corners */
@@ -371,9 +371,9 @@ export class MeshData {
     let sum: Vec3 = [0, 0, 0];
     for (let k = 0; k < corners.length; k += 2) {
       const points = this.facePoints(at(corners, k));
-      sum = add(sum, scale(shadedNormal(points), weightAt(points, at(corners, k + 1))));
+      sum = f32v(add(sum, f32v(scale(shadedNormal(points), weightAt(points, at(corners, k + 1))))));
     }
-    return normalize(corners.length ? sum : this.vert(v));
+    return over32(corners.length ? sum : this.vert(v));
   }
 
   /** The normal of each corner: the custom ones, or those of the shading */

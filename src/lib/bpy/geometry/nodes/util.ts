@@ -1,10 +1,11 @@
 // What many nodes do: change a copy of each part of a geometry, and put a field's values on the elements
 import { at } from '../../math';
 import { keptColor } from '../../colors';
-import { attrOn, convert, ctxOf, pick, type Field } from '../field';
+import { attrOn, convert, ctxOf, Field, pick, type Ctx } from '../field';
 import type { NodeCall } from '../node';
-import { blank, joinInstances } from '../ops';
-import { Geo, Instances, sizeOf, WIDTH, writeAttr, type Attr, type Comp, type Domain, type Kind } from '../set';
+import { unsupported } from '../../scene';
+import { adapted, adaptedCurve, blank, joinInstances } from '../ops';
+import { domainsOf, Geo, Instances, sizeOf, WIDTH, writeAttr, type Attr, type Comp, type Domain, type Kind, type Row } from '../set';
 
 /** A geometry with each of its parts copied and changed; kinds: only those parts */
 export function changed(g: Geo, change: (c: Comp) => void, kinds?: Comp['k'][]): Geo {
@@ -50,3 +51,22 @@ export function store(c: Comp, name: string, t: Kind, domain: Domain, value: Fie
 }
 
 export { blank, taken } from '../ops';
+
+const DOMAINS: Domain[] = ['POINT', 'EDGE', 'FACE', 'CORNER', 'CURVE', 'INSTANCE'];
+/** The domain a node is set to */
+export function domainOf(c: NodeCall): Domain {
+  const d = DOMAINS.find((x) => x === c.prop('domain'));
+  if (!d) throw unsupported(`The geometry node "${c.node.name}" with domain = '${c.prop('domain')}'`, `Use one of ${DOMAINS.join(', ')}.`);
+  return d;
+}
+
+/** A field worked out on a domain of the part it is read on, then given to the domain it is read on */
+export const onDomain = (t: Kind, domain: Domain, work: (ctx: Ctx, comp: Comp) => Row): Field =>
+  new Field(t, (ctx) => {
+    const { comp } = ctx;
+    ctx.missed ||= !comp;
+    if (!comp || !domainsOf(comp).includes(domain)) return { t, n: 1, a: blank(t, 1) };
+    const a = work(ctx.domain === domain ? ctx : ctxOf(comp, domain), comp);
+    const attr = { t, domain, a };
+    return { t, n: ctx.n, a: comp.k === 'MESH' ? adapted(comp.mesh.me, attr, ctx.domain) : comp.k === 'CURVE' ? adaptedCurve(comp.curves, attr, ctx.domain) : a };
+  });

@@ -22,7 +22,17 @@ export interface Constraint {
   settings: Map<string, unknown>;
   /** What of its target Child Of takes as no move */
   inverse?: Mat4;
+  /** The bones that carry the owner of an Armature constraint */
+  targets?: ConstraintTarget[];
 }
+export interface ConstraintTarget {
+  target: Obj | null;
+  subtarget: string;
+  weight: number;
+}
+/** Whether there are bones to carry the owner, and each is one of an armature */
+export const carries = (targets: readonly ConstraintTarget[]): boolean =>
+  targets.length > 0 && targets.every(({ target, subtarget }) => !!target?.data && 'bones' in target.data && target.data.bones.some((b) => b.name === subtarget));
 
 export const CONSTRAINT_RNA = settingsRna(RNA);
 
@@ -121,6 +131,8 @@ export interface Task {
   order: string;
   on: (name: string) => boolean;
   num: (name: string) => number;
+  /** What the bones that carry it make of its place in the world */
+  carry: Mat4 | undefined;
 }
 
 /**
@@ -240,6 +252,7 @@ const SOLVE: Partial<Record<string, (t: Task) => Mat4>> = {
     const turn = keep === 'SWING_Y' ? mul(shortest(normalize(column(m, 1)), y), turnOf(m)) : keep === 'PLANE_X' ? axes(1, y, 0, across(x, y)) : axes(1, y, 2, across(z, y));
     return placed(turn, each((i) => at(sizes(m), i) * at(wide, i)), origin(m));
   },
+  ARMATURE: ({ m, carry }) => (carry ? mul(carry, m) : m),
   TRANSFORM: transformation,
   CLAMP_TO: clampTo,
   SHRINKWRAP: fromHanded,
@@ -415,7 +428,7 @@ const limits = (v: Vec3, on: Task['on'], num: Task['num']): Vec3 =>
 
 /** Those that are worked out here (IK in ik.ts, Spline IK in constraint-spline.ts); others are kept as they are in a file */
 export const SOLVED = ['IK', 'SPLINE_IK', ...Object.keys(SOLVE)];
-const NO_TARGET = new Set(['LIMIT_LOCATION', 'LIMIT_ROTATION', 'LIMIT_SCALE', 'PIVOT', 'MAINTAIN_VOLUME', 'ACTION']);
+const NO_TARGET = new Set(['LIMIT_LOCATION', 'LIMIT_ROTATION', 'LIMIT_SCALE', 'PIVOT', 'MAINTAIN_VOLUME', 'ACTION', 'ARMATURE']);
 
 /** Keeps what a constraint takes from where its target first is: Stretch To its length, Limit Distance its distance, Child Of the place it counts from */
 export function settleConstraint(c: Constraint, owner: Stand, target: Stand): void {
@@ -440,7 +453,7 @@ const orderOf = ({ settings }: Constraint, owner: Stand): string => {
 };
 
 /** Where a constraint puts its owner in the world. A target it needs and has not leaves it where it is */
-export function constrain(c: Constraint, owner: Stand, target: Stand | undefined): Mat4 {
+export function constrain(c: Constraint, owner: Stand, target: Stand | undefined, carry?: Mat4): Mat4 {
   const solve = SOLVE[c.type];
   // A custom space that names no object stops the constraint, as in Blender
   const unnamed = !c.settings.get('space_object') && (c.ownerSpace === 'CUSTOM' || c.targetSpace === 'CUSTOM');
@@ -455,7 +468,8 @@ export function constrain(c: Constraint, owner: Stand, target: Stand | undefined
     aim: target,
     order: orderOf(c, owner),
     on: (name) => settings.get(name) === true,
-    num: (name) => Number(settings.get(name))
+    num: (name) => Number(settings.get(name)),
+    carry
   });
   // Child Of takes its owner in the space told, and puts it in the world
   return between(owner.world, c.type === 'CHILD_OF' ? to : mul(from, to), c.influence);

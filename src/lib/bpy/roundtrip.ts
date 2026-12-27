@@ -185,7 +185,7 @@ export function exportOp(s: Session, a: OpArgs): string[] {
 }
 
 /** What a constraint that is on looks at */
-const followed = (c: Constraint): Obj[] => (c.mute || !c.influence ? [] : ['target', 'pole_target'].flatMap((k) => (c.settings.get(k) instanceof Obj ? [c.settings.get(k)] : [])).filter((x) => x instanceof Obj));
+const followed = (c: Constraint): Obj[] => (c.mute || !c.influence ? [] : ['target', 'pole_target'].flatMap((k) => (c.settings.get(k) instanceof Obj ? [c.settings.get(k)] : [])).concat(c.targets?.map((t) => t.target) ?? []).filter((x) => x instanceof Obj));
 /** Whether keys move an object, or what it hangs on or follows */
 const goes = (o: Animated, seen = new Set<Animated>()): boolean => {
   if (seen.has(o)) return false;

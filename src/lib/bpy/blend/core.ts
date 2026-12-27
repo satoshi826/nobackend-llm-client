@@ -5,7 +5,7 @@ export { SELECT_MODES, type SelectMode } from '../bmesh';
 export { boneLength, childrenOf, newBone, parentOf, posedMatrix, restMatrix, type Bone, type PoseBone } from '../bones';
 export { keptColor, toLinear, toSrgb } from '../colors';
 export { UvLayer } from '../columns';
-export { CONSTRAINT_RNA, type Constraint } from '../constraints';
+export { carries, CONSTRAINT_RNA, type Constraint, type ConstraintTarget } from '../constraints';
 export { AMPLITUDE, BACK, PERIOD } from '../easing';
 export { handlesOf, handleType } from '../fcurve';
 export { FMODIFIER_RNA } from '../fmodifiers';

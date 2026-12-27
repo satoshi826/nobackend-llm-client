@@ -629,6 +629,11 @@ class Constraint(bpy_struct):
     __slots__ = ()
 
 
+class ArmatureConstraint(Constraint):
+    __slots__ = ()
+    _colls = ("targets",)
+
+
 class HookModifier(bpy_struct):
     __slots__ = ()
     _methods = ("vertex_indices_set",)
@@ -1040,6 +1045,7 @@ TYPES = {
 }
 for _t in ("Kinematic", "CopyLocation", "CopyRotation", "CopyScale", "CopyTransforms", "LimitLocation", "LimitRotation", "LimitScale", "DampedTrack", "TrackTo", "LockedTrack", "StretchTo", "ChildOf", "FollowPath", "LimitDistance", "Floor", "Transform", "MaintainVolume", "ClampTo", "Pivot", "Shrinkwrap", "Action", "SplineIK"):
     TYPES[_t + "Constraint"] = Constraint
+TYPES["ArmatureConstraint"] = ArmatureConstraint
 # What has lists of elements: the first one brings in their classes (_bpy_elements.py)
 _WITH_ELEMENTS = ("Mesh", "MeshUVLoopLayer", "ColorAttribute", "ShapeKey")
 COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("Mesh", "attributes"): _Attributes, ("Mesh", "uv_layers"): _WithActive, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("AnimData", "drivers"): _Drivers, ("NodeTree", "nodes"): _Nodes, ("NodeGroup", "nodes"): _Nodes, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}

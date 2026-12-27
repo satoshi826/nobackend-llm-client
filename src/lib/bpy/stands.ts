@@ -3,7 +3,8 @@
 import { atRest, boneLength, parentOf, posedMatrix, poseMatrix, restMatrix, type Bone } from './bones';
 import { alongCurve } from './constraint-spline';
 import { evalNotes } from './eval-notes';
-import { constrain, settleConstraint, turnOf, type Constraint, type Stand } from './constraints';
+import { carried, inEnvelope, type Carrier } from './deform';
+import { constrain, settleConstraint, turnOf, type Constraint, type ConstraintTarget, type Stand } from './constraints';
 import { reach, type Joint, type Reach, type Turned } from './ik';
 import { at, cross, identity, invert, matToQuat, mul, normalize, quatToMat, scale, sub, transformPoint, translation, type Mat4, type Quat, type Vec3 } from './math';
 import type { MeshData } from './mesh';
@@ -81,7 +82,7 @@ export function worldOf(o: Obj): Mat4 {
   const all = constraintsOf(o).filter(works);
   if (!all.length) return bareWorld(o);
   const bare = () => bareWorld(o);
-  return once(o, OBJECT, () => all.reduce((world, c) => constrain(c, spaced(c, standOf(o, world)), targetOf(c, o)), bare()), bare);
+  return once(o, OBJECT, () => all.reduce((world, c) => constrained(c, o, standOf(o, world)), bare()), bare);
 }
 const standOf = (o: Obj, world: Mat4): Stand => ({
   obj: o,
@@ -120,6 +121,25 @@ function targetOf(c: Constraint, owner: Obj, by = ''): Stand | undefined {
   const bone = armature.bones.find((b) => b.name === name);
   return bone && spaced(c, boneStand(o, armature, bone, posedAt(o, armature, bone), () => posedFrom(o, armature, bone)));
 }
+const constrained = (c: Constraint, o: Obj, at: Stand): Mat4 => {
+  const stand = spaced(c, at);
+  return constrain(c, stand, targetOf(c, o), c.targets && carryOf(c, c.targets, o, stand));
+};
+/** What the bones of an Armature constraint make of its owner's place. One that is not there leaves it without any */
+function carryOf(c: Constraint, targets: ConstraintTarget[], owner: Obj, stand: Stand): Mat4 | undefined {
+  // An envelope, and what keeps volumes, look at where a bone is without its pose, unless told to look at where it is now
+  const here = origin(stand.rest && c.settings.get('use_current_location') !== true ? mul(worldOf(owner), stand.rest) : mul(invert(stand.space(c.ownerSpace)), stand.world));
+  const all = targets.map(({ target: o, subtarget, weight }): Carrier | undefined => {
+    const a = o && armatureOf(o);
+    const bone = a?.bones.find((b) => b.name === subtarget);
+    if (!o || !a || !bone) return undefined;
+    const [place, rest] = [worldOf(o), restMatrix(bone)];
+    const back = invert(place);
+    const near = c.settings.get('use_bone_envelopes') === true ? inEnvelope(bone, transformPoint(back, here)) : 1;
+    return { weight: weight * near, rest: mul(place, rest), move: mul(mul(place, mul(posedAt(o, a, bone), invert(rest))), back) };
+  });
+  return all.every((x) => x !== undefined) ? carried(all, c.settings.get('use_deform_preserve_volume') === true ? here : undefined) : undefined;
+}
 const isObject = (v: unknown): v is Obj => typeof v === 'object' && v !== null && 'kind' in v && v.kind === 'objects';
 
 // Bones ---------------------------------------------------------------------------------------------------------------
@@ -155,7 +175,7 @@ function held(o: Obj, a: Armature, b: Bone, parentAt: Mat4 | undefined): Mat4 {
   const all = constraintsOf(o, b.id).filter((c) => works(c) && c.type !== 'IK');
   if (!all.length) return pose;
   const place = worldOf(o);
-  return mul(invert(place), all.reduce((world, c) => constrain(c, spaced(c, { ...boneStand(o, a, b, pose, () => from), world }), targetOf(c, o)), mul(place, pose)));
+  return mul(invert(place), all.reduce((world, c) => constrained(c, o, { ...boneStand(o, a, b, pose, () => from), world }), mul(place, pose)));
 }
 /** Where a bone stands, in its armature's space */
 export function posedAt(o: Obj, a: Armature, b: Bone): Mat4 {

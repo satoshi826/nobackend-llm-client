@@ -135,7 +135,7 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['EDGE_SPLIT', { fixed: {}, apply: edgeSplit }],
   [NODES, { fixed: {}, whole: true, apply: nodesModifier }],
   ['SKIN', { fixed: { branch_smoothing: 'Leave it 0; a Subdivision Surface modifier after the skin rounds the branches.' }, groups: 'none', apply: skin }],
-  ['ARMATURE', { fixed: { use_bone_envelopes: 'Give the vertices to groups named after the bones.', use_deform_preserve_volume: 'Leave it off: glTF has no such skinning.', use_multi_modifier: 'Use one Armature modifier.' }, whole: true, apply: deform }],
+  ['ARMATURE', { fixed: { use_multi_modifier: 'Use one Armature modifier.' }, whole: true, apply: deform }],
   ['WIREFRAME', { fixed: {}, apply: wireframe }],
   ['MASK', { fixed: { mode: 'Use VERTEX_GROUP with a group of the vertices to keep.', armature: 'Use VERTEX_GROUP with a group of the vertices to keep.' }, whole: true, apply: mask }],
   ['SCREW', { fixed: {}, colors: 'none', groups: 'none', apply: screw }],

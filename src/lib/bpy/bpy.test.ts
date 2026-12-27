@@ -2802,6 +2802,35 @@ result.append(state())`);
     expect(r).toEqual([[[0, -0.233, 0.555], [0, 0.2, 0.3], [1, 1, 1], [0.425, 0.82, -0.34, -0.176], names(1)], half, half]);
   });
 
+  test('the bones of an Armature constraint carry an object as much as each counts, also in a saved scene', () => {
+    const r = run(`${SCENE}
+import contextlib, io
+box.constraints.remove(hold)
+c = box.constraints.new('ARMATURE')
+for bone, weight in (('Thigh', 1), ('Shin', 3)):
+    t = c.targets.new()
+    t.target, t.subtarget, t.weight = rig, bone, weight
+c.targets[0].target = eye
+c.targets[0].weight = 0.5
+c.targets[0].driver_add('weight').driver.expression = '1'
+rig.data.bones['Shin'].name = 'Calf'
+def carried():
+    bpy.context.view_layer.update()
+    c = bpy.data.objects['Box'].constraints[0]
+    return [r(bpy.data.objects['Box'].matrix_world.translation), c.is_valid, [[t.target.name, t.subtarget, round(t.weight, 3)] for t in c.targets], bpy.data.objects['Box'].animation_data.drivers[0].data_path]
+result = [carried()]
+for path in ('/tmp/carried.gltf', '/tmp/carried.blend'):
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    result.append(carried())
+c = bpy.data.objects['Box'].constraints[0]
+d = bpy.data.objects['Box'].constraints.copy(c)
+c.targets.remove(c.targets[0])
+result += [len(c.targets), len(d.targets)]`);
+    const now = [[1, 0.455, 1.162], true, [['Rig', 'Thigh', 1], ['Rig', 'Calf', 1]], 'constraints["Armature"].targets[0].weight'];
+    expect(r).toEqual([now, now, now, 1, 2]);
+  });
+
   test('what is left out names what to use, and what has gone says so', () => {
     const r = run(`${SCENE}
 def error(f):
@@ -2813,7 +2842,7 @@ ball = add('Ball', bpy.data.meshes.new('Ball'))
 ball.vertex_groups.new(name='Top')
 hold.target = ball
 result = [
-    error(lambda: box.constraints.new('ARMATURE')),
+    error(lambda: box.constraints.new('GEOMETRY_ATTRIBUTE')),
     error(lambda: box.constraints.new('IK')),
     error(lambda: setattr(hold, 'subtarget', 'Top')),
     error(lambda: setattr(ik, 'ik_type', 'DISTANCE')),
@@ -2822,7 +2851,7 @@ result = [
 shin.constraints.remove(ik)
 result += [error(lambda: ik.influence), len(shin.constraints)]`);
     expect(r).toEqual([
-      expect.stringMatching(/^NotImplementedError: Constraint 'ARMATURE' is not supported .*COPY_LOCATION/),
+      expect.stringMatching(/^NotImplementedError: Constraint 'GEOMETRY_ATTRIBUTE' is not supported .*COPY_LOCATION/),
       expect.stringMatching(/^NotImplementedError: An 'IK' constraint on an object .*pose\.bones/),
       expect.stringMatching(/^NotImplementedError: .*vertex group.*Add an empty/),
       expect.stringMatching(/^NotImplementedError: .*ik_type/),

@@ -4,7 +4,7 @@ import '../constraint-action';
 import '../constraint-shrinkwrap';
 import { renamePaths } from '../animation';
 import { bonePath, constraintPath } from '../held';
-import { CONSTRAINT_RNA, SOLVED, type Constraint } from '../constraints';
+import { carries, CONSTRAINT_RNA, SOLVED, type Constraint, type ConstraintTarget } from '../constraints';
 import { identity, type Mat4 } from '../math';
 import { isBlenderConstraint, titled } from '../rna';
 import { Action, Armature, BpyError, Curve, Mesh, numbered, Obj, unsupported, type ActionSlot } from '../scene';
@@ -114,7 +114,7 @@ function constraintProps(type: string): Props<Constraint> {
       set: (o, v, p) => void o.settings.set('space_object', pointer(v, Obj, 'Object', p.what))
     },
     space_subtarget: { get: (o) => o.settings.get('space_subtarget') ?? '', set: (o, v, p) => void o.settings.set('space_subtarget', str(v, p.what)) },
-    is_valid: { get: (o) => !('target' in (CONSTRAINT_RNA[type] ?? {})) || o.settings.get('target') instanceof Obj },
+    is_valid: { get: (o) => (o.targets ? carries(o.targets) : !('target' in (CONSTRAINT_RNA[type] ?? {})) || o.settings.get('target') instanceof Obj) },
     show_expanded: fixed(true, bool),
     is_override_data: { get: () => false }
   };
@@ -165,9 +165,43 @@ function constraintProps(type: string): Props<Constraint> {
     ])
   );
 }
-export const constraintStructs: Record<string, Struct<Constraint>> = Object.fromEntries(
-  Object.keys(CONSTRAINT_RNA).map((type) => [classOf(type), { props: constraintProps(type) }])
-);
+const targetsOf = (o: Constraint, p: Place): List => {
+  const all = o.targets ?? [];
+  const ref = (t: ConstraintTarget) => p.s.ref(t, 'ConstraintTargetBone');
+  return objects(all, ref, undefined, {
+    new: (a) => {
+      if (a.length) throw new BpyError('TypeError', `ArmatureConstraintTargets.new(): takes at most 0 arguments, got ${a.length}`);
+      const t = { target: null, subtarget: '', weight: 1 };
+      all.push(t);
+      return ref(t);
+    },
+    remove: (a) => {
+      const i = all.findIndex((t) => t === a[0]);
+      if (i < 0) throw new BpyError('RuntimeError', 'Error: Target is not in the constraint target list');
+      all.splice(i, 1);
+    },
+    clear: () => void all.splice(0)
+  });
+};
+export const constraintStructs: Record<string, Struct<Constraint> | Struct<ConstraintTarget>> = {
+  ...Object.fromEntries(Object.keys(CONSTRAINT_RNA).map((type) => [classOf(type), { props: constraintProps(type), ...(type === 'ARMATURE' && { lists: { targets: targetsOf } }) } satisfies Struct<Constraint>])),
+  ConstraintTargetBone: {
+    props: {
+      // Blender takes no notice of what is no armature, nor of the bone the constraint is on
+      target: { get: (o, p) => p.s.id(o.target), set: (o, v, p) => {
+        const to = pointer(v, Obj, 'Object', p.what);
+        if (!to || to.data instanceof Armature) o.target = to;
+      } },
+      subtarget: { get: (o) => o.subtarget, set: (o, v, p) => {
+        const name = str(v, p.what);
+        const owner = p.s.blend.objects.find((x) => x.constraints.some((c) => c.targets?.includes(o)));
+        const bone = owner?.constraints.find((c) => c.targets?.includes(o))?.bone;
+        if (!owner || bone === undefined || o.target !== owner || boneName(owner, bone) !== name) o.subtarget = name;
+      } },
+      weight: float('weight', 0, 1)
+    }
+  } satisfies Struct<ConstraintTarget>
+};
 
 /** Adds a constraint of this type to an object, or to a bone it poses */
 export function newConstraint(o: Obj, type: string, bone?: number): Constraint {
@@ -178,7 +212,7 @@ export function newConstraint(o: Obj, type: string, bone?: number): Constraint {
   }
   if ((type === 'IK' || type === 'SPLINE_IK') && bone === undefined) throw unsupported(`An '${type}' constraint on an object`, `Add it to a posed bone: obj.pose.bones[name].constraints.new("${type}").`);
   // On a bone Blender's limits and turns start from the pose, on an object from the world
-  const c: Constraint = { name: '', type, ...(bone !== undefined && { bone }), mute: false, influence: 1, ownerSpace: bone !== undefined && type === 'CHILD_OF' ? 'POSE' : 'WORLD', targetSpace: 'WORLD', settings: defaultSettings(CONSTRAINT_RNA[type]) };
+  const c: Constraint = { name: '', type, ...(bone !== undefined && { bone }), mute: false, influence: 1, ownerSpace: bone !== undefined && type === 'CHILD_OF' ? 'POSE' : 'WORLD', targetSpace: 'WORLD', settings: defaultSettings(CONSTRAINT_RNA[type]), ...(type === 'ARMATURE' && { targets: [] }) };
   if (type === 'ACTION' && bone !== undefined) {
     c.ownerSpace = 'LOCAL';
     c.settings.set('mix_mode', 'BEFORE_SPLIT');
@@ -219,7 +253,7 @@ export function constraintList(o: Obj, p: Place, bone?: number): List {
     },
     copy: (a, raw) => {
       const c = mine(a[0], raw[0], 'copy');
-      const made = { ...c, settings: new Map(c.settings), ...(c.inverse && { inverse: [...c.inverse] satisfies Mat4 }), name: numbered(c.name, (n) => all.some((x) => x.name === n)) };
+      const made = { ...c, settings: new Map(c.settings), ...(c.inverse && { inverse: [...c.inverse] satisfies Mat4 }), ...(c.targets && { targets: c.targets.map((t) => ({ ...t })) }), name: numbered(c.name, (n) => all.some((x) => x.name === n)) };
       o.constraints.push(made);
       return ref(made);
     },

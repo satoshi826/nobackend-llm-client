@@ -23,6 +23,7 @@ export function renameBone(blend: Blend, a: Armature, bone: Bone, name: string):
     for (const o of blend.objects) {
       if (o.parent === rig && o.parentBone === old) o.parentBone = free;
       for (const { settings } of o.constraints) for (const by of ['', 'pole_']) if (settings.get(`${by}target`) === rig && settings.get(`${by}subtarget`) === old) settings.set(`${by}subtarget`, free);
+      for (const t of o.constraints.flatMap((c) => c.targets ?? [])) if (t.target === rig && t.subtarget === old) t.subtarget = free;
       if (o.data instanceof Mesh && o.modifiers.some((m) => m.type === 'ARMATURE' && m.settings.get('object') === rig)) for (const g of o.data.data.groups) if (g.name === old) g.name = free;
     }
   }

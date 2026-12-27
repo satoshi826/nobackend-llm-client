@@ -1431,6 +1431,7 @@ export class Blend {
     for (const g of this.node_groups) for (const x of g.sockets) if (x.d === id) x.d = to;
     for (const o of this.objects) {
       for (const m of [...o.modifiers, ...o.constraints]) inMap(m.settings);
+      for (const t of o.constraints.flatMap((c) => c.targets ?? [])) t.target = swap(Obj, t.target);
       o.slotMaterial = o.slotMaterial.map((m) => swap(Material, m));
       o.instanceCollection = swap(Collection, o.instanceCollection);
       if (o.data === id && isObjectData(to)) o.data = to;

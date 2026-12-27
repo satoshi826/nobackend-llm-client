@@ -4,6 +4,9 @@ three.js 0.187 (MIT): written after its shaders and functions, with the same ste
 - iridescence (iridescence.ts, gpu/wgsl/bsdf.ts, gl/glsl/bsdf.ts), after iridescence_fragment.glsl.js
 - the Khronos PBR Neutral tone mapping (gpu/wgsl/present.ts, gl/shaders.ts), after tonemapping_pars_fragment.glsl.js,
   which names https://modelviewer.dev/examples/tone-mapping
+- the AgX and ACES filmic tone mappings (gpu/wgsl/present.ts), after the same file, which names
+  https://github.com/google/filament/pull/7236 and https://iolite-engine.com/blog_posts/minimal_agx_implementation
+  for AgX, and https://github.com/selfshadow/ltc_code/blob/master/webgl/shaders/ltc/ltc_blit.fs for ACES
 - the matrix of an Euler rotation and a texture's uv transform (extract.ts), after Matrix4.makeRotationFromEuler and
   Matrix3.setUvTransform
 - the falloff of point and spot lights with distance (punctual.ts, gpu/wgsl/lights.ts, gl/glsl/lights.ts), after

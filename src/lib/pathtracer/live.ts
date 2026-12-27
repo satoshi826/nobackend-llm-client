@@ -20,10 +20,14 @@ import { RR_START, SEED, type Picture } from './shot.ts';
  */
 export type DenoiseOn<B = GPUBuffer> = (noisy: { width: number; height: number; light: B; albedo: B; normal: B }) => Promise<B>;
 
-/** How a picture's light is shown: how many times it counts, and whether it is tone mapped (Khronos PBR Neutral) */
+/**
+ * How a picture's light is shown: how many times it counts, and whether it is tone mapped (Khronos PBR Neutral, or
+ * with `tone` AgX or ACES filmic in its place, as three.js has them)
+ */
 export interface Look {
   exposure: number;
   neutral: boolean;
+  tone?: 'agx' | 'aces';
 }
 
 export interface Live {

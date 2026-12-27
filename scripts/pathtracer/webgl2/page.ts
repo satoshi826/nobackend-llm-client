@@ -483,9 +483,11 @@ function choice(label: string, options: string[], chosen: string): HTMLSelectEle
 }
 
 async function byHand(): Promise<void> {
-  const scene = choice('Scene', SCENES, query.get('scene') ?? SCENES[0] ?? 'cornell');
+  // (where a finger points, a phone: a light scene first, at the size of its screen)
+  const phone = matchMedia('(pointer: coarse)').matches;
+  const scene = choice('Scene', SCENES, query.get('scene') ?? (phone ? SCENES.find((name) => name === 'gems') : undefined) ?? SCENES[0] ?? 'cornell');
   // (device: the size the picture is shown at on this screen, with fewer pixels where a finger points than where a mouse does)
-  const size = choice('Size', ['device', ...SIZES.map(([w, h]) => `${w}x${h}`)], query.get('size') ?? '640x360');
+  const size = choice('Size', ['device', ...SIZES.map(([w, h]) => `${w}x${h}`)], query.get('size') ?? (phone ? 'device' : '640x360'));
   const by = choice('Renderer', ['both', 'webgl2', 'webgpu'], query.get('by') ?? ('gpu' in navigator ? 'both' : 'webgl2'));
   const bands = choice('Draws a frame (WebGL2)', ['1', '4', '16'], query.get('bands') ?? '1');
   const turning = document.createElement('button');
@@ -501,7 +503,7 @@ async function byHand(): Promise<void> {
     });
   }
   const wide = Math.min(960, document.documentElement.clientWidth - 24);
-  const fit = pictureSize(wide, Math.round((wide * 9) / 16), devicePixelRatio, matchMedia('(pointer: coarse)').matches ? 640 * 360 : 1280 * 720);
+  const fit = pictureSize(wide, Math.round((wide * 9) / 16), devicePixelRatio, phone ? 640 * 360 : 1280 * 720);
   const [width, height] = size.value === 'device' ? [fit.width, fit.height] : size.value.split('x').map(Number);
   if (!width || !height) throw new Error('No such size');
   if (report) report.textContent = 'Making the scene ready…';
@@ -570,6 +572,18 @@ async function byHand(): Promise<void> {
     one.textContent = text;
     return one;
   };
+  // What to send back: a line for each scene tried, kept from one scene to the next
+  const send = document.querySelector('#send');
+  const copy = document.querySelector('#copy');
+  const sent = (): string => Object.keys(localStorage).filter((key) => key.startsWith('webgl2:')).sort().map((key) => localStorage.getItem(key) ?? '').join('\n');
+  copy?.addEventListener('click', () => {
+    if (!(send instanceof HTMLTextAreaElement)) return;
+    send.select();
+    // (a page that is not served securely has no clipboard to write to: the text stays selected for copying by hand)
+    navigator.clipboard?.writeText(send.value).catch(() => {});
+  });
+  const moved = new Map<string, number[]>();
+  const stood = new Map<string, number>();
   for (;;) {
     if (auto) yaw += 0.01;
     if (alter) change();
@@ -581,6 +595,9 @@ async function byHand(): Promise<void> {
       if (one.first === 0) one.first = took;
       else one.times.push(took);
       if (one.times.length > 30) one.times.shift();
+      if (samples === 0 && one.first !== took) moved.set(one.name, [...(moved.get(one.name) ?? []).slice(-60), took]);
+      // (the samples five seconds after the picture last moved)
+      if (samples > 0 && performance.now() - one.stoodAt >= 5000 && performance.now() - one.stoodAt < 6000) stood.set(one.name, samples);
       if (samples === 0) one.stoodAt = performance.now();
       // (the time a sample of the whole picture takes: from the frames that stand, which add samples to it)
       else if (samples > one.samples && one.samples > 0) one.each.push(took / (samples - one.samples));
@@ -596,6 +613,11 @@ async function byHand(): Promise<void> {
       })
     );
     if (report) report.textContent = `${scene.value}: ${triangles} triangles, ready in ${(ready / 1000).toFixed(2)} s; at most ${BOUNCES} bounces\n${navigator.userAgent}`;
+    localStorage.setItem(
+      `webgl2:${scene.value}`,
+      `${scene.value} ${width}x${height}, ready ${(ready / 1000).toFixed(1)} s | ${drawns.map((one) => `${one.name}: moving ${median(moved.get(one.name) ?? []).toFixed(0)} ms a frame; 5 s after a stop ${(stood.get(one.name) ?? 0).toFixed(0)} samples; first frame ${(one.first / 1000).toFixed(1)} s; ${one.drawn.note()}`).join(' | ')}`
+    );
+    if (send instanceof HTMLTextAreaElement && document.activeElement !== send) send.value = `${navigator.userAgent}\n${sent()}`;
     await frameShown();
   }
 }

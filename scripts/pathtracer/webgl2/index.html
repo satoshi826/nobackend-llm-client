@@ -38,6 +38,16 @@
         padding: 6px 10px;
         margin: 0 6px 6px 0;
       }
+      #guide {
+        margin: 0 0 12px;
+        padding-left: 1.4em;
+      }
+      textarea {
+        display: block;
+        width: 100%;
+        box-sizing: border-box;
+        font: 12px/1.4 ui-monospace, monospace;
+      }
       pre {
         white-space: pre-wrap;
         word-break: break-word;
@@ -47,10 +57,18 @@
     </style>
   </head>
   <body>
+    <ol id="guide" lang="ja">
+      <li>絵を指でドラッグして回す。回している間も絵が付いてくるか、指を離して5秒待つときれいになるかを見る。</li>
+      <li>Scene を gems、watch、dusk の順に変えて同じことをする（下にいくほど重い）。</li>
+      <li>絵が出ない、ページが落ちる・読み込み直される、「drawn by three.js」と出る場合は、そのシーン名を控える。</li>
+      <li>最後に「結果をコピー」を押し、下の枠の文字（試したシーンごとに1行）を送る。</li>
+    </ol>
     <div id="controls"></div>
     <div id="pictures"><canvas id="picture"></canvas><canvas id="beside"></canvas></div>
     <table id="table"></table>
     <pre id="report">Starting…</pre>
+    <button id="copy" lang="ja">結果をコピー</button>
+    <textarea id="send" readonly rows="6"></textarea>
     <script type="module" src="./page.ts"></script>
   </body>
 </html>

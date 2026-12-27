@@ -110,7 +110,7 @@ const guideRays = (camera: Camera): number => ((camera.lensRadius ?? 0) > 0 ? 1 
 /** The most samples the frames before count as: more, and what has changed since stays longer */
 export const CARRIED_MOST = 16;
 /** The samples of a picture that stands from which the frames before no longer count */
-export const STILL_AT = 32;
+export const STILL_AT = 16;
 /**
  * The part of the frames before that still counts in a picture that stands with so many samples of its own: less
  * soon. Their light is that of frames that moved, soft and without what a shiny floor shows; left in for long, the

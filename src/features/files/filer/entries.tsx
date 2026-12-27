@@ -41,15 +41,19 @@ export interface EntryApi {
 
 /**
  * Long press on touch screens starts selecting (there is no hover there to show the checks). consume() tells the
- * click that ends a long press not to open the item as well.
+ * click that ends a long press not to open the item as well. Only the finger that presses ends the press: a mouse
+ * resting on the entry sends events of its own whenever something moves under it.
  */
-function useLongPress(onLong: (el: HTMLElement, x: number, y: number) => void) {
+function useLongPress(onLong: (el: HTMLElement, down: PointerEvent) => void) {
   const timer = useRef(0);
-  const start = useRef<{ x: number; y: number } | null>(null);
+  const start = useRef<{ id: number; x: number; y: number } | null>(null);
   const fired = useRef(false);
   const cancel = () => {
     clearTimeout(timer.current);
     start.current = null;
+  };
+  const end = (e: PointerEvent) => {
+    if (e.pointerId === start.current?.id) cancel();
   };
   return {
     handlers: {
@@ -61,20 +65,21 @@ function useLongPress(onLong: (el: HTMLElement, x: number, y: number) => void) {
         if (!(el instanceof HTMLElement)) return;
         el.draggable = !touch;
         if (!touch) return;
-        start.current = { x: e.clientX, y: e.clientY };
+        cancel();
+        start.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
         timer.current = window.setTimeout(() => {
           fired.current = true;
           start.current = null;
           navigator.vibrate?.(10);
-          onLong(el, e.clientX, e.clientY);
+          onLong(el, e);
         }, 450);
       },
       onPointerMove: (e: PointerEvent) => {
-        if (start.current && Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) > 10) cancel();
+        if (start.current && Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) > 10) end(e);
       },
-      onPointerUp: cancel,
-      onPointerCancel: cancel,
-      onPointerLeave: cancel
+      onPointerUp: end,
+      onPointerCancel: end,
+      onPointerLeave: end
     },
     /** A long press already happened: the browser's own menu stays shut */
     pressed: () => fired.current || !!start.current,
@@ -91,9 +96,9 @@ function useLongPress(onLong: (el: HTMLElement, x: number, y: number) => void) {
  * click opens it, it can be dragged onto a folder, and a right click opens its menu (the browser's own otherwise)
  */
 function useEntry(key: string, api: EntryApi) {
-  const press = useLongPress((el, x, y) => {
+  const press = useLongPress((el, down) => {
     if (!api.picked(key)) api.toggle(key, false);
-    carry(el, x, y, () => api.dragKeys(key), api.dropInto);
+    carry(el, down, () => api.dragKeys(key), api.dropInto);
   });
   const [menu, setMenu] = useState(false);
   return {

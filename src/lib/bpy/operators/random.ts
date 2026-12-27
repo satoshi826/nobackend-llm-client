@@ -1,9 +1,7 @@
-/** Numbers from 0 up to 1 that look random, the same each time for one seed */
+/** The whole numbers below 2^31 of POSIX's lrand48, which Blender's operators draw from too */
 export function* randoms(seed: number): Generator<number, never> {
-  for (let state = seed; ; ) {
-    state = (state + 0x6d2b79f5) | 0;
-    let x = Math.imul(state ^ (state >>> 15), 1 | state);
-    x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
-    yield ((x ^ (x >>> 14)) >>> 0) / 2 ** 32;
+  for (let state = (BigInt(seed) << 16n) | 0x330en; ; ) {
+    state = (state * 0x5deece66dn + 0xbn) & 0xffffffffffffn;
+    yield Number(state >> 17n);
   }
 }

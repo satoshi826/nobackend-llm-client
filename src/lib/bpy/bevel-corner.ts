@@ -2,7 +2,7 @@
 // box's, stretched to fit, and for all others a surface subdivided from the corner's borders (Catmull-Clark, corrected at
 // the borders). The numbers of both are read from Blender (scripts/bpy-diff/bevel-corners.py says what they are)
 import corners from './bevel-corners.json';
-import { add, angle, at, dot, length, scale, sub, type Vec3 } from './math';
+import { add, angle, at, dot, length, normalize, scale, sub, type Vec3 } from './math';
 import { unsupported } from './scene';
 
 const { box, middle, round, square }: { box: Partial<Record<string, number[]>>; middle: number[]; round: Partial<Record<string, number>>; square: Partial<Record<string, number>> } = corners;
@@ -84,7 +84,7 @@ export function profileLine(s: Vec3, m: Vec3, e: Vec3, n: number, profile: numbe
 
 /** The points of a corner with n segments; straightIn: its borders run straight in to a corner, at one unlike a box's */
 export function roundCorner(shape: CornerShape, n: number, profile: number): RoundCorner {
-  const { v, edges, bounds, middles } = shape;
+  const { v, edges, angles, bounds, middles } = shape;
   const half = Math.floor(n / 2);
   const straightIn = profile === 0;
   if (!straightIn && profile !== 0.5) {
@@ -111,17 +111,22 @@ export function roundCorner(shape: CornerShape, n: number, profile: number): Rou
   if (full === undefined) throw unsupported('Bevel with that many segments at a corner where beveled edges meet', `Use at most ${Object.keys(round).at(-1)} segments.`);
   const borders = bounds.map((s, k): Border => {
     const e = turn(bounds, k + 1);
-    const m = middles ? turn(middles, k) : closestOnLine(v, turn(edges, k), s, e);
+    const m = middles ? turn(middles, k) : cornerOf(v, s, e, turn(edges, k), turn(edges, k + edges.length - 1), turn(edges, k + 1));
     return { points: (count) => (straightIn ? legs : arc)(s, m, e, count), center: straightIn || isFlat(s, m, e) ? undefined : sub(add(s, e), m) };
   });
   // The surface has a power of two segments, at least four; the points of other numbers are read off the next of those
   const fine = Math.max(4, 2 ** Math.ceil(Math.log2(n)));
   const surface = subdivided(borders, add(scale(v, 1 - full), scale(bounds.reduce((a, b) => add(a, b)), full / bounds.length)), fine);
-  // Two edges that run on straight are one edge: the points inside lie on it, and of a round border those of its last half
-  const straight = edges.length === 3 ? [0, 1, 2].find((k) => dot(turn(edges, k), turn(edges, k + 1)) < -Math.cos(1e-4)) : undefined;
-  const onto = straight === undefined ? undefined : (straightIn ? notch : roundEdge)(v, turn(edges, straight), turn(bounds, straight + 1), turn(bounds, straight + 2));
+  // Two edges that run on straight, neither between faces in one plane, are one edge: the points inside lie on it, and of a
+  // round border those of its last half. Any others end at it, one or one on each side
+  const count = edges.length;
+  const ahead = count === 3 ? 1 : 2;
+  const bent = (k: number) => turn(angles, k) < 179;
+  const straight = count < 5 ? edges.findIndex((d, k) => dot(d, turn(edges, k + ahead)) < -Math.cos(1e-4) && bent(k) && bent(k + ahead)) : -1;
+  const onto = straight < 0 ? undefined : (straightIn ? notch : roundEdge)(v, turn(edges, straight), turn(bounds, straight), turn(bounds, straight + 1));
+  const along = (k: number) => [straight, (straight + ahead) % count].includes(k % count);
   // With an even count, the points on the line that runs along such an edge halfway across it
-  const midway = (k: number, p: number, q: number) => straight !== undefined && 2 * half === n && ((p === half && (k + 1) % 3 !== straight) || (q === half && k % 3 !== straight));
+  const midway = (k: number, p: number, q: number) => 2 * half === n && ((p === half && along(k)) || (q === half && along(k + count - 1)));
   if (n === fine) return { border: (k) => turn(borders, k).points(n), inside: (k, p, q) => (onto ? onto(surface(k, p, q), midway(k, p, q)) : surface(k, p, q)) };
   const places = borders.map((b) => placesOn(b.points(n), b.points(fine)));
   return {
@@ -148,6 +153,16 @@ export function roundCorner(shape: CornerShape, n: number, profile: number): Rou
       return onto ? onto(sum, midway(k, p, q)) : sum;
     }
   };
+}
+
+/**
+ * The corner of the parallelogram the border over an edge at v is round in: on the edge, or where that lies between two
+ * faces in one plane, where the lines through its ends along the edges before and after meet, if they do
+ */
+function cornerOf(v: Vec3, s: Vec3, e: Vec3, along: Vec3, before: Vec3, after: Vec3): Vec3 {
+  const m = closestOnLine(v, along, s, e);
+  if (!isFlat(s, m, e) || Math.abs(dot(normalize(before), normalize(after))) > 1 - 1e-6) return m;
+  return closestOnLine(s, before, e, add(e, after));
 }
 
 interface Border {

@@ -200,6 +200,59 @@ result = [normal(0, 0.5), normal(0, -0.5), normal(5, 0.5), normal(-5, 0.5)]`);
     expect(() => run('import bpy\nbpy.ops.mesh.sort_elements()')).toThrow('Edit meshes with bmesh instead');
   });
 
+  test('vertices moved and chosen at random are those Blender takes for the same seed', () => {
+    const r = run(`import bpy, bmesh
+def points(n):
+    me = bpy.data.meshes.new('Points')
+    me.from_pydata([(0, 0, 0)] * n, [], [])
+    o = bpy.data.objects.new('Points', me)
+    bpy.context.scene.collection.objects.link(o)
+    bpy.context.view_layer.objects.active = o
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_mode(type='VERT')
+    return bmesh.from_edit_mesh(me)
+bm = points(2)
+bpy.ops.mesh.select_all(action='SELECT')
+bpy.ops.transform.vertex_random(offset=1, seed=0)
+moved = [[round(c, 5) for c in v.co] for v in bm.verts]
+bpy.ops.object.mode_set(mode='OBJECT')
+bm = points(24)
+bpy.ops.mesh.select_all(action='DESELECT')
+bpy.ops.mesh.select_random(ratio=0.1, seed=1)
+result = [moved, [v.index for v in bm.verts if v.select]]
+bpy.ops.object.mode_set(mode='OBJECT')`);
+    expect(r).toEqual([[[0.12165, 0.08422, 0.08538], [0.19182, -0.83833, 0.13458]], [3, 13]]);
+  });
+
+  test('a bevel ends beside its edge where another runs straight on from it, and takes the material of the face Blender does', () => {
+    const r = run(`import bpy
+me = bpy.data.meshes.new('Step')
+top = [(0, 0, 1), (2, 0, 1), (2, -2, 1), (0, -2, 1), (4, 0, 1), (4, 2, 1), (0, 2, 1)]
+rim = [0, 3, 2, 1, 4, 5, 6]
+me.from_pydata(top + [(x, y, -1) for x, y, _ in top], [], [(0, 3, 2, 1), (6, 0, 1, 4, 5)] + [(rim[i], rim[i] + 7, rim[(i + 1) % 7] + 7, rim[(i + 1) % 7]) for i in range(7)] + [(13, 12, 11, 8, 9, 10, 7)])
+o = bpy.data.objects.new('Step', me)
+bpy.context.scene.collection.objects.link(o)
+bpy.context.view_layer.objects.active = o
+bpy.ops.object.mode_set(mode='EDIT')
+bpy.ops.mesh.select_mode(type='EDGE')
+bpy.ops.mesh.select_all(action='DESELECT')
+bpy.ops.object.mode_set(mode='OBJECT')
+for e in me.edges: e.select = set(e.vertices) == {0, 1}
+bpy.ops.object.mode_set(mode='EDIT')
+bpy.ops.mesh.bevel(offset=0.1, segments=1)
+bpy.ops.object.mode_set(mode='OBJECT')
+ends = sorted([round(c, 3) for c in v.co] for v in me.vertices if v.co.z > 0 and abs(v.co.y) < 0.2 and v.co.x < 3)
+bpy.ops.mesh.primitive_cube_add()
+cube = bpy.context.object
+for i, p in enumerate(cube.data.polygons):
+    cube.data.materials.append(bpy.data.materials.new('M'))
+    p.material_index = i
+b = cube.modifiers.new('Bevel', 'BEVEL')
+bpy.ops.object.modifier_apply(modifier='Bevel')
+result = [ends, [p.material_index for p in cube.data.polygons]]`);
+    expect(r).toEqual([[[0, -0.1, 1], [0, 0, 0.9], [0, 0.1, 1], [2, -0.1, 1], [2, 0, 0.9], [2, 0.1, 1]], [0, 0, 0, 0, 2, 2, 1, 1, 0, 0, 0, 1, 1, 1, 2, 4, 5, 3, 3, 3, 4, 0, 3, 5, 1, 2]]);
+  });
+
   test('edit mode operators that dissolve, join, fill and cut what is selected, and number what they leave', () => {
     const r = run(`import bpy, bmesh
 M = bpy.ops.mesh
@@ -1181,6 +1234,8 @@ result = out
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings()
 o = bpy.context.object
+for x in [*o.data.vertices, *o.data.edges]:
+    x.select = False
 for p in o.data.polygons:
     p.select = p.normal.z > 0.9
 bpy.context.tool_settings.mesh_select_mode = (False, False, True)

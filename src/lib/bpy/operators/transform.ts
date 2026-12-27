@@ -1,7 +1,7 @@
 // bpy.ops.transform: moves, turns and scales the selected objects, or in edit mode the selected vertices, as Blender does without its window
 import type { Session } from '../api';
 import { cornerTurn, shellFactor, type BMVert } from '../bmesh';
-import { add, at, axisAngleToQuat, cross, dot, f32v, invert, length, mul, normalize, normalMatrix, quatToMat, scale, scaling, sub, transformDir, transformPoint, translation, UP, type Mat4, type Vec3 } from '../math';
+import { add, at, axisAngleToQuat, cross, dot, f32, f32v, invert, length, mul, normalize, normalMatrix, quatToMat, scale, scaling, sub, transformDir, transformPoint, translation, UP, type Mat4, type Vec3 } from '../math';
 import { objectsInMode } from '../mode';
 import { rotationOf, turnTo } from '../placed';
 import { Mesh, unsupported, type Obj } from '../scene';
@@ -233,9 +233,10 @@ export const TRANSFORM_OPS: Record<string, OpFn> = {
     const verts = editedMeshes(s, a.op).map(({ bm }) => ({ bm, own: bm.verts.all.filter((v) => v.select) }));
     for (const { bm, own } of verts) {
       for (const v of own) {
-        const [z, turn, far] = [random.next().value * 2 - 1, random.next().value * 2 * Math.PI, random.next().value];
-        const side = Math.sqrt(1 - z * z);
-        const way: Vec3 = [side * Math.cos(turn), side * Math.sin(turn), z];
+        const draw = () => f32(random.next().value / 2 ** 31);
+        const [far, z, turn] = [draw(), f32(f32(2 * draw()) - 1), f32(f32(2 * Math.PI) * draw())];
+        const side = f32(Math.sqrt(f32(1 - f32(z * z))));
+        const way: Vec3 = [f32(side * f32(Math.cos(turn))), f32(side * f32(Math.sin(turn))), z];
         // Nearer to the normal by its share of the angle between them, on the side it goes to
         const onto = scale(v.normal, dot(way, v.normal) < 0 ? -1 : 1);
         const apart = Math.acos(Math.min(1, dot(way, onto)));

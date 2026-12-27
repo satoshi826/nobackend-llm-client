@@ -48,18 +48,17 @@ export const chosen = <T extends BMElem>(of: { all: readonly T[] }): T[] => of.a
 export const everything = (bm: BMesh): BMElem[] => [...bm.verts.all, ...bm.edges.all, ...bm.faces.all];
 export const selection = (bm: BMesh): BMElem[] => everything(bm).filter((x) => x.select);
 
-/** Extrudes the selected elements, of which the vertices come first where they are what one selects, else the edges, which leaves the copies selected */
+/** Extrudes the selected elements, which leaves the copies selected. Edges without a face go as part of a region where vertices are what one selects, else alone */
 function extrudeSelected(bm: BMesh, a: OpArgs, modes: SelectMode[]): void {
   const flip = a.bool('use_normal_flip', false);
   a.onlyDefault('use_dissolve_ortho_edges', false, 'Leave it off.');
   a.bool('mirror', false);
-  const all = [...bm.verts.all, ...bm.edges.all, ...bm.faces.all];
-  const edges = bm.edges.all.filter((e) => e.select);
-  const verts = bm.verts.all.filter((v) => v.select);
-  const alone = verts.filter((v) => !v.edges.some((e) => e.select));
-  const faces = bm.faces.all.filter((f) => f.select);
-  const region = (from: BMElem[]) => extrudeFaceRegion(bm, from, { normalFlip: flip }).geom;
-  const geom = faces.length ? region([...(modes.includes('VERT') ? verts : alone), ...edges, ...faces]) : [...region(alone), ...extrudeEdges(bm, edges).filter((x) => !(x instanceof BMFace))];
+  const all = everything(bm);
+  const edges = chosen(bm.edges);
+  const faces = chosen(bm.faces);
+  const byVert = modes.includes('VERT');
+  const verts = chosen(bm.verts).filter((v) => byVert || !v.edges.some((e) => e.select));
+  const geom = byVert || faces.length ? extrudeFaceRegion(bm, [...verts, ...edges, ...faces], { normalFlip: flip }).geom : extrudeEdges(bm, edges).filter((x) => !(x instanceof BMFace));
   for (const x of all) x.select = false;
   for (const x of geom) x.select = true;
 }

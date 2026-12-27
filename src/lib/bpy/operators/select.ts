@@ -139,8 +139,13 @@ export const SELECT_OPS: Record<string, OpFn> = {
     const ratio = a.num('ratio', 0.5, 0, 1);
     const random = randoms(a.int('seed', 0, 0));
     const on = a.enum('action', ['SELECT', 'DESELECT'], 'SELECT') === 'SELECT';
-    const all = ofMode(bm).map((x) => ({ x, by: random.next().value })).sort((x, y) => x.by - y.by);
-    for (const { x } of all.slice(0, Math.floor(all.length * ratio))) setSelect(x, on);
+    const all = [...ofMode(bm)];
+    for (let i = all.length - 1; i >= 0; i--) {
+      const j = random.next().value % all.length;
+      const [x, y] = [all[i], all[j]];
+      if (x && y) [all[i], all[j]] = [y, x];
+    }
+    for (const x of all.slice(0, Math.floor(all.length * ratio))) setSelect(x, on);
     flushMode(bm);
   }),
   'mesh.edges_select_sharp': edit((bm, a) => {

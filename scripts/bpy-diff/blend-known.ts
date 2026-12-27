@@ -41,8 +41,5 @@ export const ROUND: Known[] = [
   { in: ['118'], what: /\/use_(raytrace|screen)_refraction:/, why: 'bpy does not have these of a material' },
   { in: ['119'], what: /custom_normals?:/, why: 'Custom normals of a mesh without faces, which are none' },
   { in: ['174'], what: /\/modifiers\/\d+\/seed: 1, not 0/, why: 'A new Build has a seed below the least there is, which does nothing until it is random' },
-  { in: ['geometry-40', 'geometry-44'], what: /^(node_groups:(switches|numbers|capture_\w+)\/|(evaluated:|node |mesh )(switches|capture_\w+)\b)/, why: 'Nodes that were given items of their own (Index Switch, Menu Switch, Capture Attribute) are kept in their file, and in no other' },
-  { in: ['geometry-60', 'geometry-61', 'geometry-65'], what: /^(node_groups:|objects:|evaluated:|node |mesh )(menu_|remove_all_captured\b|copies_captured_)/, why: 'Nodes that were given items of their own (Index Switch, Menu Switch, Capture Attribute) are kept in their file, and in no other' },
-  { in: ['geometry-64', 'geometry-66', 'geometry-67', 'geometry-68'], what: /^(node_groups:|evaluated:|node |mesh )/, why: 'Every group of these has a Capture Attribute with items of its own, which is kept in its file, and in no other' },
   { in: ['geometry-40'], what: /^node_groups:compares\/nodes\/\d+\/operation: "", /, why: 'Set to what Blender itself has no name for' },
 ];

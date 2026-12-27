@@ -1,8 +1,8 @@
 // The trees of nodes that materials, worlds and lights have, and the groups of shader and geometry nodes
 import { writeAnimation } from './action';
-import { ID, Image, Material, NODE_TYPES, NodeGroup, nodesOf, ShaderNode, socketClass, World, type GroupSocket, type NodeLink, type NodeTree, type Sockets, type SocketType, type SocketValue } from './core';
+import { holderOf, ID, Image, itemKind, Material, newItem, NODE_TYPES, NodeGroup, nodesOf, ShaderNode, socketClass, World, type GroupSocket, type NodeItems, type NodeLink, type NodeTree, type Sockets, type SocketType, type SocketValue, typesOf } from './core';
 import { menuAt, menuOf, nameIn } from './menus';
-import type { Fields, Rec } from './rec';
+import { isFields, type Fields, type Rec } from './rec';
 import { getProps, nodeKind, rnaPlaces, setProps, socketKind, socketType } from './tables';
 import type { BlendWriter } from './writer';
 
@@ -11,6 +11,8 @@ const LINK = { valid: 2, muted: 16 };
 const NODE = { selected: 1, hidden: 8, active: 16, muted: 512, activeTexture: 16384, colored: 32768 };
 /** The socket that takes a link to make a new one of */
 const EXTEND = '__extend__';
+/** A menu that has chosen nothing, or gives what is chosen elsewhere */
+const NO_CHOICE = -1;
 /** The largest number a float holds */
 const WIDEST = (2 - 2 ** -23) * 2 ** 127;
 /** An ID in another, as a material's tree is */
@@ -27,6 +29,45 @@ function valueOf(w: BlendWriter, idname: string, v: SocketValue | undefined, ran
   // Blender gives the range of a node's sockets again as it opens the file
   const [min, max] = struct.endsWith('Float') || struct.endsWith('Vector') ? [-WIDEST, WIDEST] : struct.endsWith('Int') ? [-0x80000000, 0x7fffffff] : [];
   return w.data(struct, { value: v instanceof ID || v === null ? w.of(v) : v, ...(min !== undefined && { min: range.min ?? min, max: range.max ?? max }), ...own });
+}
+
+/** Where a node keeps the items of a list: in what it holds, or in a part of that */
+function itemsAt(storage: Rec, list: string): { holder: Rec; field: string; struct: string; count: string } | undefined {
+  const part = [list, 'enum_definition'].find((k) => storage.has(k) && !storage.struct.fields.get(k)?.pointer);
+  const holder = part ? storage.inner(part) : storage;
+  for (const [field, f] of holder.struct.fields) if (f.pointer && f.type.endsWith('Item')) return { holder, field, struct: f.type, count: holder.has(`${field}_num`) ? `${field}_num` : 'items_num' };
+  return undefined;
+}
+/** What a new node holds but for its items */
+const withoutItems = (all: Fields): Fields => Object.fromEntries(Object.entries(all).flatMap(([k, v]): [string, Fields[string]][] => (!isFields(v) ? [[k, v]] : v.$ === undefined ? [[k, withoutItems(v)]] : typeof v.$ === 'string' && v.$.endsWith('Item') ? [] : [[k, v]])));
+/** The settings of items that are bits of their flag, in a list with this one alone */
+const ITEM_BITS = new Set(['is_attribute', 'auto_remove']);
+function writeItems(w: BlendWriter, storage: Rec, idname: string, items: ReadonlyMap<string, NodeItems>): void {
+  for (const [name, { all, count }] of items) {
+    const [kind, place] = [itemKind(idname, name), itemsAt(storage, name)];
+    if (!kind || !place) continue;
+    const types = typesOf(kind);
+    const made = all.map((x): Fields => ({
+      identifier: x.id, ...(kind.apart !== undefined && { name: w.raw(x.name) }), ...(kind.type && { [kind.type]: types.get(x.type)?.n ?? 0 }),
+      ...Object.fromEntries([...x.props].map(([k, v]) => (ITEM_BITS.has(k) ? ['flag', v === true ? 1 : 0] : [k, typeof v === 'string' ? (kind.props?.[k]?.of?.[v] ?? textOf(w, v)) : 0n])))
+    }));
+    place.holder.set({ [place.field]: made.length ? w.data(place.struct, made) : 0n, [place.count]: made.length, next_identifier: count.next });
+  }
+}
+/** Takes a node's items from its file: nothing where bpy does not know one of their types */
+function readItems(storage: Rec, n: ShaderNode): void {
+  for (const [name, list] of n.items ?? []) {
+    const [kind, place] = [itemKind(n.idname, name), itemsAt(storage, name)];
+    if (!kind || !place) continue;
+    const { holder, field, count } = place;
+    const types = new Map([...typesOf(kind)].map(([t, x]) => [x.n, t]));
+    list.all = holder.many(field).slice(0, holder.num(count)).map((r) => {
+      const item = newItem(kind, r.num('identifier'), kind.apart === undefined ? '' : r.line('name'), kind.type ? (types.get(r.num(kind.type)) ?? '') : '');
+      for (const [k, { of }] of Object.entries(kind.props ?? {})) item.props.set(k, ITEM_BITS.has(k) ? (r.num('flag') & 1) !== 0 : of ? Object.keys(of).find((x) => of[x] === r.num(k)) : r.line(k));
+      return item;
+    });
+    list.count.next = Math.max(holder.num('next_identifier'), ...(holderOf(n.idname)?.together ? [list.count.next] : []));
+  }
 }
 
 /** left: takes the nodes that cannot be written, of which bpy has only what a file said */
@@ -74,13 +115,13 @@ function treeOf(w: BlendWriter, tree: NodeTree, where: string, left: Set<string>
         const v = side === 'in' ? n.inputs.get(s.id) : n.outputValue(s.id);
         return {
           identifier: s.id, name: s.n, type: socketKind(idname).type, idname, flag: SOCKET.plain | (n.isOn(s) ? 0 : SOCKET.unavailable) | (s.many ? SOCKET.many : 0), limit: side === 'in' ? 1 : SOCKET.manyLinks, in_out: side === 'in' ? SOCKET.input : SOCKET.output,
-          default_value: valueOf(w, idname, s.t === 'MENU' && typeof v === 'string' ? menuAt(tree, n, s.id)?.get(v) : v), ...(side === 'in' && { link: linkTo.get(key(n, side, s.id)) ?? 0n })
+          default_value: valueOf(w, idname, s.t !== 'MENU' ? v : side === 'out' ? NO_CHOICE : typeof v === 'string' ? menuAt(tree, n, s.id)?.get(v) : v), ...(side === 'in' && { link: linkTo.get(key(n, side, s.id)) ?? 0n })
         };
       }), places);
     };
     const kind = nodeKind(n.idname);
     const id = n.props.get('image') ?? n.props.get('node_tree');
-    const storage = kind?.struct ? w.fill(w.one(kind.struct), kind.data) : undefined;
+    const storage = kind?.struct ? w.fill(w.one(kind.struct), n.items ? withoutItems(kind.data) : kind.data) : undefined;
     const rec = w.fill(w.one('bNode', { inputs: sockets('in', type.inputs), outputs: sockets('out', type.outputs) }), kind?.own ?? {});
     const flags: [number, boolean][] = [[NODE.selected, n.select], [NODE.hidden, n.hide], [NODE.active, n === activeNode], [NODE.muted, n.mute], [NODE.activeTexture, n === activeTexture], [NODE.colored, n.hasColor]];
     rec.set({
@@ -92,6 +133,8 @@ function treeOf(w: BlendWriter, tree: NodeTree, where: string, left: Set<string>
       storage.set({ tot: n.ramp.stops.length, data: n.ramp.stops.map(({ position, color: [r, g, b, a] }) => ({ r, g, b, a, pos: position })) });
       setProps([storage], rnaPlaces('ColorRamp'), [['interpolation', n.ramp.interpolation], ['color_mode', n.ramp.colorMode]]);
     }
+    if (n.items && storage) writeItems(w, storage, n.idname, n.items);
+    if (n.end && storage) storage.set({ output_node_id: (n.pair && uidOf[number.get(n.pair) ?? -1]) ?? 0 });
     if (storage?.struct.name === 'NodeReroute') storage.set({ type_idname: type.inputs.map(socketClass)[0] });
     if (storage) rec.set({ storage: w.data([storage]) });
     return rec;
@@ -111,7 +154,7 @@ export function writeGroup(w: BlendWriter, g: NodeGroup, id: Fields, left: Set<s
     const idname = socketClass(s);
     const rec = w.one('bNodeTreeInterfaceSocket', {
       item: { item_type: 1 }, name: w.raw(s.n), socket_type: w.raw(idname), flag: s.out ? SOCKET.output : SOCKET.input, identifier: w.raw(s.id), description: textOf(w, s.props.get('description')), default_attribute_name: textOf(w, s.props.get('default_attribute_name')),
-      socket_data: valueOf(w, idname, s.t === 'MENU' && typeof s.d === 'string' ? (menuOf(g, s.id)?.get(s.d) ?? -1) : s.d, { min: numberOf(s.props.get('min_value')), max: numberOf(s.props.get('max_value')) })
+      socket_data: valueOf(w, idname, s.t === 'MENU' && typeof s.d === 'string' ? (menuOf(g, s.id)?.get(s.d) ?? NO_CHOICE) : s.d, { min: numberOf(s.props.get('min_value')), max: numberOf(s.props.get('max_value')) })
     });
     setProps([rec], rnaPlaces('Interface'), s.props);
     return w.data([rec]);
@@ -169,7 +212,7 @@ export function readTree(tree: Rec, { idOf, left, unknown }: Reading, group?: No
   const active: Pick<NodeTree, 'activeNode' | 'activeTexture'> = { activeNode: null, activeTexture: null };
   const all = tree.list('nodes');
   const at = addresses(tree, 'nodes', all);
-  all.forEach((r, i) => {
+  const made = all.map((r) => {
     const idname = r.text('idname');
     const [inputs, outputs] = [r.list('inputs'), r.list('outputs')];
     const own = () => ({ inputs: inputs.map((s) => readSocket(s, idOf)), outputs: outputs.map((s) => readSocket(s, idOf)) });
@@ -206,7 +249,14 @@ export function readTree(tree: Rec, { idOf, left, unknown }: Reading, group?: No
         colorMode: String(props.get('color_mode'))
       };
     }
-    // Some have as many as they are given: an Index Switch, a Repeat zone
+    if (storage) readItems(storage, n);
+    nodes.push(n);
+    return { r, n, inputs, outputs, own, known, end: n.end ? storage?.num('output_node_id') : undefined };
+  });
+  for (const { n, end } of made) if (n.end) n.pair = nodes.find((x) => x.uid === end && x.idname === n.end);
+  made.forEach(({ r, n, inputs, outputs, own, known }, i) => {
+    const { idname } = n;
+    // One whose items bpy cannot read
     const more = known && isOpen(n) && !sameSockets(n.kind, own());
     if (more) unknown.add(n);
     if (more || idname === 'NodeReroute' || otherTypes(n, inputs)) n.sockets = own();
@@ -227,7 +277,6 @@ export function readTree(tree: Rec, { idOf, left, unknown }: Reading, group?: No
         if (field === 'inputs' || (HELD.has(idname) && now.d !== undefined && !sameValue(v, now.d))) values.set(name, v);
       });
     }
-    nodes.push(n);
     byRec.set(at[i] ?? 0n, { node: n, r, sockets });
   });
   for (const { node, r } of byRec.values()) node.parent = byRec.get(r.pointer('parent'))?.node;

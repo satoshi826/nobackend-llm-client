@@ -721,6 +721,15 @@ class NodeTreeInterfacePanel(bpy_struct):
 class ShaderNode(bpy_struct):
     __slots__ = ()
     _colls = ("inputs", "outputs")
+    _methods = ("pair_with_output",)
+
+    def __getattr__(self, name):
+        if name.endswith("_items"):
+            items = bpy_prop_collection(self._r, name)
+            # Fails for a node that has none
+            items._op("len")
+            return items
+        return bpy_struct.__getattr__(self, name)
 
 
 class NodeSocket(bpy_struct):
@@ -767,6 +776,8 @@ _ARGS = {
         "MetaBall.elements": ("type",),
         "fcurves": ("data_path", "index", "group_name"),
         "slots": ("id_type", "name"),
+        "enum_items": ("name",),
+        "rasterize_items": ("name",),
         "strips": ("type",),
         "NlaTrack.strips": ("name", "start", "action"),
         "nla_tracks": ("prev",),

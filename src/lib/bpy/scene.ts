@@ -9,6 +9,7 @@ import type { Constraint } from './constraints';
 import { f32, f32v, identity, invert, mul, type Mat4, type Quat, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import { placeAt, placeOf, withDelta, withoutDelta, type Placed } from './placed';
+import { endOf, holderOf, startItems, withItems, type NodeItems } from './node-items';
 import GEOMETRY from './geometry-nodes.json';
 import NODES from './shader-nodes.json';
 import { parentMatrix, parentPlace, worldOf } from './stands';
@@ -429,6 +430,10 @@ export class ShaderNode {
   group?: NodeGroup;
   /** What a file calls it, by which modifiers and other files know it; 0 for one that is in none yet */
   uid = 0;
+  /** The items it holds of its own, by Blender's names for their lists */
+  readonly items: Map<string, NodeItems> | undefined;
+  /** The node that ends the zone this one begins: its items give this one sockets too */
+  pair?: ShaderNode;
   /** The sockets of this one, where its type does not say them */
   sockets?: Sockets;
   name: string;
@@ -441,6 +446,7 @@ export class ShaderNode {
     const kind = NODE_TYPES[idname] ?? unknown;
     if (!kind) throw new BpyError('RuntimeError', `Node type ${idname} undefined`);
     this.made = kind;
+    this.items = startItems(idname);
     if (showsGroup(idname)) this.props.set('node_tree', null);
     this.fillInputs();
     for (const [k, p] of Object.entries(kind.props)) this.props.set(k, typeof p.d === 'number' && p.t === 'float' ? f32(p.d) : p.d);
@@ -452,12 +458,18 @@ export class ShaderNode {
   }
   /** Its type, with the sockets this one has: a Group node has those of its group */
   get kind(): ShaderNodeType {
+    const { form, pair } = this;
+    const holder = this.items ? this : pair;
+    return holder?.items && !this.sockets ? { ...form, ...withItems(form, holder.idname, holder.items, holder === pair) } : form;
+  }
+  /** Its type, set as it is, before the items it holds */
+  private get form(): ShaderNodeType {
     const { made, group } = this;
     const shown = this.props.get('node_tree');
     if (shown instanceof NodeGroup) return { ...made, inputs: shown.inputs, outputs: shown.outputs };
     if (group && this.idname === 'NodeGroupInput') return { ...made, outputs: [...group.inputs, ...made.outputs] };
     if (group && this.idname === 'NodeGroupOutput') return { ...made, inputs: [...group.outputs, ...made.inputs] };
-    const own = this.sockets ?? made.forms?.[this.setTo(made)];
+    const own = this.sockets ?? (this.pair && holderOf(this.pair.idname)?.paired) ?? made.forms?.[this.setTo(made)];
     const form = typeof own === 'string' ? made.forms?.[own] : own;
     return typeof form === 'object' ? { ...made, ...form } : made;
   }
@@ -470,9 +482,10 @@ export class ShaderNode {
   }
   /** Whether a socket is there in what the node is set to do */
   isOn(socket: SocketType): boolean {
-    const { inputs, outputs, on } = this.kind;
-    const now = on?.when[this.setTo(this.kind)];
-    return now ? now[[...inputs, ...outputs].indexOf(socket)] === '1' : !socket.off;
+    const { inputs, outputs, on } = this.form;
+    const i = [...inputs, ...outputs].indexOf(socket);
+    const now = i < 0 ? undefined : on?.when[this.setTo(this.form)];
+    return now ? now[i] === '1' : !socket.off;
   }
   /** Gives the inputs that have no value yet the one they start with */
   fillInputs(): void {
@@ -483,6 +496,10 @@ export class ShaderNode {
     const has = new Set(this.kind.inputs.map((s) => s.id));
     for (const id of this.inputs.keys()) if (!has.has(id)) this.inputs.delete(id);
     this.fillInputs();
+  }
+  /** The type of the node that ends the zone this one begins */
+  get end(): string | undefined {
+    return endOf(this.idname);
   }
   /** Makes a reroute one of what comes into it */
   carry({ t, d, c }: SocketType): void {

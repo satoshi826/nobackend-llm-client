@@ -15,6 +15,7 @@ export { edgeKey, MeshData, type VertexGroup } from '../mesh';
 export { isSmoothByAngle, MODIFIER_RNA, NODES } from '../modifiers';
 export { hookMatrix, hookVertices } from '../mod-hook';
 export { stripEnd } from '../nla';
+export { holderOf, itemKind, newItem, typesOf, type NodeItems } from '../node-items';
 export { fromShares, toShares } from '../normals';
 export { writeExr } from '../pictures/write-exr';
 export { pack, png, unpack } from '../png';

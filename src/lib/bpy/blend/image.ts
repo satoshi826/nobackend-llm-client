@@ -1,30 +1,41 @@
 // Pictures, whose files a .blend file holds
-import { COLORSPACES, png, readImage, toLinear, writeExr, type Image } from './core';
+import { COLORSPACES, png, readImage, toLinear, toSrgb, writeExr, type Image } from './core';
 import type { Fields, Rec } from './rec';
 import { getProps, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';
 
 const FROM_FILE = 1;
 const GENERATED = 4;
+/** The type of an image that is generated */
+const UV_TEST = 2;
 /** What an image without a file is made of: one color, or else a grid to test with */
 const BLANK = 0;
 const WITH_ALPHA = 32;
-/** Bit of what it is generated as: floats, not bytes */
+const WITHOUT_ALPHA = 24;
+/** Bits of what it is generated as: floats, not bytes; and that it is no other tile's */
 const FLOATS = 1;
+const OWN = 2;
 const MOST_PIXELS = 2 ** 26;
 const FIRST_TILE = 1001;
 
 export function writeImage(w: BlendWriter, i: Image, id: Fields): Rec {
   // One that lies beside the file is named alone, as when it was read
   const away = i.unchanged !== undefined && w.beside.get(i) === i.unchanged;
-  const file = away ? undefined : (i.unchanged?.bytes ?? (i.width ? made(i) : undefined));
+  const fill = away || i.unchanged || i.packed ? undefined : fillOf(i);
+  const file = away || fill ? undefined : (i.unchanged?.bytes ?? (i.width ? made(i) : undefined));
   const [gen_x, gen_y] = away ? [0, 0] : [i.width, i.height];
   const rec = w.one('Image', {
-    id, source: FROM_FILE, type: 0, colorspace_settings: { name: i.colorspace, interop_id: '' }, stereo3d_format: w.data('Stereo3dFormat'), tiles: w.listed('ImageTile', [{ tile_number: FIRST_TILE, gen_x, gen_y }]), gen_x, gen_y,
+    id, source: fill ? GENERATED : FROM_FILE, type: fill ? UV_TEST : 0, colorspace_settings: { name: i.colorspace, interop_id: '' }, stereo3d_format: w.data('Stereo3dFormat'), tiles: w.listed('ImageTile', [{ tile_number: FIRST_TILE, gen_x, gen_y, ...(fill && { gen_type: BLANK, gen_color: fill, gen_depth: i.alpha ? WITH_ALPHA : WITHOUT_ALPHA, gen_flag: OWN | (i.float ? FLOATS : 0) }) }]), gen_x, gen_y,
     packedfiles: w.listed('ImagePackedFile', file ? [{ packedfile: w.data('PackedFile', { size: file.length, data: w.raw(file) }), tile_number: FIRST_TILE, filepath: i.path }] : [])
   });
   setProps([rec], rnaPlaces('Image'), [['alpha_mode', i.alphaMode], ['filepath_raw', i.path]]);
   return rec;
+}
+/** The color all pixels of an image have, as Blender keeps it for one nobody painted */
+function fillOf({ pixels, float }: Image): number[] | undefined {
+  const color = [0, 1, 2, 3].map((c) => pixels[c]);
+  if (!color.every((x) => x !== undefined) || pixels.some((x, k) => x !== color[k % 4])) return undefined;
+  return color.map((x, c) => (float ? (c < 3 ? toSrgb(x) : x) : x / 255));
 }
 /** The pixels a script gave, as a PNG, or those that are floats as Blender packs them */
 function made(i: Image): Uint8Array {

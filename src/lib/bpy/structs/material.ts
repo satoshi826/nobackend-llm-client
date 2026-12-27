@@ -5,6 +5,7 @@ import { missing, titled } from '../rna';
 import { writeExr } from '../pictures/write-exr';
 import { BpyError, Collection, COLORSPACES, copyInto, ID, Image, leadsTo, linkedInput, Material, NODE_TYPES, NodeGroup, nodesOf, numbered, Obj, ShaderNode, socketClass, unsupported, type GroupPanel, type GroupSocket, type NodeLink, type NodeTree, type RampStop, type SocketType, type SocketValue, toByte, type Surfaced, type Texture, type World } from '../scene';
 import { textureAt } from '../texture';
+import { itemLists, NodeItemStruct, refit, zones } from './node-items';
 import { argument, ASSIGN, bool, decimal, enumOf, floats, fromBase64, int, mathValue, num, pointer, pyType, refOf, str, toBase64, vec3, type Ref } from '../values';
 import { always, animationData, choice, color, datablock, fixed, flag, float, ids, integer, itemOf, nothing, objects, ofKind, onlyAs, places, text, movable, type List, type Place, type Prop, type Props, type Struct } from './struct';
 
@@ -290,6 +291,11 @@ const treeLists: NonNullable<Struct<Material | World | NodeGroup>['lists']> = {
         o.nodes = o.nodes.filter((x) => x !== n);
         o.links = o.links.filter((l) => l.from !== n && l.to !== n);
         for (const x of o.nodes) if (x.parent === n) frame(x, undefined);
+        const begin = o.nodes.find((x) => x.pair === n);
+        if (begin) {
+          begin.pair = undefined;
+          refit(o, new Set([begin]));
+        }
       },
       clear: () => {
         o.nodes = [];
@@ -585,14 +591,18 @@ export const materialStructs = {
           o.props.set('node_tree', fits ? group : null);
           if (group && !fits) p.s.messages.push(`Warning: ${o.name}.node_tree = ... left it with none, as in Blender: "${group.name}" is ${group.idname === 'GeometryNodeTree' && o.idname !== 'GeometryNodeGroup' ? 'a group of geometry nodes' : 'the group it is in, or shows it'}.`);
           const tree = treeOf(p, o);
-          o.fit();
-          if (tree) tree.links = tree.links.filter((l) => !(l.from === o && !o.kind.outputs.some((s) => s.id === l.fromSocket)) && !(l.to === o && !o.kind.inputs.some((s) => s.id === l.toSocket)));
+          if (tree) refit(tree, new Set([o]));
+          else o.fit();
         }
       },
+      ...zones.props,
       ...nodeSettings
     },
-    lists: { inputs: (o, p) => sockets(p, o, o.kind.inputs, 0), outputs: (o, p) => sockets(p, o, o.kind.outputs, 1) }
+    methods: zones.methods,
+    lists: { ...itemLists, inputs: (o, p) => sockets(p, o, o.kind.inputs, 0), outputs: (o, p) => sockets(p, o, o.kind.outputs, 1) }
   } satisfies Struct<ShaderNode>,
+
+  NodeItem: NodeItemStruct,
 
   NodeSocket: {
     type: (o, p) => socketType(socket(o, p)),

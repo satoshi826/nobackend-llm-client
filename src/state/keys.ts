@@ -7,11 +7,12 @@ import { vault, vaultIsolated } from '../lib/vault/client';
 import { EMPTY_KEY_STATUS, type KeyStatus } from '../lib/keys/accounts';
 import type { AuthRef } from '../lib/providers/types';
 import type { KeysPlace, KeysRestored } from '../lib/vault/protocol';
-import { showToast } from './toast';
 
 export const keyInfos = signal<Record<string, KeyStatus>>({});
 /** Whether the vault's status has been received at least once (until then keyInfos is a placeholder) */
 export const vaultStatusKnown = signal(false);
+/** Why the status was not received (empty: it was, or is still waited for): shown where keys are set, as without it the connections look never made */
+export const keysUnread = signal('');
 /** Where the vault says its keys are (diagnostics) */
 export const keysPlace = signal<KeysPlace | null>(null);
 /** When the vault last brought its keys back from its copy in localStorage (diagnostics) */
@@ -40,12 +41,13 @@ export async function connectKeys() {
       keysRestored.value = restored ?? null;
       keysPlace.value = place ?? null;
       vaultStatusKnown.value = true;
+      keysUnread.value = '';
     });
   }
   try {
     await vault.requestStatus();
   } catch (e) {
-    showToast(messageOf(e), 'error');
+    keysUnread.value = messageOf(e);
   }
 }
 

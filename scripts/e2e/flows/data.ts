@@ -3,6 +3,7 @@
 import { join } from 'node:path';
 import type { Page } from 'playwright';
 import { addVenice, answer, ask, composer, conversation, deflatedZip, exportBackup, type Flow, found, importBackup, openConnection, openSettings, pickFiles, settled, stored, until, vault } from './helpers.ts';
+import { settings } from './back.ts';
 import { fieldsOf, listOf, stringsOf } from '../../../src/lib/parse.ts';
 
 declare global {
@@ -722,6 +723,62 @@ export const keysMovedLater: Flow = {
     await until('the keys to be in their bucket', inBucket);
     await page.getByRole('navigation').getByRole('button', { name: 'Before the leave', exact: true }).click();
     await ask(page, 'After the reload');
+  }
+};
+
+export const keysUnread: Flow = {
+  name: 'keys-unread',
+  label: "the browser's storage refuses the key vault's keys → the app starts at once with the conversation, and says so once a message is sent, and in Settings → Connections and keys → the storage gives no answer → the app starts all the same, and says that the keys are being checked → it answers again → sending works",
+  async run({ page, url, shot }) {
+    // In the vault's frame, on the app's origin, as in the app
+    await page.addInitScript(() => {
+      const how = localStorage.getItem('e2e:keys');
+      if (!how) return;
+      for (const method of ['get', 'getAll'] as const) {
+        const read = IDBObjectStore.prototype[method];
+        IDBObjectStore.prototype[method] = function (this: IDBObjectStore, ...args: [IDBValidKey]) {
+          if (this.transaction.db.name !== 'key-vault') return read.apply(this, args);
+          if (how === 'refused') throw new DOMException('refused', 'UnknownError');
+          // Asked, and its answer never told
+          const req = read.apply(this, args);
+          Object.defineProperty(this.transaction, 'oncomplete', { set() {} });
+          return req;
+        };
+      }
+    });
+    const startWith = async (how: string | null) => {
+      await page.evaluate((h) => (h ? localStorage.setItem('e2e:keys', h) : localStorage.removeItem('e2e:keys')), how);
+      const from = Date.now();
+      await page.reload();
+      await composer(page).waitFor();
+      const took = Date.now() - from;
+      await page.getByRole('main').getByText('Before the refusal').first().waitFor();
+      return took;
+    };
+    // Not sent: what is missing shows in place of the conversation
+    const sendWithoutKey = async () => {
+      await composer(page).fill('Is there a key?');
+      await page.getByRole('button', { name: 'Send' }).click();
+      await page.getByRole('heading', { name: 'Getting started' }).waitFor();
+    };
+    await page.goto(url);
+    await addVenice(page);
+    await ask(page, 'Before the refusal');
+    const refused = await startWith('refused');
+    if (refused > 3000) throw new Error(`Refused, the app started after ${refused} ms`);
+    await sendWithoutKey();
+    const said = page.getByRole('alert').filter({ hasText: "Couldn't read your saved API keys." });
+    await page.getByRole('main').locator(said).waitFor();
+    await shot('keys unread');
+    await openSettings(page, 'Connections and keys');
+    await settings(page).locator(said).waitFor();
+    await page.keyboard.press('Escape');
+    const silent = await startWith('silent');
+    if (silent > 8000) throw new Error(`Without an answer, the app started after ${silent} ms`);
+    await sendWithoutKey();
+    await page.getByRole('main').getByText('Checking your saved API keys…').waitFor();
+    await startWith(null);
+    await ask(page, 'After it answered again');
   }
 };
 

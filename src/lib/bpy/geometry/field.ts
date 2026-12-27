@@ -21,7 +21,20 @@ export interface Ctx {
   /** Set where no part is given and a field asked for one */
   missed?: boolean;
 }
-export const ctxOf = (comp: Comp, domain: Domain): Ctx => ({ comp, domain, n: sizeOf(comp, domain), memo: new Map() });
+/** The parts a node has given out, with what fields gave on each of their domains: such a part is changed no more (a
+ * node copies what it changes), so a field asked for twice there is worked out once */
+const FINISHED = new WeakMap<object, Map<Domain, Ctx>>();
+const partOf = (c: Comp): object => (c.k === 'MESH' ? c.mesh : c.k === 'POINTCLOUD' ? c.points : c.k === 'CURVE' ? c.curves : c.instances);
+/** Says that the parts of a geometry are changed no more */
+export function finished(comps: Comp[]): void {
+  for (const c of comps) if (!FINISHED.has(partOf(c))) FINISHED.set(partOf(c), new Map());
+}
+export function ctxOf(comp: Comp, domain: Domain): Ctx {
+  const of = FINISHED.get(partOf(comp));
+  const made = of?.get(domain) ?? { comp, domain, n: sizeOf(comp, domain), memo: new Map<Field, Vals>() };
+  of?.set(domain, made);
+  return made;
+}
 const NOWHERE = (): Ctx => ({ domain: 'POINT', n: 1, memo: new Map() });
 
 export class Field {

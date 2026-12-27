@@ -4,7 +4,7 @@ import { doing } from '../doing';
 import { at } from '../math';
 import { BpyError, NodeGroup, outputIn, unsupported, type GroupSocket, type NodeLink, type ShaderNode, type SocketType } from '../scene';
 import { Closure, Thing, type NodeCall, type Out, type Value } from './node';
-import { attributeField, constant, convert, Field, ID as OWN_ID, INDEX, POSITION } from './field';
+import { attributeField, constant, convert, Field, ID as OWN_ID, INDEX, POSITION, finished } from './field';
 import { OWN_TRANSFORM } from './nodes/change';
 import { NODES } from './nodes/index';
 import { normals } from './nodes/input';
@@ -107,6 +107,7 @@ export class Run {
     const given = all[fromSocket];
     if (given === undefined) throw unsupported(`The output "${from.kind.outputs.find((o) => o.id === fromSocket)?.n ?? fromSocket}" of the geometry node "${from.name}" (${from.idname})`, 'Use another node in its place.');
     const made = typeof given === 'function' ? given() : given;
+    if (made instanceof Geo) finished(made.comps);
     // The bundle of the geometry a node was given goes on with what it makes of it
     const bundle = made instanceof Geo && !made.bundle && !UNLADEN.has(from.idname) ? this.carried.get(from) : undefined;
     const v = bundle && made instanceof Geo ? made.with({ bundle }) : made;

@@ -74,25 +74,29 @@ for k in range(2):
     ob.name = f"field{k}"
     m = ob.modifiers.new("Scatter", "NODES")
     m.node_group = scatter
-    of = {n: getattr(m.properties.inputs, x) for n, x in ids.items()}
-    of["What"].value = cone
-    of["Skin"].value = [red, blue][k]
+    # Asked for anew each time: one kept past a change of another's type is of a struct Blender has freed
+
+    def given(n, m=m):
+        return getattr(m.properties.inputs, ids[n])
+
+    given("What").value = cone
+    given("Skin").value = [red, blue][k]
     if k:
         a = ob.data.attributes.new("dens", "FLOAT", "POINT")
         a.data.foreach_set("value", [x * 0.1 for x in range(9)])
-        of["Height"].type = "ATTRIBUTE"
-        of["Height"].attribute_name = "dens"
-        of["Rocks"].value = stones
-        of["Turn"].value = (0.3, 0, 1)
-        of["Copies"].value = 5
-        of["Name"].value = "tall"
+        given("Height").type = "ATTRIBUTE"
+        given("Height").attribute_name = "dens"
+        given("Rocks").value = stones
+        given("Turn").value = (0.3, 0, 1)
+        given("Copies").value = 5
+        given("Name").value = "tall"
         outs = m.properties.outputs
         for s in scatter.interface.items_tree:
             if s.in_out == "OUTPUT" and s.name != "Geometry":
                 getattr(outs, s.identifier).attribute_name = f"_{s.name.lower()}"
     else:
-        of["On"].value = False
-        of["Up"].value = (0.2, 0, 0.5)
+        given("On").value = False
+        given("Up").value = (0.2, 0, 0.5)
 
 out = []
 for ob in bpy.data.objects:

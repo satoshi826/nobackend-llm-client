@@ -35,7 +35,7 @@ function Step({ r, n }: { r: SentRequest; n: number }) {
         </Button>
       </div>
       <Disclosure summary={t('req.system')}>
-        <pre class="mt-1 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-sunken p-2 font-mono text-ink">{system || t('req.none')}</pre>
+        <pre tabIndex={0} class="mt-1 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-sunken p-2 font-mono text-ink">{system || t('req.none')}</pre>
       </Disclosure>
       <Disclosure summary={t('req.tools', { n: tools.length })}>
         <ul class="mt-1 space-y-1.5">
@@ -48,7 +48,7 @@ function Step({ r, n }: { r: SentRequest; n: number }) {
         </ul>
       </Disclosure>
       <Disclosure summary={t('req.json')}>
-        <pre class="mt-1 max-h-96 overflow-auto rounded-lg bg-sunken p-2 font-mono text-ink">{shortJson(r.body)}</pre>
+        <pre tabIndex={0} class="mt-1 max-h-96 overflow-auto rounded-lg bg-sunken p-2 font-mono text-ink">{shortJson(r.body)}</pre>
       </Disclosure>
     </div>
   );

@@ -128,7 +128,7 @@ function BuiltinRow({ s }: { s: Skill }) {
             </button>
           </div>
           <Collapse open={open} class="pt-2">
-            <pre class="max-h-64 overflow-auto rounded-lg bg-sunken p-2 text-xs leading-5 whitespace-pre-wrap">{s.body}</pre>
+            <pre tabIndex={0} class="max-h-64 overflow-auto rounded-lg bg-sunken p-2 text-xs leading-5 whitespace-pre-wrap">{s.body}</pre>
             {files.length > 0 && (
               <section class="mt-2 space-y-1" aria-label={t('files.title')}>
                 <h5 class="text-xs font-semibold text-muted">{t('files.title')}</h5>

@@ -517,7 +517,7 @@ function TimelineDock({ editor }: { editor: Editor }) {
           <Switch checked={store.autoKey.value} onChange={(on) => (store.autoKey.value = on)} />
         </label>
       </div>
-      <div ref={sight.ref} onScroll={sight.onScroll} class="scroll-thin relative min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none" tabIndex={0} aria-label={t('anim.tracks')}>
+      <div ref={sight.ref} onScroll={sight.onScroll} class="scroll-thin relative min-h-0 flex-1 overflow-y-auto overscroll-contain focus-visible:-outline-offset-2" tabIndex={0} role="group" aria-label={t('anim.tracks')}>
         <div class="relative grid min-h-full grid-cols-[10rem_1fr] content-start">
           {/* The ruler, kept in sight */}
           <div class="sticky top-0 z-10 h-6 border-b border-line bg-canvas" />

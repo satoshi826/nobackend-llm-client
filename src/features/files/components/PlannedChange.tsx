@@ -106,7 +106,7 @@ function ShellChanges({ plan: { command, changes, scripts, installsPython } }: {
       <div class="text-xs">
         <div class="text-muted">{t('shell.command')}</div>
         {/* Wrapped in full, a long word broken where it must be; a long line scrolls within its own height */}
-        <pre class="mt-1 max-h-60 overflow-auto rounded-lg bg-sunken p-2 font-mono leading-5 break-words whitespace-pre-wrap text-ink">{command}</pre>
+        <pre tabIndex={0} class="mt-1 max-h-60 overflow-auto rounded-lg bg-sunken p-2 font-mono leading-5 break-words whitespace-pre-wrap text-ink">{command}</pre>
       </div>
     </div>
   );

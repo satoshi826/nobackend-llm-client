@@ -1,5 +1,6 @@
 // Curves and texts
 import { ALIGN_X, ALIGN_Y, Curve, newSpline, Obj, TextCurve, type BezierPoint, type ID, type Spline } from './core';
+import { readAnimation, writeAnimation } from './action';
 import type { Fields, Rec } from './rec';
 import { getProps, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';
@@ -10,7 +11,8 @@ const SPLINES = { POLY: 0, BEZIER: 1, NURBS: 4 } as const;
 const CURVE: [keyof Curve, string][] = [
   ['dimensions', 'dimensions'], ['bevelDepth', 'bevel_depth'], ['bevelResolution', 'bevel_resolution'], ['bevelMode', 'bevel_mode'], ['taperRadiusMode', 'taper_radius_mode'], ['useMapTaper', 'use_map_taper'],
   ['bevelFactorStart', 'bevel_factor_start'], ['bevelFactorEnd', 'bevel_factor_end'], ['bevelFactorMappingStart', 'bevel_factor_mapping_start'], ['bevelFactorMappingEnd', 'bevel_factor_mapping_end'],
-  ['useFillCaps', 'use_fill_caps'], ['resolutionU', 'resolution_u'], ['extrude', 'extrude']
+  ['useFillCaps', 'use_fill_caps'], ['resolutionU', 'resolution_u'], ['extrude', 'extrude'],
+  ['useRadius', 'use_radius'], ['useStretch', 'use_stretch'], ['useDeformBounds', 'use_deform_bounds'], ['usePath', 'use_path'], ['usePathFollow', 'use_path_follow'], ['pathDuration', 'path_duration'], ['evalTime', 'eval_time']
 ];
 const TEXT: [keyof TextCurve, string][] = [['size', 'size'], ['alignX', 'align_x'], ['alignY', 'align_y'], ['spaceCharacter', 'space_character'], ['spaceWord', 'space_word'], ['spaceLine', 'space_line'], ['offsetX', 'offset_x'], ['offsetY', 'offset_y'], ['shear', 'shear']];
 /** How the outlines of letters are filled: by a triangulation, which takes any */
@@ -20,7 +22,7 @@ const FILL = { front: 2, back: 4 };
 
 export function writeCurve(w: BlendWriter, c: Curve, id: Fields): Rec {
   const text = c instanceof TextCurve ? c : undefined;
-  const rec = w.one('Curve', { id, type: text ? TYPES.FONT : TYPES.CURVE, nurb: w.list(c.splines.map((s) => writeSpline(w, s))), bevobj: w.of(c.bevelObject), taperobj: w.of(c.taperObject), width: 1 + c.offset });
+  const rec = w.one('Curve', { id, type: text ? TYPES.FONT : TYPES.CURVE, nurb: w.list(c.splines.map((s) => writeSpline(w, s))), adt: writeAnimation(w, c.animation, 'curve'), bevobj: w.of(c.bevelObject), taperobj: w.of(c.taperObject), width: 1 + c.offset });
   setProps([rec], rnaPlaces('Curve'), CURVE.map(([k, name]) => [name, c[k]]));
   if (text) {
     setProps([rec], rnaPlaces('TextCurve'), TEXT.map(([k, name]) => [name, text[k]]));
@@ -76,6 +78,7 @@ export function readCurve(r: Rec, c: Curve, idOf: (r: Rec | undefined) => ID | n
   c.fillFront = (r.num('flag') & FILL.front) !== 0;
   c.fillBack = (r.num('flag') & FILL.back) !== 0;
   c.splines = r.list('nurb').map(readSpline);
+  c.animation = readAnimation(r.to('adt'), idOf);
   if (!(c instanceof TextCurve)) return;
   c.body = r.line('str');
   const own = getProps([r], rnaPlaces('TextCurve'));

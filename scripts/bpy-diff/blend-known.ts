@@ -30,7 +30,8 @@ export const ROUND: Known[] = [
   { what: /\/collections(_all)?:/, why: 'bpy has no collections of bones' },
   { what: /\/(bbone_[xz]|custom_shape_scale_xyz|use_custom_shape_bone_size|relation_line_position|show_in_front):/, why: 'How bones are drawn in Blender’s window' },
   { what: /\/pose\/bones\/\d+\/child:/, why: 'Blender sets it when it first works a pose out; the evaluated bones are the same' },
-  { what: /^curves:.*\/(use_path|point_count_v|order_v|weight_softbody|points\/\d+\/select):/, why: 'Not in bpy, and not in the shape of the curve' },
+  { what: /^curves:.*\/(point_count_v|order_v|weight_softbody|points\/\d+\/select):/, why: 'Not in bpy, and not in the shape of the curve' },
+  { what: /^meshes:.*\/attribute position: added, \["POINT","FLOAT_VECTOR",\[\]\]/, why: 'A mesh without vertices has places for none, or none, by how it was made' },
   { in: ['45', '90', '95', ...Array.from({ length: 9 }, (_, i) => `${134 + i}`), '145'], what: /^images:|Texture: /, why: 'An image Blender generates anew, having saved no pixels of it, is written with those pixels as its file' },
   { in: ['46', '99'], what: /\/keyframe_points\/\d+\/handle_(left|right):/, why: 'The outer handles of the first and last key are placed anew, a third of the way to the next key; the curve between is the same' },
   { in: ['60'], what: /^curves:.*\/fill_rule:/, why: 'bpy has the fill rule of a new curve alone' },
@@ -40,5 +41,7 @@ export const ROUND: Known[] = [
   { in: ['97'], what: /\/active_shape_key_index:/, why: 'The index left on an object whose mesh has no shape keys, which selects nothing' },
   { in: ['118'], what: /\/use_(raytrace|screen)_refraction:/, why: 'bpy does not have these of a material' },
   { in: ['119'], what: /custom_normals?:/, why: 'Custom normals of a mesh without faces, which are none' },
+  { in: ['geometry-40', 'geometry-44'], what: /^(node_groups:(switches|numbers|capture_\w+)\/|(evaluated:|node |mesh )(switches|capture_\w+)\b)/, why: 'Nodes that were given items of their own (Index Switch, Menu Switch, Capture Attribute) are kept in their file, and in no other' },
+  { in: ['geometry-40'], what: /^node_groups:compares\/nodes\/\d+\/operation: "", /, why: 'Set to what Blender itself has no name for' },
   { in: ['121'], what: /\/keyframe_points\/\d+\/(back|amplitude|period):/, why: 'bpy does not have these: they are written as those of a new key' },
 ];

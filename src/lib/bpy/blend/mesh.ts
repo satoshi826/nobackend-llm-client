@@ -12,7 +12,7 @@ type FileType = keyof typeof TYPES;
 const DOMAIN_NUMBERS: Record<Domain, number> = { POINT: 0, EDGE: 1, FACE: 2, CORNER: 3 };
 const WIDTH: Record<FileType, number> = { ...SIZES, INT16_2D: 2, BYTE_COLOR: 4, FLOAT_COLOR: 4 };
 /** Of the layers beside the attributes: weights, and the radii of the Skin modifier */
-const LAYERS = { weights: 2, skin: 36 };
+const LAYERS = { weights: 2, skin: 36, sculpted: 19 };
 const MULTI = { single: 1 };
 
 const rowOf = (type: FileType, v: ArrayLike<number>): ArrayBufferView => {
@@ -124,7 +124,7 @@ const typeOf = (n: number): FileType | undefined => {
   return undefined;
 };
 
-/** Fills a mesh from its record; gives the names of the attributes left out */
+/** Fills a mesh from its record; gives what is left out */
 export function readMesh(r: Rec, m: Mesh): string[] {
   const me = new MeshData();
   const left: string[] = [];
@@ -138,7 +138,7 @@ export function readMesh(r: Rec, m: Mesh): string[] {
     const type = typeOf(a.num('data_type'));
     const domain = Object.entries(DOMAIN_NUMBERS).find(([, n]) => n === a.num('domain'))?.[0];
     if (!type || !isDomain(domain)) {
-      left.push(name);
+      left.push(`the attribute ${name}`);
       continue;
     }
     const one = numbers(a.to('data')?.raw('data') ?? new Uint8Array(), type);
@@ -167,7 +167,7 @@ export function readMesh(r: Rec, m: Mesh): string[] {
       const c = Array.from(v);
       me.colors.push({ name, type, domain, v: type === 'BYTE_COLOR' ? quads(c.map((x) => x / 255), (q) => keptColor(type, q, true)) : c });
     } else if (isType(type)) me.attributes.push({ name, type, domain, v: Array.from(v) });
-    else left.push(name);
+    else left.push(`the attribute ${name}`);
   }
   const starts = numbers(r.raw('poly_offset_indices'), 'INT');
   me.loopStart = Array.from({ length: count.FACE }, (_, i) => at(starts, i));
@@ -188,6 +188,8 @@ export function readMesh(r: Rec, m: Mesh): string[] {
     if (layer.num('type') === LAYERS.weights) readWeights(onePer(layer.many('data')), me, r);
     else if (layer.num('type') === LAYERS.skin) me.skin = onePer(layer.many('data')).map((v) => ({ radius: [v.num('radius'), v.num('radius', 1)], root: v.num('flag') !== 0 }));
   }
+  const carved = r.inner('ldata').many('layers').some((l) => l.num('type') === LAYERS.sculpted && l.many('data').some((c) => Array.from(numbers(c.raw('disps'), 'FLOAT')).some((x) => Math.abs(x) > 1e-6)));
+  if (carved) left.push('the sculpted detail (Multiresolution)');
   const place = (field: string, list: { name: string }[]) => Math.max(0, list.findIndex((x) => x.name === r.line(field)));
   me.activeUv = place('active_uv_map_attribute', me.uvLayers);
   me.renderUv = place('default_uv_map_attribute', me.uvLayers);

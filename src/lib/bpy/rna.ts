@@ -74,7 +74,7 @@ const COLLECTIONS: Record<string, string | undefined> = {
   'Curve.materials': 'IDMaterials', 'Curve.splines': 'CurveSplines', 'Spline.bezier_points': 'SplineBezierPoints', 'Spline.points': 'SplinePoints',
   'Object.modifiers': 'ObjectModifiers', 'Object.constraints': 'ObjectConstraints', 'PoseBone.constraints': 'PoseBoneConstraints', 'Collection.objects': 'CollectionObjects', 'Collection.children': 'CollectionChildren', 'Scene.objects': 'SceneObjects', 'ViewLayer.objects': 'LayerObjects',
   'NodeTree.nodes': 'Nodes', 'NodeTree.links': 'NodeLinks', 'NodeGroup.nodes': 'Nodes', 'NodeGroup.links': 'NodeLinks', 'ColorRamp.elements': 'ColorRampElements', 'Mesh.color_attributes': 'AttributeGroupMesh', 'Mesh.attributes': 'AttributeGroupMesh',
-  'MetaBall.elements': 'MetaBallElements', 'MetaBall.materials': 'IDMaterials', 'BlendData.metaballs': 'BlendDataMetaBalls', 'BlendData.node_groups': 'BlendDataNodeTrees', 'Object.vertex_groups': 'VertexGroups', 'Armature.bones': 'ArmatureBones', 'Armature.edit_bones': 'ArmatureEditBones'
+  'MetaBall.elements': 'MetaBallElements', 'MetaBall.materials': 'IDMaterials', 'BlendData.metaballs': 'BlendDataMetaBalls', 'BlendData.lattices': 'BlendDataLattices', 'BlendData.node_groups': 'BlendDataNodeTrees', 'Object.vertex_groups': 'VertexGroups', 'Armature.bones': 'ArmatureBones', 'Armature.edit_bones': 'ArmatureEditBones'
 };
 /** The same for a collection, whose own errors Blender words differently */
 export function missingOp(owner: string, name: string, op: string, supported: string[]): BpyError {

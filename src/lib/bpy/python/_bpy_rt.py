@@ -566,6 +566,12 @@ class MetaBall(ID):
     _methods = ("copy", "transform")
 
 
+class Lattice(ID):
+    __slots__ = ()
+    _colls = ("points",)
+    _methods = ("copy", "transform")
+
+
 class Spline(bpy_struct):
     __slots__ = ()
     _colls = ("bezier_points", "points")
@@ -944,6 +950,7 @@ TYPES = {
     "Mesh": Mesh,
     "Curve": Curve,
     "MetaBall": MetaBall,
+    "Lattice": Lattice,
     "Armature": Armature,
     "Bone": Bone,
     "EditBone": EditBone,
@@ -987,7 +994,7 @@ for _t in ("Kinematic", "CopyLocation", "CopyRotation", "CopyScale", "CopyTransf
 # What has lists of elements: the first one brings in their classes (_bpy_elements.py)
 _WITH_ELEMENTS = ("Mesh", "MeshUVLoopLayer", "ColorAttribute", "ShapeKey")
 COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("Mesh", "attributes"): _Attributes, ("Mesh", "uv_layers"): _WithActive, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("NodeTree", "nodes"): _Nodes, ("NodeGroup", "nodes"): _Nodes, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
-KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "MetaBall": "metaballs", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Texture": "textures", "NodeGroup": "node_groups", "Collection": "collections", "Scene": "scenes"}
+KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "MetaBall": "metaballs", "Lattice": "lattices", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Texture": "textures", "NodeGroup": "node_groups", "Collection": "collections", "Scene": "scenes"}
 
 
 def ensure_dir_of(path):

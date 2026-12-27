@@ -1,7 +1,8 @@
 // A curve's splines: Blender's automatic handles, and the points a spline is drawn through (a Bézier segment at
 // resolution_u steps, a poly spline at its points, a NURBS spline at places spaced evenly over its knots)
 import { add, at, cross, dot, length, normalize, scale, sub, type Quat, type Vec3 } from './math';
-import type { BezierPoint, Spline, SplinePoint } from './scene';
+import { evalNotes } from './eval-notes';
+import type { BezierPoint, Curve, Spline, SplinePoint } from './scene';
 
 /** Blender's automatic handles for the points of a Bézier spline whose handles are AUTO or VECTOR */
 export function calcHandles(s: Spline): void {
@@ -159,8 +160,15 @@ export function tangents(pts: Sample[], cyclic: boolean, first?: Vec3, last?: Ve
   });
 }
 
-/** How each sample of a 3D spline is turned: Y along the curve, X up, with the least twist from sample to sample, and then by its tilt */
-export function frames(dirs: Vec3[], pts: Sample[], cyclic: boolean): Quat[] {
+/**
+ * How each sample of a 3D spline is turned: Y along the curve, X up, and then by its tilt. With Z_UP each sample brings
+ * X up by itself, else the turn goes on from sample to sample with the least twist
+ */
+export function frames(dirs: Vec3[], pts: Sample[], cyclic: boolean, { name, twistMode, twistSmooth }: Curve): Quat[] {
+  // From a file: a script can set neither
+  if (twistMode === 'TANGENT' || twistSmooth) evalNotes.add(`Warning: this bpy does not work out twist_mode TANGENT or twist_smooth of the curve "${name}", and turns it as with MINIMUM: they are kept in the .blend file, and show in Blender.`);
+  const tilted = (qs: Quat[]) => qs.map((q, i) => qmul(q, axisAngle([0, 1, 0], at2(pts, i).tilt)));
+  if (twistMode === 'Z_UP') return tilted(dirs.map(vecToQuat));
   const n = pts.length;
   // A closed spline's frame starts at its last sample
   const from = at2(dirs, cyclic ? n - 1 : 0);
@@ -176,7 +184,7 @@ export function frames(dirs: Vec3[], pts: Sample[], cyclic: boolean): Quat[] {
       qs[i] = qmul(axisAngle(at2(dirs, i), (turn * (i + 2)) / n), q);
     });
   }
-  return qs.map((q, i) => qmul(q, axisAngle([0, 1, 0], at2(pts, i).tilt)));
+  return tilted(qs);
 }
 
 const at2 = <T>(a: readonly T[], i: number): T => {

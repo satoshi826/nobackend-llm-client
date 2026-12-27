@@ -20,7 +20,7 @@ const newData = (b: Blend, kind: IdKind, a: unknown[]): ID => {
     case 'objects': {
       const d = a[1] ?? null;
       if (d === null || isObjectData(d)) return b.newObject(name, d);
-      throw d instanceof ID ? unsupported(`An object with data of type ${ID_TYPES[d.kind]}`, 'Use a mesh, curve, metaball, armature, camera or light, or None for an empty.') : new BpyError('TypeError', `BlendDataObjects.new(): error with argument 2, "object_data" -  Function.object_data expected a ID type, not ${pyType(d)}`);
+      throw d instanceof ID ? unsupported(`An object with data of type ${ID_TYPES[d.kind]}`, 'Use a mesh, curve, metaball, lattice, armature, camera or light, or None for an empty.') : new BpyError('TypeError', `BlendDataObjects.new(): error with argument 2, "object_data" -  Function.object_data expected a ID type, not ${pyType(d)}`);
     }
     case 'meshes':
       return b.newMesh(name);
@@ -33,6 +33,8 @@ const newData = (b: Blend, kind: IdKind, a: unknown[]): ID => {
     }
     case 'metaballs':
       return b.newMetaBall(name);
+    case 'lattices':
+      return b.newLattice(name);
     case 'images': {
       for (const [i, k] of ['width', 'height'].entries()) if (a[i + 1] === undefined || a[i + 1] === null) throw new BpyError('TypeError', `BlendDataImages.new(): required parameter "${k}" not specified`);
       const [alpha, float, stereo, isData, tiled] = a.slice(3).map((x) => x === true || x === 1);

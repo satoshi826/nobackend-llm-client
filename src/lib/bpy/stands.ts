@@ -1,6 +1,8 @@
 // Where objects and posed bones stand, their constraints worked out. A thing that is asked for while it is being worked
 // out, as one that follows what follows it, stands there as if it had none
 import { boneLength, parentOf, posedMatrix, poseMatrix, restMatrix, type Bone } from './bones';
+import { alongCurve } from './constraint-spline';
+import { evalNotes } from './eval-notes';
 import { constrain, settleConstraint, turnOf, type Constraint, type Stand } from './constraints';
 import { reach, type Joint, type Reach, type Turned } from './ik';
 import { at, cross, identity, invert, matToQuat, mul, normalize, quatToMat, scale, sub, transformPoint, translation, type Mat4, type Quat, type Vec3 } from './math';
@@ -79,14 +81,34 @@ export function worldOf(o: Obj): Mat4 {
   const all = constraintsOf(o).filter(works);
   if (!all.length) return bareWorld(o);
   const bare = () => bareWorld(o);
-  return once(o, OBJECT, () => all.reduce((world, c) => constrain(c, standOf(o, world), targetOf(c, o)), bare()), bare);
+  return once(o, OBJECT, () => all.reduce((world, c) => constrain(c, spaced(c, standOf(o, world)), targetOf(c, o)), bare()), bare);
 }
 const standOf = (o: Obj, world: Mat4): Stand => ({
+  obj: o,
   world,
   // One that hangs on nothing is told along its own axes, as in Blender
   space: (name) => (name === 'WORLD' ? identity() : o.parent ? parentMatrix(o) : quatToMat(facing(o.matrixBasis))),
   order: o.rotationMode.length === 3 ? o.rotationMode : 'XYZ'
 });
+
+/** A custom space is where the object or bone it names stands; with none named it is the world */
+function spaced(c: Constraint, stand: Stand): Stand {
+  if (c.ownerSpace !== 'CUSTOM' && c.targetSpace !== 'CUSTOM') return stand;
+  return {
+    ...stand,
+    space: (name) => {
+      if (name !== 'CUSTOM') return stand.space(name);
+      const o = c.settings.get('space_object');
+      if (!isObject(o)) return identity();
+      const armature = armatureOf(o);
+      const bone = armature?.bones.find((b) => b.name === c.settings.get('space_subtarget'));
+      const at3 = bone && armature ? mul(worldOf(o), posedAt(o, armature, bone)) : worldOf(o);
+      const [x = 0, y = 0, z = 0] = [0, 1, 2].map((k) => Math.hypot(at(at3, k), at(at3, 4 + k), at(at3, 8 + k)));
+      if (c.type === 'LIMIT_ROTATION' && Math.max(x, y, z) - Math.min(x, y, z) > 1e-4) evalNotes.add(`Warning: Limit Rotation in the space of "${o.name}", whose scale differs between its axes, may turn otherwise than in Blender. Give it one scale on all axes.`);
+      return at3;
+    }
+  };
+}
 
 /** What a constraint looks at: nothing when it names no object, or no bone where it must */
 function targetOf(c: Constraint, owner: Obj, by = ''): Stand | undefined {
@@ -94,9 +116,9 @@ function targetOf(c: Constraint, owner: Obj, by = ''): Stand | undefined {
   const name = c.settings.get(`${by}subtarget`);
   if (!isObject(o)) return undefined;
   const armature = armatureOf(o);
-  if (!armature || !name) return armature && o === owner ? undefined : { ...standOf(o, worldOf(o)), obj: o };
+  if (!armature || !name) return armature && o === owner ? undefined : spaced(c, standOf(o, worldOf(o)));
   const bone = armature.bones.find((b) => b.name === name);
-  return bone && boneStand(o, armature, bone, posedAt(o, armature, bone), () => posedFrom(o, armature, bone));
+  return bone && spaced(c, boneStand(o, armature, bone, posedAt(o, armature, bone), () => posedFrom(o, armature, bone)));
 }
 const isObject = (v: unknown): v is Obj => typeof v === 'object' && v !== null && 'kind' in v && v.kind === 'objects';
 
@@ -123,7 +145,7 @@ function boneStand(o: Obj, a: Armature, b: Bone, pose: Mat4, from: () => Mat4): 
     if (name === 'LOCAL_WITH_PARENT') return mul(place, rest);
     return mul(place, parent ? from() : rest);
   };
-  return { world: mul(place, pose), space, order: mode.length === 3 ? mode : 'XYZ', rest, tail: transformPoint(mul(place, pose), [0, boneLength(b), 0]) };
+  return { obj: o, world: mul(place, pose), space, order: mode.length === 3 ? mode : 'XYZ', rest, tail: transformPoint(mul(place, pose), [0, boneLength(b), 0]) };
 }
 /** A bone as its pose and its constraints but IK put it, in the armature's space */
 function held(o: Obj, a: Armature, b: Bone, parentAt: Mat4 | undefined): Mat4 {
@@ -133,13 +155,20 @@ function held(o: Obj, a: Armature, b: Bone, parentAt: Mat4 | undefined): Mat4 {
   const all = constraintsOf(o, b.id).filter((c) => works(c) && c.type !== 'IK');
   if (!all.length) return pose;
   const place = worldOf(o);
-  return mul(invert(place), all.reduce((world, c) => constrain(c, { ...boneStand(o, a, b, pose, () => from), world }, targetOf(c, o)), mul(place, pose)));
+  return mul(invert(place), all.reduce((world, c) => constrain(c, spaced(c, { ...boneStand(o, a, b, pose, () => from), world }), targetOf(c, o)), mul(place, pose)));
 }
 /** Where a bone stands, in its armature's space */
 export function posedAt(o: Obj, a: Armature, b: Bone): Mat4 {
   const bare = () => posedMatrix(a, o.pose, b);
   if (a.posePosition === 'REST' || !o.constraints.some((c) => c.bone !== undefined && works(c))) return bare();
   return once(o, b.id, (keep) => {
+    const spline = splineOf(o, a, b);
+    if (spline) {
+      for (const x of spline.bones) keep(x.id, null);
+      const got = alongSpline(o, a, spline);
+      spline.bones.forEach((x, i) => keep(x.id, got[i] ?? null));
+      return got[spline.bones.indexOf(b)] ?? bare();
+    }
     const chain = chainOf(o, a, b);
     if (!chain) return held(o, a, b, parentPosed(o, a, b));
     for (const x of chain.bones) keep(x.id, null);
@@ -153,6 +182,29 @@ export function posedAt(o: Obj, a: Armature, b: Bone): Mat4 {
 export const posedFrom = (o: Obj, a: Armature, b: Bone): Mat4 => fromParent(a, b, parentPosed(o, a, b));
 
 // Chains --------------------------------------------------------------------------------------------------------------
+
+/** The chain a Spline IK constraint lays along its curve: from the bone that has it up, the first of them first */
+interface Spline {
+  c: Constraint;
+  curve: Obj;
+  bones: Bone[];
+}
+function splineOf(o: Obj, a: Armature, b: Bone): Spline | undefined {
+  for (const c of o.constraints) {
+    const curve = c.settings.get('target');
+    if (c.type !== 'SPLINE_IK' || !works(c) || !c.influence || !isObject(curve)) continue;
+    const bones: Bone[] = [];
+    for (let x = a.bones.find((y) => y.id === c.bone); x && bones.length < Number(c.settings.get('chain_count')); x = parentOf(a.bones, x)) bones.unshift(x);
+    if (bones.includes(b)) return { c, curve, bones };
+  }
+  return undefined;
+}
+function alongSpline(o: Obj, a: Armature, { c, curve, bones }: Spline): Mat4[] {
+  // As the poses alone put them, each on the one before
+  const posed: Mat4[] = [];
+  for (const [i, b] of bones.entries()) posed.push(held(o, a, b, posed[i - 1] ?? parentPosed(o, a, b)));
+  return alongCurve({ c, bones, posed, place: worldOf(o), curve, curveWorld: worldOf(curve) }) ?? bones.map((b, i) => posed[i] ?? restMatrix(b));
+}
 
 /** A bone that is to reach a place, and those that turn for it, from its own to the first */
 interface End {
@@ -279,7 +331,7 @@ export function settleConstraints(objects: Obj[]): void {
       const a = armatureOf(o);
       const bone = a?.bones.find((b) => b.id === c.bone);
       if (!target || (c.bone !== undefined && !bone)) continue;
-      const owner = a && bone ? boneStand(o, a, bone, posedAt(o, a, bone), () => posedFrom(o, a, bone)) : standOf(o, worldOf(o));
+      const owner = spaced(c, a && bone ? boneStand(o, a, bone, posedAt(o, a, bone), () => posedFrom(o, a, bone)) : standOf(o, worldOf(o)));
       settleConstraint(c, owner, target);
     }
   }

@@ -1,9 +1,9 @@
 // Custom properties, and those a script sets by name: a group of values of any kind
-import { decimal, isRecord, plain } from './core';
+import { decimal, isRecord, plain, type ID } from './core';
 import type { Fields, Rec } from './rec';
 import type { BlendWriter } from './writer';
 
-export const T = { string: 0, int: 1, float: 2, array: 5, group: 6, double: 8, list: 9, boolean: 10 };
+export const T = { string: 0, int: 1, float: 2, array: 5, group: 6, id: 7, double: 8, list: 9, boolean: 10 };
 /** Marks the group that a thing's properties are in */
 const ROOT = 16;
 const words = (v: number): [number, number] => {
@@ -43,7 +43,9 @@ const propsOf = (w: BlendWriter, entries: [string, unknown][]): Fields[] => entr
 export const groupOf = (w: BlendWriter, name: string, all: Fields[]): Fields => ({ type: T.group, name, data: { group: w.listed('IDProperty', all) }, len: all.length });
 export const writeProps = (w: BlendWriter, props: Map<string, unknown>): bigint => (props.size ? w.data('IDProperty', { ...groupOf(w, 'user_properties', propsOf(w, [...props])), flag: ROOT }) : 0n);
 
-function valueOf(p: Rec): unknown {
+/** Whom a pointer to an ID leads to */
+type Named = (r: Rec | undefined) => ID | null;
+function valueOf(p: Rec, idOf?: Named): unknown {
   const d = p.inner('data');
   const bytes = d.raw('pointer').slice().buffer;
   switch (p.num('type')) {
@@ -69,15 +71,18 @@ function valueOf(p: Rec): unknown {
           return decimal([...new Float32Array(bytes)]);
       }
     case T.group:
-      return Object.fromEntries(readGroupProps(p));
+      return Object.fromEntries(readGroupProps(p, idOf));
+    case T.id:
+      return idOf?.(d.id('pointer'));
     case T.list:
-      return d.many('pointer').map(valueOf);
+      return d.many('pointer').map((x) => valueOf(x, idOf));
     default:
       return undefined;
   }
 }
-const readGroupProps = (group: Rec): [string, unknown][] => group.inner('data').list('group').flatMap((p): [string, unknown][] => {
-  const v = valueOf(p);
+const readGroupProps = (group: Rec, idOf?: Named): [string, unknown][] => group.inner('data').list('group').flatMap((p): [string, unknown][] => {
+  const v = valueOf(p, idOf);
   return v === undefined ? [] : [[p.text('name'), v]];
 });
-export const readProps = (group: Rec | undefined): Map<string, unknown> => new Map(group ? readGroupProps(group) : []);
+/** idOf: where the properties may be IDs, which bpy does not have as custom ones */
+export const readProps = (group: Rec | undefined, idOf?: Named): Map<string, unknown> => new Map(group ? readGroupProps(group, idOf) : []);

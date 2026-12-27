@@ -64,6 +64,13 @@ squash.keyframe_insert("scale", frame=1)
 squash.scale = (1, 1, 0.3)
 squash.keyframe_insert("scale", frame=12)
 
+# Spaces told from another object; one that names none leaves its owner where it is
+frame = empty("frame", (5, -2, 1), (0.4, 0.5, 0.6), (2, 3, 0.5))
+for i, (kind, mine, other) in enumerate([(k, a, b) for k in ["COPY_LOCATION", "COPY_ROTATION", "COPY_SCALE", "COPY_TRANSFORMS"] for a, b in [("CUSTOM", "WORLD"), ("WORLD", "CUSTOM"), ("CUSTOM", "CUSTOM")]]):
+    constrained(f"custom{i}", (i, 12, 1), kind, hub, space_object=frame, owner_space=mine, target_space=other)
+constrained("lost", (3, 14, 2), "COPY_LOCATION", hub, owner_space="CUSTOM", use_offset=True)
+constrained("kept_in", (3, 16, 2), "LIMIT_LOCATION", space_object=frame, owner_space="CUSTOM", use_max_x=True, use_min_y=True, max_x=0.5)
+
 bpy.context.view_layer.update()
 scene["distance"] = [round(bpy.data.objects["kept"].constraints[0].distance, 4)]
 scene.frame_set(5)

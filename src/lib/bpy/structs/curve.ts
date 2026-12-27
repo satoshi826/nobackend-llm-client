@@ -96,12 +96,19 @@ export const curveStructs = {
           o.fillBack = m === 'BACK' || m === 'BOTH' || m === 'HALF';
         }
       },
-      use_path: { get: (o) => o.usePath ?? false, set: (o, v, p) => (o.usePath = bool(v, p.what)) },
-      use_path_follow: { get: (o) => o.usePathFollow ?? false, set: (o, v, p) => (o.usePathFollow = bool(v, p.what)) },
-      path_duration: { get: (o) => o.pathDuration ?? 100, set: (o, v, p) => (o.pathDuration = Math.max(1, Math.min(MAXFRAME, int(v, p.what, p.float)))) },
-      eval_time: { get: (o) => o.evalTime ?? 0, set: (o, v, p) => (o.evalTime = f32(num(v, p.what))) },
+      use_path: { get: (o) => o.usePath, set: (o, v, p) => (o.usePath = bool(v, p.what)) },
+      use_path_follow: { get: (o) => o.usePathFollow, set: (o, v, p) => (o.usePathFollow = bool(v, p.what)) },
+      path_duration: { get: (o) => o.pathDuration, set: (o, v, p) => (o.pathDuration = Math.max(1, Math.min(MAXFRAME, int(v, p.what, p.float)))) },
+      eval_time: { get: (o) => o.evalTime, set: (o, v, p) => (o.evalTime = f32(num(v, p.what))) },
       animation_data: { get: (o, p) => (o.animation ? p.s.ref(o, 'AnimData') : null) },
-      twist_mode: onlyAs('twist_mode', 'MINIMUM', "Leave twist_mode at 'MINIMUM'."),
+      twist_mode: {
+        get: (o) => o.twistMode,
+        set: (o, v) => {
+          const m = enumOf(v, ['Z_UP', 'MINIMUM', 'TANGENT'], ASSIGN);
+          if (m === 'TANGENT') throw unsupported("twist_mode = 'TANGENT'", "Use 'MINIMUM' or 'Z_UP', and turn the points with their tilt.");
+          o.twistMode = m;
+        }
+      },
       bevel_mode: {
         get: (o) => o.bevelMode,
         set: (o, v) => {
@@ -111,8 +118,13 @@ export const curveStructs = {
         }
       },
       offset: float('offset'),
-      twist_smooth: onlyAs('twist_smooth', 0, 'Leave twist_smooth at 0.'),
-      use_radius: { get: (o) => o.useRadius ?? true, set: (o, v, p) => (o.useRadius = bool(v, p.what)) },
+      twist_smooth: {
+        get: (o) => o.twistSmooth,
+        set: (_o, v, p) => {
+          if (num(v, p.what) !== 0) throw unsupported('A twist_smooth other than 0', 'Leave it 0.');
+        }
+      },
+      use_radius: { get: (o) => o.useRadius, set: (o, v, p) => (o.useRadius = bool(v, p.what)) },
       bevel_object: curveObject('bevelObject'),
       taper_object: curveObject('taperObject'),
       taper_radius_mode: choice('taperRadiusMode', ['OVERRIDE', 'MULTIPLY', 'ADD']),
@@ -129,8 +141,8 @@ export const curveStructs = {
           o.body = body;
         }
       }),
-      use_stretch: { get: (o) => o.useStretch ?? false, set: (o, v, p) => (o.useStretch = bool(v, p.what)) },
-      use_deform_bounds: { get: (o) => o.useDeformBounds ?? false, set: (o, v, p) => (o.useDeformBounds = bool(v, p.what)) },
+      use_stretch: { get: (o) => o.useStretch, set: (o, v, p) => (o.useStretch = bool(v, p.what)) },
+      use_deform_bounds: { get: (o) => o.useDeformBounds, set: (o, v, p) => (o.useDeformBounds = bool(v, p.what)) },
       size: ofText(float('size', 1e-4, 10000)),
       align_x: ofText(choice('alignX', ALIGN_X)),
       align_y: ofText(choice('alignY', ALIGN_Y)),

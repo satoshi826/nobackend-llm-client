@@ -1,20 +1,11 @@
 // The Curve modifier, as Blender 5.3 computes it: a vertex's place along one axis becomes a distance along the first
 // spline of a curve object, and its place across that axis an offset in the curve's frame there
 import { influence, taken } from './influence';
-import { add, at, invert, length, mul, scale, slerp, sub, transformPoint, type Vec3 } from './math';
+import { add, at, cross, invert, length, mul, scale, slerp, sub, transformPoint, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { Curve, Obj, TextCurve } from './scene';
-import { distinct, frames, rotate, samples, tangents } from './spline';
-
-declare module './scene' {
-  interface Curve {
-    /** What a Curve modifier takes from the curve: unset is Blender's default, off, off and on */
-    useStretch?: boolean;
-    useDeformBounds?: boolean;
-    useRadius?: boolean;
-  }
-}
+import { distinct, frames, rotate, samples, tangents, vecToQuat } from './spline';
 
 /** A place and a frame at any distance along the curve: past an open curve's ends it goes on straight, a closed one goes round */
 type Path = (distance: number) => { co: Vec3; radius: number; offset: (y: number, z: number) => Vec3 };
@@ -26,7 +17,12 @@ function pathOf(c: Curve): { length: number; at: Path } | undefined {
   const cyclic = spline.useCyclicU;
   const pts = distinct(all, cyclic);
   if (pts.length < 2) return undefined;
-  const qs = frames(tangents(pts, cyclic, first, last), pts, cyclic);
+  const flat = c.dimensions === '2D';
+  // A closed flat curve goes round clockwise, whichever way its points do
+  if (flat && cyclic && pts.reduce((sum, p, i) => sum + cross(pts[i - 1]?.co ?? pts.at(-1)?.co ?? p.co, p.co)[2], 0) > 0) pts.reverse();
+  const dirs = tangents(pts, cyclic, first, last);
+  // A flat curve is not twisted along, nor tilted: it stands the same way up everywhere
+  const qs = flat ? dirs.map(vecToQuat) : frames(dirs, pts, cyclic, c);
   if (cyclic) {
     pts.push(...pts.slice(0, 1));
     qs.push(...qs.slice(0, 1));
@@ -98,7 +94,7 @@ export function curveModifier(me: MeshData, s: Settings, _: EvalContext, o: Obj)
     const w = share(v);
     if (!w) return;
     const here = path.at(distance(at(p, axis)));
-    const r = (curve.useRadius ?? true) ? here.radius : 1;
+    const r = curve.useRadius ? here.radius : 1;
     const moved = transformPoint(back, add(here.co, here.offset(sign * at(p, y) * r, sign * at(p, z) * r)));
     const from = me.vert(v);
     out.setVert(v, w === 1 ? moved : add(from, scale(sub(moved, from), w)));

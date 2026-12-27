@@ -23,6 +23,7 @@ import { wave } from './mod-wave';
 import { laplacianSmooth } from './mod-laplacian';
 import { correctiveSmooth } from './mod-corrective';
 import { besideOf, keepBeside, nodesModifier } from './mod-nodes';
+import { latticeModifier } from './mod-lattice';
 import { array } from './mod-array';
 import { solidify } from './mod-solidify';
 import { boolean } from './mod-boolean';
@@ -31,7 +32,12 @@ import { decimate } from './decimate';
 import { skin } from './mod-skin';
 import { shrinkwrap } from './mod-shrinkwrap';
 import { subsurf } from './mod-subsurf';
+import { multires } from './mod-multires';
 import { displace, edgeSplit, simpleDeform, smooth, triangulateModifier, weldModifier } from './mod-other';
+import { build } from './mod-build';
+import { uvWarp } from './mod-uv-warp';
+import { normalEdit } from './mod-normal-edit';
+import { weightEdit, weightMix, weightProximity } from './mod-weight';
 import { weightedNormal } from './mod-weighted';
 import { wireframe } from './mod-wireframe';
 import { remesh } from './remesh';
@@ -97,6 +103,10 @@ export class Settings {
   get(k: string): unknown {
     return this.map.get(k);
   }
+  /** These settings with some of them otherwise */
+  with(more: Record<string, unknown>): Settings {
+    return new Settings(new Map([...this.map, ...Object.entries(more)]));
+  }
 }
 
 /** Blender's type of a modifier of geometry nodes. The one bpy.ops.object.shade_auto_smooth adds is of it: Smooth by Angle, which has an angle in place of a group */
@@ -106,18 +116,18 @@ export const isSmoothByAngle = (m: Modifier): boolean => m.type === NODES && m.s
 export const MODIFIERS = new Map<string, ModifierType>([
   ['MIRROR', { fixed: { use_mirror_udim: 'Leave it off; flip the UVs with use_mirror_u or use_mirror_v.' }, apply: mirror }],
   ['ARRAY', { fixed: {}, apply: array }],
-  ['SOLIDIFY', { fixed: { solidify_mode: 'Use the EXTRUDE mode.', thickness_clamp: 'Leave it 0.', use_thickness_angle_clamp: 'Leave it off.', use_quality_normals: 'Leave it off.', use_rim_only: 'Leave it off.', use_flat_faces: 'Leave it off.', bevel_convex: 'Leave it 0.' }, apply: solidify }],
+  ['SOLIDIFY', { fixed: { solidify_mode: 'Use the EXTRUDE mode.', use_thickness_angle_clamp: 'Leave it off.', bevel_convex: 'Leave it 0.' }, apply: solidify }],
   ['BOOLEAN', { fixed: { use_self: 'Leave it off.', use_hole_tolerant: 'Leave it off.', debug_options: 'Leave it empty.' }, colors: 'single', apply: boolean }],
   ['BEVEL', { fixed: { profile_type: 'Use SUPERELLIPSE.', face_strength_mode: 'Leave it FSTR_NONE.', miter_outer: 'Leave it MITER_SHARP.', miter_inner: 'Leave it MITER_SHARP.', vmesh_method: 'Leave it ADJ.' }, colors: 'single', apply: bevelModifier }],
   ['TRIANGULATE', { fixed: {}, apply: triangulateModifier }],
-  ['WELD', { fixed: { mode: 'Use ALL.', loose_edges: 'Leave it off.' }, whole: true, apply: weldModifier }],
+  ['WELD', { fixed: {}, whole: true, apply: weldModifier }],
   ['DISPLACE', { fixed: {}, whole: true, apply: displace }],
-  ['SIMPLE_DEFORM', { fixed: { origin: 'Place the object at the deform origin.', lock_x: 'Leave it off.', lock_y: 'Leave it off.', lock_z: 'Leave it off.' }, whole: true, apply: simpleDeform }],
+  ['SIMPLE_DEFORM', { fixed: {}, whole: true, apply: simpleDeform }],
   ['SMOOTH', { fixed: {}, whole: true, apply: smooth }],
   ['SUBSURF', { fixed: { use_custom_normals: 'Leave it off.', use_adaptive_subdivision: 'Leave it off.' }, apply: subsurf }],
   ['SHRINKWRAP', { fixed: { subsurf_levels: 'Put a Subdivision Surface modifier before it.' }, whole: true, apply: shrinkwrap }],
   ['REMESH', { fixed: { mode: 'Use VOXEL with voxel_size.', adaptivity: 'Leave it 0; a larger voxel_size gives fewer faces.' }, apply: remesh }],
-  ['DECIMATE', { fixed: { decimate_type: 'Use COLLAPSE with ratio.', use_symmetry: 'Leave it off, and put a Mirror modifier after it on half of the mesh.' }, apply: decimate }],
+  ['DECIMATE', { fixed: { use_symmetry: 'Leave it off, and put a Mirror modifier after it on half of the mesh.' }, apply: decimate }],
   ['WEIGHTED_NORMAL', { fixed: {}, whole: true, apply: weightedNormal }],
   ['EDGE_SPLIT', { fixed: {}, apply: edgeSplit }],
   [NODES, { fixed: {}, whole: true, apply: nodesModifier }],
@@ -125,14 +135,22 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['ARMATURE', { fixed: { use_bone_envelopes: 'Give the vertices to groups named after the bones.', use_deform_preserve_volume: 'Leave it off: glTF has no such skinning.', use_multi_modifier: 'Use one Armature modifier.' }, whole: true, apply: deform }],
   ['WIREFRAME', { fixed: {}, apply: wireframe }],
   ['MASK', { fixed: { mode: 'Use VERTEX_GROUP with a group of the vertices to keep.', armature: 'Use VERTEX_GROUP with a group of the vertices to keep.' }, whole: true, apply: mask }],
-  ['SCREW', { fixed: { object: 'Turn about the object\'s own axis.', use_object_screw_offset: 'Leave it off.', use_stretch_u: 'Leave it off.', use_stretch_v: 'Leave it off.' }, colors: 'none', groups: 'none', apply: screw }],
+  ['SCREW', { fixed: {}, colors: 'none', groups: 'none', apply: screw }],
   ['CURVE', { fixed: {}, whole: true, apply: curveModifier }],
   ['CAST', { fixed: {}, whole: true, apply: cast }],
   ['HOOK', { fixed: {}, whole: true, apply: hook }],
   ['WARP', { fixed: {}, whole: true, apply: warp }],
   ['WAVE', { fixed: {}, whole: true, apply: wave }],
   ['LAPLACIANSMOOTH', { fixed: {}, whole: true, apply: laplacianSmooth }],
-  ['CORRECTIVE_SMOOTH', { fixed: { rest_source: 'Use ORCO: the rest is the mesh without its modifiers and shape keys.' }, whole: true, apply: correctiveSmooth }]
+  ['CORRECTIVE_SMOOTH', { fixed: { rest_source: 'Use ORCO: the rest is the mesh without its modifiers and shape keys.' }, whole: true, apply: correctiveSmooth }],
+  ['LATTICE', { fixed: {}, whole: true, apply: latticeModifier }],
+  ['MULTIRES', { fixed: { use_custom_normals: 'Leave it off.' }, apply: multires }],
+  ['VERTEX_WEIGHT_EDIT', { fixed: { mask_texture: 'Mask with mask_vertex_group.' }, whole: true, apply: weightEdit }],
+  ['VERTEX_WEIGHT_MIX', { fixed: { mask_texture: 'Mask with mask_vertex_group.' }, whole: true, apply: weightMix }],
+  ['VERTEX_WEIGHT_PROXIMITY', { fixed: { mask_texture: 'Mask with mask_vertex_group.' }, whole: true, apply: weightProximity }],
+  ['UV_WARP', { fixed: { bone_from: 'Leave it empty, and use an object.', bone_to: 'Leave it empty, and use an object.' }, whole: true, apply: uvWarp }],
+  ['BUILD', { fixed: { use_random_order: 'Leave it off: the faces come in the order of the mesh.' }, apply: build }],
+  ['NORMAL_EDIT', { fixed: {}, whole: true, apply: normalEdit }]
 ]);
 
 /** Blender's names for a new modifier of a type */
@@ -197,6 +215,17 @@ function modified(data: MeshData, mod: Modifier, o: Obj, ctx: EvalContext): Mesh
   return out;
 }
 
+/** One of a file that bpy cannot work out stands in the way of nothing else: the mesh goes on as it came */
+function attempted(data: MeshData, mod: Modifier, o: Obj, ctx: EvalContext): MeshData {
+  try {
+    return applyModifier(data, mod, o, ctx);
+  } catch (e) {
+    if (!mod.fromFile || !(e instanceof BpyError) || e.pyType !== 'NotImplementedError') throw e;
+    evalNotes.add(`Warning: the modifier "${mod.name}" of "${o.name}" is not worked out here: it is kept in the .blend file, and shows in Blender. ${e.message}`);
+    return data;
+  }
+}
+
 /** Evaluating for an object: other objects' meshes come evaluated, moved into its space */
 export function evalContext(self: Obj, busy = new Set<Obj>()): EvalContext {
   const ctx: EvalContext = {
@@ -251,7 +280,7 @@ export function evaluatedShapes(o: Obj, me: Mesh, posed = true): MeshData | unde
 /** The same of a mesh as given */
 export function evaluated(o: Obj, data: MeshData, posed: boolean, busy = new Set<Obj>()): MeshData {
   const ctx = evalContext(o, busy);
-  for (const mod of o.modifiers) if (mod.showViewport && (posed || mod.type !== 'ARMATURE')) data = applyModifier(data, mod, o, ctx);
+  for (const mod of o.modifiers) if (mod.showViewport && (posed || mod.type !== 'ARMATURE')) data = attempted(data, mod, o, ctx);
   if (ctx.beside) keepBeside(data, ctx.beside, ctx.env);
   return data;
 }

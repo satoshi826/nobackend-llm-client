@@ -47,7 +47,7 @@ export function curveToMesh(c: Curve): MeshData {
       continue;
     }
     const n = pts.length;
-    const qs = frames(tangents(pts, cyclic, first, last), pts, cyclic);
+    const qs = frames(tangents(pts, cyclic, first, last), pts, cyclic, c);
     // The samples between the factors, and the places of the factors themselves, as far along the samples
     const places = cyclic ? pts.map((_, i) => i) : beveled(c, pts);
     const [from0, to0] = [places[0] ?? 0, places.at(-1) ?? 0];

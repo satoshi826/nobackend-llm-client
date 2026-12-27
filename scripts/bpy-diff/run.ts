@@ -46,9 +46,12 @@ export const BLENDER = process.env.BLENDER ?? join(homedir(), 'Applications/Blen
 const DIR = process.env.BPY_DIFF_DIR ?? join(import.meta.dirname, 'cases');
 const ONLY = process.env.BPY_DIFF_ONLY ?? '';
 /** The scripts of BPY_DIFF_DIR by their names (`01.py`), and whether BPY_DIFF_ONLY, a part of a name, asks for each */
-export function scripts(): { name: string; file: string; asked: boolean }[] {
-  const files = readdirSync(DIR, { withFileTypes: true, recursive: true }).filter((f) => f.isFile() && /^\d+\.py$/.test(f.name));
-  return files.map((f) => join(f.parentPath, f.name)).sort().map((file) => ({ name: relative(DIR, file), file, asked: relative(DIR, file).includes(ONLY) }));
+export function scripts(dir = DIR, prefix = ''): { name: string; file: string; asked: boolean }[] {
+  const files = readdirSync(dir, { withFileTypes: true, recursive: true }).filter((f) => f.isFile() && /^\d+\.py$/.test(f.name));
+  return files.map((f) => join(f.parentPath, f.name)).sort().map((file) => {
+    const name = prefix + relative(dir, file);
+    return { name, file, asked: name.includes(ONLY) };
+  });
 }
 
 let py: PyodideAPI | undefined;

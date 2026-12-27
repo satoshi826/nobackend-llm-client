@@ -137,6 +137,10 @@ def state():
             if kind == "scenes":
                 of["layers"] = layers(o)
     out["shown"] = [bpy.context.scene.name, bpy.context.view_layer.name]
+    # When a file opens Blender may work an Array out before the curve it follows, by chance: once more, all are ready
+    for o in bpy.data.objects:
+        o.update_tag()
+    bpy.context.view_layer.update()
     depsgraph = bpy.context.evaluated_depsgraph_get()
     for o in bpy.context.scene.objects:
         out[f"evaluated:{o.name}"] = evaluated(o, depsgraph)

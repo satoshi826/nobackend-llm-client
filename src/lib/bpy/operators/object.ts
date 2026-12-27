@@ -7,11 +7,12 @@ import { flushSelect } from '../edit';
 import { at, det3, f32, f32v, identity, invert, mul, scaling, transformPoint, translation, type Mat4, type Vec3 } from '../math';
 import { shownBy } from '../instances';
 import { MeshData } from '../mesh';
+import { transformLattice } from '../lattice';
 import { transformMeta } from '../metaball';
 import { addModifier, applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, newModifier, removeModifiers, NODES, isSmoothByAngle } from '../modifiers';
 import { rotationOf } from '../placed';
 import { titled } from '../rna';
-import { Armature, BpyError, Camera, copyInto, Curve, dataType, EMPTY_TYPES, Light, Mesh, MetaBall, Obj, ShaderNode, TextCurve, unsupported } from '../scene';
+import { Armature, BpyError, Camera, copyInto, Curve, dataType, EMPTY_TYPES, Lattice, Light, Mesh, MetaBall, Obj, ShaderNode, TextCurve, unsupported } from '../scene';
 import { addShape, removeShape } from '../shapes';
 import { parentMatrix, parentPlace } from '../stands';
 import { shownMesh } from '../structs/object';
@@ -120,7 +121,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     // Shared data would be changed for every user: Blender refuses
     for (const o of objs) {
       const { name, data } = o;
-      if ((data instanceof Mesh || data instanceof Curve || data instanceof MetaBall || data instanceof Armature) && s.blend.users(data) > 1) throw new BpyError('RuntimeError', `Error: Cannot apply to a multi user: Object "${name}", ${dataType(data)} "${data.name}", aborting`);
+      if ((data instanceof Mesh || data instanceof Curve || data instanceof MetaBall || data instanceof Lattice || data instanceof Armature) && s.blend.users(data) > 1) throw new BpyError('RuntimeError', `Error: Cannot apply to a multi user: Object "${name}", ${dataType(data)} "${data.name}", aborting`);
       if (data instanceof Light && (loc || rot)) throw new BpyError('RuntimeError', `Error: Area Lights can only have scale applied: "${name}"`);
       if (data instanceof TextCurve && (loc || rot)) throw new BpyError('RuntimeError', `Error: Text objects can only have their scale applied: "${name}"`);
       if (data instanceof Curve && data.dimensions === '2D' && (loc || rot)) throw new BpyError('RuntimeError', `Error: Rotation/Location cannot apply to a 2D curve: Object "${name}", Curve "${data.name}", aborting`);
@@ -138,6 +139,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
         if (det3(delta) < 0) o.data.data.flipFaces();
       } else if (o.data instanceof Curve) scaleCurve(o.data, delta, properties);
       else if (o.data instanceof MetaBall) transformMeta(o.data, delta, properties);
+      else if (o.data instanceof Lattice) transformLattice(o.data, delta);
       else if (o.data instanceof Armature) for (const bone of o.data.bones) moveBone(bone, delta, true, true);
       else if (o.data instanceof Light && scl) Object.assign(o.data, { size: f32(o.data.size * o.scale[0]), sizeY: f32(o.data.sizeY * o.scale[1]) });
       else if (!o.data && scl) o.emptyDisplaySize = f32(o.emptyDisplaySize * Math.max(...o.scale.map(Math.abs)));
@@ -350,6 +352,17 @@ export const OBJECT_OPS: Record<string, OpFn> = {
       if (type === 'CLEAR_KEEP_TRANSFORM') o.matrixBasis = world;
     }
     return FINISHED;
+  },
+  'object.add': (s, a) => {
+    const type = a.enum('type', ['MESH', 'CURVE', 'SURFACE', 'META', 'FONT', 'CURVES', 'POINTCLOUD', 'VOLUME', 'GREASEPENCIL', 'ARMATURE', 'LATTICE', 'EMPTY', 'LIGHT', 'LIGHT_PROBE', 'CAMERA', 'SPEAKER'], 'EMPTY', ['EMPTY', 'LATTICE']);
+    const radius = f32(a.num('radius', 1, 0));
+    a.any('scale');
+    const done = addObject(s, titled(type), type === 'LATTICE' ? s.blend.newLattice('Lattice') : null, a);
+    const o = s.blend.viewLayer.active;
+    // The radius is the size of an empty as it is drawn, and the scale of a lattice
+    if (o && type === 'LATTICE') o.scale = f32v([radius, radius, radius]);
+    else if (o) o.emptyDisplaySize = radius;
+    return done;
   },
   'object.armature_add': (s, a) => {
     const armature = s.blend.newArmature('Armature');

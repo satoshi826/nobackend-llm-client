@@ -1,13 +1,14 @@
 // Objects with their modifiers and constraints
-import { Armature, CONSTRAINT_RNA, Curve, defaultSettings, isObjectData, Material, Mesh, MetaBall, MODIFIER_RNA, NODES, Obj, isSmoothByAngle, type Constraint, type ID, type Modifier, type ObjectType, type PropRna } from './core';
+import { Armature, CONSTRAINT_RNA, Curve, defaultSettings, hookMatrix, hookVertices, isObjectData, Material, Mesh, MetaBall, MODIFIER_RNA, NODES, Obj, isSmoothByAngle, type Constraint, type ID, type Modifier, type ObjectType, type PropRna } from './core';
 import { writeAnimation, readAnimation } from './action';
 import { columns, fromColumns, readPose, three, writePose } from './armature';
 import type { Fields, Rec } from './rec';
+import { readNodes, writeNodes } from './nodes-modifier';
 import { readSmooth, writeSmooth } from './smooth';
 import { constraintKind, constraintType, getProps, modifierKind, modifierType, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';
 
-const TYPES: Record<ObjectType, number> = { EMPTY: 0, MESH: 1, CURVE: 2, FONT: 4, META: 5, LIGHT: 10, CAMERA: 11, ARMATURE: 25 };
+const TYPES: Record<ObjectType, number> = { EMPTY: 0, MESH: 1, CURVE: 2, FONT: 4, META: 5, LATTICE: 22, LIGHT: 10, CAMERA: 11, ARMATURE: 25 };
 /** What looks along its own -Z with Y up, for the constraints that track */
 const LOOKING: ObjectType[] = ['CAMERA', 'LIGHT'];
 /** What it says of the instances it shows, and its names in Blender */
@@ -47,7 +48,7 @@ function otherName({ type, settings }: Modifier): string | undefined {
 }
 /** uid: what Blender tells the modifiers of an object apart by; not 0 */
 function writeModifier(w: BlendWriter, m: Modifier, uid: number, left: Set<string>): Rec | undefined {
-  if (isSmoothByAngle(m)) return named(writeSmooth(w, m), m, uid);
+  if (m.type === NODES) return named(isSmoothByAngle(m) ? writeSmooth(w, m) : writeNodes(w, m), m, uid);
   const kind = modifierKind(m.type);
   if (!kind) {
     left.add(`the modifier ${m.name}`);
@@ -56,6 +57,10 @@ function writeModifier(w: BlendWriter, m: Modifier, uid: number, left: Set<strin
   const rec = w.fill(w.one(kind.struct), kind.data);
   const other = otherName(m);
   setProps([rec], kind.places, [...m.settings].filter(([k]) => k !== other), w.of);
+  if (m.type === 'HOOK') {
+    const which = Int32Array.from(hookVertices(m.settings.get('vertex_indices')));
+    rec.set({ parentinv: columns(hookMatrix(m.settings.get('matrix_inverse'))), indexar: w.raw(which), totindex: which.length });
+  }
   return named(rec, m, uid);
 }
 function named(rec: Rec, m: Modifier, uid: number): Rec {
@@ -143,16 +148,23 @@ function settingsOf(rna: Record<string, PropRna> = {}, read: Map<string, unknown
 function readModifier(m: Rec, idOf: (r: Rec | undefined) => ID | null, left: Set<string>, o: Obj): Modifier[] {
   const head = m.has('modifier') ? m.inner('modifier') : m;
   const shows = getProps([head], rnaPlaces('Modifier'));
-  const common = { name: head.text('name'), showViewport: shows.get('show_viewport') === true, showRender: shows.get('show_render') === true };
+  const common = { fromFile: true, name: head.text('name'), showViewport: shows.get('show_viewport') === true, showRender: shows.get('show_render') === true };
   const angle = m.has('node_group') ? readSmooth(m) : undefined;
   if (angle !== undefined) return [{ ...common, type: NODES, settings: new Map([['angle', angle]]) }];
+  if (m.has('node_group')) return [{ ...common, type: NODES, settings: readNodes(m, idOf) }];
   const type = modifierType(head.num('type'));
   const kind = type === undefined ? undefined : modifierKind(type);
   if (!kind || type === undefined || !isKnown(type, MODIFIER_RNA)) {
     left.add(`the modifier ${common.name} of ${o.name}`);
     return [];
   }
-  return [{ ...common, type, settings: settingsOf(MODIFIER_RNA[type], getProps([m], kind.places, (r, f) => idOf(r.id(f)))) }];
+  const settings = settingsOf(MODIFIER_RNA[type], getProps([m], kind.places, (r, f) => idOf(r.id(f))));
+  if (type === 'HOOK') {
+    settings.set('matrix_inverse', fromColumns(m.nums('parentinv')));
+    const which = m.raw('indexar');
+    settings.set('vertex_indices', [...new Int32Array(which.slice(0, which.length & ~3).buffer)].slice(0, m.num('totindex')));
+  }
+  return [{ ...common, type, settings }];
 }
 function readConstraint(c: Rec, bone: number | undefined, idOf: (r: Rec | undefined) => ID | null, left: Set<string>, o: Obj): Constraint[] {
   const type = constraintType(c.num('type'));

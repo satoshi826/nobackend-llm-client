@@ -24,6 +24,10 @@ NODES, MODIFIERS, CONSTRAINTS, RENDER = table("shader-nodes.json"), table("modif
 # Those that every kind of tree has: COMMON_NODES in scene.ts
 NODES.update({"NodeGroupInput": {"props": {}}, "NodeGroupOutput": {"props": {}}, "NodeReroute": {"props": {}}, "NodeFrame": {"props": {"shrink": {}, "label_size": {}}}})
 
+# One that shader trees have with fewer choices, the Mix, is taken from here
+GEOMETRY = {k: v for k, v in table("geometry-nodes.json").items() if k not in NODES or v["props"] != NODES[k]["props"]}
+NODES = {k: v for k, v in NODES.items() if k not in GEOMETRY}
+
 # Reading a file --------------------------------------------------------------------------------------------------
 
 NUMBERS = {"char": "b", "uchar": "B", "int8_t": "b", "short": "h", "ushort": "H", "int": "i", "float": "f", "double": "d", "int64_t": "q", "uint64_t": "Q"}
@@ -206,6 +210,11 @@ for idname in NODES:
     n = (world if idname == "ShaderNodeOutputWorld" else mat).node_tree.nodes.new(idname)
     n.name = idname
     nodes[idname] = n
+geometry = D.node_groups.new("Geometry", "GeometryNodeTree")
+for idname in GEOMETRY:
+    n = geometry.nodes.new(idname)
+    n.name = idname
+    nodes[idname] = n
 tree = D.node_groups.new("NG", "ShaderNodeTree")
 for kind in ("Float", "Color", "Vector", "Shader"):
     tree.interface.new_socket(kind, in_out="INPUT", socket_type=f"NodeSocket{kind}")
@@ -230,7 +239,7 @@ socket_types = {s.bl_idname: s.type for s in classes.nodes.new("NodeGroupInput")
 socket_types.update({s.bl_idname: s.type for n in nodes.values() for s in [*n.inputs, *n.outputs]})
 face = classes.interface.items_tree[0]
 face_panel = classes.interface.new_panel("P")
-modifiers = {t: ob.modifiers.new(t, t) for t in MODIFIERS if t != "NODES"}
+modifiers = {t: ob.modifiers.new(t, t) for t in [*MODIFIERS, "NODES"]}
 constraints = {t: ob.constraints.new(t) for t in CONSTRAINTS}
 bone_constraint = pose_bone.constraints.new("IK")
 
@@ -428,6 +437,10 @@ KNOWN = {
     "MULTIRES": {"levels": ["lvl"], "sculpt_levels": ["sculptlvl"], "render_levels": ["renderlvl"]},
     "TRANSFORM": {f"map_to_{x}_from": ["1:map", "enum at", {"X": 0, "Y": 1, "Z": 2}, i] for i, x in enumerate("xyz")},
     "ACTION": {"action_slot_handle": ["1:action_slot_handle"]},
+    # A text the storage points at, and an array of which another field says how long it is
+    "FunctionNodeInputString": {"string": ["1:string", "text"]},
+    "NodeComment": {"text": ["1:text", "text"]},
+    "FunctionNodeInputVector": {"vector": ["1:vector", "some", "dimensions"]},
     **{t: {"uv_layer": ["uvlayer_name"]} for t in ("DISPLACE", "WARP", "WAVE", "UV_WARP")},
     **{f"VERTEX_WEIGHT_{t}": {"mask_tex_uv_layer": ["mask_tex_uvlayer_name"]} for t in ("EDIT", "MIX", "PROXIMITY")},
 }
@@ -501,7 +514,7 @@ rna = {
     "Lattice": mapped("Lattice", lattice, "points_u points_v points_w interpolation_type_u interpolation_type_v interpolation_type_w use_outside vertex_group".split(), Memory(lattice.as_pointer(), "Lattice")),
     "Driver": mapped("Driver", driver, "type expression use_self".split(), Memory(driver.as_pointer(), "ChannelDriver")),
     "DriverVariable": mapped("DriverVariable", variable, "type name".split(), Memory(variable.as_pointer(), "DriverVar")),
-    "Curve": mapped("Curve", curve, "dimensions bevel_depth bevel_resolution bevel_mode bevel_object taper_object taper_radius_mode use_map_taper bevel_factor_start bevel_factor_end bevel_factor_mapping_start bevel_factor_mapping_end use_fill_caps resolution_u extrude offset fill_mode".split(), Memory(curve.as_pointer(), "Curve")),
+    "Curve": mapped("Curve", curve, "dimensions bevel_depth bevel_resolution bevel_mode bevel_object taper_object taper_radius_mode use_map_taper bevel_factor_start bevel_factor_end bevel_factor_mapping_start bevel_factor_mapping_end use_fill_caps resolution_u extrude offset fill_mode twist_mode twist_smooth use_radius use_stretch use_deform_bounds use_path use_path_follow path_duration eval_time".split(), Memory(curve.as_pointer(), "Curve")),
     "TextCurve": mapped("TextCurve", text, "size align_x align_y space_character space_word space_line offset_x offset_y shear fill_mode".split(), Memory(text.as_pointer(), "Curve")),
     "Spline": mapped("Spline", spline, "resolution_u use_cyclic_u use_smooth material_index".split(), Memory(spline.as_pointer(), "Nurb")),
     "Nurbs": mapped("Nurbs", poly, "order_u use_endpoint_u use_bezier_u".split(), Memory(poly.as_pointer(), "Nurb")),
@@ -553,13 +566,29 @@ def follow(to, kind):
 # Nodes: their settings are in the node, or in the storage of its type
 node_blocks = {holds(dna, "bNode", b[4], 0).get("name"): b for b in file.blocks if file.name(b) == "bNode"}
 COMMON = holds(dna, "bNode", node_blocks["ShaderNodeEmission"][4], 0)
-for k in ("name", "idname", "location", "type_legacy", "custom1", "custom2", "custom3", "custom4", "width", "height", "warning_propagation"):
+for k in ("name", "idname", "location", "identifier", "ui_order", "height", "type_legacy", "custom1", "custom2", "custom3", "custom4", "width", "height", "warning_propagation"):
     COMMON.pop(k, None)
+
+
+def choices(socket):
+    """The number of each choice of a menu socket: Blender names them when it is given another"""
+    try:
+        socket.default_value = "?"
+    except TypeError as e:
+        names = re.findall(r"'([^']*)'", str(e).split("not found in", 1)[1])
+    at, out, was = pointer_in(socket.as_pointer(), "bNodeSocket", "default_value"), {}, socket.default_value
+    for name in names:
+        socket.default_value = name
+        out[name] = ctypes.c_int32.from_address(at).value
+    socket.default_value = was
+    return out
+
+
 node_table = {}
 for idname, n in nodes.items():
     block = node_blocks[idname]
     own = holds(dna, "bNode", block[4], 0)
-    entry = {k: v for k, v in own.items() if k not in ("name", "idname", "location", "flag") and COMMON.get(k) != v}
+    entry = {k: v for k, v in own.items() if k not in ("name", "idname", "location", "flag", "identifier", "ui_order") and COMMON.get(k) != v}
     (at,) = struct.unpack_from("<Q", block[4], next(o for f, _, _, o, _ in flat("bNode") if f == "storage"))
     storage = file.by.get(at)
     memories = [Memory(n.as_pointer(), "bNode")]
@@ -567,9 +596,12 @@ for idname, n in nodes.items():
     if storage and file.name(storage) != "raw_data":
         row["storage"] = [file.name(storage), holds(dna, file.name(storage), storage[4], 0, follow)]
         memories.append(Memory(pointer_in(n.as_pointer(), "bNode", "storage"), file.name(storage)))
-    props = [p for p in NODES[idname]["props"] if p != "image"]
+    props = [p for p in {**NODES, **GEOMETRY}[idname]["props"] if p != "image"]
     if props:
         row["props"] = mapped(idname, n, props, *memories)
+    menus = {s.identifier: choices(s) for s in n.inputs if s.type == "MENU"}
+    if menus:
+        row["menus"] = menus
     node_table[idname] = row
 
 ramp = nodes["ShaderNodeValToRGB"]
@@ -588,7 +620,7 @@ for t, m in modifiers.items():
     # The last one added is the active one
     own["modifier"]["flag"] &= ~4
     own.pop("cachepath", None)
-    modifier_table[t] = {"struct": file.name(b), "new": own, "props": mapped(t, m, [p for p, r in MODIFIERS[t].items() if r["t"] in ("bool", "int", "float", "str", "enum", "ptr")], Memory(m.as_pointer(), file.name(b)))}
+    modifier_table[t] = {"struct": file.name(b), "new": own, "props": mapped(t, m, [p for p, r in MODIFIERS.get(t, {}).items() if r["t"] in ("bool", "int", "float", "str", "enum", "ptr")], Memory(m.as_pointer(), file.name(b)))}
 
 constraint_table = {}
 constraint_blocks = [b for b in file.blocks if file.name(b) == "bConstraint"]

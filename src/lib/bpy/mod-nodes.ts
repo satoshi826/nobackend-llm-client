@@ -1,6 +1,7 @@
 // The Geometry Nodes modifier: its group worked out on the object's mesh. The mesh it leaves goes on down the stack;
 // the instances, points and curves it leaves stay beside the mesh, as in Blender, and the glTF file shows the instances
-import { evaluateTree, realizedIn, socketValue } from './geometry/evaluate';
+import { evaluateTree, kindOf, realizedIn, socketValue } from './geometry/evaluate';
+import { attributeField } from './geometry/field';
 import type { Value } from './geometry/node';
 import { Geo, meshIn, meshOut } from './geometry/set';
 import { instancesOf } from './geometry/shown';
@@ -9,13 +10,27 @@ import { identity } from './math';
 import { MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { ID, NodeGroup, type SocketValue } from './scene';
+import { isRecord } from './values';
 
-const isSocketValue = (v: unknown): v is SocketValue => v === null || v instanceof ID || ['number', 'boolean', 'string'].includes(typeof v) || (Array.isArray(v) && v.every((x) => typeof x === 'number'));
+export const isSocketValue = (v: unknown): v is SocketValue => v === null || v instanceof ID || ['number', 'boolean', 'string'].includes(typeof v) || (Array.isArray(v) && v.every((x) => typeof x === 'number'));
 /** What a modifier gives its group's inputs, by their identifiers */
-export const inputsOf = (settings: Map<string, unknown>): Map<string, SocketValue> => {
+export const inputsOf = (settings: { get: (k: string) => unknown }): Map<string, SocketValue> => {
   const made = new Map<string, SocketValue>();
-  const have: unknown = settings.get('inputs');
+  const have = settings.get('inputs');
   if (have instanceof Map) for (const [k, v] of have) if (typeof k === 'string' && isSocketValue(v)) made.set(k, v);
+  return made;
+};
+
+/** The attribute a socket of a modifier's group is told: on for an input that takes its value from it */
+export interface SocketAttribute {
+  name: string;
+  on: boolean;
+}
+/** Those of a modifier, by the identifiers of its group's sockets: where inputs read, and outputs are stored */
+export const attributesOf = (settings: { get: (k: string) => unknown }): Map<string, SocketAttribute> => {
+  const made = new Map<string, SocketAttribute>();
+  const have = settings.get('attributes');
+  if (have instanceof Map) for (const [k, v] of have) if (typeof k === 'string' && isRecord(v) && typeof v.name === 'string') made.set(k, { name: v.name, on: v.on === true });
   return made;
 };
 
@@ -26,13 +41,14 @@ export function nodesModifier(me: MeshData, s: Settings, ctx: EvalContext): Mesh
     if (typeof s.get('angle') === 'number') me.smoothByAngle(s.num('angle'));
     return me;
   }
-  const given = s.get('inputs');
+  const [given, attributes] = [inputsOf(s), attributesOf(s)];
   const values = new Map<string, Value>();
   for (const socket of group.inputs) {
-    const v: unknown = given instanceof Map ? given.get(socket.id) : undefined;
-    if (v !== undefined) values.set(socket.id, socketValue(socket.t, v));
+    const [v, from, kind] = [given.get(socket.id), attributes.get(socket.id), kindOf(socket.t)];
+    if (from?.on && kind) values.set(socket.id, attributeField(from.name, kind));
+    else if (v !== undefined) values.set(socket.id, socketValue(socket.t, v));
   }
-  const out = evaluateTree(group, (ctx.beside ?? new Geo()).with({ mesh: meshIn(me, ctx.slotsOf(me)) }), values, ctx.env);
+  const out = evaluateTree(group, (ctx.beside ?? new Geo()).with({ mesh: meshIn(me, ctx.slotsOf(me)) }), values, ctx.env, attributes);
   ctx.beside = out.points || out.curves || out.instances ? out.with({ mesh: undefined }) : undefined;
   return out.mesh ? meshOut(out.mesh) : new MeshData();
 }

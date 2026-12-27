@@ -4,9 +4,9 @@
 import { curveOf, pathOf } from './constraint-path';
 import RNA from './constraint-rna.json';
 import { add, at, axisAngleToQuat, cross, det3, dot, eulerToMat, f32, identity, invert, length, matToEuler, matToQuat, mul, mulQuat, normalize, quatToMat, scale, slerp, sub, transformDir, transformPoint, type Mat4, type Vec3 } from './math';
-import type { Obj } from './scene';
+import type { Curve, Obj } from './scene';
 import { settingsRna } from './settings';
-import { rotate } from './spline';
+import { calcHandles, rotate } from './spline';
 
 /** A constraint of an object, or of a bone it poses: they are worked out in order */
 export interface Constraint {
@@ -44,7 +44,7 @@ const origin = (m: Mat4): Vec3 => [at(m, 3), at(m, 7), at(m, 11)];
 const column = (m: Mat4, k: number): Vec3 => [at(m, k), at(m, 4 + k), at(m, 8 + k)];
 const fromColumns = (x: Vec3, y: Vec3, z: Vec3, p: Vec3): Mat4 => [x[0], y[0], z[0], p[0], x[1], y[1], z[1], p[1], x[2], y[2], z[2], p[2], 0, 0, 0, 1];
 const each = (f: (i: number) => number): Vec3 => [f(0), f(1), f(2)];
-const sizes = (m: Mat4): Vec3 => each((i) => length(column(m, i)));
+export const sizes = (m: Mat4): Vec3 => each((i) => length(column(m, i)));
 /** Its rotation alone */
 export const turnOf = (m: Mat4): Mat4 => fromColumns(normalize(column(m, 0)), normalize(column(m, 1)), normalize(column(m, 2)), [0, 0, 0]);
 /** The rotation of a matrix whose axes are not at right angles: Y stays, and the others give way as much */
@@ -54,8 +54,8 @@ function upright(m: Mat4): Mat4 {
   const [half, rest] = [normalize(add(x, z)), normalize(sub(x, z))];
   return fromColumns(scale(add(half, rest), Math.SQRT1_2), y, scale(sub(half, rest), Math.SQRT1_2), [0, 0, 0]);
 }
-const placed = (turn: Mat4, size: Vec3, p: Vec3): Mat4 => fromColumns(scale(column(turn, 0), size[0]), scale(column(turn, 1), size[1]), scale(column(turn, 2), size[2]), p);
-const moved = (m: Mat4, p: Vec3): Mat4 => placed(m, [1, 1, 1], p);
+export const placed = (turn: Mat4, size: Vec3, p: Vec3): Mat4 => fromColumns(scale(column(turn, 0), size[0]), scale(column(turn, 1), size[1]), scale(column(turn, 2), size[2]), p);
+export const moved = (m: Mat4, p: Vec3): Mat4 => placed(m, [1, 1, 1], p);
 
 /** Halfway between a matrix and the other one's transpose */
 const mean = (m: Mat4, other: Mat4): Mat4 => {
@@ -74,7 +74,7 @@ function nearest(m: Mat4): Mat4 {
 }
 
 /** Part of the way from one matrix to another: the turn, the size and the place each by itself */
-function between(a: Mat4, b: Mat4, t: number): Mat4 {
+export function between(a: Mat4, b: Mat4, t: number): Mat4 {
   if (t >= 1) return b;
   const [ra, rb] = [nearest(a), nearest(b)];
   const [sa, sb] = [mul(invert(ra), moved(a, [0, 0, 0])), mul(invert(rb), moved(b, [0, 0, 0]))];
@@ -85,7 +85,7 @@ function between(a: Mat4, b: Mat4, t: number): Mat4 {
 
 const AXES = ['x', 'y', 'z'] as const;
 /** The rotation that takes one direction to another by the shortest way */
-function shortest(from: Vec3, to: Vec3): Mat4 {
+export function shortest(from: Vec3, to: Vec3): Mat4 {
   const axis = cross(from, to);
   const turn = Math.atan2(length(axis), dot(from, to));
   // Straight back there is no shortest way: about any axis across it
@@ -111,15 +111,34 @@ function axes(i: number, a: Vec3, j: number, b: Vec3): Mat4 {
 const across = (v: Vec3, along: Vec3): Vec3 => normalize(sub(v, scale(along, dot(v, along))));
 
 /** A constraint as it is worked out: where its owner stands and its target, each in the space told */
-interface Task {
+export interface Task {
   c: Constraint;
   m: Mat4;
+  owner: Stand;
   target: Mat4;
   /** What the target is, when there is one */
   aim: Stand | undefined;
   order: string;
   on: (name: string) => boolean;
   num: (name: string) => number;
+}
+
+/**
+ * Shrinkwrap asks for another object's mesh and Action for an action's curves, which this file cannot ask for without a
+ * cycle of imports: constraint-shrinkwrap.ts and constraint-action.ts hand theirs in
+ */
+const handed: Partial<Record<string, (t: Task) => Mat4>> = {};
+export const handIn = (type: string, solve: (t: Task) => Mat4): void => void (handed[type] = solve);
+const fromHanded = (t: Task): Mat4 => handed[t.c.type]?.(t) ?? t.m;
+
+/** What a target's matrix makes of the owner's, by Copy Transforms' ways of mixing */
+export function combined(mix: string, m: Mat4, target: Mat4): Mat4 {
+  if (mix === 'REPLACE') return target;
+  const [first, last] = mix.startsWith('BEFORE') ? [target, m] : [m, target];
+  const whole = mul(first, last);
+  if (mix.endsWith('FULL')) return whole;
+  const size = each((i) => at(sizes(first), i) * at(sizes(last), i));
+  return placed(mul(turnOf(first), turnOf(last)), size, mix.endsWith('SPLIT') ? add(origin(m), origin(target)) : origin(whole));
 }
 
 /** What each kind makes of its owner's matrix, in the owner's space */
@@ -165,15 +184,7 @@ const SOLVE: Partial<Record<string, (t: Task) => Mat4>> = {
     });
     return placed(turnOf(m), size, origin(m));
   },
-  COPY_TRANSFORMS: ({ c, m, target }) => {
-    const mix = String(c.settings.get('mix_mode'));
-    const [first, last] = mix.startsWith('BEFORE') ? [target, m] : [m, target];
-    if (mix === 'REPLACE') return target;
-    const whole = mul(first, last);
-    if (mix.endsWith('FULL')) return whole;
-    const size = each((i) => at(sizes(first), i) * at(sizes(last), i));
-    return placed(mul(turnOf(first), turnOf(last)), size, mix.endsWith('SPLIT') ? add(origin(m), origin(target)) : origin(whole));
-  },
+  COPY_TRANSFORMS: ({ c, m, target }) => combined(String(c.settings.get('mix_mode')), m, target),
   LIMIT_LOCATION: ({ m, on, num }) => moved(m, limits(origin(m), on, num)),
   LIMIT_SCALE: ({ m, on, num }) => placed(turnOf(m), limits(sizes(m), on, num), origin(m)),
   LIMIT_ROTATION: ({ m, order, on, num }) => {
@@ -231,6 +242,8 @@ const SOLVE: Partial<Record<string, (t: Task) => Mat4>> = {
   },
   TRANSFORM: transformation,
   CLAMP_TO: clampTo,
+  SHRINKWRAP: fromHanded,
+  ACTION: fromHanded,
   FOLLOW_PATH: followPath,
   LIMIT_DISTANCE: limitDistance,
   FLOOR: floor,
@@ -248,7 +261,7 @@ function followPath({ c, m, aim, on, num }: Task): Mat4 {
   const curve = object && curveOf(object);
   const path = object && curve?.usePath ? pathOf(object) : undefined;
   if (!object || !curve || !path) return m;
-  const t = on('use_fixed_location') ? num('offset_factor') : ((curve.evalTime ?? 0) - num('offset')) / (curve.pathDuration ?? 100);
+  const t = on('use_fixed_location') ? num('offset_factor') : (curve.evalTime - num('offset')) / curve.pathDuration;
   const here = path.at(t);
   const world = object.matrixWorld;
   const [i, sign] = axisOf(c.settings.get('forward_axis'));
@@ -283,19 +296,39 @@ function floor({ c, m, target, on, num }: Task): Mat4 {
   return (height - level) * sign < 0 ? moved(m, add(p, scale(normal, level - height))) : m;
 }
 
+/** The bounds of a curve's points, each as wide as its radius, and of its handles, in its own space: whatever stands it elsewhere */
+function boundsOf(curve: Curve): [Vec3, Vec3] {
+  const [low, high]: [Vec3, Vec3] = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
+  const reach = (co: ArrayLike<number>, radius: number): void => {
+    for (let k = 0; k < 3; k++) {
+      low[k] = Math.min(at(low, k), (co[k] ?? 0) - radius);
+      high[k] = Math.max(at(high, k), (co[k] ?? 0) + radius);
+    }
+  };
+  for (const s of curve.splines) {
+    for (const p of s.points) reach(p.co, p.radius);
+    if (s.bezierPoints.length) calcHandles(s);
+    for (const p of s.bezierPoints) {
+      reach(p.co, p.radius);
+      reach(p.handleLeft, 0);
+      reach(p.handleRight, 0);
+    }
+  }
+  return [low, high];
+}
+
 /** Puts the owner on a curve: as far along it as the owner is between the curve's bounds on one axis */
 function clampTo({ c, m, aim, on }: Task): Mat4 {
   const object = aim?.obj;
   const curve = object && curveOf(object);
   const path = object && curve?.usePath ? pathOf(object) : undefined;
-  if (!object || !path) return m;
-  // The bounds are the curve's own, each place as wide as its radius, whatever stands it elsewhere
-  const low = each((k) => Math.min(...path.stops.map((s) => at(s.co, k) - s.radius)));
-  const size = each((k) => Math.max(...path.stops.map((s) => at(s.co, k) + s.radius)) - at(low, k));
+  if (!object || !curve || !path) return m;
+  const [low, high] = boundsOf(curve);
+  const size = sub(high, low);
   const main = 'XYZ'.indexOf(String(c.settings.get('main_axis')).slice(-1));
   const axis = main >= 0 ? main : size.indexOf(Math.max(...size));
   const along = at(size, axis) ? (at(origin(m), axis) - at(low, axis)) / at(size, axis) : 0;
-  const t = on('use_cyclic') ? along - Math.floor(along) : Math.max(0, Math.min(1, along));
+  const t = on('use_cyclic') && (along < 0 || along > 1) ? along - Math.floor(along) : Math.max(0, Math.min(1, along));
   return moved(m, transformPoint(object.matrixWorld, path.at(t).co));
 }
 
@@ -380,9 +413,9 @@ const limits = (v: Vec3, on: Task['on'], num: Task['num']): Vec3 =>
     return Math.max(on(`use_min_${x}`) ? num(`min_${x}`) : -Infinity, Math.min(on(`use_max_${x}`) ? num(`max_${x}`) : Infinity, at(v, i)));
   });
 
-/** Those that are worked out here (IK in ik.ts); others are kept as they are in a file */
-export const SOLVED = ['IK', ...Object.keys(SOLVE)];
-const NO_TARGET = new Set(['LIMIT_LOCATION', 'LIMIT_ROTATION', 'LIMIT_SCALE', 'PIVOT', 'MAINTAIN_VOLUME']);
+/** Those that are worked out here (IK in ik.ts, Spline IK in constraint-spline.ts); others are kept as they are in a file */
+export const SOLVED = ['IK', 'SPLINE_IK', ...Object.keys(SOLVE)];
+const NO_TARGET = new Set(['LIMIT_LOCATION', 'LIMIT_ROTATION', 'LIMIT_SCALE', 'PIVOT', 'MAINTAIN_VOLUME', 'ACTION']);
 
 /** Keeps what a constraint takes from where its target first is: Stretch To its length, Limit Distance its distance, Child Of the place it counts from */
 export function settleConstraint(c: Constraint, owner: Stand, target: Stand): void {
@@ -409,12 +442,15 @@ const orderOf = ({ settings }: Constraint, owner: Stand): string => {
 /** Where a constraint puts its owner in the world. A target it needs and has not leaves it where it is */
 export function constrain(c: Constraint, owner: Stand, target: Stand | undefined): Mat4 {
   const solve = SOLVE[c.type];
-  if (!solve || c.mute || !c.influence || (!target && !NO_TARGET.has(c.type))) return owner.world;
+  // A custom space that names no object stops the constraint, as in Blender
+  const unnamed = !c.settings.get('space_object') && (c.ownerSpace === 'CUSTOM' || c.targetSpace === 'CUSTOM');
+  if (!solve || c.mute || !c.influence || unnamed || (!target && !NO_TARGET.has(c.type))) return owner.world;
   const from = owner.space(c.ownerSpace);
   const { settings } = c;
   const to = solve({
     c,
     m: mul(invert(from), owner.world),
+    owner,
     target: target ? seen(c, owner, target) : identity(),
     aim: target,
     order: orderOf(c, owner),

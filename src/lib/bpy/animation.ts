@@ -68,7 +68,7 @@ function heldBy(c: Constraint | undefined, prop: string): Held | undefined {
   const kind = CONSTRAINT_RNA[c.type]?.[prop]?.t ?? '';
   return ['bool', 'int', 'float'].includes(kind) ? { get: () => [Number(c.settings.get(prop))], set: (_i, v) => void c.settings.set(prop, kind === 'bool' ? v >= 0.5 : kind === 'int' ? Math.round(v) : v) } : undefined;
 }
-const CURVE: Record<string, Keyed<Curve> | undefined> = { eval_time: { get: (o) => [o.evalTime ?? 0], set: (o, _i, v) => (o.evalTime = v) } };
+const CURVE: Record<string, Keyed<Curve> | undefined> = { eval_time: { get: (o) => [o.evalTime], set: (o, _i, v) => (o.evalTime = v) } };
 
 /** What kind of thing a slot moves */
 export type Moved = 'object' | 'shapes' | 'curve';

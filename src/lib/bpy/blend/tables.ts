@@ -83,6 +83,12 @@ const typed = (kind: (type: string) => Kind | undefined, table: object, numberOf
 export const modifierType = typed(modifierKind, DNA.modifiers, (k) => fieldsOf(k.data.modifier).type);
 export const constraintType = typed(constraintKind, DNA.constraints, (k) => k.own.type);
 
+/** The number of each choice of the menus a type of node has, by the identifiers of its inputs */
+export function menusOf(idname: string): Map<string, Map<string, number>> | undefined {
+  const { menus } = fieldsOf(fieldsOf(DNA.nodes)[idname]);
+  return menus === undefined ? undefined : new Map(Object.entries(fieldsOf(menus)).map(([id, all]) => [id, new Map(Object.entries(fieldsOf(all)).map(([k, n]) => [k, Number(n)]))]));
+}
+
 /** The numbers of the choices of Cycles' settings */
 export const cyclesChoices = (setting: string): Record<string, unknown> => fieldsOf(fieldsOf(DNA.cycles)[setting]);
 
@@ -103,18 +109,21 @@ const group = rowOf(DNA.smooth.group).filter(isCopied);
 /** What the Smooth by Angle modifier holds, and its group of nodes */
 export const smooth = { modifier: fields(DNA.smooth.modifier), group, nodes: group.flatMap(([name, all]) => (name === 'bNode' ? (all ?? []).flatMap((n) => (typeof n.idname === 'string' ? [n.idname] : [])) : [])) };
 
-/** Puts properties of Blender's interface where they are kept */
-export function setProps(recs: Rec[], table: Places, values: Iterable<[string, unknown]>, address: (id: ID) => bigint = () => 0n): void {
+/** Puts properties of Blender's interface where they are kept. text: puts one in a block of its own */
+export function setProps(recs: Rec[], table: Places, values: Iterable<[string, unknown]>, address: (id: ID) => bigint = () => 0n, text: (s: string) => bigint = () => 0n): void {
   for (const [name, v] of values) {
     const p = table.get(name);
     const rec = p && recs[p.of];
     if (!p || !rec) continue;
     const [r, field] = rec.walk(p.path);
-    const now = r.has(field) && p.how && p.how !== 'id' ? r.num(field) : 0;
+    const now = r.has(field) && p.how && p.how !== 'id' && p.how !== 'text' ? r.num(field) : 0;
     const of = fieldsOf(p.values);
     switch (p.how) {
       case 'id':
         r.set({ [field]: v instanceof ID ? address(v) : 0n });
+        break;
+      case 'text':
+        r.set({ [field]: typeof v === 'string' && v ? text(v) : 0n });
         break;
       case 'at': {
         const all = r.nums(field);
@@ -167,6 +176,12 @@ export function getProps(recs: Rec[], table: Places, id: (r: Rec, field: string)
     switch (p.how) {
       case 'id':
         out.set(name, id(r, field));
+        break;
+      case 'text':
+        out.set(name, r.line(field));
+        break;
+      case 'some':
+        out.set(name, r.nums(field).slice(0, r.num(String(p.values))));
         break;
       case 'at':
         out.set(name, r.num(field, Number(p.values)));

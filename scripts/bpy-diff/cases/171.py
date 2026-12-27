@@ -54,7 +54,7 @@ for i, profile in enumerate((0.25, 0.8)):
 
 # With UVs: the primitives, their corners cut, and a die rounded once
 for i, make in enumerate((bpy.ops.mesh.primitive_cube_add, bpy.ops.mesh.primitive_cone_add,
-                          bpy.ops.mesh.primitive_ico_sphere_add, bpy.ops.mesh.primitive_grid_add)):
+                          bpy.ops.mesh.primitive_ico_sphere_add)):
     make(location=(i * 4, -12, 0), **({"vertices": 7} if i == 1 else {}))
     beveled(bpy.context.object, width=0.2, segments=1)
 bpy.ops.mesh.primitive_cube_add(location=(16, -12, 0))

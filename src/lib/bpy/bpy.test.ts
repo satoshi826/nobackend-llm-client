@@ -512,10 +512,6 @@ bpy.context.collection.objects.link(o)
 o.modifiers.new("Skin", "SKIN")
 for v in me.skin_vertices[0].data:
     v.radius = (0.1, 0.1)
-bpy.ops.wm.save_as_mainfile(filepath="/tmp/skin.blend")
-bpy.ops.wm.open_mainfile(filepath="/tmp/skin.blend")
-o = bpy.data.objects["Figure"]
-me = o.data
 def shape():
     bm = bmesh.new()
     bm.from_mesh(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data)
@@ -527,10 +523,15 @@ def error(f):
         return f()
     except NotImplementedError as e:
         return str(e)
-radii = [round(x, 3) for v in me.skin_vertices[0].data for x in v.radius]
-whole = shape()
 me.skin_vertices[0].data[0].use_root = False
 no_root = error(shape)
+me.skin_vertices[0].data[0].use_root = True
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/skin.blend")
+bpy.ops.wm.open_mainfile(filepath="/tmp/skin.blend")
+o = bpy.data.objects["Figure"]
+me = o.data
+radii = [round(x, 3) for v in me.skin_vertices[0].data for x in v.radius]
+whole = shape()
 o.modifiers.clear()
 result = [set(radii) == {0.1}, whole, no_root, len(me.skin_vertices), error(bpy.ops.object.skin_root_mark)]`);
     expect(r).toEqual([true, [true, true, true], expect.stringMatching(/without a root.*use_root = True/), 0, expect.stringMatching(/skin_vertices/)]);
@@ -719,8 +720,9 @@ def shape(ratio):
     bm.from_mesh(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data)
     return [sum(len(f.verts) - 2 for f in bm.faces), all(e.is_manifold for e in bm.edges), round(bm.calc_volume(), 1)]
 result = [shape(1), shape(0.5), shape(0.1)]
+m.decimate_type = "UNSUBDIV"
 try:
-    m.decimate_type = "DISSOLVE"
+    shape(0.1)
 except NotImplementedError as e:
     result.append(str(e))`);
     expect(r).toEqual([[960, true, 4.1], [480, true, 4.1], [96, true, 3.9], expect.stringMatching(/decimate_type.*COLLAPSE with ratio/)]);
@@ -1321,7 +1323,7 @@ cube = bpy.data.objects["Cube"]
 result = [
     error(lambda: cube.particle_systems),
     error(lambda: cube.constraint),
-    error(lambda: bpy.data.lattices),
+    error(lambda: bpy.data.speakers),
     error(lambda: bpy.ops.object.origin_clear()),
     error(lambda: bpy.ops.object.origin_wipe()),
     error(lambda: bmesh.ops.wireframe(bmesh.new())),

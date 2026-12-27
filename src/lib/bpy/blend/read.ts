@@ -1,5 +1,5 @@
 // A .blend file as bpy.data: the IDs bpy has kinds for, in the order of their names
-import { Action, Armature, Blend, Camera, Collection, Curve, f32v, Image, Light, Material, Mesh, MetaBall, NodeGroup, Obj, Scene, SELECT_MODES, TextCurve, Texture, World, type ID } from './core';
+import { Action, Armature, Blend, Camera, Collection, Curve, f32v, Image, Lattice, Light, Material, Mesh, MetaBall, NodeGroup, Obj, Scene, SELECT_MODES, TextCurve, Texture, World, type ID } from './core';
 import { readAction, readAnimation } from './action';
 import { readArmature } from './armature';
 import { BrokenFile } from './bytes';
@@ -7,8 +7,10 @@ import { isText, readCurve } from './curve';
 import { readBlend } from './file';
 import { readPicture } from './image';
 import { readKeys, readMesh } from './mesh';
+import { readLattice } from './lattice';
 import { readMetaBall } from './metaball';
-import { readGroup, readTree, type Reading } from './nodes';
+import { nameChoices } from './nodes-modifier';
+import { nameMenus, readGroup, readTree, type Reading } from './nodes';
 import { materialOf, readObject } from './object';
 import { readProps } from './props';
 import { Records, type Rec } from './rec';
@@ -25,7 +27,7 @@ const FAKE_USER = 512;
 const RENDERED = 5;
 
 /** What bpy has no kind for and a person made: the rest of a file is Blender's window, its brushes and the like */
-const UNKNOWN: Record<string, string | undefined> = { NT: 'the group of nodes', ID: 'from another file,', LT: 'the lattice', GD: 'the drawing', GP: 'the drawing', CV: 'the hair', PT: 'the point cloud', VO: 'the volume', PA: 'the particles', SK: 'the speaker', LP: 'the light probe', TX: 'the text', SO: 'the sound', MC: 'the movie clip', MS: 'the mask' };
+const UNKNOWN: Record<string, string | undefined> = { NT: 'the group of nodes', ID: 'from another file,', GD: 'the drawing', GP: 'the drawing', CV: 'the hair', PT: 'the point cloud', VO: 'the volume', PA: 'the particles', SK: 'the speaker', LP: 'the light probe', TX: 'the text', SO: 'the sound', MC: 'the movie clip', MS: 'the mask' };
 const newOf = (code: string, r: Rec): ID | undefined => {
   switch (code) {
     case 'OB': return new Obj(null);
@@ -33,6 +35,7 @@ const newOf = (code: string, r: Rec): ID | undefined => {
     case 'IM': return r.num('source') === RENDERED ? undefined : new Image();
     case 'ME': return new Mesh();
     case 'MB': return new MetaBall();
+    case 'LT': return new Lattice();
     case 'CU': return isText(r) ? new TextCurve() : new Curve();
     case 'AR': return new Armature();
     case 'MA': return new Material();
@@ -90,7 +93,7 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
     if (id instanceof Scene) b.scenes.push(id);
     else b.place(id);
     if (id instanceof Mesh) {
-      for (const name of readMesh(r, id)) left.add(`the attribute ${name} of the mesh ${id.name}`);
+      for (const name of readMesh(r, id)) left.add(`${name} of the mesh ${id.name}`);
       id.materials = r.ids('mat').map((m) => materialOf(idOf(m)));
       const key = r.id('key');
       if (key) {
@@ -101,6 +104,8 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
     } else if (id instanceof Curve) {
       readCurve(r, id, idOf);
       id.materials = r.ids('mat').map((m) => materialOf(idOf(m)));
+    } else if (id instanceof Lattice) {
+      for (const what of readLattice(r, id)) left.add(`${what} of the lattice ${id.name}`);
     } else if (id instanceof MetaBall) {
       readMetaBall(r, id);
       id.materials = r.ids('mat').map((m) => materialOf(idOf(m)));
@@ -133,6 +138,8 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
     const r = of.get(g);
     if (r) Object.assign(g, readTree(r, reading, g));
   }
+  b.trees().forEach(nameMenus);
+  for (const o of b.objects) o.modifiers.forEach(nameChoices);
   if (round(b.node_groups, (g) => g.nodes.flatMap((n) => { const shown = n.props.get('node_tree'); return shown instanceof NodeGroup ? [shown] : []; }))) throw new BrokenFile('its groups of nodes hang on one another in a circle');
   if (round(b.objects, (o) => (o.parent ? [o.parent] : [])) || round<Collection | Obj>(b.collections, (x) => (x instanceof Collection ? [...x.children, ...x.objects] : x.instanceCollection ? [x.instanceCollection] : []))) throw new BrokenFile('its objects or collections hang on one another in a circle');
   for (const s of b.scenes) {

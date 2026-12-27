@@ -1,6 +1,6 @@
 // The first spline of a curve object as the constraints go along it, in the curve's own space: places by how far along
 // it they are (0 at its start, 1 at its end), and how it is turned there
-import { add, cross, length, scale, slerp, sub, type Quat, type Vec3 } from './math';
+import { add, cross, dot, length, normalize, scale, slerp, sub, type Quat, type Vec3 } from './math';
 import type { Curve, Obj } from './scene';
 import { distinct, frames, samples, tangents, vecToQuat } from './spline';
 
@@ -18,6 +18,8 @@ export interface Path {
   length: number;
   /** A closed path goes on round; past an open one's ends the place goes on straight, turned as at the end */
   at(t: number): On;
+  /** How far along is the first place after t that is this far, in a straight line, from the place at t */
+  beyond(t: number, far: number): number;
 }
 
 const isCurve = (d: Obj['data']): d is Curve => d !== null && 'splines' in d;
@@ -36,7 +38,7 @@ export function pathOf(o: Obj): Path | undefined {
   if (flat && cyclic && pts.reduce((sum, p, i) => sum + cross(pts[i - 1]?.co ?? pts.at(-1)?.co ?? p.co, p.co)[2], 0) > 0) pts.reverse();
   const dirs = tangents(pts, cyclic, first, last);
   // A flat curve is not twisted along: it stands the same way up everywhere
-  const turns = flat ? dirs.map(vecToQuat) : frames(dirs, pts, cyclic);
+  const turns = flat ? dirs.map(vecToQuat) : frames(dirs, pts, cyclic, curve);
   const stops = pts.map((p, i): On => ({ co: p.co, turn: turns[i] ?? [1, 0, 0, 0], radius: p.radius }));
   if (cyclic) stops.push(...stops.slice(0, 1));
   const from = [0];
@@ -45,10 +47,26 @@ export function pathOf(o: Obj): Path | undefined {
     if (before) from.push((from[i - 1] ?? 0) + length(sub(s.co, before.co)));
   });
   const long = from.at(-1) ?? 0;
-  return {
+  const path: Path = {
     cyclic,
     stops,
     length: long,
+    beyond(t, far) {
+      const [here, start, count] = [path.at(t).co, t * long, stops.length - 1];
+      for (let k = 0; k < (cyclic ? 2 * count : count); k++) {
+        const i = k % count;
+        const round = Math.floor(k / count) * long;
+        const end = round + (from[i + 1] ?? 0);
+        const b = stops[i + 1]?.co;
+        if (!b || end <= start || length(sub(b, here)) < far) continue;
+        const begin = Math.max(start, round + (from[i] ?? 0));
+        const a = begin > start ? (stops[i]?.co ?? here) : here;
+        return (begin + reaches(a, sub(b, a), here, far) * (end - begin)) / long;
+      }
+      // Past the end it goes on straight
+      const [before, last] = [stops.at(-2)?.co ?? here, stops.at(-1)?.co ?? here];
+      return (long + reaches(last, normalize(sub(last, before)), here, far)) / long;
+    },
     at(t) {
       const far = (cyclic ? t - Math.floor(t) : t) * long;
       const i = Math.max(0, Math.min(stops.length - 2, from.findLastIndex((x) => x <= far)));
@@ -60,4 +78,12 @@ export function pathOf(o: Obj): Path | undefined {
       return { co: add(a.co, scale(sub(b.co, a.co), share)), turn: slerp(a.turn, b.turn, within), radius: a.radius + (b.radius - a.radius) * within };
     }
   };
+  return path;
+}
+
+/** How many times `way` from `a` it is to where the line leaves the ball of radius `far` about `from` */
+function reaches(a: Vec3, way: Vec3, from: Vec3, far: number): number {
+  const w = sub(a, from);
+  const [all, half, rest] = [dot(way, way), dot(w, way), dot(w, w) - far * far];
+  return (Math.sqrt(Math.max(0, half * half - all * rest)) - half) / all;
 }

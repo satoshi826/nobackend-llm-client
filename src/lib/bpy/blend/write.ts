@@ -7,6 +7,7 @@ import { writeArmature } from './armature';
 import { writeCurve, writeFont } from './curve';
 import { writeImage } from './image';
 import { writeKeys, writeMesh } from './mesh';
+import { writeLattice } from './lattice';
 import { writeMetaBall } from './metaball';
 import { EMBEDDED, writeGroup, writeTree } from './nodes';
 import { writeObject } from './object';
@@ -18,7 +19,7 @@ import { blenderDna, newOne, rnaPlaces, setProps, smooth, VERSION } from './tabl
 import { BlendWriter, listOf, type Known } from './writer';
 
 /** The two letters each kind of ID goes by in a file */
-export const CODES: Record<IdKind, string> = { objects: 'OB', actions: 'AC', images: 'IM', meshes: 'ME', curves: 'CU', metaballs: 'MB', armatures: 'AR', materials: 'MA', cameras: 'CA', lights: 'LA', worlds: 'WO', textures: 'TE', node_groups: 'NT', collections: 'GR', scenes: 'SC' };
+export const CODES: Record<IdKind, string> = { objects: 'OB', actions: 'AC', images: 'IM', meshes: 'ME', curves: 'CU', metaballs: 'MB', lattices: 'LT', armatures: 'AR', materials: 'MA', cameras: 'CA', lights: 'LA', worlds: 'WO', textures: 'TE', node_groups: 'NT', collections: 'GR', scenes: 'SC' };
 const FAKE_USER = 512;
 const FILE_CODE = 'GLOB';
 export const BASE = { selected: 1, shown: 214, hidden: 448 };
@@ -68,6 +69,7 @@ export function writeBlendFile(b: Blend, known?: Known): Written {
   put(b.curves, (c, id) => writeCurve(w, c, id).set(slots(w, c)));
   if (b.curves.some((c) => c instanceof TextCurve)) w.id('VF', writeFont(w), w.font);
   put(b.metaballs, (m, id) => writeMetaBall(w, m, id).set(slots(w, m)));
+  put(b.lattices, (l, id) => writeLattice(w, l, id));
   put(b.armatures, (a, id) => writeArmature(w, a, id));
   put(b.materials, (m, id) => {
     const [r, g, bl, a] = m.diffuseColor;

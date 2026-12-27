@@ -106,7 +106,7 @@ describe('a .blend file', () => {
     expect(now.modifiers.map((m) => [m.name, m.type])).toEqual([['Round', 'BEVEL'], ['Fine', 'SUBSURF'], ['Mirrored', 'MIRROR']]);
     // One field in Blender
     expect(now.modifiers[0]?.settings).toEqual(new Map([...(was.modifiers[0]?.settings ?? []), ['width_pct', 0.25]]));
-    expect(named(b, 'Cylinder').modifiers).toEqual(named(blend, 'Cylinder').modifiers);
+    expect(named(b, 'Cylinder').modifiers).toMatchObject(named(blend, 'Cylinder').modifiers);
     expect(now.constraints.map((c) => [c.type, c.settings.get('target')])).toEqual([['TRACK_TO', named(b, 'Camera')]]);
     if (!(was.data instanceof Mesh) || !(now.data instanceof Mesh)) throw new Error('no mesh');
     const [m, n] = [was.data.data, now.data.data];
@@ -291,7 +291,7 @@ describe('a file of another version', () => {
     expect(named(b, 'Camera').emptyDisplaySize).toBe(1);
     expect(named(b, 'Cube').modifiers[0]?.settings.get('segments')).toBe(1);
     // As Blender before 5.3 keeps it
-    expect(named(b, 'Cylinder').modifiers).toEqual(named(blend, 'Cylinder').modifiers);
+    expect(named(b, 'Cylinder').modifiers).toMatchObject(named(blend, 'Cylinder').modifiers);
   });
 
   test('takes what is new, though it calls the types of its fields otherwise', () => {

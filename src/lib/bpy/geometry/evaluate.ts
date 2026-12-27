@@ -6,8 +6,9 @@ import { BpyError, Collection, ID, Image, Material, NodeGroup, Obj, unsupported,
 import { Thing, type NodeCall, type Out, type Value } from './node';
 import { constant, convert, Field } from './field';
 import { NODES } from './nodes/index';
+import { changed, store } from './nodes/util';
 import { realized } from './ops';
-import { Geo, WIDTH, type InstanceRef, type Kind } from './set';
+import { domainsOf, Geo, WIDTH, type InstanceRef, type Kind } from './set';
 import { shownBy } from './shown';
 import type { Env } from './tree';
 
@@ -218,15 +219,27 @@ class Call implements NodeCall {
   }
 }
 
-/** The geometry a modifier's group makes of an object's geometry: its first geometry output, given the first geometry input */
-export function evaluateTree(tree: NodeGroup, geometry: Geo, values: Map<string, Value>, env: Env): Geo {
+/**
+ * The geometry a modifier's group makes of an object's geometry: its first geometry output, given the first geometry
+ * input. names: the attributes to store other outputs as, by their identifiers
+ */
+export function evaluateTree(tree: NodeGroup, geometry: Geo, values: Map<string, Value>, env: Env, names: ReadonlyMap<string, { name: string }> = new Map()): Geo {
   const first = tree.inputs.find((s) => s.t === 'GEOMETRY');
   const out = tree.outputs.find((s) => s.t === 'GEOMETRY');
   if (!out) return geometry;
   const root: Root = { env, anonymous: 0 };
   const run = new Run(tree, (id) => (id === first?.id ? geometry : values.get(id)), root);
   const made = run.result(out.id);
-  return made instanceof Geo ? made : new Geo();
+  if (!(made instanceof Geo)) return new Geo();
+  const stored = tree.outputs.flatMap((s) => {
+    const [name, kind] = [names.get(s.id)?.name, kindOf(s.t)];
+    const v = name && kind ? run.result(s.id) : undefined;
+    return name && kind && v instanceof Field ? [{ name, kind, domain: s.props.get('attribute_domain') ?? 'POINT', v }] : [];
+  });
+  if (!stored.length) return made;
+  return changed(made, (comp) => {
+    for (const { name, kind, domain, v } of stored) for (const d of domainsOf(comp)) if (d === domain) store(comp, name, kind, d, v);
+  });
 }
 
 /** A geometry with everything made real: what an export without instances takes */

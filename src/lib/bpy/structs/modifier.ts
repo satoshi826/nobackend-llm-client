@@ -1,7 +1,7 @@
 // Modifiers: the switches all have, and the settings of each type (modifier-rna.json)
 import { f32 } from '../math';
 import { hookMatrix, hookVertices, resetHook } from '../mod-hook';
-import { inputsOf } from '../mod-nodes';
+import { attributesOf, inputsOf, type SocketAttribute } from '../mod-nodes';
 import { isSmoothByAngle, MODIFIER_RNA, MODIFIERS, NODES } from '../modifiers';
 import { missing, titled } from '../rna';
 import { BpyError, Collection, ID, Mesh, NodeGroup, numbered, Obj, Texture, unsupported, type GroupSocket, type Modifier } from '../scene';
@@ -167,11 +167,19 @@ const socketAt = (o: Modifier, i: number): GroupSocket => {
   if (!s) throw new BpyError('ReferenceError', 'StructRNA of type GeometryNodesModifierInterface has been removed');
   return s;
 };
-/** One that takes its value from an attribute, which is not done here */
+/** The types of socket whose values attributes can hold */
+const BY_ATTRIBUTE = new Set(['VALUE', 'INT', 'BOOLEAN', 'VECTOR', 'RGBA', 'ROTATION']);
+const attributeAt = (o: Modifier, i: number): SocketAttribute => attributesOf(o.settings).get(socketAt(o, i).id) ?? { name: '', on: false };
+const tellAttribute = (o: Modifier, i: number, to: Partial<SocketAttribute>): void => void o.settings.set('attributes', attributesOf(o.settings).set(socketAt(o, i).id, { ...attributeAt(o, i), ...to }));
+/** The attribute an input takes its value from, or an output is stored as */
 const attributeName: Prop<Modifier> = {
-  get: () => '',
-  set: (_o, v, p) => {
-    if (str(v, p.what) !== '') throw unsupported(`${p.what.replace(ASSIGN, '').trim()} = ${JSON.stringify(v)}`, 'Read the attribute with a Named Attribute node in the group, or write it with a Store Named Attribute node.');
+  get: (o, p) => {
+    if (!BY_ATTRIBUTE.has(socketAt(o, p.i).t)) throw missing(socketAt(o, p.i).id, 'attribute_name');
+    return attributeAt(o, p.i).name;
+  },
+  set: (o, v, p) => {
+    if (!BY_ATTRIBUTE.has(socketAt(o, p.i).t)) throw missing(socketAt(o, p.i).id, 'attribute_name');
+    tellAttribute(o, p.i, { name: str(v, p.what) });
   }
 };
 export const nodesModifierStructs: Record<string, Struct<Modifier>> = {
@@ -185,10 +193,8 @@ export const nodesModifierStructs: Record<string, Struct<Modifier>> = {
     props: {
       name: { get: (o, p) => socketAt(o, p.i).n },
       type: {
-        get: (o, p) => (socketAt(o, p.i).t === 'GEOMETRY' ? 'FALLBACK' : 'VALUE'),
-        set: (o, v, p) => {
-          if (v !== 'VALUE') throw unsupported(`${socketAt(o, p.i).id}.type = ${JSON.stringify(v)}`, 'Read the attribute with a Named Attribute node in the group.');
-        }
+        get: (o, p) => (socketAt(o, p.i).t === 'GEOMETRY' ? 'FALLBACK' : attributeAt(o, p.i).on ? 'ATTRIBUTE' : 'VALUE'),
+        set: (o, v, p) => tellAttribute(o, p.i, { on: enumOf(v, BY_ATTRIBUTE.has(socketAt(o, p.i).t) ? ['VALUE', 'ATTRIBUTE'] : ['VALUE'], ASSIGN) === 'ATTRIBUTE' })
       },
       value: {
         get: (o, p) => {

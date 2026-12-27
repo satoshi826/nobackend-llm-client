@@ -38,6 +38,7 @@ export const t = defineMessages(
 
     // ---- Store results and errors ----
     'store.enterKey': 'キーを入力してください。',
+    'store.unavailable': 'ブラウザの保存領域を使えませんでした。空き容量を確認し、ページを再読み込みしてください。',
     'store.saved': 'キーを保存しました。',
     'store.hostMismatch': '{name} のキーは {host} にしか送れません。',
     'store.pathMismatch': '{name} のキーは、このアプリが使う {host} の API にしか送れません（{path} は対象外です）。',
@@ -76,6 +77,7 @@ export const t = defineMessages(
       'clear.done': 'Deleted all keys.',
 
       'store.enterKey': 'Enter a key.',
+      'store.unavailable': 'Couldn’t use the browser’s storage. Check the free space and reload the page.',
       'store.saved': 'Key saved.',
       'store.hostMismatch': 'The {name} key can only be sent to {host}.',
       'store.pathMismatch': 'The {name} key can only be sent to the {host} APIs this app uses ({path} is not one of them).',
@@ -113,6 +115,7 @@ export const t = defineMessages(
       'clear.done': '已删除所有密钥。',
 
       'store.enterKey': '请输入密钥。',
+      'store.unavailable': '无法使用浏览器的存储空间。请检查剩余空间，然后刷新页面。',
       'store.saved': '已保存密钥。',
       'store.hostMismatch': '{name} 的密钥只能发送到 {host}。',
       'store.pathMismatch': '{name} 的密钥只能发送到本应用使用的 {host} API（{path} 不在其中）。',

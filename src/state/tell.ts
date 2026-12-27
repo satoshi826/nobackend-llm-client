@@ -1,4 +1,4 @@
-// What the app says in a dialog of its own until the user closes it: names too long for a toast to be read in. Kept for
+// What the app says in a dialog of its own until the user closes it: what a toast is too short for. Kept for
 // this tab until then, so what was found as the app reloads is said after it
 import { signal } from '@preact/signals';
 import { formatNumber } from '../lib/i18n';
@@ -48,4 +48,11 @@ export function tellLeftInFolder(folder: string, paths: readonly string[]) {
 /** Files too large to open were left out of a backup */
 export function tellLeftOut(paths: readonly string[]) {
   if (paths.length) tell({ title: t('left.outTitle'), message: `${t('left.out')}\n\n${names(paths)}` });
+}
+
+/** All data was to be deleted, but some may be left: the app's data, the API keys, or the copy in a folder (state/folder-copy.ts) */
+export function tellLeft({ data, keys, copy }: { data: boolean; keys: boolean; copy: { folder: string; name: string } | null }) {
+  if (keys && !data && !copy) return tell({ title: t('left.keysTitle'), message: t('left.keys') });
+  const said = [...(data || keys ? [t('left.data')] : []), ...(copy ? [t('left.copy', copy)] : [])];
+  if (said.length) tell({ title: t('left.dataTitle'), message: said.join('\n\n') });
 }

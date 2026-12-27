@@ -1,4 +1,6 @@
+import { BoxGeometry, Mesh, MeshStandardMaterial, PointLight, Scene as ThreeScene } from 'three';
 import { describe, expect, it } from 'vitest';
+import { extractScene } from './extract.ts';
 import { CARRIED_MOST, CHANGING_MOST, finished, FRAME_MS, liveWith, STARTING, STILL_AT } from './live.ts';
 import type { Camera, RenderOptions, Scene } from './scene.ts';
 import { cornell } from './test-scenes.ts';
@@ -12,6 +14,7 @@ function parts(small: 'none' | 'one' | 'timed' = 'none') {
   const samples: number[] = [];
   const joins: { samples: number; seen: string; most: number; share: number }[] = [];
   const asked: RenderOptions[] = [];
+  const drawn: Scene[] = [];
   const rays: (number | undefined)[] = [];
   const shown: string[] = [];
   const dropped: string[] = [];
@@ -20,7 +23,8 @@ function parts(small: 'none' | 'one' | 'timed' = 'none') {
   const clock = { now: 0 };
   let destroyed = false;
   const renderer = {
-    render(_scene: Scene, _camera: Camera, options: RenderOptions) {
+    render(scene: Scene, _camera: Camera, options: RenderOptions) {
+      drawn.push(scene);
       samples.push(options.samples);
       asked.push(options);
       return Promise.resolve({ done: true, passes: 0, dispatches: 0, dropped: 0, cutoff: 0 });
@@ -56,7 +60,7 @@ function parts(small: 'none' | 'one' | 'timed' = 'none') {
   const sized = (width: number) => ({ width, height: 1, history: { ...history, join: (...given: Parameters<typeof history.join>) => `small ${history.join(...given)}` } });
   const coarse = { sizes: small === 'timed' ? [sized(4), sized(2)] : [sized(4)], target: small === 'timed' ? 30 : undefined, now: () => clock.now };
   const made = liveWith(renderer, { ...picture, width: small === 'none' ? 1 : 8, height: 1 }, denoise, look, history, (buffer) => void dropped.push(buffer), 'live', small === 'none' ? undefined : coarse);
-  return { made, samples, asked, rays, joins, shown, dropped, lifts, clock, destroyed: () => destroyed };
+  return { made, samples, asked, drawn, rays, joins, shown, dropped, lifts, clock, destroyed: () => destroyed };
 }
 
 describe('a live picture', () => {
@@ -104,11 +108,37 @@ describe('a live picture', () => {
   it('joins a frame of a scene that has changed with the frames before, which then count for less, and holds nothing after it is closed', async () => {
     const { made, dropped, joins, destroyed } = parts();
     await made.frame(scene, camera);
-    await made.frame({ ...scene }, camera);
+    await made.frame({ ...scene, environment: [1, 2, 3] }, camera);
     expect(joins.map((join) => [join.seen, join.most])).toEqual([['surfaces 1', CARRIED_MOST], ['surfaces 2', CHANGING_MOST]]);
     made.close();
     expect(dropped).toEqual(['albedo 1', 'normal 1', 'albedo 2', 'normal 2']);
     expect(destroyed()).toBe(true);
+  });
+
+  it('takes a scene read anew that holds the same as the one before for that very one, and one with a thing or a colour changed for another', async () => {
+    const colour = new MeshStandardMaterial();
+    // (a mesh that is posed, and one that is not)
+    const folded = new BoxGeometry();
+    folded.morphAttributes.position = [folded.getAttribute('position').clone()];
+    const [box, posed] = [new Mesh(new BoxGeometry(), colour), new Mesh(folded, colour)];
+    posed.morphTargetInfluences = [0.5];
+    const three = new ThreeScene().add(box, posed, new PointLight());
+    for (const instances of [true, false])
+      for (const small of ['none', 'one'] as const) {
+        const { made, drawn, joins } = parts(small);
+        const read = (): Promise<number> => made.frame(extractScene(three, [1, 1, 1], { instances }), camera);
+        const had = [];
+        for (let k = 0; k < 6; k++) had.push(await read());
+        expect(had).toEqual(small === 'one' ? [0, 0, 2, 2, 4, 4] : [2, 2, 4, 6, 8, 10]);
+        // (the renderer tells a scene by its object)
+        expect(new Set(drawn).size).toBe(1);
+        for (const change of [() => (box.position.x += 1), () => (posed.morphTargetInfluences = [box.position.x / 100]), () => (colour.roughness /= 2)]) {
+          change();
+          expect(await read()).toBe(small === 'one' ? 0 : 2);
+          expect(joins.at(-1)?.most).toBe(CHANGING_MOST);
+        }
+        expect(new Set(drawn).size).toBe(4);
+      }
   });
 
   it('draws a frame that moves as the smaller picture where there is one, lifted by the picture\'s own first surfaces, and the frames that stand as before', async () => {

@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
 import { forceCloseDatabase, IDBFactory } from 'fake-indexeddb';
+import { fake } from '../../test-fakes';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Dexie from 'dexie';
 import { AppDB } from './schema';
@@ -818,6 +819,62 @@ describe('a new database', () => {
     expect(await place.isStored(NAME)).toBe(false);
     expect(await (await page()).placeDatabase(NAME)).toEqual({ place: 'bucket', found: 'kept', persisted: true });
   });
+});
+
+describe('deleting everything where the browser refuses', () => {
+  const refuseClears = () =>
+    vi.spyOn(IDBObjectStore.prototype, 'clear').mockImplementation(() => {
+      throw new DOMException('Internal error.', 'UnknownError');
+    });
+  /** A connection that does not close when the database is to be deleted */
+  const held = () =>
+    new Promise<IDBDatabase>((ok) => {
+      const req = site.open(NAME);
+      req.onsuccess = () => ok(req.result);
+    });
+
+  it('deletes what it cannot empty', async () => {
+    await fill();
+    refuseClears();
+    expect(await (await page()).clearDatabase(NAME)).toBe(true);
+    expect(await site.databases()).toEqual([]);
+  });
+
+  it('empties the other place, and says that something is left', async () => {
+    await fill();
+    const place = await page();
+    await place.placeDatabase(NAME);
+    await oldBuild((db) => db.conversations.put(conversation('written there')));
+    const fails = () => {
+      throw new DOMException('Internal error.', 'UnknownError');
+    };
+    buckets.set(NAME, { indexedDB: fake<IDBFactory>({ open: fails, deleteDatabase: fails }), persisted: async () => true });
+    expect(await place.clearDatabase(NAME)).toBe(false);
+    expect(await rowsIn(site)).toEqual({});
+  });
+
+  it('empties the default storage where the buckets cannot be told', async () => {
+    noBuckets();
+    await fill();
+    vi.stubGlobal('navigator', { ...navigator, storageBuckets: { keys: () => Promise.reject(new Error('Internal error.')) } });
+    expect(await (await page()).clearDatabase(NAME)).toBe(false);
+    expect(await rowsIn(site)).toEqual({});
+  });
+
+  it('waits for a connection that holds the deletion back, but not for ever', async () => {
+    await fill();
+    refuseClears();
+    const place = await page();
+    const first = await held();
+    setTimeout(() => first.close(), 100);
+    expect(await place.clearDatabase(NAME)).toBe(true);
+    vi.restoreAllMocks();
+    await fill();
+    refuseClears();
+    const second = await held();
+    expect(await place.clearDatabase(NAME)).toBe(false);
+    second.close();
+  }, 30_000);
 });
 
 describe('no move may begin', () => {

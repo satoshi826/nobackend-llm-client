@@ -19,6 +19,11 @@ export function sharedText(title: string, text: string, url: string): string {
   return [body, link && !body.includes(link) ? link : ''].filter(Boolean).join('\n');
 }
 
+/** What waits goes untaken (all data is being deleted) */
+export async function dropShared() {
+  if (typeof caches !== 'undefined') await caches.delete(CACHE);
+}
+
 /** Every share waiting, oldest first, as one; null when there is none (or no cache to keep them, outside a browser) */
 export async function takeShared(): Promise<Shared | null> {
   if (typeof caches === 'undefined') return null;

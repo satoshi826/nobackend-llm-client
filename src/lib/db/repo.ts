@@ -314,12 +314,13 @@ export async function getSetting<T>(key: string, parse: (v: unknown) => T): Prom
 export const setSetting = (key: string, value: unknown) => db().settings.put({ key, value });
 
 // ---- Delete everything ----
-export async function wipeAll(): Promise<void> {
+/** @returns whether nothing is left (clearDatabase) */
+export async function wipeAll(): Promise<boolean> {
   memConversations.clear();
   memMessages.clear();
   const d = db();
   d.close();
-  await clearDatabase(d.name);
+  return clearDatabase(d.name);
 }
 
 /** Row counts per table (diagnostics; reads no content) */

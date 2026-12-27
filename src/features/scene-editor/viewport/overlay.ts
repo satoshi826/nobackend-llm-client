@@ -55,7 +55,7 @@ export class Overlay {
   /** The skeleton of what is selected */
   private readonly bones = new Bones(token('--ink', '#e2e8f0'), token('--accent', '#cbd5e1'));
   private applying = false;
-  private down: { x: number; y: number } | null = null;
+  private down: { id: number; x: number; y: number } | null = null;
   private tool: ToolView | null = null;
   private drag: { drag: ToolDrag; pointer: number } | null = null;
   private readonly events: OverlayEvents;
@@ -73,7 +73,7 @@ export class Overlay {
     this.canvas.addEventListener('pointerdown', (e) => this.pressed(e), { signal });
     this.canvas.addEventListener('pointermove', (e) => this.moved(e), { signal });
     this.canvas.addEventListener('pointerup', (e) => this.released(e), { signal });
-    this.canvas.addEventListener('pointercancel', () => this.cancelDrag(), { signal });
+    this.canvas.addEventListener('pointercancel', (e) => this.lost(e), { signal });
     this.canvas.addEventListener('dblclick', (e) => this.pick(e, true), { signal });
     this.orbit = new OrbitControls(this.camera, this.canvas);
     // The middle button turns the view too, so a tool that takes the left one leaves a way to turn it
@@ -113,8 +113,10 @@ export class Overlay {
   }
 
   private pressed(e: PointerEvent): void {
-    this.down = { x: e.clientX, y: e.clientY };
-    if (this.drag || !e.isPrimary || e.button !== 0) return;
+    // Another pointer beside the one that drags is not the tool's, nor is a second finger's a press (a pinch)
+    if (this.drag || (this.down && !e.isPrimary)) return;
+    this.down = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    if (!e.isPrimary || e.button !== 0) return;
     const drag = this.tool?.press?.(this.pointer(e)) ?? null;
     if (!drag) return;
     this.orbit.enabled = false;
@@ -131,10 +133,11 @@ export class Overlay {
 
   private released(e: PointerEvent): void {
     const down = this.down;
+    if (down?.id !== e.pointerId) return;
     this.down = null;
-    const still = !!down && Math.hypot(e.clientX - down.x, e.clientY - down.y) <= CLICK_SLOP;
+    const still = Math.hypot(e.clientX - down.x, e.clientY - down.y) <= CLICK_SLOP;
     const d = this.drag;
-    if (d && e.pointerId === d.pointer) {
+    if (d) {
       this.drag = null;
       // A drag that did not move is no drag: taken back, and a press on the scene if the tool says so
       if (still) d.drag.cancel();
@@ -144,6 +147,13 @@ export class Overlay {
       return;
     }
     if (still) this.pick(e, false);
+  }
+
+  /** The browser took the pointer away */
+  private lost(e: PointerEvent): void {
+    if (this.down?.id !== e.pointerId) return;
+    this.down = null;
+    this.cancelDrag();
   }
 
   private ended(): void {

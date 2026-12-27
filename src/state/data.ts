@@ -7,14 +7,15 @@ import { loadConversations } from './conversations';
 import { loadFeatureData, loadLaterData } from './lifecycle';
 import { stopAll } from './runs';
 import { dropTasks } from './tasks';
-import { clearAllKeys, LOCAL_KEY_COPY, LOCAL_KEY_DB } from './keys';
+import { clearAllKeys } from './keys';
 import { t } from './messages';
 import { keepData } from './keep-data';
-import { tellLeftOut } from './tell';
+import { tellLeft, tellLeftOut } from './tell';
+import { forgetFetchPage } from './fetch-page';
 import { forgetStoredData } from './mirror';
 import { forgetFolderCopy } from './folder-copy';
+import { dropShared } from '../lib/shared';
 import { clearLogs } from '../lib/db/db-log';
-import { clearDatabase } from '../lib/db/place';
 import { databaseName } from '../lib/db/schema';
 
 export type { StorageBreakdown } from '../lib/db/storage-usage';
@@ -63,24 +64,22 @@ export async function importFromFile(file: File) {
 }
 
 
-/** Delete this app's data in this browser (including keys in a same-origin key vault) */
+/** Whether a deletion went through (one that says nothing did when it does not fail) */
+const went = (deletion: Promise<boolean | void>): Promise<boolean> => deletion.then((gone) => gone !== false, () => false);
+
+/** Delete this app's data in this browser, API keys too. What cannot be deleted does not keep the rest: it is told after the reload */
 export async function wipeEverything() {
   stopAll();
   dropTasks();
   // Nothing left to tell a loss by, nor to restore
-  await forgetStoredData();
-  await forgetFolderCopy();
-  // Ask the vault to delete first, so keys are removed even if the vault is on another origin
-  try {
-    await Promise.race([clearAllKeys(), new Promise((r) => setTimeout(r, 3000))]);
-  } catch {
-    /* Continue even if the vault cannot be reached */
-  }
-  await repo.wipeAll();
-  await clearDatabase(LOCAL_KEY_DB);
-  // A same-origin vault's copy of its keys (vault/store.ts), and one left from before the vault moved to its own origin
-  localStorage.removeItem(LOCAL_KEY_COPY);
+  const copies = await went(forgetStoredData());
+  const copy = await forgetFolderCopy();
+  const keys = await went(clearAllKeys());
+  const rows = await went(repo.wipeAll());
+  const shared = await went(dropShared());
+  forgetFetchPage();
   // Last: the deletes above are noted in them
   clearLogs(databaseName());
+  tellLeft({ data: !(copies && rows && shared), keys: !keys, copy });
   location.reload();
 }

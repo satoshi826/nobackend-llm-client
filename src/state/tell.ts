@@ -1,4 +1,4 @@
-// What the app says in a dialog of its own until the user closes it: names too long for a toast to be read in. Kept for
+// What the app says in a dialog of its own until the user closes it: what a toast is too short for. Kept for
 // this tab until then, so what was found as the app reloads is said after it
 import { signal } from '@preact/signals';
 import { formatNumber } from '../lib/i18n';
@@ -49,3 +49,6 @@ export function tellLeftInFolder(folder: string, paths: readonly string[]) {
 export function tellLeftOut(paths: readonly string[]) {
   if (paths.length) tell({ title: t('left.outTitle'), message: `${t('left.out')}\n\n${names(paths)}` });
 }
+
+/** All data was to be deleted, but the API keys could not be */
+export const tellKeysLeft = () => tell({ title: t('left.keysTitle'), message: t('left.keys') });

@@ -48,25 +48,44 @@ export async function connectKeys() {
   }
 }
 
-/** Delete all API keys (asks the vault, because the main app cannot delete a cross-origin vault's keys directly) */
-export async function clearAllKeys() {
-  await vault.clearAll();
-}
-
 // ---- Old keys left on the main app's origin after moving to a cross-origin vault ----
-export const LOCAL_KEY_DB = 'key-vault';
+const LOCAL_KEY_DB = 'key-vault';
 export const leftoverLocalKeys = signal(false);
 
 /** The copy a vault on this origin kept of its keys (vault/store.ts) */
-export const LOCAL_KEY_COPY = 'key-vault:keys';
+const LOCAL_KEY_COPY = 'key-vault:keys';
 
 export async function checkLeftoverLocalKeys() {
   if (!vaultIsolated) return;
   leftoverLocalKeys.value = (await isStored(LOCAL_KEY_DB)) || localStorage.getItem(LOCAL_KEY_COPY) !== null;
 }
 
-export async function clearLeftoverLocalKeys() {
+async function clearLocalKeys() {
   localStorage.removeItem(LOCAL_KEY_COPY);
   await clearDatabase(LOCAL_KEY_DB);
+}
+
+export async function clearLeftoverLocalKeys() {
+  await clearLocalKeys();
   leftoverLocalKeys.value = false;
+}
+
+/** The longest a vault that does not answer holds up the deletion of the rest */
+const CLEAR_MS = 3000;
+
+/**
+ * Deletes all API keys on this origin and in the vault, which alone can delete them on an origin of its own.
+ * @returns whether they are gone, as far as can be told
+ */
+export async function clearAllKeys(): Promise<boolean> {
+  const asked = vault.clearAll().then(
+    () => true,
+    () => false
+  );
+  const cleared = await Promise.race([asked, new Promise<false>((r) => setTimeout(() => r(false), CLEAR_MS))]);
+  // The browser may say nothing where it refuses to delete them, so they are looked for
+  const left = await clearLocalKeys()
+    .then(() => isStored(LOCAL_KEY_DB))
+    .catch(() => true);
+  return vaultIsolated ? cleared : !left;
 }

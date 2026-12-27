@@ -177,6 +177,7 @@ out = {
     "groups": {g.name: group(g) for g in bpy.data.node_groups if g.bl_idname == "GeometryNodeTree"},
     "objects": {o.name: thing(o) for o in bpy.data.objects},
     "collections": {c.name: {"objects": [o.name for o in c.objects], "children": [k.name for k in c.children]} for c in bpy.data.collections},
+    "images": {i.name: {"size": list(i.size), "float": i.is_float, "alpha": i.depth in (32, 128), "mode": i.alpha_mode, "space": i.colorspace_settings.name, "pixels": list(i.pixels)} for i in bpy.data.images if i.has_data},
     "frame": bpy.context.scene.frame_current,
     "fps": bpy.context.scene.render.fps,
     "results": {o.name: geometry(o.evaluated_get(dg).evaluated_geometry()) for o in bpy.data.objects if any(m.type == "NODES" and m.node_group for m in o.modifiers)},

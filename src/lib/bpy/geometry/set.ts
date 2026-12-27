@@ -111,17 +111,28 @@ export class Instances {
   }
 }
 
+/** Values under names, carried as one: a geometry, a field, a text, another bundle (node.ts says which a value is) */
+export class Bundle {
+  readonly items: ReadonlyMap<string, unknown>;
+  constructor(items: ReadonlyMap<string, unknown> = new Map()) {
+    this.items = items;
+  }
+}
+
+type Parts = Partial<Pick<Geo, 'mesh' | 'points' | 'curves' | 'instances' | 'bundle'>>;
 export class Geo {
   mesh?: GeoMesh;
   points?: Cloud;
   curves?: Curves;
   instances?: Instances;
-  constructor(parts: Partial<Pick<Geo, 'mesh' | 'points' | 'curves' | 'instances'>> = {}) {
+  /** What Set Geometry Bundle put on it, which goes along where a node changes the geometry */
+  bundle?: Bundle;
+  constructor(parts: Parts = {}) {
     Object.assign(this, parts);
   }
   /** The same with some parts replaced; a part given as undefined is left out */
-  with(parts: Partial<Pick<Geo, 'mesh' | 'points' | 'curves' | 'instances'>>): Geo {
-    return new Geo({ mesh: this.mesh, points: this.points, curves: this.curves, instances: this.instances, ...parts });
+  with(parts: Parts): Geo {
+    return new Geo({ mesh: this.mesh, points: this.points, curves: this.curves, instances: this.instances, bundle: this.bundle, ...parts });
   }
   get comps(): Comp[] {
     return [...(this.mesh ? [{ k: 'MESH', mesh: this.mesh } as const] : []), ...(this.points ? [{ k: 'POINTCLOUD', points: this.points } as const] : []), ...(this.curves ? [{ k: 'CURVE', curves: this.curves } as const] : []), ...(this.instances ? [{ k: 'INSTANCES', instances: this.instances } as const] : [])];

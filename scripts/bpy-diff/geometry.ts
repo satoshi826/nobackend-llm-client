@@ -13,7 +13,7 @@ import { Geo, isAnonymous, WIDTH, type Attrs, type Kind } from '../../src/lib/bp
 import type { Env } from '../../src/lib/bpy/geometry/tree';
 import { MeshData } from '../../src/lib/bpy/mesh';
 import { evaluatedMesh, materialSlots } from '../../src/lib/bpy/modifiers';
-import { Blend, Collection, Curve, ID, Mesh, newBezierPoint, newSpline, newSplinePoint, NodeGroup, Obj, ShaderNode, type HandleType, type Material, type SocketType, type SocketValue } from '../../src/lib/bpy/scene';
+import { Blend, Collection, COLORSPACES, Curve, ID, Mesh, newBezierPoint, newSpline, newSplinePoint, NodeGroup, Obj, ShaderNode, type HandleType, type Material, type SocketType, type SocketValue } from '../../src/lib/bpy/scene';
 import { fieldsOf, listOf, numberOf, stringOf } from '../../src/lib/parse';
 import { BLENDER, startBlender } from './run';
 
@@ -83,6 +83,17 @@ export function sceneOf(dump: unknown): { blend: Blend; objects: Map<string, Obj
     const kid = collections.get(String(child));
     if (kid) collections.get(name)?.children.push(kid);
   }
+  for (const [name, v] of Object.entries(fieldsOf(d.images))) {
+    const f = fieldsOf(v);
+    const image = blend.newImage(name);
+    const pixels = numbers(f.pixels);
+    [image.width = 0, image.height = 0] = numbers(f.size);
+    image.float = f.float === true;
+    image.alpha = f.alpha === true;
+    image.alphaMode = f.mode === 'CHANNEL_PACKED' ? f.mode : 'STRAIGHT';
+    image.colorspace = COLORSPACES.find((x) => x === f.space) ?? 'sRGB';
+    image.pixels = image.float ? Float32Array.from(pixels) : Uint8Array.from(pixels, (x) => Math.round(x * 255));
+  }
   const objects = new Map<string, Obj>();
   for (const [name, v] of Object.entries(fieldsOf(d.objects))) {
     const f = fieldsOf(v);
@@ -128,7 +139,7 @@ export function treesOf(dump: unknown, scene: ReturnType<typeof sceneOf>): Map<s
   const named = (v: unknown): unknown => {
     const { ref, name } = fieldsOf(v);
     if (typeof ref !== 'string' || typeof name !== 'string') return v;
-    return ref === 'object' ? (scene.objects.get(name) ?? null) : ref === 'collection' ? (scene.collections.get(name) ?? null) : ref === 'material' ? (scene.blend.materials.find((m) => m.name === name) ?? scene.blend.newMaterial(name)) : ref === 'group' ? (trees.get(name) ?? null) : null;
+    return ref === 'object' ? (scene.objects.get(name) ?? null) : ref === 'collection' ? (scene.collections.get(name) ?? null) : ref === 'material' ? (scene.blend.materials.find((m) => m.name === name) ?? scene.blend.newMaterial(name)) : ref === 'image' ? (scene.blend.images.find((i) => i.name === name) ?? null) : ref === 'group' ? (trees.get(name) ?? null) : null;
   };
   const value = (v: unknown): SocketValue | undefined => {
     const x = named(v);
@@ -176,6 +187,7 @@ export function treesOf(dump: unknown, scene: ReturnType<typeof sceneOf>): Map<s
       if (!same(inputs, node.kind.inputs) || !same(outputs, node.kind.outputs)) node.sockets = { inputs, outputs };
       for (const s of inputs) if (s.d !== undefined) node.inputs.set(s.id, s.d);
       for (const s of outputs) if (s.d !== undefined) node.outputs.set(s.id, s.d);
+      if (typeof n.paired === 'string') node.props.set('paired_output', n.paired);
       node.mute = n.mute === true;
       const ramp = fieldsOf(n.ramp);
       if (n.ramp) node.ramp = { interpolation: String(ramp.interpolation), colorMode: String(ramp.colorMode), stops: listOf(ramp.stops).map((s) => ({ position: numberOf(fieldsOf(s).position) ?? 0, color: numbers(fieldsOf(s).color) })) };

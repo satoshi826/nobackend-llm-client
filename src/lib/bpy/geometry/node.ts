@@ -1,7 +1,7 @@
 // What a geometry node is given and what it gives
 import type { Collection, Image, Material, Obj } from '../scene';
 import type { Field } from './field';
-import type { Geo, InstanceRef, Kind } from './set';
+import type { Bundle, Geo, InstanceRef, Kind } from './set';
 import type { ShaderNode } from '../scene';
 import type { Env } from './tree';
 
@@ -12,7 +12,7 @@ export class Thing {
     this.v = v;
   }
 }
-export type Value = Geo | Field | Thing;
+export type Value = Geo | Field | Thing | Bundle;
 /** What a node gives for an output: the value, or a function that works it out when a link asks for it */
 export type Out = Value | (() => Value);
 export type NodeFn = (c: NodeCall) => Record<string, Out>;
@@ -36,6 +36,8 @@ export interface NodeCall {
   geos(id: string): Geo[];
   /** Every text linked to an input that takes several, in the same order */
   texts(id: string): string[];
+  /** Everything linked to an input that takes several, in the same order */
+  raws(id: string): Value[];
   /** An input as a field of its socket's kind, or of the kind asked for */
   field(id: string, as?: Kind): Field;
   /** An input that takes no field: its numbers */

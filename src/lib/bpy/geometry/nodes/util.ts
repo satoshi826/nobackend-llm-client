@@ -14,7 +14,7 @@ export function changed(g: Geo, change: (c: Comp) => void, kinds?: Comp['k'][]):
   const points = g.points && want('POINTCLOUD') ? g.points.copy() : g.points;
   const curves = g.curves && want('CURVE') ? g.curves.copy() : g.curves;
   const instances = g.instances && want('INSTANCES') ? g.instances.copy() : g.instances;
-  const out = new Geo({ mesh, points, curves, instances });
+  const out = new Geo({ mesh, points, curves, instances, bundle: g.bundle });
   for (const c of out.comps) if (want(c.k)) change(c);
   return out;
 }

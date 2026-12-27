@@ -1635,6 +1635,65 @@ def state():
     return [o, me, round(bpy.data.materials["Material"].node_tree.nodes["Principled BSDF"].inputs["Coat Weight"].default_value, 4), bpy.data.lights["Area"].type, round(bpy.data.lights["Area"].size, 4), bpy.context.active_object.name, sorted(x.name for x in bpy.context.selected_objects), bpy.context.scene.world.name]
 `;
 
+  test('keeps drivers, which look at objects, shape keys and the nodes of a material, and leaves alone what one moves by an expression that is no arithmetic', () => {
+    const r = run(`import bpy, io, contextlib
+bpy.ops.wm.read_factory_settings()
+cube, light = bpy.data.objects["Cube"], bpy.data.objects["Light"]
+cube.shape_key_add(name="Basis")
+cube.shape_key_add(name="Up").value = 0.25
+rough = cube.active_material.node_tree.nodes["Principled BSDF"].inputs["Roughness"]
+def drive(of, path, index, expression, id_type, of_id, at):
+    d = of.driver_add(path, index).driver
+    d.expression = expression
+    v = d.variables.new()
+    v.targets[0].id_type, v.targets[0].id, v.targets[0].data_path = id_type, of_id, at
+drive(light, "location", 0, "var * 8", "KEY", cube.data.shape_keys, 'key_blocks["Up"].value')
+drive(light, "location", 1, "var + 1", "NODETREE", cube.active_material.node_tree, 'nodes["Principled BSDF"].inputs["Roughness"].default_value')
+drive(rough, "default_value", -1, "var / 10", "OBJECT", light, "location.x")
+light.location.z = 7
+drive(light, "location", 2, "noise.noise((var, 0, 0))", "OBJECT", cube, "location.x")
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    bpy.context.view_layer.update()
+    bpy.ops.object.select_all(action="DESELECT")
+def state():
+    bpy.context.view_layer.update()
+    o = bpy.data.objects["Light"]
+    return [[round(x, 4) for x in o.location], [(c.data_path, c.array_index, c.driver.expression, [t.id_type for v in c.driver.variables for t in v.targets], getattr(c.driver.variables[0].targets[0].id, 'name', None)) for c in o.animation_data.drivers]]
+before = state()
+for path in ("/tmp/driven.glb", "/tmp/driven.blend"):
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert state() == before, (path, state(), before)
+result = [before[0], [x[3:] for x in before[1]], said.getvalue()]`);
+    expect(r).toEqual([[2, 1.2, 7], [[['KEY'], 'Key'], [['NODETREE'], 'Shader Nodetree'], [['OBJECT'], 'Cube']], expect.stringContaining('is not worked out by this bpy, and what it moves stays as it is: "noise.noise((var, 0, 0))"')]);
+  });
+
+  test('says what drivers move that stands still in a glTF', () => {
+    const r = run(`import bpy, io, contextlib
+bpy.ops.wm.read_factory_settings()
+cube, light = bpy.data.objects["Cube"], bpy.data.objects["Light"]
+cube.shape_key_add(name="Basis")
+up = cube.shape_key_add(name="Up")
+for f in (0, 10):
+    cube.location.x = f
+    cube.keyframe_insert("location", index=0, frame=f)
+for of, path, i, expression in ((light, "location", 1, "var"), (up, "value", -1, "var / 10"), (cube.active_material, "metallic", -1, "frame / 10"), (light.data, "energy", -1, "50")):
+    d = of.driver_add(path, i).driver
+    d.expression = expression
+    v = d.variables.new()
+    v.targets[0].id, v.targets[0].data_path = (cube if expression != "50" else bpy.data.objects["Camera"]), "location.x"
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    bpy.ops.export_scene.gltf(filepath="/tmp/a.glb", export_lights=True, export_cameras=True)
+result = said.getvalue().splitlines()`);
+    expect(r).toEqual([
+      'Warning: what moves in Material (metallic) stands still in the file, as in Blender: glTF holds the movement of objects, bones and shape keys only.',
+      "Warning: Light follows what moves by constraints or drivers, but has no key of its own and does not move in the file, as in Blender. Pass export_animation_mode='SCENE', or key it too.",
+      "Warning: drivers move the shape keys of Cube, but not in the file, as in Blender: they have no keys, and their object is no child of an armature that has. Pass export_animation_mode='SCENE', or key them too."
+    ]);
+  });
+
   test('keeps the keys of materials, their nodes, lights and modifiers, whose movement the export says is not in the glTF', () => {
     const r = run(`import bpy, io, contextlib
 bpy.ops.wm.read_factory_settings()

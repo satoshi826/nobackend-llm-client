@@ -232,7 +232,7 @@ class bpy_prop_array(_Live):
 
 
 # What any type has that an action may move
-_ANYWHERE = ("keyframe_insert", "keyframe_delete", "path_from_id", "animation_data_create", "animation_data_clear")
+_ANYWHERE = ("keyframe_insert", "keyframe_delete", "path_from_id", "driver_add", "driver_remove", "animation_data_create", "animation_data_clear")
 
 
 class bpy_struct:
@@ -518,7 +518,17 @@ class ColorAttribute(Attribute):
 
 class AnimData(bpy_struct):
     __slots__ = ()
-    _colls = ("nla_tracks",)
+    _colls = ("nla_tracks", "drivers")
+
+
+class Driver(bpy_struct):
+    __slots__ = ()
+    _colls = ("variables",)
+
+
+class DriverVariable(bpy_struct):
+    __slots__ = ()
+    _colls = ("targets",)
 
 
 class NlaTrack(bpy_struct):
@@ -952,6 +962,16 @@ class _FCurves(bpy_prop_collection):
         return self._op("find_curve", data_path, index)
 
 
+class _Drivers(_FCurves):
+    __slots__ = ()
+
+    def new(self, data_path, *, index=0):
+        return self._op("new", data_path, index)
+
+    def from_existing(self, *, src_driver=None):
+        return self._op("from_existing", src_driver)
+
+
 class Depsgraph(bpy_struct):
     __slots__ = ()
     _methods = ("update",)
@@ -996,6 +1016,8 @@ TYPES = {
     "ViewLayer": ViewLayer,
     "LayerCollection": LayerCollection,
     "NodeTree": NodeTree,
+    "Driver": Driver,
+    "DriverVariable": DriverVariable,
     "NodeGroup": NodeGroup,
     "NodeTreeInterface": NodeTreeInterface,
     "NodeTreeInterfacePanel": NodeTreeInterfacePanel,
@@ -1009,7 +1031,7 @@ for _t in ("Kinematic", "CopyLocation", "CopyRotation", "CopyScale", "CopyTransf
     TYPES[_t + "Constraint"] = Constraint
 # What has lists of elements: the first one brings in their classes (_bpy_elements.py)
 _WITH_ELEMENTS = ("Mesh", "MeshUVLoopLayer", "ColorAttribute", "ShapeKey")
-COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("Mesh", "attributes"): _Attributes, ("Mesh", "uv_layers"): _WithActive, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("NodeTree", "nodes"): _Nodes, ("NodeGroup", "nodes"): _Nodes, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
+COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("Mesh", "attributes"): _Attributes, ("Mesh", "uv_layers"): _WithActive, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("AnimData", "drivers"): _Drivers, ("NodeTree", "nodes"): _Nodes, ("NodeGroup", "nodes"): _Nodes, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
 KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "MetaBall": "metaballs", "Lattice": "lattices", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Texture": "textures", "NodeGroup": "node_groups", "Collection": "collections", "Scene": "scenes"}
 
 

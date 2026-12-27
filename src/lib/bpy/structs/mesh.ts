@@ -1,6 +1,7 @@
 // Meshes: their elements, UV maps, color attributes and vertex groups
 import type { Session } from '../api';
-import { everyCurve, partsOf, shapePath } from '../animation';
+import { everyCurve } from '../animation';
+import { partsOf, shapePath } from '../held';
 import { keptColor, toSrgb } from '../colors';
 import { UvLayer, type Row } from '../columns';
 import { at, f32, polygonArea, polygonCenter, polygonNormal, type Vec3, scale } from '../math';

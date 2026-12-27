@@ -1,113 +1,21 @@
 // Animation of objects, of the bones they pose and of the shape keys of meshes: F-curves (fcurve.ts), held by an Action's slot, and what they set at a frame
-import { poseOf } from './bones';
-import { CONSTRAINT_RNA, type Constraint } from './constraints';
 import { frameRange, sampler } from './fcurve';
 import { f32 } from './math';
 import { over, playing, slotOfStrip, stillOf, stripAt, tracksOf } from './nla';
-import type { Placed } from './placed';
-import { Armature, BpyError, Curve, ID_TYPES, Mesh, Movable, Obj, OwnNodes, unsupported, type Action, type ActionSlot, type Animated, type Blend, type FCurve, type IdKind, type NLA_BLENDS } from './scene';
-import { LACKING, rna, type Held } from './reach';
+import { BpyError, ID_LETTERS, ID_TYPES, Mesh, Movable, Obj, OwnNodes, unsupported, type Action, type ActionSlot, type Animated, type Blend, type FCurve, type NLA_BLENDS } from './scene';
+import { driven, driversOf } from './drivers';
+import { bonePath, held, KEYED, onConstraint, partsOf } from './held';
+import type { Held } from './reach';
 import { blenderHas } from './rna';
-import type { ShapeKey } from './shapes';
-import { plain } from './values';
 
-/** A property that takes keys, as numbers */
-interface Keyed<T> {
-  get(o: T): number[];
-  set(o: T, i: number, v: number): void;
-  whole?: Held['whole'];
-}
-/** What of a place takes keys: an object's own, or that of a bone it poses */
-const PLACE: Record<string, Keyed<Placed> | undefined> = {
-  location: { get: (o) => o.location, set: (o, i, v) => (o.location[i] = v) },
-  rotation_euler: { get: (o) => o.rotationEuler, set: (o, i, v) => (o.rotationEuler[i] = v) },
-  rotation_quaternion: { get: (o) => o.rotationQuaternion, set: (o, i, v) => (o.rotationQuaternion[i] = v) },
-  rotation_axis_angle: { get: (o) => o.rotationAxisAngle, set: (o, i, v) => (o.rotationAxisAngle[i] = v) },
-  scale: { get: (o) => o.scale, set: (o, i, v) => (o.scale[i] = v) }
-};
-const KEYED: Record<string, Keyed<Obj> | undefined> = {
-  ...PLACE,
-  delta_location: { get: (o) => o.deltaLocation, set: (o, i, v) => (o.deltaLocation[i] = v) },
-  delta_rotation_euler: { get: (o) => o.deltaRotationEuler, set: (o, i, v) => (o.deltaRotationEuler[i] = v) },
-  delta_rotation_quaternion: { get: (o) => o.deltaRotationQuaternion, set: (o, i, v) => (o.deltaRotationQuaternion[i] = v) },
-  delta_scale: { get: (o) => o.deltaScale, set: (o, i, v) => (o.deltaScale[i] = v) },
-  hide_viewport: { whole: 'STEP', get: (o) => [Number(o.hideViewport)], set: (o, _i, v) => (o.hideViewport = v >= 0.5) },
-  hide_render: { whole: 'STEP', get: (o) => [Number(o.hideRender)], set: (o, _i, v) => (o.hideRender = v >= 0.5) }
-};
-const SHAPE: Record<string, Keyed<ShapeKey> | undefined> = { value: { get: (o) => [o.value], set: (o, _i, v) => (o.value = Math.min(o.sliderMax, Math.max(o.sliderMin, v))) } };
 const NOT_ANIMATABLE = new Set(['name', 'name_full', 'type', 'data', 'parent', 'children', 'dimensions', 'matrix_world', 'matrix_basis', 'matrix_local', 'matrix_parent_inverse', 'active_material', 'animation_data', 'users', 'mode']);
 
-const quoted = (name: string): string => `"${name.replace(/["\\]/g, '\\$&')}"`;
-/** The path of a bone from the object that poses it, and of a shape key from the keys of its mesh */
-export const bonePath = (name: string): string => `pose.bones[${quoted(name)}]`;
-export const shapePath = (name: string): string => `key_blocks[${quoted(name)}]`;
-/** The path of a constraint from its object or its bone */
-export const constraintPath = (name: string): string => `constraints[${quoted(name)}]`;
 /** The curves of something go on under a part's new name */
 export const renamePaths = (o: Animated, was: string, now: string): void => {
   for (const c of everyCurve(o)) if (c.path.startsWith(`${was}.`)) c.path = now + c.path.slice(was.length);
 };
-/** The property a path ends in, and the bone or the shape key whose it is, when it is one's */
-export function partsOf(path: string): { bone?: string; shape?: string; prop: string } {
-  const [, of, name, prop = path] = /^(pose\.bones|key_blocks)\["((?:[^"\\]|\\.)*)"\]\.(.+)$/.exec(path) ?? [];
-  return { [of === 'key_blocks' ? 'shape' : 'bone']: name?.replace(/\\(.)/g, '$1'), prop };
-}
-
-/** The constraint a property is of, and which of its settings */
-function onConstraint(path: string): { name: string; prop: string } | undefined {
-  const [, name, prop] = /^constraints\["((?:[^"\\]|\\.)*)"\]\.(\w+)$/.exec(path) ?? [];
-  return name !== undefined && prop !== undefined ? { name: name.replace(/\\(.)/g, '$1'), prop } : undefined;
-}
-/** A number or a switch of a constraint */
-function heldBy(c: Constraint | undefined, prop: string): Held | undefined {
-  if (!c) return undefined;
-  if (prop === 'influence') return { get: () => [c.influence], set: (_i, v) => (c.influence = Math.min(1, Math.max(0, v))) };
-  if (prop === 'mute' || prop === 'enabled') return { get: () => [Number(c.mute === (prop === 'mute'))], set: (_i, v) => (c.mute = v >= 0.5 === (prop === 'mute')), whole: 'STEP' };
-  const kind = CONSTRAINT_RNA[c.type]?.[prop]?.t ?? '';
-  return ['bool', 'int', 'float'].includes(kind) ? { get: () => [Number(c.settings.get(prop))], set: (_i, v) => void c.settings.set(prop, kind === 'bool' ? v >= 0.5 : kind === 'int' ? Math.round(v) : v), ...(kind !== 'float' && { whole: kind === 'int' ? 'INT' as const : 'STEP' as const }) } : kind ? LACKING : undefined;
-}
-const CURVE: Record<string, Keyed<Curve> | undefined> = { eval_time: { get: (o) => [o.evalTime], set: (o, _i, v) => (o.evalTime = v) } };
-
 /** Blender's two letters for what an action moves */
-const LETTERS: Partial<Record<IdKind, string>> = { objects: 'OB', meshes: 'KE', curves: 'CU', metaballs: 'MB', lattices: 'LT', armatures: 'AR', materials: 'MA', cameras: 'CA', lights: 'LA', worlds: 'WO', textures: 'TE', node_groups: 'NT', scenes: 'SC' };
-export const lettersOf = (o: Animated): string => (o instanceof OwnNodes ? 'NT' : (LETTERS[o.kind] ?? 'OB'));
-
-/** The custom property a path names */
-const customName = (path: string): string | undefined => /^\["((?:[^"\\]|\\.)*)"\]$/.exec(path)?.[1]?.replace(/\\(.)/g, '$1');
-/** A custom property that is a number or a row of them, its floats marked as Python gives them */
-function custom(props: Map<string, unknown>, name: string): Held | undefined {
-  const [kept, now] = [props.get(name), plain(props.get(name))];
-  const row = Array.isArray(now);
-  if (![now].flat().every((x) => typeof x === 'number' || (!row && typeof x === 'boolean'))) return undefined;
-  const get = (): number[] => [plain(props.get(name))].flat().map(Number);
-  const whole = typeof now === 'boolean' ? 'STEP' : kept === now ? 'INT' : undefined;
-  const as = (x: number): unknown => (whole === 'STEP' ? x >= 0.5 : whole ? Math.floor(x + 0.5) : x);
-  const set = (i: number, x: number) => {
-    const v = row ? get().map((was, k) => as(k === i ? x : was)) : as(x);
-    props.set(name, whole ? v : { $f: v });
-  };
-  return { get, set, ...(whole && { whole }) };
-}
-
-/** What a path names, if there is such a thing: what moves most is told here, the rest as Python finds it */
-export function held(o: Animated, path: string): Held | undefined {
-  const of = <T>(x: T, prop: Keyed<T> | undefined): Held | undefined => prop && { get: () => prop.get(x), set: (i, v) => prop.set(x, i, v), ...(prop.whole && { whole: prop.whole }) };
-  const { bone, shape, prop } = partsOf(path);
-  const own = customName(path);
-  if (own !== undefined) return o instanceof OwnNodes ? undefined : custom(o.props, own);
-  if (!(o instanceof Obj || o instanceof Mesh || o instanceof Curve)) return rna.reach(o, path);
-  if (o instanceof Mesh) {
-    const key = o.data.shapes.find((k) => k.name === shape);
-    return (key && of(key, SHAPE[prop])) ?? rna.reach(o, path);
-  }
-  if (shape !== undefined) return undefined;
-  if (o instanceof Curve) return of(o, CURVE[prop]) ?? rna.reach(o, path);
-  const b = bone !== undefined && o.data instanceof Armature ? o.data.bones.find((x) => x.name === bone) : undefined;
-  if (bone !== undefined && !b) return undefined;
-  const on = onConstraint(prop);
-  if (on) return heldBy(o.constraints.find((c) => c.name === on.name && c.bone === b?.id), on.prop);
-  return (b ? of(poseOf(o.pose, b.id), PLACE[prop]) : of(o, KEYED[prop])) ?? rna.reach(o, path);
-}
+export const lettersOf = (o: Animated): string => (o instanceof OwnNodes ? 'NT' : o instanceof Mesh ? 'KE' : ID_LETTERS[o.kind]);
 
 /** The types whose names a wrong path is told by */
 const typeOf = (o: Animated, bone?: string, shape?: string): string => (o instanceof OwnNodes ? 'ShaderNodeTree' : bone !== undefined ? 'PoseBone' : o instanceof Mesh ? (shape === undefined ? 'Key' : 'ShapeKey') : ID_TYPES[o.kind]);
@@ -118,13 +26,13 @@ export function keyedPath(o: Animated, path: string, index: number, fn: string, 
   if (/^(data|shape_keys|node_tree)\./.test(prop)) throw new BpyError('ValueError', `${fn} path spans ID blocks`);
   // From a posed bone Blender does not find what its constraints have
   const lostIt = bone !== undefined && within === bonePath(bone) && path.startsWith('constraints[');
+  const [, base] = /^(.+?)(?:\.[xyzwrgba]|\[\d+\])$/.exec(whole) ?? [];
+  if (base !== undefined && held(o, base)) throw new BpyError('ValueError', `${fn} path includes index, must be a separate argument`);
   const found = lostIt || NOT_ANIMATABLE.has(prop) || /\.(name|type|\w*target|\w+_space)$/.test(prop) ? undefined : held(o, whole);
   if (!found || found.still || found.lacking) {
     if (found?.still || NOT_ANIMATABLE.has(prop) || (!lostIt && onConstraint(prop))) throw new BpyError('TypeError', `${fn} property "${path}" not animatable`);
-    const [, base] = /^(.+?)(?:\.[xyzwrgba]|\[\d+\])$/.exec(whole) ?? [];
-    if (base !== undefined && held(o, base)) throw new BpyError('ValueError', `${fn} path includes index, must be a separate argument`);
     const last = /^\w*/.exec(prop)?.[0] ?? '';
-    if (found || blenderHas(typeOf(o, bone, shape), last)) throw unsupported(`Keying ${path}`, 'Key what is a number, a row of numbers or a switch, and what this bpy has.');
+    if (found || (!whole.includes('[') && blenderHas(typeOf(o, bone, shape), last))) throw unsupported(`Keying ${path}`, 'Key what is a number, a row of numbers or a switch, and what this bpy has.');
     throw new BpyError('TypeError', `${fn} property "${path}" not found`);
   }
   const values = found.get();
@@ -248,11 +156,13 @@ const moving = (o: Animated, path: string): Held | undefined => {
   const of = held(o, path);
   return of?.still ? undefined : of;
 };
-/** What sets everything animated to a frame */
-export function animator(objects: Animated[]): (frame: number) => void {
-  const runs = objects.flatMap((o) => movesOf(o).map(({ path, index, value }) => ({ i: index, of: moving(o, path), value })));
+/** What sets everything animated to a frame, and then what drivers move by that */
+export function animator(blend: Blend, note?: (what: string) => unknown): (frame: number) => void {
+  const runs = blend.animated.flatMap((o) => movesOf(o).map(({ path, index, value }) => ({ i: index, of: moving(o, path), value })));
+  const drive = driven(blend, note);
   return (frame) => {
     for (const { i, of, value } of runs) of?.set(i, f32(value(frame)));
+    drive(frame);
   };
 }
 
@@ -268,7 +178,7 @@ export function keepValues(moved: Animated[]): () => void {
   const poses = animated.map((o) => ({ o, pose: structuredClone(o.pose) }));
   const constraints = animated.flatMap((o) => o.constraints).map((c) => ({ c, was: { mute: c.mute, influence: c.influence, settings: new Map(c.settings) } }));
   // Before these, what they know no more of than its path
-  const others = moved.flatMap((o) => [...new Set(everyCurve(o).map((c) => c.path))].flatMap((path) => held(o, path) ?? [])).map((of) => ({ of, was: of.get() }));
+  const others = moved.flatMap((o) => [...new Set([...everyCurve(o), ...driversOf(o)].map((c) => c.path))].flatMap((path) => held(o, path) ?? [])).map((of) => ({ of, was: of.get() }));
   return () => {
     for (const { of, was } of others) was.forEach((x, i) => of.set(i, x));
     for (const { o, p, v } of kept) v.forEach((x, i) => p?.set(o, i, x));

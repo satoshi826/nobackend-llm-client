@@ -1,5 +1,5 @@
 // Data paths: what of an ID one names, found as Python finds it by the types' tables, and where in an ID a reference leads
-import { bonePath, constraintPath, shapePath } from '../animation';
+import { bonePath, constraintPath, shapePath } from '../held';
 import type { Session } from '../api';
 import { CONSTRAINT_RNA } from '../constraints';
 import { MODIFIER_RNA } from '../modifiers';
@@ -55,8 +55,7 @@ export function reachFrom(s: Session, from: Ref, path: string): Held | undefined
     if (!found) return blenderHas(s.typeOf(at), name) ? LACKING : undefined;
     const { prop, target, place, type } = found;
     const read = () => plain(prop.get(target, place));
-    const item = next && 'at' in next && i === steps.length - 2 ? next.at : undefined;
-    if (!last && item === undefined) {
+    if (!last) {
       at = refOf(read());
       continue;
     }
@@ -64,13 +63,12 @@ export function reachFrom(s: Session, from: Ref, path: string): Held | undefined
     const all = numbers(now);
     // A choice moves by the number each has in Blender
     if (!all) return LACKING;
-    if (!prop.set || (item !== undefined && item >= all.length)) return undefined;
     const row = Array.isArray(now) || isRecord(now);
     const isWhole = typeof now === 'boolean' ? 'STEP' : isWholeNumber(type, name, target) ? 'INT' : undefined;
-    const as = (v: number): unknown => (typeof now === 'boolean' ? v >= 0.5 : isWhole ? Math.floor(v + 0.5) : v);
+    const as = (v: number): unknown => (typeof now === 'boolean' ? v >= 1 : isWhole ? Math.trunc(v) : v);
     const get = (): number[] => numbers(read()) ?? [];
     const set = (k: number, v: number) => prop.set?.(target, row ? get().map((x, j) => (j === k ? v : x)) : as(v), place);
-    return { ...(item === undefined ? { get, set } : { get: () => get().slice(item, item + 1), set: (_k: number, v: number) => set(item, v) }), ...(isWhole && { whole: isWhole }), ...(!isAnimatable(type, name) && { still: true }) };
+    return { get, set, ...(isWhole && { whole: isWhole }), ...((!prop.set || !isAnimatable(type, name)) && { still: true }) };
   }
   return undefined;
 }

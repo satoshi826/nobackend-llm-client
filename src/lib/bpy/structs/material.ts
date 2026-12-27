@@ -351,7 +351,7 @@ export const materialStructs = {
 
   NodeTree: {
     type: () => 'ShaderNodeTree',
-    props: { name: { get: (o) => o.nodesName }, type: always('SHADER'), animation_data: { get: (o, p) => animationData.prop.get(nodesOf(o), p) } },
+    props: { name: { get: (o) => o.nodesName }, id_type: always('NODETREE'), type: always('SHADER'), animation_data: { get: (o, p) => animationData.prop.get(nodesOf(o), p) } },
     methods: {
       animation_data_create: (o, a, kw, p) => animationData.methods.animation_data_create(nodesOf(o), a, kw, p),
       animation_data_clear: (o) => {

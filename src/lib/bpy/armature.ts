@@ -1,5 +1,6 @@
 // What is done to armatures and to what they move: edit mode, a bone's new name wherever it is used, and parenting
-import { bonePath, everyCurve, partsOf } from './animation';
+import { everyCurve } from './animation';
+import { bonePath, partsOf } from './held';
 import { settled, type Bone } from './bones';
 import { transformPoint } from './math';
 import { newModifier } from './modifiers';

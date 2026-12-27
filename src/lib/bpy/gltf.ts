@@ -1,7 +1,9 @@
 // glTF export as Blender 5.3's exporter (io_scene_gltf2) writes it with the options the survey's scripts use: the
 // same nodes, transforms (+Z up to +Y up), meshes split by material, corner normals, UV maps, materials from the
 // Principled BSDF, skins, cameras, KHR_lights_punctual lights and extras from custom properties
-import { animator, everyCurve, partsOf } from './animation';
+import { animator, everyCurve } from './animation';
+import { partsOf } from './held';
+import { driversOf } from './drivers';
 import type { Bone } from './bones';
 import type { ColorAttribute } from './colors';
 import { curveToMesh } from './curve-mesh';
@@ -273,9 +275,9 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   };
 
   // Blender reads the nodes' places at frame 0, and leaves the objects as they are at the current frame
-  const animated = blend.actions.some((a) => a.slots.some((x) => x.curves?.length));
+  const animated = blend.actions.some((a) => a.slots.some((x) => x.curves?.length)) || blend.animated.some((o) => driversOf(o).length);
   const now = blend.scene.frameCurrent + blend.scene.subframe;
-  if (animated) animator(blend.animated)(opt.currentFrame ? now : 0);
+  if (animated) animator(blend)(opt.currentFrame ? now : 0);
 
   /** A node with its place, whose children come before it */
   const placed = (node: Json, { translation, rotation, scale }: Trs): Json => {
@@ -400,12 +402,12 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     }
   }
 
-  /** Whether curves or constraints move an object's node: its own, or those of what the file has not above it. A skin's node stays */
+  /** Whether curves, drivers or constraints move an object's node: its own, or those of what the file has not above it. A skin's node stays */
   const moves = (o: Obj): boolean => {
     if (skinned.has(o)) return false;
     for (let x: Obj | null = o; x; x = x.parent) {
       if (x !== o && main.has.has(x) && !skinned.has(x)) return false;
-      if (x.constraints.some((c) => c.bone === undefined) || everyCurve(x).some((c) => partsOf(c.path).bone === undefined)) return true;
+      if (x.constraints.some((c) => c.bone === undefined) || [...everyCurve(x), ...driversOf(x)].some((c) => partsOf(c.path).bone === undefined)) return true;
     }
     return false;
   };
@@ -432,7 +434,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     };
     for (const a of animations) a.channels = arr(a.channels).flatMap((c) => [c, ...copies(numOr(obj(obj(c).target).node, -1)).map((node) => ({ ...obj(c), target: { ...obj(obj(c).target), node } }))]);
   }
-  if (animated) animator(blend.animated)(now);
+  if (animated) animator(blend)(now);
 
   const scene: Json = { name: blend.scene.name, nodes: roots };
   addExtras(scene, blend.scene, opt);

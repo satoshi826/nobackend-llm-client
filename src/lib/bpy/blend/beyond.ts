@@ -60,7 +60,7 @@ export function beyond(r: Rec, code: string): string[] {
 }
 
 const NOISE = 5;
-/** What moves it that bpy does not work out: its drivers, its keys where bpy has none, the kinds of strips it has not */
+/** What moves it that bpy does not work out: its keys where bpy has none, the kinds of strips it has not */
 export function beyondMoves(r: Rec, code: string): string[] {
   const name = nameOf(r);
   const own = r.has('adt') ? r.to('adt') : undefined;
@@ -69,7 +69,6 @@ export function beyondMoves(r: Rec, code: string): string[] {
   const strips = [own, nodes].flatMap((a) => a?.list('nla_tracks') ?? []).flatMap((t) => t.list('strips'));
   const beyond = strips.some((s) => s.num('type') !== 0 || (s.num('flag') & CYCLIC_TIME) !== 0 || s.list('modifiers').length);
   return [
-    ...([own, nodes].some((a) => a?.list('drivers').length) ? [`the drivers of ${name}`] : []),
     ...((code === 'ME' && own && has(own)) || (code === 'LA' && nodes && has(nodes)) ? [`the animation of ${code === 'ME' ? 'the mesh' : 'the nodes of the light'} ${name}`] : []),
     ...(beyond ? [`the NLA strips of ${name} that are no plain ones (of an action, without modifiers)`] : []),
     ...(code === 'AC' ? beyondKeys(r).map((what) => `${what} of the action ${name}`) : [])

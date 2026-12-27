@@ -26,7 +26,7 @@ export const ROUND: Known[] = [
   { what: /^images:.*\/(generated_\w+|is_generated_tile):/, why: 'What an image is generated from does not show when it has a picture of its own' },
   { what: /\/(auto_texspace|use_auto_texspace|texspace_\w+):/, why: 'bpy has no texture space' },
   { what: /^node_groups:[^/]*\/interface\/(active_index|.*\/select):/, why: 'bpy does not have which socket of a group is selected in the list of them' },
-  { what: /\/channelbags\/\d+\/groups:|\/fcurves\/\d+\/color_mode:|\/use_sync_length:/, why: 'bpy has no groups and colors of F-curves, and no strips that keep the length of their action' },
+  { what: /\/channelbags\/\d+\/groups:|\/(fcurves|drivers)\/\d+\/color_mode:|\/use_sync_length:/, why: 'bpy has no groups and colors of F-curves, and no strips that keep the length of their action' },
   { what: /\/collections(_all)?:/, why: 'bpy has no collections of bones' },
   { what: /\/(bbone_[xz]|custom_shape_scale_xyz|use_custom_shape_bone_size|relation_line_position|show_in_front):/, why: 'How bones are drawn in Blender’s window' },
   { what: /\/pose\/bones\/\d+\/child:/, why: 'Blender sets it when it first works a pose out; the evaluated bones are the same' },
@@ -44,5 +44,4 @@ export const ROUND: Known[] = [
   { in: ['174'], what: /\/modifiers\/\d+\/seed: 1, not 0/, why: 'A new Build has a seed below the least there is, which does nothing until it is random' },
   { in: ['geometry-40', 'geometry-44'], what: /^(node_groups:(switches|numbers|capture_\w+)\/|(evaluated:|node |mesh )(switches|capture_\w+)\b)/, why: 'Nodes that were given items of their own (Index Switch, Menu Switch, Capture Attribute) are kept in their file, and in no other' },
   { in: ['geometry-40'], what: /^node_groups:compares\/nodes\/\d+\/operation: "", /, why: 'Set to what Blender itself has no name for' },
-  { in: ['121'], what: /\/keyframe_points\/\d+\/(back|amplitude|period):/, why: 'bpy does not have these: they are written as those of a new key' },
 ];

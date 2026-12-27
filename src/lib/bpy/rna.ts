@@ -50,8 +50,6 @@ const INSTEAD: Record<string, string | undefined> = {
   'Object.instance_collection': 'Link copies of the objects instead: obj.copy().',
   'Mesh.vertex_colors': 'Use mesh.color_attributes.',
   'Context.temp_override': 'Set what the operator reads instead: view_layer.objects.active and select_set.',
-  'AnimData.drivers': 'Work out the values in the script and key them.',
-  driver_add: 'Work out the values in the script and key them.',
   'PoseBone.color': "Leave it out: it only shows in Blender's window.",
   'Bone.color': "Leave it out: it only shows in Blender's window.",
   'EditBone.color': "Leave it out: it only shows in Blender's window.",

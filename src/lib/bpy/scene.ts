@@ -31,6 +31,12 @@ export type IdKind = 'objects' | 'actions' | 'images' | 'meshes' | 'curves' | 'm
 
 /** Blender's name for each kind */
 export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', actions: 'Action', images: 'Image', meshes: 'Mesh', curves: 'Curve', metaballs: 'MetaBall', lattices: 'Lattice', armatures: 'Armature', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', textures: 'Texture', node_groups: 'NodeGroup', collections: 'Collection', scenes: 'Scene' };
+/** The two letters Blender knows each by */
+export const ID_LETTERS: Record<IdKind, string> = { objects: 'OB', actions: 'AC', images: 'IM', meshes: 'ME', curves: 'CU', metaballs: 'MB', lattices: 'LT', armatures: 'AR', materials: 'MA', cameras: 'CA', lights: 'LA', worlds: 'WO', textures: 'TE', node_groups: 'NT', collections: 'GR', scenes: 'SC' };
+/** Its names for the kinds that actions move, by these letters: KE is the shape keys of a mesh. And for those a driver may look at too */
+export const MOVED_KINDS: Record<string, string> = { OBJECT: 'OB', KEY: 'KE', CURVE: 'CU', META: 'MB', LATTICE: 'LT', ARMATURE: 'AR', MATERIAL: 'MA', CAMERA: 'CA', LIGHT: 'LA', WORLD: 'WO', TEXTURE: 'TE', NODETREE: 'NT', SCENE: 'SC' };
+export const ID_KINDS: Record<string, string> = { ...MOVED_KINDS, MESH: 'ME', COLLECTION: 'GR', IMAGE: 'IM', ACTION: 'AC' };
+export const kindOfLetters = (letters: string): string | undefined => Object.keys(ID_KINDS).find((k) => ID_KINDS[k] === letters);
 export const isIdKind = (k: string): k is IdKind => Object.hasOwn(ID_TYPES, k);
 
 export abstract class ID {
@@ -795,6 +801,37 @@ export interface FCurve {
   /** NONE: its automatic handles do not make the bend go on over the keys */
   smoothing?: 'NONE';
   modifiers?: FModifier[];
+  /** Its values are over what this works out, not over the frames */
+  driver?: Driver;
+}
+export const DRIVERS = ['AVERAGE', 'SUM', 'SCRIPTED', 'MIN', 'MAX'] as const;
+/** What gives a property its value from others: the variables brought together, or an expression over them */
+export interface Driver {
+  type: (typeof DRIVERS)[number];
+  expression: string;
+  /** Its expression may name what it is on */
+  self: boolean;
+  variables: DriverVariable[];
+}
+export const DRIVER_VARIABLES = ['SINGLE_PROP', 'TRANSFORMS', 'ROTATION_DIFF', 'LOC_DIFF', 'CONTEXT_PROP'] as const;
+export interface DriverVariable {
+  name: string;
+  type: (typeof DRIVER_VARIABLES)[number];
+  targets: DriverTarget[];
+}
+/** What a variable looks at, its settings by Blender's names for them; the kind of its ID tells the keys of a mesh and the nodes of a material from those */
+export interface DriverTarget {
+  id: ID | null;
+  kind: string;
+  path: string;
+  bone: string;
+  transform: string;
+  space: string;
+  rotation: string;
+  context: string;
+  /** What is taken where there is nothing at the path, and whether it is */
+  fallback: number;
+  falls: boolean;
 }
 /** What one object, or the shape keys of one mesh, run of an action */
 export interface ActionSlot {
@@ -813,6 +850,8 @@ export class Action extends ID {
   strip = false;
 }
 
+/** Everything the drivers of something look at */
+const targetsOf = (a: Animation | null): DriverTarget[] => a?.drivers?.flatMap((c) => c.driver?.variables.flatMap((v) => v.targets) ?? []) ?? [];
 /** The action something runs, the handle of its slot (0: none), and the name of the slot it had last */
 export interface Animation {
   action: Action | null;
@@ -824,6 +863,8 @@ export interface Animation {
   over?: Partial<Pick<NlaStrip, 'blend' | 'extrapolation'>> & { influence?: number };
   /** The tracks do not play */
   aside?: boolean;
+  /** What gives its properties values from others, over what the actions give them */
+  drivers?: FCurve[];
 }
 /** A number of a strip with keys of its own, which count only where they are used */
 export interface Keyed {
@@ -1322,6 +1363,7 @@ export class Blend {
     for (const n of this.shaderNodes()) for (const [k, v] of n.inputs) if (v === id) n.inputs.set(k, null);
     for (const g of this.node_groups) for (const s of g.sockets) if (s.d === id) s.d = null;
     for (const o of this.objects) for (const m of [...o.modifiers, ...o.constraints]) for (const [k, v] of m.settings) if (v === id) m.settings.set(k, null);
+    for (const { animation } of this.animated) for (const t of targetsOf(animation)) if (t.id === id) t.id = null;
     if (id instanceof Obj) {
       for (const c of this.everyCollection()) {
         const k = c.objects.indexOf(id);

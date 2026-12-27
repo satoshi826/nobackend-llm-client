@@ -39,7 +39,7 @@ export function settle(curve: FCurve): void {
   for (const k of curve.keys) {
     for (const side of SIDES) if (k.at && !isHeld(handleType(k, side))) delete k.at[side];
   }
-  const now = curve.keys.some((k) => SIDES.some((s) => handleType(k, s) === 'ALIGNED')) ? handlesOf(curve) : [];
+  const now = curve.keys.some((k) => SIDES.some((s) => handleType(k, s) === 'ALIGNED')) ? handlesOf(curve, true) : [];
   now.forEach((h, i) => {
     for (const side of SIDES) {
       const k = curve.keys[i];
@@ -68,8 +68,10 @@ type Ways = Partial<Record<Side, Way>>;
  * key. Then (unless the curve says not to) the bend is made to go on over the keys whose handles are both automatic,
  * level at the ends of a curve that does not go straight on, and to be none at a vector. In a loop the last key comes before the first
  */
-export function handlesOf(curve: FCurve): Handles[] {
+export function handlesOf(curve: FCurve, settling = false): Handles[] {
   const { keys } = curve;
+  // Those of a file are taken as it has them: Blender works them out again only when the curve is edited
+  if (!settling && keys.every((k) => k.at?.left && k.at.right)) return keys.map((k) => ({ left: [...(k.at?.left ?? [0, 0])], right: [...(k.at?.right ?? [0, 0])] }));
   const n = keys.length;
   const smooth = curve.smoothing !== 'NONE';
   const part = smooth ? EVEN : PLAIN;
@@ -104,7 +106,7 @@ export function handlesOf(curve: FCurve): Handles[] {
   }
   return out;
 }
-/** Turns aligned handles to go on straight from the other, when that is not a free one; of two, the right one */
+/** Turns aligned handles to go on straight from the other, when that is not a free one; of two, the right one. */
 function align(keys: Key[], all: Handles[]): void {
   keys.forEach((k, i) => {
     for (const side of SIDES) {

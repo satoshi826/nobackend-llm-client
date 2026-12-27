@@ -5,7 +5,7 @@ import type { Row } from '../columns';
 import { at, f32, type Mat4, type Vec3 } from '../math';
 import { turnMode, type Placed } from '../placed';
 import { blenderHas, missing } from '../rna';
-import { BpyError, copyInto, ID, unsupported, type Animated, type Blend, type Movable } from '../scene';
+import { BpyError, copyInto, ID, ID_LETTERS, kindOfLetters, unsupported, type Animated, type Blend, type Movable } from '../scene';
 import { ASSIGN, bool, enumOf, floats, int, isRecord, mathValue, matrix, num, refOf, str, vec3, vec4, type MathValue, type Ref } from '../values';
 
 /** What Python asks about: a property, method or collection of what a reference names */
@@ -245,7 +245,7 @@ export const animationData = {
 /** A type of datablock: what they all have, a copy made in a new one of its kind, and its own */
 export const datablock = <T extends ID>(make: (b: Blend, name: string, o: T) => T, own: Struct<T>): Struct<T> => ({
   ...own,
-  props: { ...idProps, ...own.props },
+  props: { id_type: { get: (o) => kindOfLetters(ID_LETTERS[o.kind]) }, ...idProps, ...own.props },
   methods: { ...customProps, copy: (o, _a, _kw, p) => p.s.id(copyInto(o, make(p.s.blend, o.name, o))), ...own.methods }
 });
 /** One of a type that actions may move */

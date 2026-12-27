@@ -22,6 +22,7 @@ import { sceneSummary } from './roundtrip';
 import { Armature, BpyError, ID, ID_TYPES, isIdKind, Mesh, Obj, unsupported, type Blend } from './scene';
 import { factorySettings } from './startup';
 import { makeBvh } from './structs/bvhtree';
+import { driven } from './drivers';
 import { rna } from './reach';
 import { ANYWHERE } from './structs/animation';
 import { STRUCTS } from './structs/index';
@@ -105,13 +106,20 @@ export class Session {
         } catch (e) {
           // A value this bpy does not take leaves the last, and is told once
           if (!(e instanceof BpyError)) throw e;
-          const said = `Warning: ${path} of ${o.name} does not move: ${e.message}`;
-          if (!this.messages.includes(said)) this.messages.push(said);
+          this.tellOnce(`Warning: ${path} of ${o.name} does not move: ${e.message}`);
         }
       };
       return { ...of, set };
     };
   }
+
+  private readonly told = new Set<string>();
+  /** For what comes up again at each frame */
+  tellOnce = (message: string): void => {
+    if (this.told.has(message)) return;
+    this.told.add(message);
+    this.messages.push(message);
+  };
 
   // References -------------------------------------------------------------------------------------------------
   ref(o: object, t: string, i?: number, j?: number): { $r: Ref } {
@@ -387,7 +395,8 @@ export class Session {
   update(): void {
     const { blend } = this;
     const { scene } = blend;
-    if (blend.stale) animator(blend.animated)(scene.frameCurrent + scene.subframe);
+    if (blend.stale) animator(blend, this.tellOnce)(scene.frameCurrent + scene.subframe);
+    else driven(blend, this.tellOnce)(scene.frameCurrent + scene.subframe);
     blend.stale = false;
     settleConstraints(blend.objects);
   }

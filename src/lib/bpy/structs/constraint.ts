@@ -2,7 +2,8 @@
 // (constraint-rna.json)
 import '../constraint-action';
 import '../constraint-shrinkwrap';
-import { bonePath, constraintPath, renamePaths } from '../animation';
+import { renamePaths } from '../animation';
+import { bonePath, constraintPath } from '../held';
 import { CONSTRAINT_RNA, SOLVED, type Constraint } from '../constraints';
 import { identity, type Mat4 } from '../math';
 import { isBlenderConstraint, titled } from '../rna';

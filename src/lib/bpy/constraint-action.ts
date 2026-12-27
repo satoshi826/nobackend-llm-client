@@ -1,6 +1,7 @@
 // The Action constraint: where the target stands on one channel, or eval_time, picks a frame of an action, and what the
 // action holds there is mixed into the owner's place
-import { moves, partsOf } from './animation';
+import { moves } from './animation';
+import { partsOf } from './held';
 import { sampler } from './fcurve';
 import { poseOf } from './bones';
 import { combined, handIn, turnOf, type Task } from './constraints';

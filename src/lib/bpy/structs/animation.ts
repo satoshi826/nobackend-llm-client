@@ -1,13 +1,15 @@
 // Actions and what is in them: slots, F-curves, keys; and the preferences for new keys
 import { assignAction, bagOf, curvesOf, ensureCurves, keyedPath, lettersOf, newSlot, slotOf, suits } from '../animation';
 import type { Session } from '../api';
+import { driversOf } from '../drivers';
 import { AMPLITUDE, BACK, PERIOD } from '../easing';
 import { frameRange, handlesOf, handleType, insertKey, sampler, settle } from '../fcurve';
 import { FMODIFIER_RNA, FMODIFIERS, newModifier } from '../fmodifiers';
 import { at, f32 } from '../math';
 import { EXTRAPOLATIONS, newStrip, newTrack, slotOfStrip, stripEnd, tracksOf } from '../nla';
-import { Action, BpyError, EASINGS, INTERPOLATIONS, KEY_HANDLES, Mesh, NLA_BLENDS, numbered, Obj, unsupported, type ActionSlot, type Animated, type Animation, type EnvelopePoint, type FCurve, type FModifier, type Key, type NlaStrip, type NlaTrack, type Side } from '../scene';
+import { Action, BpyError, EASINGS, INTERPOLATIONS, KEY_HANDLES, kindOfLetters, Mesh, MOVED_KINDS, NLA_BLENDS, numbered, Obj, unsupported, type ActionSlot, type Animated, type Animation, type EnvelopePoint, type FCurve, type FModifier, type Key, type NlaStrip, type NlaTrack, type Side } from '../scene';
 import { argument, ASSIGN, bool, enumOf, floats, int, mathValue, num, pointer, pyType, refOf, str } from '../values';
+import { driverList, driverMethods } from './driver';
 import { settingProp } from './modifier';
 import { placeOf, whereIs } from './reach';
 import { always, choice, datablock, fixed, flag, float, objects, onlyAs, text, type List, type Method, type Place, type Prop, type Props, type Struct } from './struct';
@@ -57,6 +59,7 @@ const deleteKeys = (p: Place, o: Animated, a: unknown[], kw: Record<string, unkn
 
 /** What any type has that an action may move */
 export const ANYWHERE: Record<string, Method<unknown> | undefined> = {
+  ...driverMethods,
   keyframe_insert: (o, a, kw, p) => {
     const at = placeOf(p.s.blend, p.ref, o, 'bpy_struct.keyframe_insert()');
     return insertKeys(p, at.o, a, kw, at.path);
@@ -72,8 +75,6 @@ export const ANYWHERE: Record<string, Method<unknown> | undefined> = {
   }
 };
 
-/** Blender's names for the kinds of IDs an action's slot may be for */
-const SLOTS: Record<string, string> = { OBJECT: 'OB', KEY: 'KE', CURVE: 'CU', META: 'MB', LATTICE: 'LT', ARMATURE: 'AR', MATERIAL: 'MA', CAMERA: 'CA', LIGHT: 'LA', WORLD: 'WO', TEXTURE: 'TE', NODETREE: 'NT', SCENE: 'SC' };
 const identifier = (x: ActionSlot): string => x.kind + x.name;
 const slots = (p: Place, list: ActionSlot[], ops?: List['ops']): List => objects(list, (x) => p.s.ref(x, 'ActionSlot'), identifier, ops);
 const slotArg = (v: unknown, action: Action | null | undefined): ActionSlot | undefined => action?.slots.find((x) => x === v);
@@ -87,7 +88,7 @@ const curveIn = (p: Place, curves: FCurve[], v: unknown, i: unknown, make: boole
 };
 
 /** The curve a key or a modifier is of */
-const curveOf = (p: Place, holds: (c: FCurve) => boolean): FCurve | undefined => p.s.blend.actions.flatMap((a) => a.slots.flatMap((x) => x.curves ?? [])).find(holds);
+const curveOf = (p: Place, holds: (c: FCurve) => boolean): FCurve | undefined => [...p.s.blend.actions.flatMap((a) => a.slots.flatMap((x) => x.curves ?? [])), ...p.s.blend.animated.flatMap(driversOf)].find(holds);
 const keysCurve = (p: Place, k: Key): FCurve | undefined => curveOf(p, (c) => c.keys.includes(k));
 /** The kind of a key's handle on a side. One that is put somewhere starts where it was */
 const handleKind = (side: Side): Prop<Key> => ({
@@ -252,6 +253,7 @@ export const animationStructs = {
       action_extrapolation: animated(overAll('extrapolation', 'HOLD', (v) => enumOf(v, EXTRAPOLATIONS, ASSIGN)))
     },
     lists: {
+      drivers: driverList,
       nla_tracks: (o, p) =>
         objects(tracksOf(o), (t) => p.s.ref(t, 'NlaTrack'), (t) => t.name, {
           new: (a) => {
@@ -380,8 +382,8 @@ export const animationStructs = {
       slots: (o, p) =>
         slots(p, o.slots, {
           new: (a) => {
-            const kind = SLOTS[String(a[0])];
-            if (!kind) throw unsupported(`An action's slot for ${String(a[0])}`, `Use one of: ${Object.keys(SLOTS).join(', ')}.`);
+            const kind = MOVED_KINDS[String(a[0])];
+            if (!kind) throw unsupported(`An action's slot for ${String(a[0])}`, `Use one of: ${Object.keys(MOVED_KINDS).join(', ')}.`);
             return p.s.ref(newSlot(o, str(a[1], 'name'), kind), 'ActionSlot');
           },
           remove: (a) => {
@@ -439,7 +441,7 @@ export const animationStructs = {
       identifier: { get: identifier },
       name_display: { get: (o) => o.name },
       handle: { get: (o) => o.handle },
-      target_id_type: { get: (o) => Object.entries(SLOTS).find(([, k]) => k === o.kind)?.[0] ?? 'UNSPECIFIED' }
+      target_id_type: { get: (o) => kindOfLetters(o.kind) ?? 'UNSPECIFIED' }
     }
   } satisfies Struct<ActionSlot>,
 
@@ -487,6 +489,7 @@ export const animationStructs = {
         }
       }),
       is_valid: always(true),
+      driver: { get: (o, p) => (o.driver ? p.s.ref(o.driver, 'Driver') : null) },
       is_empty: { get: (o) => !o.keys.length },
       mute: animated({ get: (o) => o.mute === true, set: (o, v, p) => (o.mute = bool(v, p.what)) })
     },

@@ -26,9 +26,9 @@ export type CopyState = { at: number } | 'other' | null;
 export const copyState = signal<CopyState>(null);
 
 const WAIT_MS = 2000;
-/** The groups not written yet */
+/** The groups not written yet; WHOLE among them: the whole copy (a table was emptied, whose groups no row names) */
 const pending = unwrittenNames('copyPending');
-let all = false;
+const WHOLE = '*';
 let timer: ReturnType<typeof setTimeout> | undefined;
 let writing: Promise<void> = Promise.resolve();
 let loaded = false;
@@ -43,8 +43,7 @@ export function watchFolderCopy() {
   if (!folderChoice) return;
   onTableWrite((table, rows) => {
     if (stopped) return;
-    if (rows === null) all = true;
-    else pending.add(rows.flatMap((row) => groupOf(table, row) ?? []));
+    pending.add(rows === null ? [WHOLE] : rows.flatMap((row) => groupOf(table, row) ?? []));
     later();
   });
   folderChoice.onAccess((a) => {
@@ -62,14 +61,11 @@ function flush(): Promise<void> {
     const root = folderChoice?.picked();
     if (stopped || !loaded || !root || folderChoice?.access() !== 'allowed' || tabState.peek() !== 'active') return;
     const groups = pending.waiting();
-    const whole = all;
     // Nothing to write, once the copy was found (or written whole) at start
-    if (!whole && !groups.length && copyState.value) return;
-    all = false;
+    if (!groups.length && copyState.value) return;
     try {
-      copyState.value = await pending.write(groups, () => writeCopy(root, whole ? 'all' : groups));
+      copyState.value = await pending.write(groups, () => writeCopy(root, groups.includes(WHOLE) ? 'all' : groups));
     } catch (e) {
-      all ||= whole;
       noteError({ source: 'folder-copy', message: messageOf(e) });
     }
   });
@@ -88,14 +84,7 @@ registerDataLoader(
 /** A backup writes the copy into its folder: the groups changed since the last one, or all of them (whole) */
 export async function backUpCopy(root: FileSystemDirectoryHandle, whole: boolean) {
   const groups = pending.waiting();
-  const wasAll = all;
-  all = false;
-  try {
-    await pending.write(groups, () => writeCopy(root, whole || wasAll ? 'all' : groups, true));
-  } catch (e) {
-    all ||= wasAll;
-    throw e;
-  }
+  await pending.write(groups, () => writeCopy(root, whole || groups.includes(WHOLE) ? 'all' : groups, true));
 }
 
 /** Another browser wrote the copy: this one writes it whole from now on */

@@ -18,6 +18,12 @@ export function blenderHas(type: string, name: string): boolean {
   }
   return false;
 }
+const STILL: Record<string, string | undefined> = names.still;
+/** Whether Blender lets a number or a switch of a type have keys */
+export function isAnimatable(type: string, name: string): boolean {
+  for (let t = type; t; t = TYPES[t]?.[0] ?? '') if (list(STILL[t]).includes(name)) return false;
+  return true;
+}
 const FLOATS = new Set(list(names.floats));
 const INTS = new Set(list(names.ints));
 /** Whether a type's number is a float; attributes and sockets say it themselves, by their own types */
@@ -42,7 +48,6 @@ const INSTEAD: Record<string, string | undefined> = {
   'Object.particle_systems': 'Place linked copies in a loop: bpy.data.objects.new(name, mesh).',
   'Object.instance_type': 'Place linked copies in a loop: bpy.data.objects.new(name, mesh).',
   'Object.instance_collection': 'Link copies of the objects instead: obj.copy().',
-  keyframe_insert: 'glTF holds only the movement of objects, bones and shape keys: key their location, rotation and scale, and the value of a shape key.',
   'Mesh.vertex_colors': 'Use mesh.color_attributes.',
   'Context.temp_override': 'Set what the operator reads instead: view_layer.objects.active and select_set.',
   'AnimData.drivers': 'Work out the values in the script and key them.',

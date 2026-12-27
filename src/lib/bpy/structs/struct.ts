@@ -5,7 +5,7 @@ import type { Row } from '../columns';
 import { at, f32, type Mat4, type Vec3 } from '../math';
 import { turnMode, type Placed } from '../placed';
 import { blenderHas, missing } from '../rna';
-import { BpyError, copyInto, ID, unsupported, type Blend } from '../scene';
+import { BpyError, copyInto, ID, unsupported, type Animated, type Blend, type Movable } from '../scene';
 import { ASSIGN, bool, enumOf, floats, int, isRecord, mathValue, matrix, num, refOf, str, vec3, vec4, type MathValue, type Ref } from '../values';
 
 /** What Python asks about: a property, method or collection of what a reference names */
@@ -229,9 +229,25 @@ const customProps: Record<string, Method<ID>> = {
   },
   prop_keys: (o) => [...o.props.keys()]
 };
+/** The action and the tracks that move something */
+export const animationData = {
+  prop: { get: (o, p) => (o.animation ? p.s.ref(o, 'AnimData') : null) } satisfies Prop<Animated>,
+  methods: {
+    animation_data_create: (o, _a, _kw, p) => {
+      o.animation ??= { action: null, slot: 0 };
+      return p.s.ref(o, 'AnimData');
+    },
+    animation_data_clear: (o) => {
+      o.animation = null;
+    }
+  } satisfies Record<string, Method<Animated>>
+};
 /** A type of datablock: what they all have, a copy made in a new one of its kind, and its own */
 export const datablock = <T extends ID>(make: (b: Blend, name: string, o: T) => T, own: Struct<T>): Struct<T> => ({
   ...own,
   props: { ...idProps, ...own.props },
   methods: { ...customProps, copy: (o, _a, _kw, p) => p.s.id(copyInto(o, make(p.s.blend, o.name, o))), ...own.methods }
 });
+/** One of a type that actions may move */
+export const movable = <T extends Movable>(make: (b: Blend, name: string, o: T) => T, own: Struct<T>): Struct<T> =>
+  datablock(make, { ...own, props: { animation_data: animationData.prop, ...own.props }, methods: { ...animationData.methods, ...own.methods } });

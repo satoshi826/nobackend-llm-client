@@ -1,6 +1,6 @@
 // The animations of a glTF as Blender's importer makes them: an action for each, with a slot for each object, armature
 // and mesh it moves. Each has a muted NLA track for every one, and runs those of the first
-import { animator, bagOf, bonePath, movedBy, newSlot, shapePath } from './animation';
+import { animator, bagOf, bonePath, lettersOf, newSlot, shapePath } from './animation';
 import { settle } from './fcurve';
 import { arr, numOr, obj, type GltfFile, type Json } from './gltfread';
 import { at, decompose, f32, matToQuat, mul, mulQuat, scaling, transformPoint, type Mat4, type Quat, type Vec3 } from './math';
@@ -29,7 +29,7 @@ export function importAnimations(blend: Blend, file: GltfFile, placed: Map<numbe
     const action = blend.newAction(typeof json.name === 'string' ? json.name : `Anim_${nth}`);
     const samplers = arr(json.samplers).map(obj);
     const key = (o: Animated, name: string, path: string, index: number, times: ArrayLike<number>, kind: Interpolation, value: (key: number) => number) => {
-      const slot = moved.get(o) ?? newSlot(action, name, movedBy(o));
+      const slot = moved.get(o) ?? newSlot(action, name, lettersOf(o));
       moved.set(o, slot);
       const curves = bagOf(action, slot);
       // The first of two channels for the same is the one

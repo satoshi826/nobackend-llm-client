@@ -231,6 +231,10 @@ class bpy_prop_array(_Live):
         return tuple(self._v) + tuple(o)
 
 
+# What any type has that an action may move
+_ANYWHERE = ("keyframe_insert", "keyframe_delete", "path_from_id", "animation_data_create", "animation_data_clear")
+
+
 class bpy_struct:
     __slots__ = ("_r",)
     _colls = ()
@@ -254,6 +258,8 @@ class bpy_struct:
         if name in cls._colls:
             return self._coll(name)
         if name in cls._methods:
+            return _Method(self._r, name)
+        if name in _ANYWHERE:
             return _Method(self._r, name)
         if name in cls._method_props:
             return call("call", self._r, name, [], {})
@@ -316,9 +322,6 @@ class bpy_struct:
     @property
     def bl_rna(self):
         raise unsupported("bl_rna", "Read the properties directly.")
-
-    def path_from_id(self, *a):
-        raise unsupported("path_from_id()", "Keep the reference to the data instead.")
 
 
 class _Method:
@@ -400,7 +403,7 @@ class ID(bpy_struct):
 class Object(ID):
     __slots__ = ()
     _colls = ("modifiers", "constraints", "material_slots", "vertex_groups")
-    _methods = ("select_set", "select_get", "hide_set", "hide_get", "visible_get", "copy", "evaluated_get", "to_mesh", "to_mesh_clear", "ray_cast", "animation_data_create", "animation_data_clear", "keyframe_insert", "keyframe_delete", "shape_key_add", "shape_key_remove", "shape_key_clear")
+    _methods = ("select_set", "select_get", "hide_set", "hide_get", "visible_get", "copy", "evaluated_get", "to_mesh", "to_mesh_clear", "ray_cast", "shape_key_add", "shape_key_remove", "shape_key_clear")
 
     @property
     def is_evaluated(self):
@@ -526,7 +529,6 @@ class NlaTrack(bpy_struct):
 class NlaStrip(bpy_struct):
     __slots__ = ()
     _colls = ("fcurves",)
-    _methods = ("keyframe_insert",)
 
 
 class Action(ID):
@@ -568,7 +570,7 @@ class FCurve(bpy_struct):
 class Curve(ID):
     __slots__ = ()
     _colls = ("splines", "materials")
-    _methods = ("copy", "animation_data_create", "animation_data_clear", "keyframe_insert", "keyframe_delete")
+    _methods = ("copy",)
 
 
 class MetaBall(ID):
@@ -611,12 +613,10 @@ class Pose(bpy_struct):
 class PoseBone(bpy_struct):
     __slots__ = ()
     _colls = ("constraints",)
-    _methods = ("keyframe_insert", "keyframe_delete")
 
 
 class Constraint(bpy_struct):
     __slots__ = ()
-    _methods = ("keyframe_insert", "keyframe_delete")
 
 
 class HookModifier(bpy_struct):
@@ -634,13 +634,11 @@ class Key(bpy_struct):
 
     __slots__ = ()
     _colls = ("key_blocks",)
-    _methods = ("animation_data_create", "animation_data_clear", "keyframe_insert", "keyframe_delete")
 
 
 class ShapeKey(bpy_struct):
     __slots__ = ()
     _colls = ("data", "points")
-    _methods = ("keyframe_insert", "keyframe_delete")
 
 
 class Material(ID):

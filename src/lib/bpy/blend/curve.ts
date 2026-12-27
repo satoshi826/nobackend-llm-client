@@ -1,6 +1,5 @@
 // Curves and texts
 import { ALIGN_X, ALIGN_Y, Curve, newSpline, Obj, TextCurve, type BezierPoint, type ID, type Spline } from './core';
-import { readAnimation, writeAnimation } from './action';
 import type { Fields, Rec } from './rec';
 import { getProps, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';
@@ -22,7 +21,7 @@ const FILL = { front: 2, back: 4 };
 
 export function writeCurve(w: BlendWriter, c: Curve, id: Fields): Rec {
   const text = c instanceof TextCurve ? c : undefined;
-  const rec = w.one('Curve', { id, type: text ? TYPES.FONT : TYPES.CURVE, nurb: w.list(c.splines.map((s) => writeSpline(w, s))), adt: writeAnimation(w, c.animation, 'curve'), bevobj: w.of(c.bevelObject), taperobj: w.of(c.taperObject), width: 1 + c.offset });
+  const rec = w.one('Curve', { id, type: text ? TYPES.FONT : TYPES.CURVE, nurb: w.list(c.splines.map((s) => writeSpline(w, s))), bevobj: w.of(c.bevelObject), taperobj: w.of(c.taperObject), width: 1 + c.offset });
   setProps([rec], rnaPlaces('Curve'), CURVE.map(([k, name]) => [name, c[k]]));
   if (text) {
     setProps([rec], rnaPlaces('TextCurve'), TEXT.map(([k, name]) => [name, text[k]]));
@@ -79,7 +78,6 @@ export function readCurve(r: Rec, c: Curve, idOf: (r: Rec | undefined) => ID | n
   c.fillFront = (r.num('flag') & FILL.front) !== 0;
   c.fillBack = (r.num('flag') & FILL.back) !== 0;
   c.splines = r.list('nurb').map(readSpline);
-  c.animation = readAnimation(r.to('adt'), idOf);
   if (!(c instanceof TextCurve)) return;
   c.body = r.line('str');
   const own = getProps([r], rnaPlaces('TextCurve'));

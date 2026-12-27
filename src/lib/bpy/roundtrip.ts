@@ -2,7 +2,7 @@
 // (the evaluated meshes, as every reader of glTF sees them) with what bpy needs to go on in extras
 import type { Session } from './api';
 import type { OpArgs } from './operators/args';
-import { everyCurve, keepValues, movesBetween } from './animation';
+import { everyCurve, keepValues, movesBetween, movesOver } from './animation';
 import { atFrame } from './clock';
 import type { Constraint } from './constraints';
 import { settled } from './bones';
@@ -19,7 +19,7 @@ import type { MeshData } from './mesh';
 import { Edges } from './rows';
 import { evaluatedMesh, evaluatedShapes, materialSlots } from './modifiers';
 import { placeOf } from './placed';
-import { Armature, type Image, Mesh, type Modifier, Obj, unsupported } from './scene';
+import { type Animated, Armature, Curve, type Image, Mesh, type Modifier, Obj, OwnNodes, unsupported } from './scene';
 import { skinBones } from './skin';
 
 /** Blender's exporter arguments that change nothing this bpy writes (UI state, kinds of data it does not have, how fast Blender goes, or nothing in Blender 5.3 either): taken in silence */
@@ -185,6 +185,20 @@ const goes = (o: Obj, seen = new Set<Obj>()): boolean => {
   return everyCurve(o).length > 0 || [...(o.parent ? [o.parent] : []), ...o.constraints.flatMap(followed)].some((x) => goes(x, seen));
 };
 
+/** What of an object a glTF file can move: its place, which constraints have a part in, and its bones */
+const PLACED = /^(location|rotation_|scale|delta_|constraints|pose\.bones)/;
+/** What moves in Blender and not in a glTF file: materials, lights, cameras, modifiers and the like */
+function notMoving(animated: readonly Animated[], objects: Obj[]): string[] {
+  const shown = new Set<unknown>(objects.flatMap((o) => [o, o.data, ...(o.data instanceof Mesh ? materialSlots(o, o.data.data) : [])]));
+  const still = animated.flatMap((o) => {
+    const [of, name] = o instanceof OwnNodes ? [o.owner, `the nodes of ${o.owner.name}`] : [o, o.name];
+    if (!shown.has(of) || o instanceof Mesh) return [];
+    const paths = new Set(everyCurve(o).flatMap((c) => (movesOver(c) && !(o instanceof Obj && PLACED.test(c.path)) && !(o instanceof Curve && c.path === 'eval_time') ? [c.path] : [])));
+    return paths.size ? [`${name} (${[...paths].slice(0, 3).join(', ')}${paths.size > 3 ? ' and more' : ''})`] : [];
+  });
+  return still.length ? [`Warning: what moves in ${still.slice(0, 5).join('; ')}${still.length > 5 ? ` and ${still.length - 5} more` : ''} stands still in the file, as in Blender: glTF holds the movement of objects, bones and shape keys only.`] : [];
+}
+
 /**
  * What a script most likely did not mean, which Blender's exporter passes over in silence: one line each, none when
  * all is well. Not Blender's: it is there so the model sees the mistake in the run's output.
@@ -209,6 +223,7 @@ function exportWarnings(s: Session, opt: ExportOptions, evaluate: (o: Obj, me: M
   const now = s.blend.scene.frameCurrent;
   const elsewhere = opt.currentFrame || (opt.animation && opt.skin.rest) ? [] : objects.filter((o) => (!opt.skin.rest || !(o.data instanceof Armature)) && [o, ...(o.data instanceof Mesh ? [o.data] : [])].some((x) => movesBetween(x, 0, now)));
   if (elsewhere.length) out.push(`Warning: the file has ${names(elsewhere)} as at frame 0, not as at the current frame ${now}, as in Blender. Pass export_current_frame=True for frame ${now}.`);
+  if (opt.animation) out.push(...notMoving(s.blend.animated, objects));
   const { mode } = opt.animation ?? {};
   const led = mode && mode !== 'SCENE' ? objects.filter((o) => !everyCurve(o).length && o.constraints.some((c) => followed(c).some((x) => x !== o && goes(x)))) : [];
   if (led.length) out.push(`Warning: ${names(led)} ${led.length > 1 ? 'follow' : 'follows'} what moves by constraints, but ${led.length > 1 ? 'have no keys of their own and do' : 'has no key of its own and does'} not move in the file, as in Blender. Pass export_animation_mode='SCENE', or key ${led.length > 1 ? 'them' : 'it'} too.`);

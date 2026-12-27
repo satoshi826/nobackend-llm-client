@@ -346,7 +346,14 @@ function restore(blend: Blend, data: Json): void {
     }
     // A group's inputs were all it had once
     if (target instanceof NodeGroup) target.sockets = target.sockets.map((s) => ({ ...s, out: s.out ?? false, props: s.props ?? new Map() }));
-    if (target instanceof Action) for (const c of target.slots.flatMap((s) => s.curves ?? [])) curveOfOld(c);
+    if (target instanceof Action) {
+      // A slot once said only whether it was of shape keys or a curve
+      target.slots.forEach((slot, i) => {
+        const was = obj(arr(fields.slots)[i]);
+        slot.kind ??= was.shapes === true ? 'KE' : was.curve === true ? 'CU' : 'OB';
+      });
+      for (const c of target.slots.flatMap((s) => s.curves ?? [])) curveOfOld(c);
+    }
     if (hasNodes(target) && Array.isArray(fields.links)) {
       const nodes = target.nodes;
       nodes.forEach((n, i) => {

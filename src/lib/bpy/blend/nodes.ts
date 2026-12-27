@@ -1,5 +1,6 @@
 // The trees of nodes that materials, worlds and lights have, and the groups of shader and geometry nodes
-import { ID, Image, NODE_TYPES, NodeGroup, ShaderNode, socketClass, type GroupSocket, type NodeLink, type NodeTree, type Sockets, type SocketType, type SocketValue } from './core';
+import { writeAnimation } from './action';
+import { ID, Image, Material, NODE_TYPES, NodeGroup, ShaderNode, socketClass, World, type GroupSocket, type NodeLink, type NodeTree, type Sockets, type SocketType, type SocketValue } from './core';
 import { menuAt, menuOf, nameIn } from './menus';
 import type { Fields, Rec } from './rec';
 import { getProps, nodeKind, rnaPlaces, setProps, socketKind, socketType } from './tables';
@@ -101,7 +102,7 @@ function treeOf(w: BlendWriter, tree: NodeTree, where: string, left: Set<string>
   };
 }
 
-export const writeTree = (w: BlendWriter, tree: NodeTree, owner: ID, name: string, left: Set<string>): bigint => w.data('bNodeTree', { id: { name: `NT${name}`, flag: EMBEDDED }, owner_id: w.of(owner), ...treeOf(w, tree, owner.name, left) });
+export const writeTree = (w: BlendWriter, tree: NodeTree, owner: ID, name: string, left: Set<string>): bigint => w.data('bNodeTree', { id: { name: `NT${name}`, flag: EMBEDDED }, owner_id: w.of(owner), adt: writeAnimation(w, owner instanceof Material || owner instanceof World ? owner.nodeAnimation : null, 'NT'), ...treeOf(w, tree, owner.name, left) });
 
 const textOf = (w: BlendWriter, v: unknown): bigint => (typeof v === 'string' && v ? w.raw(v) : 0n);
 const numberOf = (v: unknown): number | undefined => (typeof v === 'number' ? v : undefined);

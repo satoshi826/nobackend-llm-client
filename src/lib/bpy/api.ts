@@ -22,8 +22,11 @@ import { sceneSummary } from './roundtrip';
 import { Armature, BpyError, ID, ID_TYPES, isIdKind, Mesh, Obj, unsupported, type Blend } from './scene';
 import { factorySettings } from './startup';
 import { makeBvh } from './structs/bvhtree';
+import { rna } from './reach';
+import { ANYWHERE } from './structs/animation';
 import { STRUCTS } from './structs/index';
 import { meshColumn } from './structs/mesh';
+import { reachFrom, rootOf } from './structs/reach';
 import { Place, type List, type Prop, type Struct } from './structs/struct';
 import { settleConstraints } from './stands';
 import { TriTree } from './tri-tree';
@@ -92,6 +95,22 @@ export class Session {
     this.writeMax = writeMax;
     this.blendPart = blendPart;
     clock.frame = () => this.blend.scene.frameCurrent + this.blend.scene.subframe;
+    rna.reach = (o, path) => {
+      const root = rootOf(this, o);
+      const of = root && reachFrom(this, root, path);
+      if (!of) return undefined;
+      const set = (i: number, v: number) => {
+        try {
+          of.set(i, v);
+        } catch (e) {
+          // A value this bpy does not take leaves the last, and is told once
+          if (!(e instanceof BpyError)) throw e;
+          const said = `Warning: ${path} of ${o.name} does not move: ${e.message}`;
+          if (!this.messages.includes(said)) this.messages.push(said);
+        }
+      };
+      return { ...of, set };
+    };
   }
 
   // References -------------------------------------------------------------------------------------------------
@@ -264,9 +283,18 @@ export class Session {
     prop.set(target, this.arg(v), Object.assign(this.place(ref, target, name), { float, raw: v }));
     if (!ofBmesh(target)) this.touch(prop.moves === true);
   }
+  /** For a data path: a property where a reference leads, if there is one */
+  found(ref: Ref, name: string): { prop: Prop<unknown>; target: object; place: Place; type: string } | undefined {
+    const target = this.resolve(ref);
+    const { props, other } = this.struct(ref);
+    const prop = props?.[name] ?? other?.(target, name);
+    return prop && { prop, target, place: this.place(ref, target, name), type: this.type(ref, target) };
+  }
+  hasList = (ref: Ref, name: string): boolean => this.struct(ref).lists?.[name] !== undefined;
+  typeOf = (ref: Ref): string => this.type(ref, this.resolve(ref));
   method(ref: Ref, name: string, args: unknown[], kw: Record<string, unknown>): unknown {
     const target = this.resolve(ref);
-    const run = this.struct(ref).methods?.[name];
+    const run = this.struct(ref).methods?.[name] ?? ANYWHERE[name];
     if (!run) throw this.missing(ref, target, name);
     const out = run(target, args.map((a) => this.arg(a)), Object.fromEntries(Object.entries(kw).map(([k, v]) => [k, this.arg(v)])), Object.assign(this.place(ref, target, name), { raw: args[0] ?? Object.values(kw)[0] }));
     if (ofBmesh(target) ? name === 'to_mesh' : !READS.has(name) && !READS.has(`${ref.t}.${name}`)) this.touch();

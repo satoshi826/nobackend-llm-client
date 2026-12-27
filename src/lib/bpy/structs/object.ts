@@ -10,11 +10,10 @@ import { Armature, BpyError, Collection, copyInto, Curve, cut, dataType, EMPTY_T
 import { addShape, removeShape } from '../shapes';
 import { parentPlace, posedAt } from '../stands';
 import { ASSIGN, bool, enumOf, int, mathValue, num, pointer, pyType, refOf, str, vec3, vec4 } from '../values';
-import { deleteKeys, insertKeys } from './animation';
 import { constraintList } from './constraint';
 import { groupAt, shapeAt } from './mesh';
 import { modifierClass } from './modifier';
-import { choice, color, datablock, fixed, flag, float, integer, matrixProp, nothing, objects, onlyAs, placed, places, text, vector, type Struct } from './struct';
+import { choice, color, fixed, flag, float, integer, matrixProp, nothing, objects, onlyAs, placed, places, text, vector, movable, type Struct } from './struct';
 
 // Evaluated objects (evaluated_get), each with the object it came from
 const originals = new WeakMap<Obj, Obj>();
@@ -90,7 +89,7 @@ function placesOf(c: Collection, seen = new Set<Obj>()): Set<Obj> {
 }
 
 export const objectStructs = {
-  Object: datablock<Obj>((b, name, o) => b.newObject(name, o.data), {
+  Object: movable<Obj>((b, name, o) => b.newObject(name, o.data), {
     props: {
       type: { get: (o) => o.type },
       is_evaluated: { get: (o) => originals.has(o) },
@@ -166,7 +165,6 @@ export const objectStructs = {
         (o, m) => (o.matrixBasis = o.parent ? mul(invert(o.matrixParentInverse), m) : m)
       ),
       matrix_parent_inverse: matrixProp((o) => o.matrixParentInverse, (o, m) => (o.matrixParentInverse = m.map(f32))),
-      animation_data: { get: (o, p) => (o.animation ? p.s.ref(o, 'AnimData') : null) },
       hide_viewport: { get: (o) => o.hideViewport, set: (o, v, p) => {
           o.hideViewport = bool(v, p.what, p.float);
           p.s.blend.dropHidden();
@@ -206,15 +204,6 @@ export const objectStructs = {
       mode: { get: (o) => o.mode }
     },
     methods: {
-      animation_data_create: (o, _a, _kw, p) => {
-        o.animation ??= { action: null, slot: 0 };
-        return p.s.ref(o, 'AnimData');
-      },
-      animation_data_clear: (o) => {
-        o.animation = null;
-      },
-      keyframe_insert: (o, a, kw, p) => insertKeys(p, o, a, kw),
-      keyframe_delete: (o, a, kw, p) => deleteKeys(p, o, a, kw),
       shape_key_add: (o, a, kw, p) => {
         const fn = 'Object.shape_key_add()';
         if (a.length) throw new BpyError('TypeError', `${fn}: required parameter "name" to be a keyword argument!`);

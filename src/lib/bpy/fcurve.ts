@@ -28,7 +28,7 @@ export function insertKey(curve: FCurve, frame: number, value: number): Key {
   }
   const i = curve.keys.filter((k) => k.frame < frame).length;
   const beside = curve.keys[i - 1] ?? curve.keys[i];
-  const key: Key = { frame: f32(frame), value: f32(value), interpolation: beside?.interpolation ?? 'BEZIER' };
+  const key: Key = { frame: f32(frame), value: f32(value), interpolation: beside?.interpolation ?? (curve.whole === 'STEP' ? 'CONSTANT' : curve.whole ? 'LINEAR' : 'BEZIER') };
   curve.keys.splice(i, 0, key);
   return key;
 }
@@ -173,7 +173,8 @@ function bend({ keys, extrapolation }: FCurve, own: Ways[], ways: Ways[], all: H
 
 /** What a curve gives at any frame */
 export function sampler(curve: FCurve): (frame: number) => number {
-  return modified(curve, keysSampler(curve));
+  const at = modified(curve, keysSampler(curve));
+  return curve.whole === 'INT' ? (frame) => Math.floor(at(frame) + 0.5) : at;
 }
 
 function keysSampler(curve: FCurve): (frame: number) => number {
@@ -183,7 +184,7 @@ function keysSampler(curve: FCurve): (frame: number) => number {
   const handles = handlesOf(sorted);
   const pieces = keys.map((a, i) => {
     const [b, own, next] = [keys[i + 1], handles[i], handles[i + 1]];
-    if (!b || !own || !next || a.interpolation === 'CONSTANT') return () => a.value;
+    if (!b || !own || !next || a.interpolation === 'CONSTANT' || curve.whole === 'STEP') return () => a.value;
     if (a.interpolation === 'BEZIER') return cubic(a, b, own.right, next.left);
     const ease = eased(a);
     return (t: number) => ease(t - a.frame, a.value, b.value - a.value, b.frame - a.frame);

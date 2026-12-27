@@ -6,8 +6,7 @@ import { calcHandles } from '../spline';
 import { checkText } from '../text';
 import { ASSIGN, bool, enumOf, int, num, pointer, str, vec4 } from '../values';
 import { materials } from './material';
-import { deleteKeys, insertKeys } from './animation';
-import { choice, datablock, fixed, flag, float, integer, itemOf, ofItem, onlyAs, places, vector, type List, type Place, type Prop, type Struct } from './struct';
+import { choice, fixed, flag, float, integer, itemOf, ofItem, onlyAs, places, vector, movable, type List, type Place, type Prop, type Struct } from './struct';
 
 /** The last frame Blender counts to */
 const MAXFRAME = 1048574;
@@ -72,7 +71,7 @@ const curveObject = (key: 'bevelObject' | 'taperObject'): Prop<Curve> => ({
 });
 
 export const curveStructs = {
-  Curve: datablock<Curve>((b, name, o) => b.newCurve(name, o instanceof TextCurve ? 'FONT' : 'CURVE'), {
+  Curve: movable<Curve>((b, name, o) => b.newCurve(name, o instanceof TextCurve ? 'FONT' : 'CURVE'), {
     type: (o) => (o instanceof TextCurve ? 'TextCurve' : 'Curve'),
     props: {
       dimensions: choice('dimensions', ['2D', '3D']),
@@ -100,7 +99,6 @@ export const curveStructs = {
       use_path_follow: { get: (o) => o.usePathFollow, set: (o, v, p) => (o.usePathFollow = bool(v, p.what)) },
       path_duration: { get: (o) => o.pathDuration, set: (o, v, p) => (o.pathDuration = Math.max(1, Math.min(MAXFRAME, int(v, p.what, p.float)))) },
       eval_time: { get: (o) => o.evalTime, set: (o, v, p) => (o.evalTime = f32(num(v, p.what))) },
-      animation_data: { get: (o, p) => (o.animation ? p.s.ref(o, 'AnimData') : null) },
       twist_mode: {
         get: (o) => o.twistMode,
         set: (o, v) => {
@@ -154,17 +152,6 @@ export const curveStructs = {
       shear: ofText(float('shear', -1, 1)),
       follow_curve: ofText(onlyAs('follow_curve', null, 'Make an object for each letter and place them along the curve.')),
       overflow: ofText(onlyAs('overflow', 'NONE', 'Break the lines with \\n and choose the size.'))
-    },
-    methods: {
-      animation_data_create: (o, _a, _kw, p) => {
-        o.animation ??= { action: null, slot: 0 };
-        return p.s.ref(o, 'AnimData');
-      },
-      animation_data_clear: (o) => {
-        o.animation = null;
-      },
-      keyframe_insert: (o, a, kw, p) => insertKeys(p, o, a, kw),
-      keyframe_delete: (o, a, kw, p) => deleteKeys(p, o, a, kw)
     },
     lists: {
       materials: (o, p) => materials(p, o),

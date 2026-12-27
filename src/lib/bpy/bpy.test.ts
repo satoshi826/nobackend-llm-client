@@ -1635,6 +1635,41 @@ def state():
     return [o, me, round(bpy.data.materials["Material"].node_tree.nodes["Principled BSDF"].inputs["Coat Weight"].default_value, 4), bpy.data.lights["Area"].type, round(bpy.data.lights["Area"].size, 4), bpy.context.active_object.name, sorted(x.name for x in bpy.context.selected_objects), bpy.context.scene.world.name]
 `;
 
+  test('keeps the keys of materials, their nodes, lights and modifiers, whose movement the export says is not in the glTF', () => {
+    const r = run(`import bpy, io, contextlib
+bpy.ops.wm.read_factory_settings()
+cube, light = bpy.data.objects["Cube"], bpy.data.objects["Light"]
+material = cube.active_material
+rough = material.node_tree.nodes["Principled BSDF"].inputs["Roughness"]
+bevel = cube.modifiers.new("Round", "BEVEL")
+def keys(of, path, *values):
+    for i, v in enumerate(values):
+        setattr(of, path, v)
+        of.keyframe_insert(path, frame=1 + 10 * i)
+keys(rough, "default_value", 0, 1)
+keys(material, "metallic", 0.5, 0.5)
+keys(light.data, "energy", 10, 30)
+keys(bevel, "segments", 1, 5)
+keys(bevel, "show_viewport", True, False)
+def state():
+    out = []
+    for f in (1, 6, 10, 11):
+        bpy.context.scene.frame_set(f)
+        m, l, c = bpy.data.materials["Material"], bpy.data.lights["Light"], bpy.data.objects["Cube"].modifiers["Round"]
+        out.append((round(m.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value, 4), round(l.energy, 4), c.segments, c.show_viewport))
+    return out
+before = state()
+for path in ("/tmp/moves.glb", "/tmp/moves.blend"):
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert state() == before, (path, state())
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    bpy.ops.export_scene.gltf(filepath="/tmp/moves_out.glb", export_apply=True, export_cameras=True, export_lights=True)
+result = [said.getvalue().split(" stands")[0], before, bpy.data.materials["Material"].node_tree.animation_data.action_slot.identifier]`);
+    expect(r).toEqual(['Warning: what moves in Cube (modifiers["Round"].segments, modifiers["Round"].show_viewport); Light (energy); the nodes of Material (nodes["Principled BSDF"].inputs[2].default_value)', [[0, 10, 1, true], [0.5, 20, 3, true], [0.972, 29.44, 5, true], [1, 30, 5, false]], 'NTShader Nodetree']);
+  });
+
   test('of before F-curves had modifiers and handles of all kinds opens with its cycles and automatic keys', () => {
     const r = run(`import bpy, json, struct
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -1813,13 +1848,13 @@ o.keyframe_insert("location", frame=1)
 o.keyframe_insert("location", frame=5)
 curve = o.animation_data.action.layers[0].strips[0].channelbags[0].fcurves[0]
 curve.keyframe_points[0].co.y = 3
-result = [failure(f) for f in (lambda: o.keyframe_insert("location.x"), lambda: o.keyframe_insert("nothing"), lambda: o.keyframe_insert("name"), lambda: o.keyframe_insert("location", index=3), lambda: o.active_material.keyframe_insert("diffuse_color"), lambda: bpy.context.scene.frame_set(1), lambda: o.animation_data.action.fcurves)]`);
+result = [failure(f) for f in (lambda: o.keyframe_insert("location.x"), lambda: o.keyframe_insert("nothing"), lambda: o.keyframe_insert("name"), lambda: o.keyframe_insert("location", index=3), lambda: o.active_material.keyframe_insert("surface_render_method"), lambda: bpy.context.scene.frame_set(1), lambda: o.animation_data.action.fcurves)]`);
     expect(r).toEqual([
       'ValueError: bpy_struct.keyframe_insert() path includes index, must be a separate argument',
       'TypeError: bpy_struct.keyframe_insert() property "nothing" not found',
       'TypeError: bpy_struct.keyframe_insert() property "name" not animatable',
       'TypeError: bpy_struct.keyframe_insert() index out of range "location", given 3, array length is 3',
-      expect.stringContaining('NotImplementedError: Material.keyframe_insert is not supported'),
+      expect.stringContaining('NotImplementedError: Keying surface_render_method is not supported'),
       expect.stringContaining('NotImplementedError: Moving the keys of an F-curve without updating it'),
       "AttributeError: 'Action' object has no attribute 'fcurves'"
     ]);

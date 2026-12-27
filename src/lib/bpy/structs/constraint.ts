@@ -2,16 +2,15 @@
 // (constraint-rna.json)
 import '../constraint-action';
 import '../constraint-shrinkwrap';
-import { bonePath, constraintPath, renamePaths, slotMoves } from '../animation';
+import { bonePath, constraintPath, renamePaths } from '../animation';
 import { CONSTRAINT_RNA, SOLVED, type Constraint } from '../constraints';
 import { identity, type Mat4 } from '../math';
 import { isBlenderConstraint, titled } from '../rna';
 import { Action, Armature, BpyError, Curve, Mesh, numbered, Obj, unsupported, type ActionSlot } from '../scene';
 import { defaultSettings } from '../settings';
 import { ASSIGN, bool, enumOf, int, pointer, pyType, str } from '../values';
-import { deleteKeys, insertKeys } from './animation';
 import { settingProp } from './modifier';
-import { fixed, flag, float, matrixProp, objects, type List, type Method, type Place, type Prop, type Props, type Struct } from './struct';
+import { fixed, flag, float, matrixProp, objects, type List, type Place, type Prop, type Props, type Struct } from './struct';
 
 const words = (type: string): string[] => type.split('_').map(titled);
 /** Blender's class of a constraint type, and what it calls a new one */
@@ -32,7 +31,7 @@ const BONE_SPACES = ['WORLD', 'CUSTOM', 'POSE', 'LOCAL_WITH_PARENT', 'LOCAL'];
 /** The slots of an Action constraint's action that an object's own place or a bone's can run from */
 const slotsOf = (c: Constraint): ActionSlot[] => {
   const action = c.settings.get('action');
-  return action instanceof Action ? action.slots.filter((s) => slotMoves(s) === 'object') : [];
+  return action instanceof Action ? action.slots.filter((s) => s.kind === 'OB') : [];
 };
 const slotIn = (c: Constraint): ActionSlot | undefined => slotsOf(c).find((s) => s.handle === c.settings.get('action_slot_handle'));
 const takeSlot = (c: Constraint, slot: ActionSlot | undefined): void => {
@@ -165,13 +164,8 @@ function constraintProps(type: string): Props<Constraint> {
     ])
   );
 }
-const keys = (run: (p: Place, o: Obj, a: unknown[], kw: Record<string, unknown>, within?: string) => boolean): Method<Constraint> => (o, a, kw, p) => {
-  const owner = ownerOf(p, o);
-  return run(p, owner, a, kw, pathOf(owner, o));
-};
-
 export const constraintStructs: Record<string, Struct<Constraint>> = Object.fromEntries(
-  Object.keys(CONSTRAINT_RNA).map((type) => [classOf(type), { props: constraintProps(type), methods: { keyframe_insert: keys(insertKeys), keyframe_delete: keys(deleteKeys) } }])
+  Object.keys(CONSTRAINT_RNA).map((type) => [classOf(type), { props: constraintProps(type) }])
 );
 
 /** Adds a constraint of this type to an object, or to a bone it poses */

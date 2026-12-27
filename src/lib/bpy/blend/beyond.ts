@@ -59,25 +59,22 @@ export function beyond(r: Rec, code: string): string[] {
   }
 }
 
-/** The IDs whose keys bpy has */
-const MOVED = ['OB', 'CU', 'KE'];
 const NOISE = 5;
-/** What moves it that bpy does not work out: its drivers, its keys where bpy has none on its kind, the kinds of strips it has not */
+/** What moves it that bpy does not work out: its drivers, its keys where bpy has none, the kinds of strips it has not */
 export function beyondMoves(r: Rec, code: string): string[] {
   const name = nameOf(r);
   const own = r.has('adt') ? r.to('adt') : undefined;
   const nodes = r.has('nodetree') ? r.to('nodetree')?.to('adt') : undefined;
   const has = (a: Rec) => a.pointer('action') !== 0n || a.list('nla_tracks').some((t) => t.list('strips').length > 0);
-  const strips = (own?.list('nla_tracks') ?? []).flatMap((t) => t.list('strips'));
+  const strips = [own, nodes].flatMap((a) => a?.list('nla_tracks') ?? []).flatMap((t) => t.list('strips'));
   const beyond = strips.some((s) => s.num('type') !== 0 || (s.num('flag') & CYCLIC_TIME) !== 0 || s.list('modifiers').length);
   return [
     ...([own, nodes].some((a) => a?.list('drivers').length) ? [`the drivers of ${name}`] : []),
-    ...((own && !MOVED.includes(code) && has(own)) || (nodes && has(nodes)) ? [`the animation of the ${KIND[code] ?? 'data'} ${name}`] : []),
-    ...(own && MOVED.includes(code) && beyond ? [`the NLA strips of ${name} that are no plain ones (of an action, without modifiers)`] : []),
+    ...((code === 'ME' && own && has(own)) || (code === 'LA' && nodes && has(nodes)) ? [`the animation of ${code === 'ME' ? 'the mesh' : 'the nodes of the light'} ${name}`] : []),
+    ...(beyond ? [`the NLA strips of ${name} that are no plain ones (of an action, without modifiers)`] : []),
     ...(code === 'AC' ? beyondKeys(r).map((what) => `${what} of the action ${name}`) : [])
   ];
 }
-const KIND: Record<string, string | undefined> = { MA: 'material', LA: 'light', CA: 'camera', WO: 'world', SC: 'scene', AR: 'armature', NT: 'group of nodes', ME: 'mesh', MB: 'metaball', LT: 'lattice', TE: 'texture' };
 const CYCLIC_TIME = 128;
 /** The noise of a curve is worked out by Blender's formula of today, that of files from before 4.4 is another */
 function beyondKeys(r: Rec): string[] {

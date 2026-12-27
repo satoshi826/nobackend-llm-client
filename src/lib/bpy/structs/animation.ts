@@ -1,5 +1,5 @@
 // Actions and what is in them: slots, F-curves, keys; and the preferences for new keys
-import { assignAction, bagOf, checkPath, curvesOf, ensureCurves, keyedPath, movedBy, newSlot, slotMoves, slotOf, suits, type Moved } from '../animation';
+import { assignAction, bagOf, curvesOf, ensureCurves, keyedPath, lettersOf, newSlot, slotOf, suits } from '../animation';
 import type { Session } from '../api';
 import { AMPLITUDE, BACK, PERIOD } from '../easing';
 import { frameRange, handlesOf, handleType, insertKey, sampler, settle } from '../fcurve';
@@ -9,7 +9,8 @@ import { EXTRAPOLATIONS, newStrip, newTrack, slotOfStrip, stripEnd, tracksOf } f
 import { Action, BpyError, EASINGS, INTERPOLATIONS, KEY_HANDLES, Mesh, NLA_BLENDS, numbered, Obj, unsupported, type ActionSlot, type Animated, type Animation, type EnvelopePoint, type FCurve, type FModifier, type Key, type NlaStrip, type NlaTrack, type Side } from '../scene';
 import { argument, ASSIGN, bool, enumOf, floats, int, mathValue, num, pointer, pyType, refOf, str } from '../values';
 import { settingProp } from './modifier';
-import { always, choice, datablock, fixed, flag, float, objects, onlyAs, text, type List, type Place, type Prop, type Props, type Struct } from './struct';
+import { placeOf, whereIs } from './reach';
+import { always, choice, datablock, fixed, flag, float, objects, onlyAs, text, type List, type Method, type Place, type Prop, type Props, type Struct } from './struct';
 
 /** A setting of an F-curve or a key, whose change shows at the next update */
 export const animated = <T>(prop: Prop<T>): Prop<T> => ({
@@ -31,17 +32,17 @@ const keyArgs = (p: Place, o: Animated, a: unknown[], kw: Record<string, unknown
   if (frame !== null && typeof frame !== 'number') throw new BpyError('TypeError', `must be real number, not ${pyType(frame)}`);
   return { ...keyed, frame: frame ?? frameCurrent + subframe };
 };
-export const insertKeys = (p: Place, o: Animated, a: unknown[], kw: Record<string, unknown>, within?: string): boolean => {
-  const { path, values, items, frame } = keyArgs(p, o, a, kw, 'bpy_struct.keyframe_insert()', within);
+const insertKeys = (p: Place, o: Animated, a: unknown[], kw: Record<string, unknown>, within?: string): boolean => {
+  const { path, values, items, frame, whole } = keyArgs(p, o, a, kw, 'bpy_struct.keyframe_insert()', within);
   const curves = ensureCurves(p.s.blend, o);
   for (const index of items) {
     let curve = curves.find((c) => c.path === path && c.index === index);
-    if (!curve) curves.push((curve = { path, index, keys: [] }));
+    if (!curve) curves.push((curve = { path, index, keys: [], ...(whole && { whole }) }));
     insertKey(curve, frame, at(values, index));
   }
   return true;
 };
-export const deleteKeys = (p: Place, o: Animated, a: unknown[], kw: Record<string, unknown>, within?: string): boolean => {
+const deleteKeys = (p: Place, o: Animated, a: unknown[], kw: Record<string, unknown>, within?: string): boolean => {
   const { path, items, frame } = keyArgs(p, o, a, kw, 'bpy_struct.keyframe_delete()', within);
   const slot = slotOf(o);
   let found = false;
@@ -54,19 +55,34 @@ export const deleteKeys = (p: Place, o: Animated, a: unknown[], kw: Record<strin
   return found;
 };
 
-const PREFIX: Record<Moved, string> = { object: 'OB', shapes: 'KE', curve: 'CU' };
-const identifier = (x: ActionSlot): string => `${PREFIX[slotMoves(x)]}${x.name}`;
+/** What any type has that an action may move */
+export const ANYWHERE: Record<string, Method<unknown> | undefined> = {
+  keyframe_insert: (o, a, kw, p) => {
+    const at = placeOf(p.s.blend, p.ref, o, 'bpy_struct.keyframe_insert()');
+    return insertKeys(p, at.o, a, kw, at.path);
+  },
+  keyframe_delete: (o, a, kw, p) => {
+    const at = placeOf(p.s.blend, p.ref, o, 'bpy_struct.keyframe_delete()');
+    return deleteKeys(p, at.o, a, kw, at.path);
+  },
+  path_from_id: (o, a, kw, p) => {
+    const at = placeOf(p.s.blend, p.ref, o, 'bpy_struct.path_from_id()');
+    const name = a[0] ?? kw.property;
+    return at.path + (typeof name === 'string' ? `${at.path ? '.' : ''}${name}` : '');
+  }
+};
+
+/** Blender's names for the kinds of IDs an action's slot may be for */
+const SLOTS: Record<string, string> = { OBJECT: 'OB', KEY: 'KE', CURVE: 'CU', META: 'MB', LATTICE: 'LT', ARMATURE: 'AR', MATERIAL: 'MA', CAMERA: 'CA', LIGHT: 'LA', WORLD: 'WO', TEXTURE: 'TE', NODETREE: 'NT', SCENE: 'SC' };
+const identifier = (x: ActionSlot): string => x.kind + x.name;
 const slots = (p: Place, list: ActionSlot[], ops?: List['ops']): List => objects(list, (x) => p.s.ref(x, 'ActionSlot'), identifier, ops);
 const slotArg = (v: unknown, action: Action | null | undefined): ActionSlot | undefined => action?.slots.find((x) => x === v);
 /** The curve of a path and index among these, made when asked to */
-const curveIn = (p: Place, curves: FCurve[], moved: Moved, v: unknown, i: unknown, make: boolean): unknown => {
+const curveIn = (p: Place, curves: FCurve[], v: unknown, i: unknown, make: boolean): unknown => {
   const path = str(v, 'data_path');
   const index = i === undefined || i === null ? 0 : int(i, 'index');
   let c = curves.find((x) => x.path === path && x.index === index);
-  if (!c && make) {
-    checkPath(path, 'fcurves.new()', moved);
-    curves.push((c = { path, index, keys: [] }));
-  }
+  if (!c && make) curves.push((c = { path, index, keys: [] }));
   return c ? p.s.ref(c, 'FCurve') : null;
 };
 
@@ -225,7 +241,7 @@ export const animationStructs = {
           const { action = null } = o.animation ?? {};
           const slot = slotArg(v, action);
           if (v !== null && !slot) throw new BpyError('TypeError', `${ASSIGN} AnimData.action_slot expected a slot of its action`);
-          if (slot && !suits(slot, o)) throw new BpyError('RuntimeError', `Error: This slot (${identifier(slot)}) is not suitable for this data-block type (${PREFIX[movedBy(o)]})`);
+          if (slot && !suits(slot, o)) throw new BpyError('RuntimeError', `Error: This slot (${identifier(slot)}) is not suitable for this data-block type (${lettersOf(o)})`);
           o.animation = { ...o.animation, action, slot: slot?.handle ?? 0, last: slot?.name ?? o.animation?.last };
         }
       },
@@ -354,18 +370,19 @@ export const animationStructs = {
     methods: {
       fcurve_ensure_for_datablock: (o, a, kw, p) => {
         const of = a[0] ?? kw.datablock;
-        const obj = of instanceof Mesh && refOf(p.raw)?.t === 'Key' ? of : argument(of, Obj, 'Object', 'Action.fcurve_ensure_for_datablock()', 'datablock');
+        const ref = refOf(p.raw);
+        const obj = (ref && whereIs(p.s.blend, ref, of)?.o) ?? argument(of, Obj, 'ID', 'Action.fcurve_ensure_for_datablock()', 'datablock');
         if (obj.animation?.action !== o) throw new BpyError('RuntimeError', `Invalid Input Error: Assign action "${o.name}" to "${obj instanceof Mesh ? obj.keyName : obj.name}" before calling this function`);
-        return curveIn(p, ensureCurves(p.s.blend, obj), movedBy(obj), a[1] ?? kw.data_path, kw.index, true);
+        return curveIn(p, ensureCurves(p.s.blend, obj), a[1] ?? kw.data_path, kw.index, true);
       }
     },
     lists: {
       slots: (o, p) =>
         slots(p, o.slots, {
           new: (a) => {
-            const moved = a[0] === 'OBJECT' ? 'object' : a[0] === 'KEY' ? 'shapes' : a[0] === 'CURVE' ? 'curve' : undefined;
-            if (!moved) throw unsupported(`An action's slot for ${String(a[0])}`, "Use id_type='OBJECT', 'KEY' for shape keys, or 'CURVE'.");
-            return p.s.ref(newSlot(o, str(a[1], 'name'), moved), 'ActionSlot');
+            const kind = SLOTS[String(a[0])];
+            if (!kind) throw unsupported(`An action's slot for ${String(a[0])}`, `Use one of: ${Object.keys(SLOTS).join(', ')}.`);
+            return p.s.ref(newSlot(o, str(a[1], 'name'), kind), 'ActionSlot');
           },
           remove: (a) => {
             o.slots = o.slots.filter((x) => x !== a[0]);
@@ -422,7 +439,7 @@ export const animationStructs = {
       identifier: { get: identifier },
       name_display: { get: (o) => o.name },
       handle: { get: (o) => o.handle },
-      target_id_type: { get: (o) => (o.shapes ? 'KEY' : o.curve ? 'CURVE' : 'OBJECT') }
+      target_id_type: { get: (o) => Object.entries(SLOTS).find(([, k]) => k === o.kind)?.[0] ?? 'UNSPECIFIED' }
     }
   } satisfies Struct<ActionSlot>,
 
@@ -432,12 +449,12 @@ export const animationStructs = {
       fcurves: (o, p) => {
         const curves = o.curves ?? [];
         return objects(curves, (c) => p.s.ref(c, 'FCurve'), undefined, {
-          find_curve: (a) => curveIn(p, curves, slotMoves(o), a[0], a[1], false),
+          find_curve: (a) => curveIn(p, curves, a[0], a[1], false),
           new: (a) => {
-            if (curveIn(p, curves, slotMoves(o), a[0], a[1], false)) throw new BpyError('RuntimeError', `Error: F-Curve '${String(a[0])}[${Number(a[1] ?? 0)}]' already exists in this channelbag`);
-            return curveIn(p, curves, slotMoves(o), a[0], a[1], true);
+            if (curveIn(p, curves, a[0], a[1], false)) throw new BpyError('RuntimeError', `Error: F-Curve '${String(a[0])}[${Number(a[1] ?? 0)}]' already exists in this channelbag`);
+            return curveIn(p, curves, a[0], a[1], true);
           },
-          ensure: (a) => curveIn(p, curves, slotMoves(o), a[0], a[1], true),
+          ensure: (a) => curveIn(p, curves, a[0], a[1], true),
           remove: (a) => {
             o.curves = curves.filter((c) => c !== a[0]);
             p.s.blend.stale = true;

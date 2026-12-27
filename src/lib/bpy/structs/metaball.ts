@@ -4,7 +4,7 @@ import { agree, transformMeta } from '../metaball';
 import { BpyError, META_TYPES, META_UPDATES, newMetaElement, type MetaBall, type MetaElement } from '../scene';
 import { ASSIGN, enumOf, matrix, pyType, refOf, vec4 } from '../values';
 import { materials } from './material';
-import { choice, datablock, flag, float, objects, vector, type Place, type Prop, type Props, type Struct } from './struct';
+import { choice, flag, float, objects, vector, movable, type Place, type Prop, type Props, type Struct } from './struct';
 
 /** Changes to these reach the other objects of the family too */
 const shared = <T>(props: Props<T>, dataOf: (o: T, p: Place) => MetaBall | undefined): Props<T> =>
@@ -23,7 +23,7 @@ const shared = <T>(props: Props<T>, dataOf: (o: T, p: Place) => MetaBall | undef
   );
 
 export const metaballStructs = {
-  MetaBall: datablock<MetaBall>((b, name) => b.newMetaBall(name), {
+  MetaBall: movable<MetaBall>((b, name) => b.newMetaBall(name), {
     props: shared<MetaBall>({
       resolution: float('resolution', Math.fround(0.005), 10000),
       render_resolution: float('renderResolution', Math.fround(0.005), 10000),

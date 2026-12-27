@@ -1,5 +1,5 @@
 // A .blend file as bpy.data: the IDs bpy has kinds for, in the order of their names
-import { Action, Armature, Blend, Camera, Collection, Curve, f32v, Image, isWorkedOut, Lattice, Light, Material, Mesh, MetaBall, NodeGroup, Obj, Scene, SELECT_MODES, TextCurve, Texture, World, type ID } from './core';
+import { Action, Armature, Blend, Camera, Collection, Curve, f32v, Image, isWorkedOut, Lattice, Light, Material, Mesh, MetaBall, Movable, NodeGroup, Obj, Scene, SELECT_MODES, TextCurve, Texture, World, type ID } from './core';
 import { readAction, readAnimation } from './action';
 import { readArmature } from './armature';
 import { beyond, beyondMoves } from './beyond';
@@ -96,6 +96,7 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
   for (const [id, r] of [...of].sort(([a], [c]) => order(a) - order(c))) {
     if (id instanceof Scene) b.scenes.push(id);
     else b.place(id);
+    if (id instanceof Movable) id.animation = readAnimation(r.to('adt'), idOf);
     if (id instanceof Mesh) {
       for (const name of readMesh(r, id)) left.add(`${name} of the mesh ${id.name}`);
       id.materials = r.ids('mat').map((m) => materialOf(idOf(m)));
@@ -116,7 +117,7 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
     } else if (id instanceof Obj) readObject(r, id, idOf, left);
     else if (id instanceof Material || id instanceof World) {
       const tree = r.to('nodetree');
-      if (tree) Object.assign(id, readTree(tree, reading));
+      if (tree) Object.assign(id, readTree(tree, reading), { nodesName: nameOf(tree), nodeAnimation: readAnimation(tree.to('adt'), idOf) });
       if (id instanceof Material) {
         assign(id, MATERIAL, getProps([r], rnaPlaces('Material')));
         id.diffuseColor = ['r', 'g', 'b', 'a'].map((c) => r.num(c));

@@ -84,9 +84,20 @@ def base_of(name):
 numbers = [(name, p.identifier, p.type) for name in types if hasattr(bpy.types, name) for p in getattr(bpy.types, name).bl_rna.properties if p.type in ("FLOAT", "INT")]
 floats = {p for _, p, kind in numbers if kind == "FLOAT"}
 
+# The numbers and switches that take no keys, by the type that has them
+still = {}
+for name in [*types, *(n for n in dir(bpy.types) if n.endswith("Modifier"))]:
+    rna = getattr(getattr(bpy.types, name, None), "bl_rna", None)
+    if rna:
+        had = rna.base.properties if rna.base else {}
+        names = [p.identifier for p in rna.properties if p.type in ("FLOAT", "INT", "BOOLEAN") and not p.is_animatable and not p.is_readonly and p.identifier not in had]
+        if names:
+            still[name] = words(names)
+
 modifiers = bpy.types.Modifier.bl_rna.properties["type"].enum_items
 data = {
     "types": types,
+    "still": still,
     "floats": words(floats),
     "ints": words(f"{name}.{p}" for name, p, kind in numbers if kind == "INT" and p in floats),
     "classes": words(n for n in dir(bpy.types) if not INTERFACE.search(n) and base_of(n) in ("ID", "Modifier", "Constraint", "Light", "Texture", "NodeTree", "Curve")),

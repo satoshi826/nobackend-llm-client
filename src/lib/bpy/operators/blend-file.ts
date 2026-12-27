@@ -1,5 +1,6 @@
 // The session's side of .blend files: what reads and writes them (blend/) is a part of its own, there only in a run
 // that names such a file
+import { everyCurve, held } from '../animation';
 import type { Session } from '../api';
 import type { BlendPart, Opened, Origin } from '../blend/index';
 import { settled } from '../bones';
@@ -36,11 +37,16 @@ export function openBlendFile(s: Session, path: string, bytes: Uint8Array): void
 }
 /** The names of the pictures that lie beside the file just opened */
 export const picturesBeside = (s: Session): string[] => s.openBlend?.opened?.beside ?? [];
+/** What the file's keys move that this bpy has not */
+const unmoved = (s: Session): string[] => s.blend.animated.flatMap((o) => {
+  const paths = [...new Set(everyCurve(o).map((c) => c.path))].filter((path) => held(o, path)?.lacking);
+  return paths.length ? [`the movement of ${paths.join(', ')} of ${o.name}`] : [];
+});
 /** Takes those that were there, by these names, and tells the script what was not taken of the file */
 export function givePictures(s: Session, files: Map<string, Uint8Array>): void {
   const open = s.openBlend;
   if (!open?.opened) return;
-  open.left = [...open.left, ...open.opened.give(files)];
+  open.left = [...open.left, ...open.opened.give(files), ...unmoved(s)];
   delete open.opened;
   if (open.left.length) s.messages.push(`Warning: this bpy does not have, and so did not take from "${nameOf(open.path)}": ${named(open.left)}. Saving to a .blend keeps them in the file.`);
 }

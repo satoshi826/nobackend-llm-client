@@ -57,7 +57,7 @@ function ringOf(me: MeshData, v: number, faces: number[], near: number[]): { rin
 }
 
 /** The mesh beveled, and the vertex each new one was made of */
-export function bevelVertices(me: MeshData, picked: number[], asked: number, n: number, { percent, profile, clamp, material }: { percent: boolean; profile: number; clamp: boolean; material: number }): { mesh: MeshData; from: Map<number, number> } {
+export function bevelVertices(me: MeshData, picked: number[], asked: number, n: number, { percent, profile, clamp, material, editing }: { percent: boolean; profile: number; clamp: boolean; material: number; editing: boolean }): { mesh: MeshData; from: Map<number, number> } {
   const chosen = new Set(picked);
   const facesOf = new Map<number, number[]>();
   for (let f = 0; f < me.faceCount; f++) for (const v of me.faceVerts(f)) facesOf.set(v, [...(facesOf.get(v) ?? []), f]);
@@ -125,7 +125,7 @@ export function bevelVertices(me: MeshData, picked: number[], asked: number, n: 
       efaces.set(key, [...(efaces.get(key) ?? []), { f }]);
     });
   }
-  const order = me.uvLayers.length ? facesInOrder(me, efaces) : (a: number, b: number) => a - b;
+  const order = me.uvLayers.length ? facesInOrder(me, efaces, editing) : (a: number, b: number) => a - b;
   const half = Math.floor(n / 2);
   const patches: number[] = [];
   for (const r of rings.values()) {

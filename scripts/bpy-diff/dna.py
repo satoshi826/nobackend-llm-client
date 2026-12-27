@@ -1,4 +1,4 @@
-# Writes src/lib/bpy/blend/dna.json from Blender: the structs that .blend files are made of, what a new one of each holds, and which field each property of Blender's interface is kept in. All is measured:
+# Writes src/lib/bpy/blend/dna.json, and beside it node-menus.json with the choices of nodes' menus, from Blender: the structs that .blend files are made of, what a new one of each holds, and which field each property of Blender's interface is kept in. All is measured:
 # the description of the structs and the values are in a file Blender saves, and a property's field is the one whose
 # bytes change when it is set. Run: Blender -b --factory-startup --python scripts/bpy-diff/dna.py
 import ctypes
@@ -600,7 +600,7 @@ def choices(socket):
     return out
 
 
-node_table = {}
+node_table, node_menus = {}, {}
 for idname, n in nodes.items():
     block = node_blocks[idname]
     own = holds(dna, "bNode", block[4], 0)
@@ -617,7 +617,7 @@ for idname, n in nodes.items():
         row["props"] = mapped(idname, n, props, *memories)
     menus = {s.identifier: choices(s) for s in n.inputs if s.type == "MENU"}
     if menus:
-        row["menus"] = menus
+        node_menus[idname] = menus
     node_table[idname] = row
 
 ramp = nodes["ShaderNodeValToRGB"]
@@ -740,6 +740,9 @@ new, node_table = short(new), short(node_table)
 out = {"structs": structs, "version": bpy.app.version[0] * 100 + bpy.app.version[1], "new": new, "rna": rna, "nodes": node_table, "modifiers": modifier_table, "constraints": constraint_table, "sockets": socket_table, "cycles": cycles_table, "smooth": smooth_table}
 with open(OUT, "w") as f:
     json.dump(out, f, separators=(",", ":"))
+    f.write("\n")
+with open(os.path.join(os.path.dirname(OUT), "..", "node-menus.json"), "w") as f:
+    json.dump(node_menus, f, separators=(",", ":"))
     f.write("\n")
 print("FAILED", failed)
 print("dna.json", os.path.getsize(OUT))

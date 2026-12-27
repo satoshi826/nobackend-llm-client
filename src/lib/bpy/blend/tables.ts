@@ -83,12 +83,6 @@ const typed = (kind: (type: string) => Kind | undefined, table: object, numberOf
 export const modifierType = typed(modifierKind, DNA.modifiers, (k) => fieldsOf(k.data.modifier).type);
 export const constraintType = typed(constraintKind, DNA.constraints, (k) => k.own.type);
 
-/** The number of each choice of the menus a type of node has, by the identifiers of its inputs */
-export function menusOf(idname: string): Map<string, Map<string, number>> | undefined {
-  const { menus } = fieldsOf(fieldsOf(DNA.nodes)[idname]);
-  return menus === undefined ? undefined : new Map(Object.entries(fieldsOf(menus)).map(([id, all]) => [id, new Map(Object.entries(fieldsOf(all)).map(([k, n]) => [k, Number(n)]))]));
-}
-
 /** The numbers of the choices of Cycles' settings */
 export const cyclesChoices = (setting: string): Record<string, unknown> => fieldsOf(fieldsOf(DNA.cycles)[setting]);
 

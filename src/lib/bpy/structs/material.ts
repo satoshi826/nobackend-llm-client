@@ -4,6 +4,7 @@ import { at, f32, f32v } from '../math';
 import { missing, titled } from '../rna';
 import { writeExr } from '../pictures/write-exr';
 import { BpyError, Collection, COLORSPACES, copyInto, ID, Image, leadsTo, linkedInput, Material, NODE_TYPES, NodeGroup, nodesOf, numbered, Obj, ShaderNode, socketClass, unsupported, type GroupPanel, type GroupSocket, type NodeLink, type NodeTree, type RampStop, type SocketType, type SocketValue, toByte, type Surfaced, type Texture, type World } from '../scene';
+import { menuAt, menuOf, type Menu } from '../menus';
 import { textureAt } from '../texture';
 import { itemLists, NodeItemStruct, refit, zones } from './node-items';
 import { argument, ASSIGN, bool, decimal, enumOf, floats, fromBase64, int, mathValue, num, pointer, pyType, refOf, str, toBase64, vec3, type Ref } from '../values';
@@ -51,18 +52,18 @@ const plainType = (k: Pick<SocketType, 't'>): string => socketClass({ t: k.t });
 /** What a socket of an ID takes */
 const POINTED = { OBJECT: Obj, MATERIAL: Material, IMAGE: Image, COLLECTION: Collection };
 /** A value given to a socket, as the one it had is */
-export const socketValue = (k: SocketType, old: SocketValue, v: unknown, p: Place): SocketValue => {
+export const socketValue = (k: SocketType, old: SocketValue, v: unknown, p: Place, menu?: Menu): SocketValue => {
   if (old === null || old instanceof ID) {
     const [, kind] = Object.entries(POINTED).find(([t]) => t === k.t) ?? [];
     if (!kind) throw unsupported(`A value of a socket of the type ${plainType(k)}`, 'Leave it as it is.');
     return pointer<ID>(v, kind, titled(k.t), p.what);
   }
-  if (k.t === 'MENU') throw unsupported('A value of a menu socket', 'Leave it as it is.');
+  if (k.t === 'MENU') return enumOf(v, [...(menu?.keys() ?? [])], ASSIGN);
   return Array.isArray(old) ? floats(v, old.length, ASSIGN).map((x) => (k.t === 'RGBA' ? Math.max(0, x) : x)) : typeof old === 'boolean' ? bool(v, p.what, p.float) : typeof old === 'string' ? str(v, p.what) : k.t === 'INT' ? int(v, p.what, p.float) : f32(num(v, p.what));
 };
 /** A socket's value as Python has it */
-export const shownValue = (k: SocketType, v: SocketValue, p: Place): unknown =>
-  v === null || v instanceof ID ? p.s.id(v) : Array.isArray(v) ? p.bound(k.t === 'ROTATION' ? 'Euler' : v.length === 3 && k.t !== 'RGBA' ? 'Vector' : 'Floats', v) : k.t === 'INT' ? v : k.t === 'MENU' ? '' : typeof v === 'number' ? decimal(v) : v;
+export const shownValue = (k: SocketType, v: SocketValue, p: Place, menu?: Menu): unknown =>
+  v === null || v instanceof ID ? p.s.id(v) : Array.isArray(v) ? p.bound(k.t === 'ROTATION' ? 'Euler' : v.length === 3 && k.t !== 'RGBA' ? 'Vector' : 'Floats', v) : k.t === 'INT' ? v : k.t === 'MENU' ? (typeof v === 'string' && menu?.has(v) ? v : '') : typeof v === 'number' ? decimal(v) : v;
 
 /** A number kept between the least and the most a setting takes */
 const within = ({ min = -Infinity, max = Infinity }: { min?: number; max?: number }, v: number): number => Math.min(max, Math.max(min, v));
@@ -191,6 +192,15 @@ function takeOut(g: NodeGroup, x: GroupSocket | GroupPanel): void {
 }
 const NEW_SOCKET = (arg: string): string => `NodeTreeInterface.new_socket(): error with keyword argument "${arg}" - `;
 /** What every item of a group's interface has */
+/** The choices of a menu: of a node, or of what a group is given */
+const menuFor = (p: Place, n: ShaderNode, { t, id }: SocketType): Menu | undefined => {
+  const tree = t === 'MENU' ? treeOf(p, n) : undefined;
+  return tree && menuAt(tree, n, id);
+};
+const menuIn = (p: Place, s: GroupSocket): Menu | undefined => {
+  const group = s.t === 'MENU' ? groupOf(p, s) : undefined;
+  return group && menuOf(group, s.id);
+};
 const faceProps: Props<GroupSocket | GroupPanel> = {
   index: { get: (x, p) => groupOf(p, x)?.items().indexOf(x) ?? -1 },
   position: { get: (x, p) => groupOf(p, x)?.itemsIn(x.panel).indexOf(x) ?? -1 },
@@ -488,11 +498,11 @@ export const materialStructs = {
         get: (o, p) => {
           if (o.d === undefined) throw missing(`NodeTreeInterfaceSocket${plainType(o).slice(10)}`, p.name);
           // Of one with two numbers Blender shows three
-          return shownValue(o, Array.isArray(o.d) && o.d.length === 2 ? [...o.d, 0] : o.d, p);
+          return shownValue(o, Array.isArray(o.d) && o.d.length === 2 ? [...o.d, 0] : o.d, p, menuIn(p, o));
         },
         set: (o, v, p) => {
           if (o.d === undefined) throw missing(`NodeTreeInterfaceSocket${plainType(o).slice(10)}`, p.name);
-          o.d = Array.isArray(o.d) && o.d.length === 2 ? floats(v, 3, ASSIGN).slice(0, 2) : socketValue(o, o.d, v, p);
+          o.d = Array.isArray(o.d) && o.d.length === 2 ? floats(v, 3, ASSIGN).slice(0, 2) : socketValue(o, o.d, v, p, menuIn(p, o));
         }
       },
       // Limits of a slider in Blender's window: a script's own value may pass them
@@ -633,14 +643,14 @@ export const materialStructs = {
           if (k?.d === undefined) throw missing(socketType(k), p.name);
           const v = p.j === 1 ? o.outputValue(k.id) : o.inputs.get(k.id);
           if (v === undefined) throw missing(socketType(k), p.name);
-          return shownValue(k, v, p);
+          return shownValue(k, v, p, menuFor(p, o, k));
         },
         set: (o, v, p) => {
           const k = socket(o, p);
           if (!k) return;
           const old = p.j === 1 ? o.outputValue(k.id) : o.inputs.get(k.id);
           if (old === undefined) throw missing(socketType(k), p.name);
-          (p.j === 1 ? o.outputs : o.inputs).set(k.id, socketValue(k, old, v, p));
+          (p.j === 1 ? o.outputs : o.inputs).set(k.id, socketValue(k, old, v, p, menuFor(p, o, k)));
         }
       }
     }

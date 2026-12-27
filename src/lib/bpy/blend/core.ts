@@ -12,6 +12,7 @@ export { FMODIFIER_RNA } from '../fmodifiers';
 export { readImage } from '../image-file';
 export { at, f32v, invert, mul, transformPoint, type Mat4, type Vec3 } from '../math';
 export { edgeKey, MeshData, type VertexGroup } from '../mesh';
+export { menuAt, menuOf, nameIn } from '../menus';
 export { isSmoothByAngle, MODIFIER_RNA, NODES } from '../modifiers';
 export { hookMatrix, hookVertices } from '../mod-hook';
 export { stripEnd } from '../nla';

@@ -1,9 +1,12 @@
 // The choices of menu sockets: bpy has their names, a file has numbers. A menu of a group has the choices of the node it leads to
-import { NodeGroup, type NodeTree, type ShaderNode } from './core';
-import { menusOf } from './tables';
+import MENUS from './node-menus.json';
+import { NodeGroup, type NodeTree, type ShaderNode } from './scene';
+
+/** The number of each choice of the menus a type of node has, by the identifiers of its inputs (scripts/bpy-diff/dna.py) */
+const OF_NODES: Record<string, Record<string, Record<string, number>> | undefined> = MENUS;
 
 /** The number of each choice */
-type Menu = ReadonlyMap<string, number>;
+export type Menu = ReadonlyMap<string, number>;
 
 /** Those of an input of a node. seen: the sockets that led here */
 export function menuAt(tree: NodeTree, node: ShaderNode, id: string, seen = new Set<unknown>()): Menu | undefined {
@@ -16,7 +19,8 @@ export function menuAt(tree: NodeTree, node: ShaderNode, id: string, seen = new 
   if (shown instanceof NodeGroup) return menuOf(shown, id, seen);
   // A Menu Switch has an input for each
   if (node.idname === 'GeometryNodeMenuSwitch' && id === 'Menu') return new Map(node.kind.inputs.flatMap((s): [string, number][] => (/^Item_\d+$/.test(s.id) ? [[s.n, Number(s.id.slice(5))]] : [])));
-  return menusOf(node.idname)?.get(id);
+  const own = OF_NODES[node.idname]?.[id];
+  return own && new Map(Object.entries(own));
 }
 /** Those of what a group is given */
 export function menuOf(group: NodeGroup, id: string, seen = new Set<unknown>()): Menu | undefined {

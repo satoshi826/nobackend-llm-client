@@ -1,7 +1,6 @@
 // The trees of nodes that materials, worlds and lights have, and the groups of shader and geometry nodes
 import { writeAnimation } from './action';
-import { holderOf, ID, Image, itemKind, Material, newItem, NODE_TYPES, NodeGroup, nodesOf, ShaderNode, socketClass, World, type GroupSocket, type NodeItems, type NodeLink, type NodeTree, type Sockets, type SocketType, type SocketValue, typesOf } from './core';
-import { menuAt, menuOf, nameIn } from './menus';
+import { menuAt, menuOf, nameIn, holderOf, ID, Image, itemKind, Material, newItem, NODE_TYPES, NodeGroup, nodesOf, ShaderNode, socketClass, World, type GroupSocket, type NodeItems, type NodeLink, type NodeTree, type Sockets, type SocketType, type SocketValue, typesOf } from './core';
 import { isFields, type Fields, type Rec } from './rec';
 import { getProps, nodeKind, rnaPlaces, setProps, socketKind, socketType } from './tables';
 import type { BlendWriter } from './writer';
@@ -115,7 +114,7 @@ function treeOf(w: BlendWriter, tree: NodeTree, where: string, left: Set<string>
         const v = side === 'in' ? n.inputs.get(s.id) : n.outputValue(s.id);
         return {
           identifier: s.id, name: s.n, type: socketKind(idname).type, idname, flag: SOCKET.plain | (n.isOn(s) ? 0 : SOCKET.unavailable) | (s.many ? SOCKET.many : 0), limit: side === 'in' ? 1 : SOCKET.manyLinks, in_out: side === 'in' ? SOCKET.input : SOCKET.output,
-          default_value: valueOf(w, idname, s.t !== 'MENU' ? v : side === 'out' ? NO_CHOICE : typeof v === 'string' ? menuAt(tree, n, s.id)?.get(v) : v), ...(side === 'in' && { link: linkTo.get(key(n, side, s.id)) ?? 0n })
+          default_value: valueOf(w, idname, s.t !== 'MENU' ? v : side === 'out' ? NO_CHOICE : typeof v === 'string' ? (menuAt(tree, n, s.id)?.get(v) ?? NO_CHOICE) : v), ...(side === 'in' && { link: linkTo.get(key(n, side, s.id)) ?? 0n })
         };
       }), places);
     };

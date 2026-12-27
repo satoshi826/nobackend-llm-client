@@ -56,7 +56,9 @@ for mode in ("NONE", "BONE_ORIGINAL", "FIT_CURVE"):
     chain(LINE, y_scale_mode=mode)
     chain(BENT, bend=0.4, y_scale_mode=mode, scales=[(1, (1, 1.5, 1))])
     for kind in ("POLY", "BEZIER", "NURBS"):
-        chain(WIDE, kind, True, 6, 0.2, y_scale_mode=mode, scales=[(1, (1, 1.3, 1))], shift=(0.2, 0.1, 0))
+        # Past the end of a closed POLY curve Blender gives another pose each time it opens the file
+        if kind != "POLY" or mode == "FIT_CURVE":
+            chain(WIDE, kind, True, 6, 0.2, y_scale_mode=mode, scales=[(1, (1, 1.3, 1))], shift=(0.2, 0.1, 0))
         chain(WIDE, kind, False, 6, 0.2, y_scale_mode=mode, use_chain_offset=True, poses=[(4, (0.3, 0, 0.2))])
 chain(LINE, poses=[(1, (0.5, 0, 0)), (3, (0, 0.4, 0.3))])
 chain(LINE, influence=0.5)

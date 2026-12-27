@@ -315,7 +315,8 @@ function Chart({ s, split, entries }: { s: UsageSummary; split: UsageSplit; entr
                       class={cx('flex flex-col-reverse overflow-hidden rounded-t-[4px] transition-opacity', max > 0 && v / max >= 0.08 && 'gap-[2px]', active !== null && active !== i && 'opacity-40')}
                       style={{ height: max > 0 && v > 0 ? `max(2px, ${(v / max) * 100}%)` : '0' }}
                     >
-                      {segments(x.by[split], entries, metric).map((g) => (g.value > 0 ? <div key={g.key} style={{ flexGrow: g.value, flexBasis: 0, background: g.color }} /> : null))}
+                      {/* As shares: grows that come to less than 1 (a cost under $1) would leave the rest of the bar empty */}
+                      {segments(x.by[split], entries, metric).map((g) => (g.value > 0 ? <div key={g.key} style={{ flexGrow: g.value / v, flexBasis: 0, background: g.color }} /> : null))}
                     </div>
                   </div>
                 );

@@ -1,5 +1,6 @@
 // Objects with their modifiers and constraints
 import { Armature, carries, CONSTRAINT_RNA, Curve, defaultSettings, hookMatrix, hookVertices, isObjectData, Material, Mesh, MetaBall, MODIFIER_RNA, NODES, Obj, isSmoothByAngle, type Constraint, type ConstraintTarget, type ID, type Modifier, type ObjectType, type PropRna } from './core';
+import { readBind, writeBind } from './binds';
 import { columns, fromColumns, readPose, three, writePose } from './armature';
 import { LIGHT_SEEN } from './beyond';
 import type { Fields, Rec } from './rec';
@@ -61,6 +62,7 @@ function writeModifier(w: BlendWriter, m: Modifier, uid: number, left: Set<strin
     const which = Int32Array.from(hookVertices(m.settings.get('vertex_indices')));
     rec.set({ parentinv: columns(hookMatrix(m.settings.get('matrix_inverse'))), indexar: w.raw(which), totindex: which.length });
   }
+  writeBind(w, rec, m.settings.get('bound'));
   return named(rec, m, uid);
 }
 function named(rec: Rec, m: Modifier, uid: number): Rec {
@@ -171,6 +173,9 @@ function readModifier(m: Rec, idOf: (r: Rec | undefined) => ID | null, left: Set
     const which = m.raw('indexar');
     settings.set('vertex_indices', [...new Int32Array(which.slice(0, which.length & ~3).buffer)].slice(0, m.num('totindex')));
   }
+  const { bound, told } = readBind(type, m);
+  if (bound) settings.set('bound', bound);
+  if (told) left.add(`${told} of the modifier ${common.name} of ${o.name}`);
   return [{ ...common, type, settings }];
 }
 function readConstraint(c: Rec, bone: number | undefined, idOf: (r: Rec | undefined) => ID | null, left: Set<string>, o: Obj): Constraint[] {

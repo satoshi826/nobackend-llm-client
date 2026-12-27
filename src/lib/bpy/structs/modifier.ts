@@ -48,6 +48,7 @@ export function modifierProps(type: string): Props<Modifier> {
         if (type === 'SIMPLE_DEFORM' && (k === 'angle' || k === 'factor')) o.settings.set(k === 'angle' ? 'factor' : 'angle', o.settings.get(k));
         // And Bevel one for its width and its percentage
         if (type === 'BEVEL' && (k === 'width' || k === 'width_pct')) o.settings.set(k === 'width' ? 'width_pct' : 'width', o.settings.get(k));
+        if (type === 'CORRECTIVE_SMOOTH' && k === 'rest_source' && v !== 'BIND') o.settings.delete('bound');
         // A hook's new target holds the mesh where it is
         if (type === 'HOOK' && (k === 'object' || k === 'subtarget')) {
           const owner = p.s.blend.objects.find((x) => x.modifiers.includes(o));
@@ -57,6 +58,8 @@ export function modifierProps(type: string): Props<Modifier> {
     };
   }
   if (type === 'HOOK') Object.assign(props, HOOK_PROPS);
+  const isBound = { CORRECTIVE_SMOOTH: 'is_bind', SURFACE_DEFORM: 'is_bound', MESH_DEFORM: 'is_bound' }[type];
+  if (isBound) props[isBound] = { get: (o) => o.settings.has('bound') };
   if (type === 'DATA_TRANSFER') Object.assign(props, LAYER_PROPS);
   return props;
 }

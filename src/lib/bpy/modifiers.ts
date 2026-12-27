@@ -16,6 +16,7 @@ import { evalNotes } from './eval-notes';
 import { det3, invert, mul } from './math';
 import { BpyError, copyInto, Curve, ID, Lattice, Mesh as MeshID, numbered, unsupported, type Material, type Mesh, type Modifier, type Obj } from './scene';
 import { isBlenderModifier } from './rna';
+import { meshDeform, surfaceDeform } from './mod-bound';
 import { mask } from './mod-mask';
 import { mirror } from './mod-mirror';
 import { curveModifier } from './mod-curve';
@@ -150,13 +151,15 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['WARP', { fixed: {}, whole: true, apply: warp }],
   ['WAVE', { fixed: {}, whole: true, apply: wave }],
   ['LAPLACIANSMOOTH', { fixed: {}, whole: true, apply: laplacianSmooth }],
-  ['CORRECTIVE_SMOOTH', { fixed: { rest_source: 'Use ORCO: the rest is the mesh without its modifiers and shape keys.' }, whole: true, apply: correctiveSmooth }],
+  ['CORRECTIVE_SMOOTH', { fixed: {}, whole: true, apply: correctiveSmooth }],
   ['LATTICE', { fixed: {}, whole: true, apply: latticeModifier }],
   ['MULTIRES', { fixed: { use_custom_normals: 'Leave it off.' }, apply: multires }],
   ['VERTEX_WEIGHT_EDIT', { fixed: { mask_texture: 'Mask with mask_vertex_group.' }, whole: true, apply: weightEdit }],
   ['VERTEX_WEIGHT_MIX', { fixed: { mask_texture: 'Mask with mask_vertex_group.' }, whole: true, apply: weightMix }],
   ['VERTEX_WEIGHT_PROXIMITY', { fixed: { mask_texture: 'Mask with mask_vertex_group.' }, whole: true, apply: weightProximity }],
   ['DATA_TRANSFER', { fixed: { use_edge_data: 'Leave it off, and mark the edges of the mesh itself.', use_poly_data: 'Leave it off, and shade the faces of the mesh itself.', islands_precision: 'Leave it 0.', ray_radius: 'Leave it 0.' }, whole: true, apply: dataTransfer }],
+  ['SURFACE_DEFORM', { fixed: {}, whole: true, apply: surfaceDeform }],
+  ['MESH_DEFORM', { fixed: { use_dynamic_bind: 'Leave it off.' }, whole: true, apply: meshDeform }],
   ['UV_WARP', { fixed: {}, whole: true, apply: uvWarp }],
   ['BUILD', { fixed: { use_random_order: 'Leave it off: the faces come in the order of the mesh.' }, apply: build }],
   ['NORMAL_EDIT', { fixed: {}, whole: true, apply: normalEdit }]
@@ -168,7 +171,7 @@ export const MODIFIER_NAMES: Record<string, string> = {
   DECIMATE: 'Decimate', DISPLACE: 'Displace', SCREW: 'Screw', SIMPLE_DEFORM: 'SimpleDeform', SKIN: 'Skin', TRIANGULATE: 'Triangulate', WELD: 'Weld', WIREFRAME: 'Wireframe',
   CAST: 'Cast', CURVE: 'Curve', LATTICE: 'Lattice', SMOOTH: 'Smooth', EDGE_SPLIT: 'EdgeSplit', ARMATURE: 'Armature', NODES: 'GeometryNodes', WEIGHTED_NORMAL: 'WeightedNormal',
   MASK: 'Mask', HOOK: 'Hook', WARP: 'Warp', WAVE: 'Wave', LAPLACIANSMOOTH: 'LaplacianSmooth', CORRECTIVE_SMOOTH: 'CorrectiveSmooth', DATA_TRANSFER: 'DataTransfer', NORMAL_EDIT: 'NormalEdit', UV_WARP: 'UVWarp',
-  BUILD: 'Build', VERTEX_WEIGHT_EDIT: 'VertexWeightEdit', VERTEX_WEIGHT_MIX: 'VertexWeightMix', VERTEX_WEIGHT_PROXIMITY: 'VertexWeightProximity', OCEAN: 'Ocean', MULTIRES: 'Multires'
+  BUILD: 'Build', VERTEX_WEIGHT_EDIT: 'VertexWeightEdit', VERTEX_WEIGHT_MIX: 'VertexWeightMix', VERTEX_WEIGHT_PROXIMITY: 'VertexWeightProximity', SURFACE_DEFORM: 'SurfaceDeform', MESH_DEFORM: 'MeshDeform', OCEAN: 'Ocean', MULTIRES: 'Multires'
 };
 
 export function newModifier(o: Obj, name: string, type: string): Modifier {
@@ -188,7 +191,7 @@ const MESH_FIRST = new Set(['HOOK', 'MULTIRES']);
 const MOVERS = new Set([...MOVES, 'CORRECTIVE_SMOOTH', 'DISPLACE', 'LAPLACIANDEFORM', 'LAPLACIANSMOOTH', 'MESH_CACHE', 'MESH_DEFORM', 'SMOOTH', 'SURFACE_DEFORM']);
 /** Smooth by Angle stays last: others go in before it */
 export function addModifier(o: Obj, name: string, type: string): Modifier {
-  const n = numbered(name, (x) => o.modifiers.some((m) => m.name === x));
+  const n = numbered(name || (MODIFIER_NAMES[type] ?? type), (x) => o.modifiers.some((m) => m.name === x));
   const mod: Modifier = { name: n, type, showViewport: true, showRender: true, onSpline: false, settings: defaultSettings(MODIFIER_RNA[type]) };
   if (type === 'SKIN' && o.data instanceof MeshID) o.data.data.skin ??= Array.from({ length: o.data.data.vertCount }, (_, v) => ({ radius: [0.25, 0.25], root: v === 0 }));
   const made = MESH_FIRST.has(type) ? o.modifiers.findIndex((m) => !MOVERS.has(m.type)) : -1;
@@ -318,6 +321,11 @@ export function evaluatedLattice(o: Obj, lt: Lattice, busy: Set<Obj>): MeshData 
   const points = lt.data.copy();
   lt.points.forEach((p, i) => points.setVert(i, p.coDeform));
   return evaluated(o, points, true, busy);
+}
+/** The mesh one of an object's modifiers gets */
+export function givenTo(o: Obj, me: Mesh, mod: Modifier): MeshData {
+  const ctx = evalContext(o);
+  return o.modifiers.slice(0, o.modifiers.indexOf(mod)).reduce((data, m) => (m.showViewport ? attempted(data, m, o, ctx) : data), shaped(me.data));
 }
 /** What an object with a surface of its own shows */
 export const evaluatedSurface = (o: Obj, d: Mesh | Curve, posed = true): MeshData => (d instanceof Curve ? evaluatedCurve(o, d) : evaluatedMesh(o, d, posed));

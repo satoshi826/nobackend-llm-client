@@ -97,6 +97,29 @@ bpy.ops.mesh.primitive_cylinder_add(vertices=12, location=(0, 6, 0))
 C.object.name = "Drum"
 bpy.ops.object.shade_auto_smooth(angle=0.4)
 
+# Bound to others, which have moved since
+bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8, location=(6, 6, 0))
+body = C.object
+body.name = "Body"
+bpy.ops.mesh.primitive_cone_add(vertices=9, radius1=1.4, radius2=0.8, depth=1, location=(6, 6, 0))
+skirt = C.object
+skirt.name = "Skirt"
+skirt.modifiers.new("Follow", "SURFACE_DEFORM").target = body
+bpy.ops.object.surfacedeform_bind(modifier="Follow")
+bpy.ops.mesh.primitive_cube_add(size=3.2, location=(6, 6, 0))
+crate = C.object
+crate.name = "Crate"
+C.view_layer.objects.active = body
+body.modifiers.new("In", "MESH_DEFORM").object = crate
+bpy.ops.object.meshdeform_bind(modifier="In")
+crate.data.vertices[7].co *= 1.4
+soft = skirt.modifiers.new("Soft", "CORRECTIVE_SMOOTH")
+soft.rest_source = "BIND"
+C.view_layer.objects.active = skirt
+bpy.ops.object.correctivesmooth_bind(modifier="Soft")
+crate.data.vertices[0].co *= 0.7
+assert all(m.is_bound for m in (skirt.modifiers["Follow"], body.modifiers["In"])) and soft.is_bind
+
 C.scene.view_layers.new("Second")
 C.scene.eevee.taa_render_samples = 11
 C.collection.objects.link(D.objects.new("Cage", D.lattices.new("Cage")))

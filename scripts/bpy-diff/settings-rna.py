@@ -7,7 +7,7 @@ import bpy
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "lib", "bpy")
 MODIFIERS = """MIRROR ARRAY SOLIDIFY SUBSURF BEVEL BOOLEAN TRIANGULATE WELD DISPLACE SCREW SIMPLE_DEFORM WIREFRAME SMOOTH CAST EDGE_SPLIT WEIGHTED_NORMAL DECIMATE REMESH SKIN SHRINKWRAP
-LATTICE CURVE ARMATURE MASK HOOK WARP WAVE LAPLACIANSMOOTH CORRECTIVE_SMOOTH DATA_TRANSFER NORMAL_EDIT UV_WARP BUILD VERTEX_WEIGHT_EDIT VERTEX_WEIGHT_MIX VERTEX_WEIGHT_PROXIMITY OCEAN MULTIRES""".split()
+LATTICE CURVE ARMATURE MASK HOOK WARP WAVE LAPLACIANSMOOTH CORRECTIVE_SMOOTH DATA_TRANSFER NORMAL_EDIT UV_WARP BUILD VERTEX_WEIGHT_EDIT VERTEX_WEIGHT_MIX VERTEX_WEIGHT_PROXIMITY OCEAN MULTIRES SURFACE_DEFORM MESH_DEFORM""".split()
 CONSTRAINTS = """IK COPY_LOCATION COPY_ROTATION COPY_SCALE COPY_TRANSFORMS LIMIT_LOCATION LIMIT_ROTATION LIMIT_SCALE DAMPED_TRACK TRACK_TO LOCKED_TRACK STRETCH_TO CHILD_OF
 FOLLOW_PATH FLOOR LIMIT_DISTANCE MAINTAIN_VOLUME PIVOT SHRINKWRAP TRANSFORM CLAMP_TO SPLINE_IK ACTION ARMATURE""".split()
 # Those of F-curves
@@ -27,7 +27,8 @@ def settings(holder, base):
             continue
         if kind == "ptr" and p.fixed_type.identifier not in IDS:
             continue
-        value = getattr(holder, p.identifier)
+        # A path is one of the machine this runs on
+        value = "" if p.subtype in ("FILE_PATH", "DIR_PATH") else getattr(holder, p.identifier)
         if getattr(p, "is_array", False):
             # A matrix is no setting of its own
             if len(p.array_dimensions) > 1 and p.array_dimensions[1]:

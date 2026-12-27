@@ -1331,6 +1331,27 @@ bpy.ops.wm.read_factory_settings()`);
     expect(r).toEqual([none, ['Up'], [[[0, 0.25]], [[0, 0.25]], [[0, 0.75]], [[0, 0.75]]], none, ['Up'], [[], [], [[0, 1]], [[0, 1]]]]);
   });
 
+  test('Corrective Smooth can be bound to the mesh as it is, and let go of again', () => {
+    const r = run(`import bpy
+o = bpy.context.object
+twist = o.modifiers.new("", "SIMPLE_DEFORM")
+twist.angle = 1
+soft = o.modifiers.new("", "CORRECTIVE_SMOOTH")
+soft.rest_source = "BIND"
+def places():
+    return [round(x, 4) for v in o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices for x in v.co]
+twisted = places()
+bpy.ops.object.correctivesmooth_bind(modifier=soft.name)
+bound = soft.is_bind
+result = [soft.name, twist.name, bound, places() == twisted]
+twist.angle = 0
+result.append(places() == twisted)
+bpy.ops.object.correctivesmooth_bind(modifier=soft.name)
+result += [soft.is_bind, places() == [round(x, 4) for v in o.data.vertices for x in v.co]]
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual(['CorrectiveSmooth', 'SimpleDeform', true, true, false, false, true]);
+  });
+
   test('a text has its own fonts, looks per character, boxes and a curve it follows, laid out as in Blender', () => {
     fsOf(py).writeFile('/tmp/inter.otf', interFont);
     const r = run(`import bpy

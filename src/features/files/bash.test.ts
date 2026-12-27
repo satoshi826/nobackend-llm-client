@@ -988,6 +988,9 @@ describe("bash on the skills feature's own folders", () => {
     expect(await out(c, 'cat /skills/game-master/SKILL.md')).toMatch(/No such file or directory/);
     const read = contributedTools({ conv: c, history: [], model, messageId: '' }).find((x) => x.name === 'read_file')!;
     expect(() => read.prepare({ path: '/skills/game-master/SKILL.md' })).toThrow(/game-master.*: skill-creator, 3d, pdf-filler$/);
+    const edit = contributedTools({ conv: c, history: [], model, messageId: '' }).find((x) => x.name === 'edit_file')!;
+    const change = { path: '/skills/game-master/SKILL.md', old_string: 'Roll.', new_string: 'Roll twice.' };
+    await expect(async () => edit.execute(edit.prepare(change), ctx)).rejects.toThrow(/game-master.*: skill-creator, 3d, pdf-filler$/);
     const picked: MessageRecord[] = [{ id: 'm', conversationId: 'c', parentId: null, role: 'user', createdAt: 1, status: 'done', parts: [{ type: 'text', text: 'Play' }], skills: [{ name: 'game-master', body: 'Roll.' }] }];
     expect(await out(c, 'ls /skills', picked)).toMatch(/game-master/);
     expect(await out(c, 'cat /skills/game-master/SKILL.md', picked)).toMatch(/Roll\./);

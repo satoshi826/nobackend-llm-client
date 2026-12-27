@@ -139,7 +139,10 @@ export function toolContext(deps: FileToolDeps, scale = 1) {
 
   /** A file the model may use for an operation, by its path (also relative with the folder's name in front), else why not */
   async function find(raw: string, op: FileOp): Promise<Found> {
-    return found(where(raw, op), raw);
+    const w = where(raw, op);
+    // Where a file must be, a skill the model is not told of is refused as for a read (only a write of a whole file makes one)
+    if (w.store === 'skill' && !deps.skills.list().some((s) => s.name === w.skill)) where(raw, 'read');
+    return found(w, raw);
   }
 
   /** The file a path resolved to names, else why there is none */

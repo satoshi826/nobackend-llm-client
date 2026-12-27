@@ -213,7 +213,11 @@ function limit(g: Grid, r: Rules, c = NO_CREASES, levels = 0): number[][] {
     const whole = hold.ends.filter((e) => e.sharp >= SHARPEST);
     const rule = whole.length === 1 && sharps.length > 1 ? 'corner' : ruleOf({ ends: whole, own: hold.own >= SHARPEST ? hold.own : 0 });
     if (rule === 'corner') return p;
-    if (rule === 'crease') return comb([[1 / 6, pt(g.values, whole[0]?.to ?? v)], [4 / 6, p], [1 / 6, pt(g.values, whole[1]?.to ?? v)]]);
+    if (rule === 'crease') {
+      // OpenSubdiv leaves the corner of an open mesh where it is after as many levels as the quality says
+      const way = fs.length === 1 && es.length === 2 ? 1 - 4 ** -levels : 1;
+      return comb([[way / 6, pt(g.values, whole[0]?.to ?? v)], [1 - way / 3, p], [way / 6, pt(g.values, whole[1]?.to ?? v)]]);
+    }
     const k = es.length;
     const d = k * (k + 5);
     return comb([[(k * k) / d, p], ...es.map((e): [number, number[]] => [4 / d, pt(g.values, e.a === v ? e.b : e.a)]), ...fs.map((f): [number, number[]] => [1 / d, pt(g.values, at(f, (f.indexOf(v) + 2) % 4))])]);
@@ -225,7 +229,17 @@ function creasesOf(me: MeshData, { attributes }: MeshData): Creases {
   const edges = new Map<number, number>();
   me.crease.forEach((c, e) => c > 0 && edges.set(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), sharpness(c)));
   const own = attributes.find((a) => a.name === CREASE_VERT && a.type === 'FLOAT' && a.domain === 'POINT');
-  return { edges, points: new Map((own?.v ?? []).flatMap((c, v): [number, number][] => (c > 0 ? [[v, sharpness(c)]] : []))) };
+  const points = new Map((own?.v ?? []).flatMap((c, v): [number, number][] => (c > 0 ? [[v, sharpness(c)]] : [])));
+  // A vertex with only two edges is as sharp as the less sharp of them
+  if (edges.size) {
+    const ofVert = Array.from({ length: me.vertCount }, (): number[] => []);
+    me.edges.forEach((v, i) => ofVert[v]?.push(edges.get(edgeKey(at(me.edges, i - (i % 2)), at(me.edges, i - (i % 2) + 1))) ?? 0));
+    ofVert.forEach((s, v) => {
+      const least = Math.min(...s);
+      if (s.length === 2 && least > (points.get(v) ?? 0)) points.set(v, least);
+    });
+  }
+  return { edges, points };
 }
 
 /** The UV points of a mesh, one per vertex and UV, shared by the corners that have both, and the creases between them */
@@ -263,29 +277,42 @@ function uvGrid(me: MeshData, uv: ArrayLike<number>, c: Creases): { grid: Grid; 
   return { grid: { faces, values }, creases };
 }
 
-export function subsurf(me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, given: MeshData): MeshData {
-  const levels = Math.round(s.num('levels'));
+export const subsurf = (me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, given: MeshData): MeshData =>
+  subdivided(me, { levels: Math.round(s.num('levels')), simple: s.str('subdivision_type') === 'SIMPLE', uvSmooth: s.str('uv_smooth'), boundarySmooth: s.str('boundary_smooth'), useLimit: s.bool('use_limit_surface'), quality: Math.round(s.num('quality')), useCreases: s.bool('use_creases') }, given);
+
+/** The modifier's settings, with their words */
+export interface Subdivision {
+  levels: number;
+  simple: boolean;
+  uvSmooth: string;
+  boundarySmooth: string;
+  useLimit: boolean;
+  quality: number;
+  useCreases: boolean;
+}
+
+/** given: the mesh that has the vertices' creases */
+export function subdivided(me: MeshData, s: Subdivision, given: MeshData): MeshData {
+  const { levels, simple, uvSmooth } = s;
   if (levels <= 0 || !me.faceCount) return me;
-  const simple = s.str('subdivision_type') === 'SIMPLE';
-  const uvSmooth = s.str('uv_smooth');
   if (!simple && uvSmooth !== 'PRESERVE_BOUNDARIES' && uvSmooth !== 'NONE' && me.uvLayers.some((l) => !isCarried(l.name))) throw unsupported(`SubsurfModifier.uv_smooth '${uvSmooth}'`, 'Use PRESERVE_BOUNDARIES or NONE.');
-  const useLimit = s.bool('use_limit_surface') && !simple;
-  const pos: Rules = { linear: simple, linearBorder: false, keepCorners: s.str('boundary_smooth') === 'PRESERVE_CORNERS' };
+  const useLimit = s.useLimit && !simple;
+  const pos: Rules = { linear: simple, linearBorder: false, keepCorners: s.boundarySmooth === 'PRESERVE_CORNERS' };
   // Colors and vertex groups are carried as UV maps are, and never smoothed
   const uvRules = me.uvLayers.map((l): Rules => ({ linear: simple || uvSmooth === 'NONE' || isCarried(l.name), linearBorder: true, keepCorners: true }));
-  // A corner of an open mesh (a vertex of one face) smoothed and moved to the limit: OpenSubdiv evaluates it from its
-  // patches, which this does not reproduce
-  if (useLimit && !pos.keepCorners) {
+  // Past the quality, a corner of an open mesh (a vertex of one face) smoothed and moved to the limit is evaluated from
+  // OpenSubdiv's patches, which this does not reproduce
+  if (useLimit && !pos.keepCorners && levels > s.quality) {
     const faces = Array.from({ length: me.vertCount }, () => 0);
     for (const v of me.loopVert) faces[v] = at(faces, v) + 1;
     const edges = Array.from({ length: me.vertCount }, () => 0);
     for (const v of me.edges) edges[v] = at(edges, v) + 1;
-    if (faces.some((n, v) => n === 1 && at(edges, v) === 2)) throw unsupported("Subdivision on the limit surface with boundary_smooth 'ALL' at a corner of an open mesh (a vertex on one face only)", "Set boundary_smooth to 'PRESERVE_CORNERS', or use_limit_surface to False.");
+    if (faces.some((n, v) => n === 1 && at(edges, v) === 2)) throw unsupported("Subdivision on the limit surface to more levels than its quality, with boundary_smooth 'ALL', at a corner of an open mesh (a vertex on one face only)", "Raise quality to the levels, set boundary_smooth to 'PRESERVE_CORNERS', or use_limit_surface to False.");
   }
   let g: Grid = { faces: Array.from({ length: me.faceCount }, (_, f) => me.faceVerts(f)), values: Array.from({ length: me.vertCount }, (_, v) => me.vert(v)) };
   // On the limit surface a crease that is not wholly sharp counts for nothing past the quality
-  const quality = useLimit ? Math.round(s.num('quality')) : Infinity;
-  let creases = s.bool('use_creases') ? creasesOf(me, given) : NO_CREASES;
+  const quality = useLimit ? s.quality : Infinity;
+  let creases = s.useCreases ? creasesOf(me, given) : NO_CREASES;
   let uvs = me.uvLayers.map((l) => uvGrid(me, l.uv, creases));
   // Which original face each face comes from
   let origin = Array.from({ length: me.faceCount }, (_, f) => f);

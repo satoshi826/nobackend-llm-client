@@ -101,10 +101,12 @@ const webkitNoise = (m: ConsoleMessage) => {
  * What WebKit logs, as an error, of a Blob's bytes being read (arrayBuffer, stream) when their page goes away: the app
  * copies a changed conversation as its page is hidden, and a reload cuts that off (what is not copied yet is, at the
  * next start). Bytes that cannot be read, a blob: URL that is gone and a fetch refused are each told in other words.
- * So is the look for a new release (version.json), which the next start makes again. Playwright takes what WebKit says,
- * "Cannot load blob:http://…", apart at its first colon
+ * So is the look for a new release (version.json), which the next start makes again, and a write to a cache (the mark a
+ * start leaves in one), whose rejection the app takes: one it does not is an "Unhandled Promise Rejection". Playwright
+ * takes what WebKit says, "Cannot load blob:http://…", apart at its first colon
  */
-const webkitCutRead = (e: Error) =>
+const webkitCutOff = (e: Error) =>
+  (e.name === 'Cache API operation failed' && e.message === 'Context is stopped') ||
   e.message.endsWith(' due to access control checks.') && (e.name === 'Cannot load blob' || (e.name === 'Fetch API cannot load http' && /^\/localhost:\d+\/version\.json /.test(e.message)));
 function markScreenshots(page: Page) {
   const s = { taking: 0, ended: 0 };
@@ -274,7 +276,7 @@ async function watch(context: BrowserContext, problems: Set<string>, allowed: Se
     if (m.type() === 'error' && !(o.browser === webkit && webkitNoise(m)) && ![...EXPECTED, ...expected].some((x) => m.text().includes(x))) problems.add(`console error${m.location().url ? ` in ${m.location().url}` : ''}: ${m.text()}`);
   });
   context.on('weberror', (e) => {
-    if (!(o.browser === webkit && webkitCutRead(e.error())) && !expected.some((x) => e.error().message.includes(x))) problems.add(`uncaught: ${e.error().message}`);
+    if (!(o.browser === webkit && webkitCutOff(e.error())) && !expected.some((x) => e.error().message.includes(x))) problems.add(`uncaught: ${e.error().message}`);
   });
   await context.addInitScript(() =>
     document.addEventListener('securitypolicyviolation', (e) =>

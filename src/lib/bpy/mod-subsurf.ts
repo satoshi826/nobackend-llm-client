@@ -2,7 +2,7 @@
 // quads, the last moved to the limit surface; UVs refined on their own islands, linear along island borders
 import { CREASE_VERT } from './attributes';
 import { isCarried, UvLayer } from './columns';
-import { at } from './math';
+import { at, f32 } from './math';
 import { edgeEnds, edgeKey, MeshData, type EdgeMark } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import type { Obj } from './scene';
@@ -333,18 +333,33 @@ function creasesOf(me: MeshData, { attributes }: MeshData): Creases {
   return { edges, points: new Map((own?.v ?? []).flatMap((c, v): [number, number][] => (c > 0 ? [[v, sharpness(c)]] : []))) };
 }
 
-/** The UV points of a mesh, one per vertex and UV, shared by the corners that have both, and the creases between them */
+/** Whether a face shows the back of the texture: its corners run the other way round there */
+function turnedOver(uv: ArrayLike<number>, start: number, n: number): boolean {
+  let area = 0;
+  for (let i = 0; i < n; i++) {
+    const [a, b] = [(start + i) * 2, (start + ((i + 1) % n)) * 2];
+    area = f32(area + f32(f32(at(uv, a) * at(uv, b + 1)) - f32(at(uv, a + 1) * at(uv, b))));
+  }
+  return area < 0;
+}
+
+/**
+ * The UV points of a mesh, one per vertex and UV, shared by the corners that have both, and the creases between them.
+ * Faces that show the texture's back share none with those that show its front
+ */
 function uvGrid(me: MeshData, uv: ArrayLike<number>, c: Creases, sharpened: string): { grid: Grid; creases: Creases } {
   const ids = new Map<string, number>();
   const values: number[][] = [];
   const faces: number[][] = [];
   for (let f = 0; f < me.faceCount; f++) {
     const s = at(me.loopStart, f);
+    const n = at(me.loopTotal, f);
     const face: number[] = [];
-    for (let i = 0; i < at(me.loopTotal, f); i++) {
+    const over = turnedOver(uv, s, n);
+    for (let i = 0; i < n; i++) {
       const l = s + i;
       const u = [at(uv, l * 2), at(uv, l * 2 + 1)];
-      const k = `${at(me.loopVert, l)}:${u[0]},${u[1]}`;
+      const k = `${over}${at(me.loopVert, l)}:${u[0]},${u[1]}`;
       let id = ids.get(k);
       if (id === undefined) {
         id = values.length;

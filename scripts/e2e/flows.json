@@ -5,7 +5,7 @@
   "background-cut": {"seconds":{"chromium":20,"webkit":16},"loads":["src/features/files","src/lib/db","src/lib/providers","src/lib/vfs"]},
   "backup": {"seconds":{"chromium":51,"webkit":49},"loads":["src/lib/providers"]},
   "binary-files": {"seconds":{"chromium":26,"webkit":20},"loads":["fetch","sandbox","src/features/files","src/lib","src/lib/bpy","src/lib/db","src/lib/providers","src/lib/shell","src/lib/vfs"]},
-  "bpy": {"seconds":{"chromium":18,"webkit":20},"loads":["sandbox","src/features/files","src/lib","src/lib/bpy","src/lib/db","src/lib/markdown","src/lib/providers","src/lib/sandbox","src/lib/shell","src/lib/vfs"]},
+  "bpy": {"seconds":{"chromium":18,"webkit":20},"loads":["sandbox","src/components/code-editor","src/features/files","src/lib","src/lib/bpy","src/lib/db","src/lib/markdown","src/lib/providers","src/lib/sandbox","src/lib/shell","src/lib/vfs"]},
   "branches": {"seconds":{"chromium":26,"webkit":21},"loads":["src/lib/providers"]},
   "builtin-search": {"seconds":{"chromium":15,"webkit":14},"loads":["src/lib/providers"]},
   "chat": {"seconds":{"chromium":23,"webkit":20},"loads":["src/lib/providers"]},

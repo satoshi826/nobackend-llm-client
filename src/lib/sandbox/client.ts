@@ -298,11 +298,14 @@ function answerPythonFile(port: MessagePort, id: number, name: string) {
     (value) => {
       port.postMessage({ type: 'callResult', id, value });
     },
-    (err: unknown) => {
-      port.postMessage({ type: 'callResult', id, error: messageOf(err) });
+    async (err: unknown) => {
+      port.postMessage({ type: 'callResult', id, error: (await siteUpdated()) ? UPDATED : messageOf(err) });
     }
   );
 }
+
+/** Why a file loaded only when first used cannot be had: the site has another build of the app than this page */
+const UPDATED = 'the app was updated since it was opened, and the site no longer has this version of it: the user must reload the app';
 
 /**
  * Answer the sandbox's asking for a file of a library the app carries ({ type: 'library', id, path }), which a page or
@@ -314,7 +317,7 @@ export function answerLibrary(port: MessagePort, id: number, path: string) {
       port.postMessage({ type: 'callResult', id, value });
     },
     async (err: unknown) => {
-      const error = (await siteUpdated()) ? 'the app was updated since it was opened, and the site no longer has this version of it: the user must reload the app' : `the app could not fetch it (${messageOf(err)})`;
+      const error = (await siteUpdated()) ? UPDATED : `the app could not fetch it (${messageOf(err)})`;
       port.postMessage({ type: 'callResult', id, error });
     }
   );

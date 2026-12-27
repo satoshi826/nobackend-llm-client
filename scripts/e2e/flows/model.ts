@@ -1368,6 +1368,9 @@ export const modelViewer: Flow = {
 
     await open('blocks.gltf');
     if (await layer.getByRole('button', { name: 'Play' }).count()) throw new Error('A model that does not move offers to play');
+    // Its card, behind the preview, gets a picture of the view a moment after it shows, which draws it once more
+    const card = main.locator('[data-entry]', { hasText: 'blocks.gltf' });
+    await until('the card to get a picture of the view', async () => (await card.locator('img').count()) > 0);
     await still();
     const drawn = await canvas.evaluate(async () => {
       let count = 0;

@@ -50,5 +50,9 @@ export function tellLeftOut(paths: readonly string[]) {
   if (paths.length) tell({ title: t('left.outTitle'), message: `${t('left.out')}\n\n${names(paths)}` });
 }
 
-/** All data was to be deleted, but the API keys could not be */
-export const tellKeysLeft = () => tell({ title: t('left.keysTitle'), message: t('left.keys') });
+/** All data was to be deleted, but some may be left: the app's data, the API keys, or the copy in a folder (state/folder-copy.ts) */
+export function tellLeft({ data, keys, copy }: { data: boolean; keys: boolean; copy: { folder: string; name: string } | null }) {
+  if (keys && !data && !copy) return tell({ title: t('left.keysTitle'), message: t('left.keys') });
+  const said = [...(data || keys ? [t('left.data')] : []), ...(copy ? [t('left.copy', copy)] : [])];
+  if (said.length) tell({ title: t('left.dataTitle'), message: said.join('\n\n') });
+}

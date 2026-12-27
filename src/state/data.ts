@@ -10,9 +10,11 @@ import { dropTasks } from './tasks';
 import { clearAllKeys } from './keys';
 import { t } from './messages';
 import { keepData } from './keep-data';
-import { tellKeysLeft, tellLeftOut } from './tell';
+import { tellLeft, tellLeftOut } from './tell';
+import { forgetFetchPage } from './fetch-page';
 import { forgetStoredData } from './mirror';
 import { forgetFolderCopy } from './folder-copy';
+import { dropShared } from '../lib/shared';
 import { clearLogs } from '../lib/db/db-log';
 import { databaseName } from '../lib/db/schema';
 
@@ -62,17 +64,22 @@ export async function importFromFile(file: File) {
 }
 
 
-/** Delete this app's data in this browser, API keys too. Keys that cannot be deleted do not keep the rest: they are told after the reload */
+/** Whether a deletion went through (one that says nothing did when it does not fail) */
+const went = (deletion: Promise<boolean | void>): Promise<boolean> => deletion.then((gone) => gone !== false, () => false);
+
+/** Delete this app's data in this browser, API keys too. What cannot be deleted does not keep the rest: it is told after the reload */
 export async function wipeEverything() {
   stopAll();
   dropTasks();
   // Nothing left to tell a loss by, nor to restore
-  await forgetStoredData();
-  await forgetFolderCopy();
-  const keysGone = await clearAllKeys();
-  await repo.wipeAll();
+  const copies = await went(forgetStoredData());
+  const copy = await forgetFolderCopy();
+  const keys = await went(clearAllKeys());
+  const rows = await went(repo.wipeAll());
+  const shared = await went(dropShared());
+  forgetFetchPage();
   // Last: the deletes above are noted in them
   clearLogs(databaseName());
-  if (!keysGone) tellKeysLeft();
+  tellLeft({ data: !(copies && rows && shared), keys: !keys, copy });
   location.reload();
 }

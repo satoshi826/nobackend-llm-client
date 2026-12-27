@@ -60,14 +60,17 @@ export async function checkLeftoverLocalKeys() {
   leftoverLocalKeys.value = (await isStored(LOCAL_KEY_DB)) || localStorage.getItem(LOCAL_KEY_COPY) !== null;
 }
 
-async function clearLocalKeys() {
+/** @returns whether they are gone */
+function clearLocalKeys(): Promise<boolean> {
   localStorage.removeItem(LOCAL_KEY_COPY);
-  await clearDatabase(LOCAL_KEY_DB);
+  return clearDatabase(LOCAL_KEY_DB);
 }
 
-export async function clearLeftoverLocalKeys() {
-  await clearLocalKeys();
-  leftoverLocalKeys.value = false;
+/** @returns whether they are gone: the notice of them stays until they are */
+export async function clearLeftoverLocalKeys(): Promise<boolean> {
+  const gone = await clearLocalKeys();
+  leftoverLocalKeys.value = !gone;
+  return gone;
 }
 
 /** The longest a vault that does not answer holds up the deletion of the rest */
@@ -83,9 +86,6 @@ export async function clearAllKeys(): Promise<boolean> {
     () => false
   );
   const cleared = await Promise.race([asked, new Promise<false>((r) => setTimeout(() => r(false), CLEAR_MS))]);
-  // The browser may say nothing where it refuses to delete them, so they are looked for
-  const left = await clearLocalKeys()
-    .then(() => isStored(LOCAL_KEY_DB))
-    .catch(() => true);
-  return vaultIsolated ? cleared : !left;
+  const gone = await clearLocalKeys();
+  return vaultIsolated ? cleared : gone;
 }

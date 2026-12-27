@@ -33,3 +33,19 @@ it('keeps what a backup is writing for the next one until it is written, also wh
   tableWritten('conversations', [{ id: 'c1' }]);
   expect(kept()).toEqual(['conversations/c2', 'conversations/c1']);
 });
+
+it("deletes the folder's copy with all data, and names the folder where it cannot", async () => {
+  const { folderChoice } = await import('../lib/db/files');
+  const copy = await import('../lib/db/folder-copy');
+  const { forgetFolderCopy } = await import('./folder-copy');
+  if (!folderChoice) throw new Error('No folder can be picked');
+  expect(await forgetFolderCopy()).toBeNull();
+  vi.spyOn(folderChoice, 'picked').mockReturnValue(fake<FileSystemDirectoryHandle>({ name: 'notes' }));
+  const access = vi.spyOn(folderChoice, 'access').mockReturnValue('allowed');
+  const remove = vi.spyOn(copy, 'removeCopy').mockResolvedValue(undefined);
+  expect(await forgetFolderCopy()).toBeNull();
+  remove.mockRejectedValueOnce(new Error('The folder is gone'));
+  expect(await forgetFolderCopy()).toEqual({ folder: 'notes', name: '.nobackend-llm-client' });
+  access.mockReturnValue('needed');
+  expect(await forgetFolderCopy()).toEqual({ folder: 'notes', name: '.nobackend-llm-client' });
+});

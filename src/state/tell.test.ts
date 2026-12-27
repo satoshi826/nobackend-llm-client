@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { fakeStorage } from '../test-fakes';
+import { fakeStorage, matching } from '../test-fakes';
 
 vi.stubGlobal('sessionStorage', fakeStorage());
 /** The module as after a reload */
@@ -23,4 +23,16 @@ it('says nothing where every file came along', async () => {
   tellLeftInFolder('notes', []);
   tellLeftOut([]);
   expect(told.value).toBeNull();
+});
+
+it('says in one dialog all that may be left of data that was to be deleted', async () => {
+  const { told, tellLeft } = await start();
+  tellLeft({ data: false, keys: false, copy: null });
+  expect(told.value).toBeNull();
+  tellLeft({ data: false, keys: true, copy: null });
+  expect(told.value?.title).toBe('API キーを削除できませんでした');
+  tellLeft({ data: false, keys: false, copy: { folder: 'notes', name: '.nobackend-llm-client' } });
+  expect(told.value).toEqual({ title: '一部のデータを削除できませんでした', message: matching(/^フォルダ「notes」[^]*「\.nobackend-llm-client」/) });
+  tellLeft({ data: false, keys: true, copy: { folder: 'notes', name: '.nobackend-llm-client' } });
+  expect(told.value?.message).toMatch(/^会話やファイル.*\n\nフォルダ「notes」/);
 });

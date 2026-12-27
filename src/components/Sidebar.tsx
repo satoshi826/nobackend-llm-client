@@ -192,7 +192,7 @@ function Notices() {
           onClick={() =>
             void askConfirm({ title: t('side.leftoverConfirmTitle'), message: t('side.leftoverConfirmMessage'), confirmLabel: t('side.delete'), danger: true }).then(
               (ok) => {
-                if (ok) void clearLeftoverLocalKeys().then(() => showToast(t('side.leftoverDeleted')));
+                if (ok) void clearLeftoverLocalKeys().then((gone) => (gone ? showToast(t('side.leftoverDeleted')) : showToast(t('side.leftoverNotDeleted'), 'error')));
               }
             )
           }

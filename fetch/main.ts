@@ -11,7 +11,7 @@
 // app can fetch without the user (fully so when this page is on its own origin, VITE_FETCH_URL).
 // No dependencies on the app. The DOM is built with createElement and textContent only (no innerHTML).
 import { detectLang, formatBytes, formatNumber, getLang, setLang } from '../src/lib/i18n';
-import { fetchableUrl, fetchRoutes, isFetchHello, MAX_FETCH_BYTES, nameFor, parseToPageFetcher, type Fetched, type FetchFailure, type FetchMode, type FromFetcher, type ToPageFetcher } from '../src/lib/fetcher/protocol';
+import { FETCH_KEEPS, fetchableUrl, fetchRoutes, isFetchHello, MAX_FETCH_BYTES, nameFor, parseToPageFetcher, type Fetched, type FetchFailure, type FetchMode, type FromFetcher, type ToPageFetcher } from '../src/lib/fetcher/protocol';
 import '../vault/style.css';
 import { h, pageRoot, trashIcon, type Child } from '../vault/dom';
 import { ALL_SITES, remembers } from './sites';
@@ -54,8 +54,6 @@ const settingsView = params.get('view') === 'settings';
 
 // ---- this page's storage: sites the user chose not to be asked about again, and the Jina Reader key ----
 // (Kept here, not in the key vault: the app never reaches Jina, so the key is only of use to this page)
-const ALLOWED_KEY = 'nbl-fetch-allowed-hosts';
-const JINA_KEY = 'nbl-fetch-jina-key';
 function load(key: string): string | null {
   try {
     return localStorage.getItem(key);
@@ -76,7 +74,7 @@ type Sites = Record<FetchMode, string[]>;
 function allowedSites(): Sites {
   let v: unknown;
   try {
-    v = JSON.parse(load(ALLOWED_KEY) ?? '[]');
+    v = JSON.parse(load(FETCH_KEEPS.allowed) ?? '[]');
   } catch {
     v = [];
   }
@@ -87,7 +85,7 @@ function allowedSites(): Sites {
 }
 function setAllowed(m: FetchMode, hosts: string[]) {
   const s = { ...allowedSites(), [m]: [...new Set(hosts)].sort() };
-  store(ALLOWED_KEY, s.read.length || s.save.length || s.page.length ? JSON.stringify(s) : null);
+  store(FETCH_KEEPS.allowed, s.read.length || s.save.length || s.page.length ? JSON.stringify(s) : null);
 }
 const MAX_MB = formatNumber(MAX_FETCH_BYTES / 1024 / 1024);
 
@@ -258,7 +256,7 @@ function visibleTextLength(html: string): number {
 
 /** A page as Markdown from Jina Reader (it renders the page, so it also reads pages drawn by scripts); with the user's key when set */
 async function viaJina(u: URL): Promise<{ title: string; text: string }> {
-  const key = load(JINA_KEY);
+  const key = load(FETCH_KEEPS.jina);
   const headers: Record<string, string> = { Accept: 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) };
   const res = await fetch(`${JINA}/${u.href}`, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', headers });
   if (!res.ok) throw new Error(t('status', { host: new URL(JINA).host, status: String(res.status) }));
@@ -310,7 +308,7 @@ let confirmingKey = false;
 
 /** The settings view: the Jina Reader key and the remembered sites */
 function renderSettings() {
-  const key = load(JINA_KEY);
+  const key = load(FETCH_KEEPS.jina);
   let jina: Child;
   if (!key) {
     const input = h('input', { type: 'password', autocomplete: 'off', spellcheck: 'false' });
@@ -323,7 +321,7 @@ function renderSettings() {
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       if (!input.value.trim()) return input.focus();
-      store(JINA_KEY, input.value.trim());
+      store(FETCH_KEEPS.jina, input.value.trim());
       renderSettings();
     });
     jina = form;
@@ -331,7 +329,7 @@ function renderSettings() {
     const del = h('button', { type: 'button', class: 'btn danger', onClick: () => ((confirmingKey = true), renderSettings()) }, trashIcon(), t('delete'));
     jina = h('div', { class: 'card row' }, h('div', { class: 'fill' }, t('jinaKeySet', { tail: key.slice(-4) })), h('div', { class: 'btns' }, del));
   } else {
-    const yes = h('button', { type: 'button', class: 'btn danger', onClick: () => ((confirmingKey = false), store(JINA_KEY, null), renderSettings()) }, trashIcon(), t('delete'));
+    const yes = h('button', { type: 'button', class: 'btn danger', onClick: () => ((confirmingKey = false), store(FETCH_KEEPS.jina, null), renderSettings()) }, trashIcon(), t('delete'));
     const no = h('button', { type: 'button', class: 'btn outline', onClick: () => ((confirmingKey = false), renderSettings()) }, t('cancel'));
     jina = h('div', { class: 'card stack', role: 'alert' }, h('p', {}, t('jinaKeyDeleteWarning')), h('div', { class: 'btns' }, yes, no));
   }

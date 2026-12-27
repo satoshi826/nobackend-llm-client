@@ -17,9 +17,9 @@ function isPrivateHost(host) {
     const [a, b] = [Number(v4[1]), Number(v4[2])];
     return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224;
   }
-  // IPv6 as the URL writes it (lowercase, no leading zeros): unspecified, loopback, unique local (fc00::/7), link-local
-  // (fe80::/10), multicast, IPv4-mapped and NAT64
-  return h.includes(':') && (h === '::1' || h === '::' || /^(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]|ff[0-9a-f]{2}):/.test(h) || h.startsWith('::ffff:') || h.startsWith('64:ff9b:'));
+  // IPv6 as the URL writes it (lowercase, no leading zeros): ::/16 (unspecified, loopback, and an IPv4 address written
+  // in one), unique local (fc00::/7), link-local and site-local (fe80::/9), multicast, NAT64 and 6to4
+  return h.includes(':') && /^(:|0:|f[cd][0-9a-f]{2}:|fe[89a-f][0-9a-f]:|ff[0-9a-f]{2}:|64:ff9b:|2002:)/.test(h);
 }
 
 /** Only public https addresses, without credentials */

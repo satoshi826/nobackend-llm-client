@@ -442,6 +442,26 @@ result = [beveled(0, False, 1), beveled(0.5, False, 1), beveled(0.5, True, 1), b
     ]);
   });
 
+  test('a bevel on a sheet leaves its border edges and cuts the ends open, and its UVs stay in place at the end of an edge inside', () => {
+    const r = run(`
+import bpy, bmesh
+def beveled(ends, **settings):
+    bm = bmesh.new()
+    vs = [bm.verts.new((x, y, 0)) for y in range(4) for x in range(4)]
+    uv = bm.loops.layers.uv.new("UVMap")
+    for i in (0, 1, 2, 4, 5, 6, 8, 9, 10):
+        for l in bm.faces.new((vs[i], vs[i + 1], vs[i + 5], vs[i + 4])).loops: l[uv].uv = l.vert.co.xy
+    bm.verts.index_update()
+    edges = [e for e in bm.edges if ends is None or {v.index for v in e.verts} in ends]
+    bmesh.ops.bevel(bm, geom=edges, offset=0.25, affect="EDGES", profile=0.5, **settings)
+    return [len(bm.verts), len(bm.faces), max((l[uv].uv - l.vert.co.xy).length for f in bm.faces for l in f.loops) < 1e-5]
+def refused(**settings):
+    try: beveled([{5, 9}, {5, 6}], **settings)
+    except Exception as e: return str(e)[:60]
+result = [beveled(None, segments=1), beveled([{0, 1}], segments=2), beveled([{5, 9}], segments=2), beveled([{1, 5}, {5, 9}, {9, 13}], segments=2), refused(offset_type="DEPTH")]`);
+    expect(r).toEqual([[36, 25, true], [16, 9, true], [22, 15, true], [24, 15, true], expect.stringContaining('DEPTH')]);
+  });
+
   test('the strips of a beveled rim share their points, also where an edge meets the rim, and its sharp edges stay sharp', () => {
     const r = run(`import bpy, bmesh
 def rim(fan):

@@ -12,6 +12,8 @@ export interface UvSource {
   face: number;
   /** The edge, by its vertices, that the corner is moved onto; none: its own place, seen square to the face */
   onto?: [number, number] | undefined;
+  /** Not evened out with the vertex's other corners */
+  alone?: boolean;
 }
 
 /** Of two faces beside a beveled edge, or three at a corner, the one its middle takes its UVs from comes first */
@@ -82,9 +84,10 @@ export const uvJoined = (me: MeshData, layer: number, f: number, g: number, vert
 /**
  * Fills the new mesh's UV maps, and the layers that carry its vertex groups. rings: for each new vertex at a beveled one,
  * that vertex and the faces around it, each beside the next. kept: the new index of each vertex that stays. reads: the
- * face some new vertices take their weights from; the others take them as the last corner made of them reads
+ * face some new vertices take their weights from; the others take them as the last corner made of them reads. past: whether
+ * a face is read past its border where the map runs on all around the vertex
  */
-export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rings: Map<number, { v: number; faces: number[] }>, kept: number[], reads: Map<number, number>): void {
+export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rings: Map<number, { v: number; faces: number[] }>, kept: number[], reads: Map<number, number>, past = false): void {
   out.activeUv = me.activeUv;
   out.renderUv = me.renderUv;
   const planes = new Map<number, Plane>();
@@ -121,19 +124,26 @@ export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rin
     if (groupOf(from.name) !== undefined) return weights(from);
     const uv: number[] = [];
     const corners = new Map<number, { face: number; loop: number }[]>();
+    // The faces around a vertex in groups that have it at one place of the UV map
+    const groups = new Map<number, number[]>();
+    const groupsOf = ({ v, faces }: { v: number; faces: number[] }): number[] => {
+      const have = groups.get(v) ?? faces.map((f) => faces.findIndex((g) => uvJoined(me, layer, f, g, [v])));
+      groups.set(v, have);
+      return have;
+    };
     for (let f = 0; f < out.faceCount; f++) {
       out.faceVerts(f).forEach((v, i) => {
         const source = sources[f]?.[i];
         if (!source) return;
-        if (rings.has(v)) corners.set(v, [...(corners.get(v) ?? []), { face: source.face, loop: uv.length / 2 }]);
-        uv.push(...interpolateUv(me, plane(source.face), from.uv, out.vert(v), source.onto));
+        const ring = rings.get(v);
+        if (ring && !source.alone) corners.set(v, [...(corners.get(v) ?? []), { face: source.face, loop: uv.length / 2 }]);
+        uv.push(...interpolateUv(me, plane(source.face), from.uv, out.vert(v), source.onto, past && ring && groupsOf(ring).every((g) => g === 0)));
       });
     }
     for (const [vertex, list] of corners) {
-      const { v, faces } = rings.get(vertex) ?? { v: 0, faces: [] };
-      // The faces around the vertex in groups that have it at one place of the UV map
-      const group = faces.map((f) => faces.findIndex((g) => uvJoined(me, layer, f, g, [v])));
-      const setOf = (face: number) => at(group, faces.indexOf(face));
+      const ring = rings.get(vertex) ?? { v: 0, faces: [] };
+      const group = groupsOf(ring);
+      const setOf = (face: number) => at(group, ring.faces.indexOf(face));
       for (const g of new Set(list.map((x) => setOf(x.face)))) {
         const same = list.filter((x) => setOf(x.face) === g);
         for (const axis of [0, 1]) {
@@ -149,14 +159,19 @@ export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rin
 /** at() for these arrays alone, which is far faster where it is called millions of times */
 const val = (a: Float64Array, i: number): number => a[i] ?? 0;
 
-/** A face to read UVs from: its corners' places one after the other, as a face with holes cut in it has thousands of them */
+/** A face to read UVs from: its corners' places in its plane one after the other, as a face with holes cut in it has thousands of them */
 interface Plane {
   places: Float64Array;
   normal: Vec3;
   /** Its first corner in the mesh */
   first: number;
 }
-const planeOf = (me: MeshData, f: number): Plane => ({ places: Float64Array.from(me.facePoints(f).flat()), normal: me.faceNormal(f), first: at(me.loopStart, f) });
+const planeOf = (me: MeshData, f: number): Plane => {
+  const co = me.facePoints(f);
+  const normal = me.faceNormal(f);
+  const onPlane = (p: Vec3) => sub(p, scale(normal, dot(sub(p, co[0] ?? p), normal)));
+  return { places: Float64Array.from(co.map(onPlane).flat()), normal, first: at(me.loopStart, f) };
+};
 
 /**
  * A point's UV in a face of the original mesh, by mean value coordinates in the face's plane. The point is first moved

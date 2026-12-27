@@ -5,7 +5,7 @@ import { extractCamera, extractScene, SUN_ANGLE, type LeftOut, type ObjectLike }
 import { diffuseTransmission, nodeVisibility, roughnessOf, scatter, specularGlossiness, type ParserLike } from './gltf-plugins.ts';
 import { renderCpu } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
-import { EMITTER, LIGHT_WORDS, MATERIAL, MATERIAL_WORDS, PUNCTUAL, TRIANGLE_WORDS } from './layout.ts';
+import { ATTRIBUTE_WORDS, EMITTER, LIGHT_WORDS, MATERIAL, MATERIAL_WORDS, PUNCTUAL, TRIANGLE_WORDS } from './layout.ts';
 import { chooseLight, halfMean, judgedAt, judgedLight, judgedRows, LIGHT_CHOSEN_AT, LIGHT_HALF } from './gpu/light.ts';
 import { EYE_GROUP, layoutEntries, LIGHT_GROUP, SCENE_GROUP } from './gpu/wgsl/bindings.ts';
 import { aimShares } from './gpu/aims.ts';
@@ -448,6 +448,74 @@ describe('taking a scene from three.js', () => {
     const third: Scene = { ...second, environment: [0.5, 0.5, 0.5] };
     const head = await makeReady(third, { scene: second, tables: { bytes: placed.tables.byteLength, head: placed.head } });
     expect(head.tables.byteLength).toBe(whole.head);
+  });
+
+  it('makes a scene with a mesh posed otherwise ready over the tree that mesh had, with that mesh\'s part alone', async () => {
+    const counted = (values: number[], itemSize: number): ReturnType<typeof attribute> & { version: number } => ({ ...attribute(values, itemSize), version: 0 });
+    // A sheet of 12 × 12 squares that a morph target folds, beside a square that stays
+    const side = 12;
+    const flat: number[] = [];
+    const fold: number[] = [];
+    const index: number[] = [];
+    for (let y = 0; y <= side; y++)
+      for (let x = 0; x <= side; x++) {
+        flat.push(x / side, y / side, 0);
+        fold.push(0.2 * Math.sin(y), 0.3 * Math.cos(x * 0.7), Math.sin(x * 0.9) * Math.cos(y * 0.6));
+        if (x < side && y < side) index.push(...[0, 1, side + 2, 0, side + 2, side + 1].map((corner) => y * (side + 1) + x + corner));
+      }
+    const sheet = { attributes: { position: counted(flat, 3) }, index: counted(index, 1), morphAttributes: { position: [counted(fold, 3)] }, morphTargetsRelative: true };
+    const square = { attributes: { position: counted([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], 3) }, index: counted([0, 1, 2, 0, 2, 3], 1) };
+    const material = { color: { r: 1, g: 1, b: 1 } };
+    const read = (folded: number): Scene =>
+      extractScene({ matrixWorld: identity, children: [{ isMesh: true, geometry: square, material, matrixWorld: moved, children: [] }, { isMesh: true, geometry: sheet, material, morphTargetInfluences: [folded], matrixWorld: identity, children: [] }] }, [1, 1, 1], { instances: true });
+    const [first, second] = [read(0.3), read(1)];
+    // The pose alone is another: the mesh that stays, the triangles' vertices and where they are at rest are the very objects
+    expect(second.meshes[0]).toBe(first.meshes[0]);
+    expect(second.meshes[1]).not.toBe(first.meshes[1]);
+    expect(second.meshes[1]?.indices).toBe(first.meshes[1]?.indices);
+    expect(second.meshes[1]?.rest).toBe(first.meshes[1]?.rest);
+    expect(Array.from(second.meshes[1]?.rest?.subarray(0, 6) ?? [])).toEqual(flat.slice(0, 6).map(Math.fround));
+    const before = await makeReady(first);
+    if (!('triangles' in before)) throw new Error('The first scene was not made ready whole');
+    const placed = await makeReady(second, { scene: first, tables: { bytes: before.tables.byteLength, head: before.head } });
+    if ('triangles' in placed) throw new Error('The posed scene was made ready whole');
+    expect(placed.posed).toHaveLength(1);
+    // Written over the first scene's buffers as the device does it (gpu/scene.ts moveScene): rays meet what they
+    // meet in the scene made ready whole
+    const patched = { ...before, ...placed, nodes: before.nodes.slice(0), tables: before.tables.slice(0), triangles: before.triangles.slice(), attributes: before.attributes.slice() };
+    new Uint32Array(patched.nodes).set(new Uint32Array(placed.nodes));
+    new Uint32Array(patched.tables).set(new Uint32Array(placed.tables));
+    for (const part of placed.posed ?? []) {
+      new Uint32Array(patched.nodes).set(part.nodes, part.node * NODE_WORDS);
+      patched.triangles.set(part.triangles, part.triangle * TRIANGLE_WORDS);
+      patched.attributes.set(part.attributes, part.triangle * ATTRIBUTE_WORDS);
+    }
+    const whole = prepareScene(second);
+    // (of the tables their head alone: what a pose changes of them is there)
+    expect(placed.tables.byteLength).toBe(whole.head);
+    expect(Array.from(new Uint32Array(patched.tables))).toEqual(Array.from(new Uint32Array(whole.tables)));
+    const [over, anew] = [new Tracer(patched), new Tracer(whole)];
+    let hits = 0;
+    for (let i = 0; i < 600; i++) {
+      const u = (k: number): number => random(41, i, k);
+      const o: Vec3 = [u(0) * 1.4 - 0.2, u(1) * 1.4 - 0.2, 3];
+      const to: Vec3 = [u(2) - o[0], u(3) - o[1], u(4) * 0.4 - 0.2 - o[2]];
+      const d: Vec3 = [to[0] / Math.hypot(...to), to[1] / Math.hypot(...to), to[2] / Math.hypot(...to)];
+      const [a, b] = [over.closest(o, d, Infinity, 0xffffffff, 0xffffffff), anew.closest(o, d, Infinity, 0xffffffff, 0xffffffff)];
+      expect(a === null).toBe(b === null);
+      if (a && b) {
+        hits++;
+        expect(a.t).toBeCloseTo(b.t, 5);
+      }
+    }
+    expect(hits).toBeGreaterThan(300);
+    // Posed a third time, from the second pose's part
+    const third = read(0.6);
+    const again = await makeReady(third, { scene: second, tables: { bytes: placed.tables.byteLength, head: placed.head } });
+    const part = 'triangles' in again ? undefined : again.posed?.[0];
+    const fresh = prepareScene(third);
+    const sorted = (triangles: Float32Array): string[] => Array.from({ length: triangles.length / TRIANGLE_WORDS }, (_, t) => Array.from(triangles.subarray(t * TRIANGLE_WORDS, (t + 1) * TRIANGLE_WORDS)).join(' ')).sort();
+    expect(sorted(part?.triangles ?? new Float32Array(0))).toEqual(sorted(fresh.triangles.subarray((part?.triangle ?? 0) * TRIANGLE_WORDS)));
   });
 
   it('multiplies an unlit material\'s emission by its vertices\' colours, and gives a point or spot light its radius', () => {

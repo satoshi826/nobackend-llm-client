@@ -17,7 +17,7 @@
 // back. The first three buffers are made in geometry.ts.
 import { ALBEDO_SIZE, ALBEDO_WORDS, albedoTable, glassTable } from './albedo.ts';
 import { environmentTable, pictureOf, pictureTable } from './environment.ts';
-import { joinMeshes, type Placed, placeMeshes, type Placing, prepareMeshes, type PreparedMesh, worldTriangles } from './geometry.ts';
+import { joinMeshes, type MeshPart, type Placed, placeMeshes, type Placing, prepareMeshes, type PreparedMesh, worldTriangles } from './geometry.ts';
 import { BACKDROP, BACKDROP_WORDS, BALLS, BALL_WORDS, EMITTER, EXTRA_WORDS, FOG, FOG_WORDS, HEADER, HEADER_WORDS, INSTANCE, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL, MATERIAL_WORDS, PUNCTUAL, TEXTURE, TEXTURE_WORDS, TRIANGLE, TRIANGLE_WORDS, put } from './layout.ts';
 import type { AreaLight, Material, PunctualLight, Rotation, Scene, Texture, Wrap } from './scene.ts';
 import { add, at, cross, dot, length, normalize, scale, sub, type Vec3 } from './vec.ts';
@@ -73,9 +73,10 @@ export function skyParts(scene: Scene, sky = scene.environmentMap && environment
 
 /**
  * What of a prepared scene changes when its things move, its lights or its materials change (`nodes`: the tree over
- * the instances alone): the meshes' trees, the triangles, their attributes and the textures' pixels stay
+ * the instances alone): the meshes' trees, the triangles, their attributes and the textures' pixels stay, but those
+ * of the meshes that are posed otherwise (`posed`: their parts of the scene's buffers)
  */
-export type PlacedScene = Omit<PreparedScene, 'triangles' | 'rest' | 'attributes' | 'textures'>;
+export type PlacedScene = Omit<PreparedScene, 'triangles' | 'rest' | 'attributes' | 'textures'> & { posed?: MeshPart[] };
 
 /** The bytes of the tables of a scene that was placed, and of their head (PreparedScene.head) */
 export interface TablesKept {

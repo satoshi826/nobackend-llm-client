@@ -1,20 +1,24 @@
 // A scene made ready (prepare.ts) off the caller's thread: building the trees of a large scene takes seconds, in
 // which a page would answer nothing. One worker serves every renderer of the page and keeps the last scene's meshes
 // by what they hold (geometry.ts), so a scene that comes again is ready in the time of a copy; one with only its
-// things moved, its lights or its materials changed, without a copy; one with another sky, with the sky's alone.
+// things moved, its lights or its materials changed, without a copy; one with another sky, with the sky's alone;
+// one with meshes posed otherwise (a figure that moves), with those meshes' vertices alone.
+import { meshParts, reposeMesh } from './geometry.ts';
 import { placeScene, prepareScene, sceneParts, skyParts, type PlacedScene, type PreparedScene, type SceneParts, type TablesKept } from './prepare.ts';
-import type { Scene } from './scene.ts';
+import type { Mesh, Scene } from './scene.ts';
 
 /**
  * placed: the scene's meshes and textures are those of the scene made ready before it, and are not sent; of its sky
  * and its background's picture, those that are others (`sky`, `picture`: the scene then has them, or has none).
- * kept: where neither is, the tables of the scene the caller holds as made ready (placeScene)
+ * kept: where neither is, the tables of the scene the caller holds as made ready (placeScene).
+ * posed: the meshes that are posed otherwise, by their numbers, with where their vertices are now and how they face
  */
 type Request = { id: number; scene: Scene; placed?: Placed };
 interface Placed {
   sky: boolean;
   picture: boolean;
   kept?: TablesKept;
+  posed?: { mesh: number; positions: Float32Array; normals?: Float32Array }[];
 }
 type Reply = { id: number; prepared: PreparedScene | PlacedScene } | { id: number; error: string };
 
@@ -25,12 +29,28 @@ const waiting = new Map<number, { scene: Scene; resolve: (prepared: PreparedScen
 /** The scene made ready last, or on its way: where scenes are made ready, its parts are at hand (not held here) */
 let last: WeakRef<Scene> | undefined;
 
-/** Whether two scenes have the same meshes and textures: the very objects */
-const sameParts = (a: Scene, b: Scene): boolean =>
-  a.meshes.length === b.meshes.length &&
-  a.meshes.every((mesh, i) => mesh === b.meshes[i]) &&
-  (a.textures?.length ?? 0) === (b.textures?.length ?? 0) &&
-  (a.textures ?? []).every((texture, i) => texture === b.textures?.[i]);
+/**
+ * Whether a mesh is another one posed otherwise: both say where they are at rest, by the very array, and have the
+ * very arrays of all but where their vertices are and how they face (extract.ts reads a skinned or morphed mesh so)
+ */
+const posedAs = (a: Mesh, b: Mesh): boolean =>
+  a.rest !== undefined && a.rest === b.rest && a.indices === b.indices && a.uvs === b.uvs && a.uvs2 === b.uvs2 && a.colors === b.colors && a.materials === b.materials && a.positions.length === b.positions.length && !a.normals === !b.normals;
+
+/**
+ * Where two scenes have the same meshes and textures, the very objects, but for meshes posed otherwise: the numbers
+ * of those
+ */
+function sameParts(a: Scene, b: Scene): number[] | undefined {
+  if (a.meshes.length !== b.meshes.length || (a.textures?.length ?? 0) !== (b.textures?.length ?? 0) || !(a.textures ?? []).every((texture, i) => texture === b.textures?.[i])) return undefined;
+  const posed: number[] = [];
+  for (const [i, mesh] of a.meshes.entries()) {
+    const other = b.meshes[i];
+    if (mesh === other) continue;
+    if (!other || !posedAs(mesh, other)) return undefined;
+    posed.push(i);
+  }
+  return posed;
+}
 
 const NO_PIXELS = new Uint8Array(0);
 
@@ -45,25 +65,33 @@ function withoutParts(scene: Scene, { sky, picture }: Placed): Scene {
 /**
  * The scene as the renderers trace it. `from`: a scene the caller holds as made ready, and its tables; where the
  * scene has the same meshes and textures (the very objects: things moved, lights and materials changed, another
- * sky), only what that changes is made, in a time that does not grow with the meshes
+ * sky), only what that changes is made, in a time that does not grow with the meshes; where some of its meshes are
+ * those posed otherwise, in a time that grows with these alone
  */
 export function makeReady(scene: Scene, from?: { scene: Scene; tables: TablesKept }): Promise<PreparedScene | PlacedScene> {
   const before = last?.deref();
   let moved: Placed | undefined;
-  if (from && before && sameParts(scene, from.scene) && sameParts(scene, before)) {
+  const [held, made] = [from && sameParts(scene, from.scene), before && sameParts(scene, before)];
+  if (from && before && held && made) {
     const [sky, picture] = [scene.environmentMap !== before.environmentMap, scene.backgroundMap !== before.backgroundMap];
+    // The meshes posed otherwise than the caller holds them, or than they were made ready last
+    const posed = [...new Set([...held, ...made])].flatMap((mesh) => {
+      const { positions, normals } = scene.meshes[mesh] ?? {};
+      return positions ? [{ mesh, positions, ...(normals ? { normals } : {}) }] : [];
+    });
+    // (what a pose changes of the tables, the light of triangles that give it, is in their head)
     const same = !sky && !picture && scene.environmentMap === from.scene.environmentMap && scene.backgroundMap === from.scene.backgroundMap;
-    moved = { sky, picture, ...(same ? { kept: from.tables } : {}) };
+    moved = { sky, picture, ...(same ? { kept: from.tables } : {}), ...(posed.length > 0 ? { posed } : {}) };
   }
   const mine = new WeakRef(scene);
   last = mine;
   worker ??= start();
-  const made = worker ? sent(worker, scene, moved) : here(scene, moved);
+  const ready = worker ? sent(worker, scene, moved) : here(scene, moved);
   // A scene that failed left no parts
-  made.catch(() => {
+  ready.catch(() => {
     if (last === mine) last = undefined;
   });
-  return made;
+  return ready;
 }
 
 const sent = (to: Worker, scene: Scene, placed?: Placed): Promise<PreparedScene | PlacedScene> =>
@@ -79,7 +107,16 @@ let parts: SceneParts | undefined;
 function ready(scene: Scene, placed?: Placed): PreparedScene | PlacedScene {
   if (placed && parts) {
     if (placed.sky || placed.picture) parts = { meshes: parts.meshes, ...skyParts(scene, placed.sky ? undefined : parts.sky, placed.picture ? undefined : parts.picture) };
-    return placeScene(scene, parts, placed.kept);
+    const { posed } = placed;
+    if (!posed) return placeScene(scene, parts, placed.kept);
+    const meshes = [...parts.meshes];
+    for (const { mesh, positions, normals } of posed) {
+      const part = meshes[mesh];
+      if (part) meshes[mesh] = reposeMesh(part, positions, normals);
+    }
+    parts = { ...parts, meshes };
+    const made = placeScene(scene, parts, placed.kept);
+    return { ...made, posed: meshParts(meshes, made.nodes, posed.map(({ mesh }) => mesh)) };
   }
   parts = undefined;
   parts = sceneParts(scene);
@@ -131,7 +168,8 @@ function serve(): void {
     try {
       const prepared = ready(data.scene, data.placed);
       reply = { id: data.id, prepared };
-      moved = ('triangles' in prepared ? [prepared.nodes, prepared.triangles.buffer, prepared.rest?.buffer, prepared.attributes.buffer, prepared.tables, prepared.textures.data.buffer] : [prepared.nodes, prepared.tables]).filter((buffer) => buffer instanceof ArrayBuffer);
+      // (a posed mesh's triangles and attributes stay the worker's: the next pose is made from them)
+      moved = ('triangles' in prepared ? [prepared.nodes, prepared.triangles.buffer, prepared.rest?.buffer, prepared.attributes.buffer, prepared.tables, prepared.textures.data.buffer] : [prepared.nodes, prepared.tables, ...(prepared.posed ?? []).map((part) => part.nodes.buffer)]).filter((buffer) => buffer instanceof ArrayBuffer);
     } catch (error) {
       reply = { id: data.id, error: error instanceof Error ? error.message : String(error) };
     }

@@ -58,6 +58,11 @@ interface GeometryLike {
   morphTargetsRelative?: boolean;
 }
 
+/** A geometry as a mesh poses it now (posed): its own attributes but where the vertices are and how they face */
+interface PosedGeometry extends GeometryLike {
+  pose: { of: GeometryLike; positions: Float32Array; normals?: Float32Array };
+}
+
 interface MatrixLike {
   elements: ArrayLike<number>;
 }
@@ -69,6 +74,9 @@ type Read<M extends object> = WeakMap<object, Map<string, { stamp: unknown[]; ma
 const meshesRead: Read<Mesh> = new WeakMap();
 const texturesRead: Read<Texture> = new WeakMap();
 const skiesRead: Read<EnvironmentMap> = new WeakMap();
+// A geometry's own mesh, held for as long as a pose of it holds where it is at rest: the poses that follow are then
+// of the same mesh, though nothing else holds it
+const posedOf = new WeakMap<Float32Array, Mesh>();
 
 /**
  * What `make` makes of `source` (`key`: which of the things made of it), or what it made before where `stamp` is as
@@ -113,7 +121,7 @@ function product(a: ArrayLike<number>, b: ArrayLike<number>): number[] {
  * The geometry of a mesh as it is posed now: its morph targets weighed by the mesh's influences, then its vertices
  * carried by the bones (three.js's skinning). The geometry itself where the mesh has neither.
  */
-function posed(object: ObjectLike, geometry: GeometryLike): GeometryLike {
+function posed(object: ObjectLike, geometry: GeometryLike): GeometryLike | PosedGeometry {
   const position = geometry.attributes.position;
   if (!position) return geometry;
   const influences = object.morphTargetInfluences ?? [];
@@ -129,48 +137,55 @@ function posed(object: ObjectLike, geometry: GeometryLike): GeometryLike {
   const total = influences.reduce((sum, x) => sum + x, 0);
   const morph = (base: AttributeLike, deltas: AttributeLike[], out: Float32Array): void => {
     const keep = morphed && !geometry.morphTargetsRelative ? 1 - total : 1;
+    const used = morphed ? deltas.flatMap((delta, k) => ((influences[k] ?? 0) !== 0 ? [{ delta, weight: influences[k] ?? 0 }] : [])) : [];
     for (let i = 0; i < position.count; i++) {
       let [x, y, z] = [base.getX(i) * keep, base.getY(i) * keep, base.getZ(i) * keep];
-      if (morphed)
-        deltas.forEach((delta, k) => {
-          const weight = influences[k] ?? 0;
-          if (weight === 0) return;
-          x += delta.getX(i) * weight;
-          y += delta.getY(i) * weight;
-          z += delta.getZ(i) * weight;
-        });
-      out.set([x, y, z], i * 3);
+      for (const { delta, weight } of used) {
+        x += delta.getX(i) * weight;
+        y += delta.getY(i) * weight;
+        z += delta.getZ(i) * weight;
+      }
+      out[i * 3] = x;
+      out[i * 3 + 1] = y;
+      out[i * 3 + 2] = z;
     }
   };
   morph(position, targets, positions);
   if (normal && normals) morph(normal, geometry.morphAttributes?.normal ?? [], normals);
   if (skinned) {
     // Each bone's matrix: where the bone is now, after where the vertex was for the bone when it was bound
-    const bones = skeleton.bones.map((bone, i) => product(bone.matrixWorld.elements, skeleton.boneInverses[i]?.elements ?? []));
     const bind = object.bindMatrix?.elements ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
     const back = object.bindMatrixInverse?.elements ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-    const blended = new Float64Array(16);
+    // (with the mesh's own bind matrices around it: a vertex's matrix is the bones' weighed, which they stay through)
+    const bones = skeleton.bones.map((bone, i) => product(back, product(product(bone.matrixWorld.elements, skeleton.boneInverses[i]?.elements ?? []), bind)));
+    const m = new Float64Array(16);
+    const weights = [0, 0, 0, 0];
+    const joints = [0, 0, 0, 0];
     for (let i = 0; i < position.count; i++) {
-      blended.fill(0);
-      const weights = [skinWeight.getX(i), skinWeight.getY(i), skinWeight.getZ(i), skinWeight.getW?.(i) ?? 0];
-      const joints = [skinIndex.getX(i), skinIndex.getY(i), skinIndex.getZ(i), skinIndex.getW?.(i) ?? 0];
-      weights.forEach((weight, k) => {
-        const bone = bones[joints[k] ?? 0];
-        if (weight !== 0 && bone) for (let e = 0; e < 16; e++) blended[e] = (blended[e] ?? 0) + weight * (bone[e] ?? 0);
-      });
+      [weights[0], weights[1], weights[2], weights[3]] = [skinWeight.getX(i), skinWeight.getY(i), skinWeight.getZ(i), skinWeight.getW?.(i) ?? 0];
       // A vertex no bone holds stays where it is
-      if (weights.every((weight) => weight === 0)) continue;
-      const whole = product(back, product(blended, bind));
-      const m = (e: number): number => whole[e] ?? 0;
+      if (weights[0] === 0 && weights[1] === 0 && weights[2] === 0 && weights[3] === 0) continue;
+      [joints[0], joints[1], joints[2], joints[3]] = [skinIndex.getX(i), skinIndex.getY(i), skinIndex.getZ(i), skinIndex.getW?.(i) ?? 0];
+      m.fill(0);
+      for (let k = 0; k < 4; k++) {
+        const weight = weights[k] ?? 0;
+        const bone = bones[joints[k] ?? 0];
+        if (weight !== 0 && bone) for (let e = 0; e < 15; e++) m[e] = (m[e] ?? 0) + weight * (bone[e] ?? 0);
+      }
+      const at = (e: number): number => m[e] ?? 0;
       const [x, y, z] = [positions[i * 3] ?? 0, positions[i * 3 + 1] ?? 0, positions[i * 3 + 2] ?? 0];
-      positions.set([m(0) * x + m(4) * y + m(8) * z + m(12), m(1) * x + m(5) * y + m(9) * z + m(13), m(2) * x + m(6) * y + m(10) * z + m(14)], i * 3);
+      positions[i * 3] = at(0) * x + at(4) * y + at(8) * z + at(12);
+      positions[i * 3 + 1] = at(1) * x + at(5) * y + at(9) * z + at(13);
+      positions[i * 3 + 2] = at(2) * x + at(6) * y + at(10) * z + at(14);
       if (normals) {
         const [nx, ny, nz] = [normals[i * 3] ?? 0, normals[i * 3 + 1] ?? 0, normals[i * 3 + 2] ?? 0];
-        normals.set([m(0) * nx + m(4) * ny + m(8) * nz, m(1) * nx + m(5) * ny + m(9) * nz, m(2) * nx + m(6) * ny + m(10) * nz], i * 3);
+        normals[i * 3] = at(0) * nx + at(4) * ny + at(8) * nz;
+        normals[i * 3 + 1] = at(1) * nx + at(5) * ny + at(9) * nz;
+        normals[i * 3 + 2] = at(2) * nx + at(6) * ny + at(10) * nz;
       }
     }
   }
-  return { ...geometry, attributes: { ...geometry.attributes, position: baked(positions), normal: normals ? baked(normals) : undefined } };
+  return { ...geometry, attributes: { ...geometry.attributes, position: baked(positions), normal: normals ? baked(normals) : undefined }, pose: { of: geometry, positions, ...(normals ? { normals } : {}) } };
 }
 
 interface ColorLike {
@@ -959,10 +974,14 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
   const uvsFor = (geometry: GeometryLike, material: number): (AttributeLike | undefined)[] => (uvPairs[material] ?? [0, 1]).map((channel) => geometry.attributes[UV_SETS[channel] ?? '']);
 
   /** The part of a geometry from index `start` on, `count` long, as a mesh for a material (the whole geometry: group -1) */
-  const mesh = (geometry: GeometryLike, group: number, start: number, count: number, colored: boolean, material: number): number | undefined => {
+  const mesh = (given: GeometryLike | PosedGeometry, group: number, start: number, count: number, colored: boolean, material: number): number | undefined => {
     const key = `${group} ${colored} ${uvPairs[material]?.join(' ')}`;
-    const known = meshesOf.get(geometry)?.get(key);
+    const known = meshesOf.get(given)?.get(key);
     if (known !== undefined) return known;
+    // A posed geometry is its own geometry's mesh (read once, as any) with the vertices where the pose has them:
+    // every pose of it has the very arrays of what a pose does not change, and where it is at rest
+    const pose = 'pose' in given ? given.pose : undefined;
+    const geometry = pose?.of ?? given;
     const position = geometry.attributes.position;
     if (!position) return undefined;
     const { normal } = geometry.attributes;
@@ -997,10 +1016,11 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
       return made;
     });
     if (!made) return undefined;
-    const at = scene.meshes.push(made) - 1;
-    const parts = meshesOf.get(geometry) ?? new Map<string, number>();
+    if (pose) posedOf.set(made.positions, made);
+    const at = scene.meshes.push(pose ? { ...made, positions: pose.positions, ...(pose.normals ? { normals: pose.normals } : {}), rest: made.positions } : made) - 1;
+    const parts = meshesOf.get(given) ?? new Map<string, number>();
     parts.set(key, at);
-    meshesOf.set(geometry, parts);
+    meshesOf.set(given, parts);
     return at;
   };
 

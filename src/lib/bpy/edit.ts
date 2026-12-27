@@ -1,38 +1,55 @@
 // Edit mode: the mesh as a BMesh while an operator works on it, and what is selected
 import { BMesh, type BMEdge, type BMFace, type BMVert, type SelectMode } from './bmesh';
 import { cross, cross32, dot, f32, normalize, square, sub32, sum32, type Vec3 } from './math';
-import type { MeshData } from './mesh';
-import { unsupported } from './scene';
+import type { MeshData, VertexGroup } from './mesh';
+import { unsupported, type Mesh } from './scene';
 import { flushMode, setSelect } from './select';
 import { openedAt, settleShapes } from './shapes';
 
-/** Entering edit mode: a selected edge or face selects what it is made of, and then what all of that makes is selected */
-export function flushSelect(me: MeshData, mode: SelectMode[]): void {
-  const bm = loaded(me, mode);
-  for (const x of [...bm.edges.all, ...bm.faces.all]) if (x.select) setSelect(x, true);
-  flushMode(bm);
-  write(me, bm);
-}
-
-/** Gives the mesh what the BMesh holds */
-export function write(me: MeshData, bm: BMesh): void {
-  const m = bm.toMesh();
-  settleShapes(m, me.shapes, bm.openedAt);
-  m.activeUv = me.activeUv;
-  m.renderUv = me.renderUv;
-  m.activeColor = me.activeColor;
-  m.renderColor = me.renderColor;
-  Object.assign(me, m);
-}
-
-/** The mesh to edit, at the shape key that is the active one */
-export function loaded(me: MeshData, mode: SelectMode[], active = 0): BMesh {
+/**
+ * Opens a mesh to be edited, at the shape key that is the active one. A selected edge or face selects what it is made of,
+ * and then what all of that makes is selected
+ */
+export function openMesh(me: Mesh, mode: SelectMode[], active: number): void {
   const bm = new BMesh();
   bm.selectMode = mode;
-  const key = me.shapes[active];
+  bm.wrapped = true;
+  const key = me.data.shapes[active];
   bm.openedAt = key?.name;
-  bm.fromMesh(openedAt(me, key));
-  return bm;
+  bm.fromMesh(openedAt(me.data, key));
+  for (const x of [...bm.edges.all, ...bm.faces.all]) if (x.select) setSelect(x, true);
+  flushMode(bm);
+  me.edit = bm;
+}
+
+/** Gives a mesh what was edited of it so far */
+export function settleMesh({ data, edit }: Mesh): void {
+  if (!edit) return;
+  const m = edit.toMesh();
+  settleShapes(m, data.shapes, edit.openedAt);
+  const { activeUv, renderUv, activeColor, renderColor, activeGroup } = data;
+  Object.assign(data, m, { activeUv, renderUv, activeColor, renderColor, activeGroup, groups: settledGroups(m, data.groups) });
+}
+
+/** Ends the editing of a mesh, which gets what it made */
+export function closeMesh(me: Mesh): void {
+  settleMesh(me);
+  if (me.edit) freeBMesh(me.edit);
+  me.edit = null;
+}
+
+export function freeBMesh(bm: BMesh): void {
+  bm.clear();
+  bm.freed = true;
+}
+
+/** The vertex groups of a mesh a bmesh is written to: its own, by their order, and none for the weights of others */
+export function settledGroups(made: MeshData, own: VertexGroup[]): VertexGroup[] {
+  const nobody = Array.from({ length: made.vertCount }, () => -1);
+  const known = own.filter((g) => g.name !== undefined).map((g, i) => ({ ...g, w: made.groups[i]?.w ?? nobody.slice() }));
+  const next = Math.max(0, ...known.map((g) => g.id)) + 1;
+  const more = made.groups.slice(known.length).map(({ w }, i) => ({ id: next + i, w }));
+  return [...known, ...more.slice(0, more.findLastIndex(({ w }) => w.some((x) => x >= 0)) + 1)];
 }
 
 /** The closed loops these edges make; undefined when an edge is not on one */
@@ -98,7 +115,7 @@ export function joinFaces(bm: BMesh, faces: BMFace[]): BMFace | undefined {
   const inner = new Set(faces.flatMap((f) => bm.faceEdges(f)).filter((e) => bm.facesOfEdge(e).filter((f) => own.has(f)).length > 1));
   const outline = new Set(faces.flatMap((f) => bm.faceEdges(f)).filter((e) => !inner.has(e)));
   const at = (f: BMFace, i: number) => ({ f, i, v: f.verts[i % f.verts.length], e: bm.faceEdges(f)[i % f.verts.length] });
-  let corner = first.verts.map((_, i) => at(first, i)).find(({ e }) => e && outline.has(e));
+  let corner = faces.flatMap((f) => f.verts.map((_, i) => at(f, i))).find(({ e }) => e && outline.has(e));
   const loop: { f: BMFace; i: number; v: BMVert }[] = [];
   while (corner?.v && corner.e && outline.delete(corner.e)) {
     const { f, i, v, e } = corner;
@@ -197,13 +214,13 @@ function againstEdges(edges: BMEdge[], loop: BMVert[]): [BMEdge, BMVert[]] {
   return [first, own.some((e) => e !== first && e.v2 === first.v1) ? run : run.reverse()];
 }
 
-/** Each corner of a new face takes the UVs of the corner at its vertex in the face across the edge it ends */
-export function copyUvs(bm: BMesh, f: BMFace): void {
+/** Each corner of a new face takes the UVs of the corner at its vertex in the face across the edge it ends, or begins */
+export function copyUvs(bm: BMesh, f: BMFace, begins = false): void {
   const n = f.verts.length;
   for (const name of bm.cornerLayers) {
     const uv: number[] = [];
     f.verts.forEach((v, i) => {
-      const w = f.verts[(i + n - 1) % n];
+      const w = f.verts[(begins || !i ? i + 1 : i + n - 1) % n];
       const across = bm.facesOfVert(v).find((g) => g !== f && w !== undefined && g.verts.includes(w));
       const k = across ? across.verts.indexOf(v) : -1;
       const src = across?.uv.get(name);

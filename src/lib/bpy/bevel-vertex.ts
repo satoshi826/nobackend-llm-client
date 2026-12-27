@@ -56,7 +56,8 @@ function ringOf(me: MeshData, v: number, faces: number[], near: number[]): { rin
   return { ring, faces: around };
 }
 
-export function bevelVertices(me: MeshData, picked: number[], asked: number, n: number, { percent, profile, clamp, material }: { percent: boolean; profile: number; clamp: boolean; material: number }): MeshData {
+/** The mesh beveled, and the vertex each new one was made of */
+export function bevelVertices(me: MeshData, picked: number[], asked: number, n: number, { percent, profile, clamp, material }: { percent: boolean; profile: number; clamp: boolean; material: number }): { mesh: MeshData; from: Map<number, number> } {
   const chosen = new Set(picked);
   const facesOf = new Map<number, number[]>();
   for (let f = 0; f < me.faceCount; f++) for (const v of me.faceVerts(f)) facesOf.set(v, [...(facesOf.get(v) ?? []), f]);
@@ -64,11 +65,16 @@ export function bevelVertices(me: MeshData, picked: number[], asked: number, n: 
   me.edges.forEach((v, i) => {
     if (chosen.has(v)) others.set(v, [...(others.get(v) ?? []), at(me.edges, i ^ 1)]);
   });
+  // An edge without faces is beveled too, where two of them meet; its end is left as it is
+  for (const [v, near] of others) if (!facesOf.has(v)) {
+    if (near.length < 2) others.delete(v);
+    if (near.length > 2) throw unfit();
+  }
   const P = (v: number) => me.vert(v);
   // Borders that grow from both ends of an edge meet halfway
   let amount = asked;
   if (clamp) for (const [v, near] of others) for (const w of near) {
-    const part = chosen.has(w) ? 0.5 : 1;
+    const part = others.has(w) ? 0.5 : 1;
     amount = Math.min(amount, part * (percent ? 100 : length(sub(P(w), P(v)))));
   }
   const out = new MeshData();
@@ -86,7 +92,8 @@ export function bevelVertices(me: MeshData, picked: number[], asked: number, n: 
   };
   const rings = new Map<number, Ring>();
   for (const [v, near] of [...others].sort(([a], [b]) => a - b)) {
-    const r: Ring = { v, ...ringOf(me, v, facesOf.get(v) ?? [], near), bounds: [], lines: [] };
+    const around = facesOf.get(v);
+    const r: Ring = { v, ...(around ? ringOf(me, v, around, near) : { ring: near, faces: [-1, -1] }), bounds: [], lines: [] };
     rings.set(v, r);
     const along = r.ring.map((w) => sub(P(w), P(v)));
     const bounds = along.map((d) => add(P(v), percent ? scale(d, amount / 100) : scale(normalize(d), amount)));
@@ -178,17 +185,23 @@ export function bevelVertices(me: MeshData, picked: number[], asked: number, n: 
     }), f);
   }
   bevelUvs(me, out, sources, madeAt, vertOf, new Map());
+  const end = (v: number, w: number) => {
+    const r = rings.get(v);
+    return r ? at(r.bounds, r.ring.indexOf(w)) : at(vertOf, v);
+  };
+  // The edges without faces: those as before, the profiles, then those that end at a new vertex
+  const loose = Array.from(me.edges, (v, i) => (i % 2 === 0 && !efaces.has(edgeKey(v, at(me.edges, i + 1))) ? [i] : [])).flat().map((i): [number, number] => [at(me.edges, i), at(me.edges, i + 1)]);
+  const moved = loose.filter((e) => e.some((v) => rings.has(v)));
+  for (const [v, w] of loose) if (!rings.has(v) && !rings.has(w)) out.addEdge(at(vertOf, v), at(vertOf, w));
+  for (const r of rings.values()) if (!facesOf.has(r.v)) r.lines[0]?.slice(1).forEach((v, i) => out.addEdge(at(r.lines[0] ?? [], i), v));
+  for (const [v, w] of moved) out.addEdge(...(rings.has(v) ? [end(v, w), end(w, v)] as const : [end(w, v), end(v, w)] as const));
   out.calcEdges();
   const marks = new Map<number, EdgeMark>();
   for (const [key, mark] of me.edgeMarks()) {
     const [a, b] = edgeEnds(key);
-    const end = (v: number, w: number) => {
-      const r = rings.get(v);
-      return r ? at(r.bounds, r.ring.indexOf(w)) : at(vertOf, v);
-    };
     marks.set(edgeKey(end(a, b), end(b, a)), mark);
   }
   out.markEdges(marks);
   if (material >= 0) for (const f of patches) out.materialIndex[f] = material;
-  return out;
+  return { mesh: out, from: new Map([...madeAt].map(([made, r]) => [made, r.v])) };
 }

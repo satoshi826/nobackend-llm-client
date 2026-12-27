@@ -159,7 +159,7 @@ const after = ({ verts }: BMFace, v: BMVert): BMVert | undefined => verts[(verts
 const opposed = (e: BMEdge, f: BMFace, g: BMFace): boolean => (after(f, e.v1) === e.v2) === (after(g, e.v1) === e.v2);
 
 /** Whether the UVs of two faces part at one of an edge's ends */
-function uvApart(bm: BMesh, e: BMEdge, f: BMFace, g: BMFace): boolean {
+export function uvApart(bm: BMesh, e: BMEdge, f: BMFace, g: BMFace): boolean {
   const uvAt = (face: BMFace, v: BMVert, layer: string): Vec2 => {
     const i = face.verts.indexOf(v) * 2;
     const uv = face.uv.get(layer);

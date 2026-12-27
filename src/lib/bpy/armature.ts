@@ -1,30 +1,13 @@
-// What is done to armatures and to what they move: edit mode, a bone's new name wherever it is used, and parenting
+// What is done to armatures and to what they move: a bone's new name wherever it is used, and parenting
 import { everyCurve } from './animation';
 import { bonePath, partsOf } from './held';
-import { settled, type Bone } from './bones';
+import type { Bone } from './bones';
 import { transformPoint } from './math';
 import { newModifier } from './modifiers';
 import { Armature, BpyError, cut, Mesh, numbered, type Blend, type Obj } from './scene';
 import { boneWeights } from './weights';
 
-const usersOf = (blend: Blend, a: Armature): Obj[] => blend.objects.filter((o) => o.data === a);
-
-/** Puts an object in a mode. An armature's bones are changed as a copy in edit mode, and become its own when it is left */
-export function setMode(blend: Blend, o: Obj, mode: Obj['mode']): void {
-  const { data } = o;
-  if (data instanceof Armature && mode !== o.mode) {
-    if (mode === 'EDIT') data.editBones = structuredClone(data.bones);
-    else if (data.editBones) {
-      const bones = (data.bones = settled(data.editBones));
-      data.editBones = null;
-      for (const user of usersOf(blend, data)) {
-        user.pose = user.pose.filter((p) => bones.some((b) => b.id === p.bone));
-        user.constraints = user.constraints.filter((c) => c.bone === undefined || bones.some((b) => b.id === c.bone));
-      }
-    }
-  }
-  o.mode = mode;
-}
+export const usersOf = (blend: Blend, a: Armature): Obj[] => blend.objects.filter((o) => o.data === a);
 
 /** Gives a bone a name free in its armature. Vertex groups, keys, constraints and children that go by the old one follow, as in Blender */
 export function renameBone(blend: Blend, a: Armature, bone: Bone, name: string): void {

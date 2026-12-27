@@ -11,6 +11,7 @@ import { doing } from './doing';
 import { at } from './math';
 import { edgeKey, type MeshData } from './mesh';
 import type { BlendPart } from './blend/index';
+import { objectsInMode, settleEdits } from './mode';
 import { givePictures, picturesBeside, type OpenBlend } from './operators/blend-file';
 import { filesOf } from './operators/file';
 import { runBmeshOp, runOperator } from './operators/index';
@@ -237,6 +238,13 @@ export class Session {
         return doing(`bpy.ops.${str(a0, 'op')}()`, () => runOperator(this, str(a0, 'op'), isRecord(a1) ? a1 : {}));
       case 'bmesh_new':
         return this.ref(new BMesh(), 'BMesh');
+      // The mesh of edit mode, which update_edit_mesh takes too
+      case 'bmesh_edit': {
+        const me = pointer(this.arg(a0), Mesh, 'Mesh', `${str(a1, 'name')}(): argument 1`);
+        if (!me?.edit) throw new BpyError('ValueError', 'The mesh must be in editmode');
+        if (a2 === true) me.edit.normalUpdate();
+        return this.ref(me.edit, 'BMesh');
+      }
       case 'bmesh_op':
         return doing(`bmesh.ops.${str(a0, 'op')}()`, () => runBmeshOp(this, str(a0, 'op'), isRecord(a1) ? a1 : {}));
       case 'bmesh_util':
@@ -279,6 +287,9 @@ export class Session {
   }
 
   get(ref: Ref, name: string): unknown {
+    // What one asks of a mesh that may be freed
+    const held = name === 'is_valid' ? this.handles.get(ref.h) : undefined;
+    if (held instanceof BMesh) return !held.freed;
     const target = this.resolve(ref);
     const prop = this.prop(ref, target, name);
     const v = prop.get(target, this.place(ref, target, name));
@@ -475,6 +486,8 @@ export class Session {
         return b.mode === 'EDIT' ? (b.viewLayer.active?.data instanceof Armature ? 'EDIT_ARMATURE' : 'EDIT_MESH') : b.mode;
       case 'edit_object':
         return b.mode === 'EDIT' ? this.id(b.viewLayer.active) : null;
+      case 'objects_in_mode':
+        return objectsInMode(b).map((o) => this.id(o));
       case 'pose_object':
         return b.mode === 'POSE' ? this.id(b.viewLayer.active) : null;
       case 'active_bone':
@@ -486,6 +499,8 @@ export class Session {
         return b.mode === 'POSE' ? this.ref(o, 'PoseBone', a?.active) : null;
       }
       case 'depsgraph':
+        // It shows what is edited as it is now
+        settleEdits(b);
         this.update();
         return this.ref(this.depsgraph, 'Depsgraph');
       default:

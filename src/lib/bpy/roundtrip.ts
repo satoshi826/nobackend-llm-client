@@ -6,7 +6,6 @@ import { everyCurve, keepValues, movesBetween, movesOver } from './animation';
 import { driversOf } from './drivers';
 import { atFrame } from './clock';
 import type { Constraint } from './constraints';
-import { settled } from './bones';
 import type { AnimationOptions } from './gltf-animation';
 import { DEFAULT_EXPORT, exportGltf, LIGHTING_MODES, type ExportOptions } from './gltf';
 import { lost } from './gltf-material';
@@ -18,6 +17,7 @@ import { evalNotes } from './eval-notes';
 import { at, cross, dot, transformPoint } from './math';
 import type { MeshData } from './mesh';
 import { Edges } from './rows';
+import { settleEdits, switchMode } from './mode';
 import { evaluatedMesh, evaluatedShapes, materialSlots } from './modifiers';
 import { placeOf } from './placed';
 import { type Animated, Armature, Curve, type FCurve, type Image, Material, Mesh, type Modifier, Movable, nodesOf, Obj, OwnNodes, Scene, unsupported, World } from './scene';
@@ -108,6 +108,10 @@ function influences(a: OpArgs): number {
 }
 
 export function exportOp(s: Session, a: OpArgs): string[] {
+  // An export leaves edit mode, as Blender's does
+  const { active } = s.blend.viewLayer;
+  if (active?.mode === 'EDIT') switchMode(s.blend, active, 'OBJECT');
+  settleEdits(s.blend);
   const format = a.enum('export_format', ['GLB', 'GLTF_SEPARATE', 'GLTF_EMBEDDED'], 'GLB');
   let path = a.str('filepath', '');
   if (!path) throw unsupported('export_scene.gltf without a filepath', 'Give filepath="...glb".');
@@ -370,8 +374,7 @@ export function sceneSummary(s: Session, written: string[]): string {
 export function saveMain(s: Session, path: string): void {
   const glb = path.toLowerCase().endsWith('.glb');
   const base = path.replace(/^.*\//, '').replace(/\.[^.]*$/, '');
-  // Bones being edited are saved as they are now, and go on being edited
-  for (const a of s.blend.armatures) if (a.editBones) a.bones = settled(a.editBones);
+  settleEdits(s.blend);
   // Saving leaves the objects as the script has them
   const drawn = new Map<Image, number>();
   const restore = keepValues(s.blend.animated.filter((o) => everyCurve(o).length));

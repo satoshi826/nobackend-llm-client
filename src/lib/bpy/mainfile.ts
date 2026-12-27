@@ -125,7 +125,7 @@ function fieldsOf(blend: Blend, o: object): Json {
   const out: Json = {};
   for (const [k, v] of Object.entries(o)) {
     // A file opens in object mode
-    if (k === 'activeNode' || k === 'activeTexture' || k === 'kind' || k === 'name' || k === 'removed' || k === 'mode' || k === 'editBones') continue;
+    if (k === 'activeNode' || k === 'activeTexture' || k === 'kind' || k === 'name' || k === 'removed' || k === 'mode' || k === 'edit' || k === 'editBones') continue;
     if (hasNodes(o) && k === 'links') {
       const nodes = o.nodes;
       for (const a of ['activeNode', 'activeTexture'] as const) out[a] = o[a] && nodes.indexOf(o[a]);

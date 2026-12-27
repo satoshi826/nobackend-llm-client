@@ -20,7 +20,7 @@ const bezier = (points: [number, number, number, number][], own: Partial<Spline>
   bezierPoints: points.map((p) => {
     const [x, y, right, up] = p.map((v) => v * r);
     const at = (k: number): Vec3 => [f32((x ?? 0) + k * (right ?? 0)), f32((y ?? 0) + k * (up ?? 0)), 0];
-    return { ...newBezierPoint(), co: at(0), handleLeft: at(-1), handleRight: at(1), handleLeftType: type, handleRightType: type };
+    return { ...newBezierPoint(), co: at(0), handleLeft: at(-1), handleRight: at(1), handleLeftType: type, handleRightType: type, selected: [true, true, true] };
   }),
   ...own
 });

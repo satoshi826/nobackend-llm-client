@@ -1,112 +1,95 @@
-# Keys on what is no object's place: materials and their nodes, groups of nodes, lights, cameras, worlds, curves,
-# metaballs, lattices, modifiers, and the scene: their numbers over time as the heights of ribbons, and as the file has them
+# Bevels between faces of several materials, with borders in one plane, and with ends that run straight on
+import random
+
+import bmesh
 import bpy
 
-bpy.ops.wm.read_factory_settings()
-scene = bpy.context.scene
-cube, light, camera = (bpy.data.objects[n] for n in ("Cube", "Light", "Camera"))
-material, world = cube.active_material, scene.world
-nodes = material.node_tree.nodes
-bsdf = nodes["Principled BSDF"]
-followed = []
+bpy.ops.wm.read_factory_settings(use_empty=True)
+CORNERS = [(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
+SIDES = [(0, 1, 3, 2), (2, 3, 7, 6), (6, 7, 5, 4), (4, 5, 1, 0), (2, 6, 4, 0), (7, 3, 1, 5)]
+materials = []
+for i in range(6):
+    m = bpy.data.materials.new("M%d" % i)
+    m.diffuse_color = (i / 5, 1 - i / 5, 0.5, 1)
+    materials.append(m)
+count = 0
 
 
-def key(of, path, *rows, index=-1):
-    """Values at the frames 1, 11, 21 …"""
-    for i, value in enumerate(rows):
-        if index < 0:
-            setattr(of, path, value)
-        else:
-            getattr(of, path)[index] = value
-        of.keyframe_insert(path, index=index, frame=1 + 10 * i)
-    followed.append((f"{len(followed)} {path}", of, path))
+def put(name, points, faces, edges=()):
+    global count
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(points, list(edges), faces)
+    ob = bpy.data.objects.new(name, me)
+    ob.location = (count % 8 * 6, count // 8 * 6, 0)
+    count += 1
+    bpy.context.scene.collection.objects.link(ob)
+    bpy.ops.object.select_all(action="DESELECT")
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+    return ob
 
 
-key(bsdf.inputs["Base Color"], "default_value", (0.8, 0.1, 0.1, 1), (0.1, 0.8, 0.3, 1), (0.2, 0.2, 0.9, 1))
-key(bsdf.inputs["Roughness"], "default_value", 0.1, 0.9)
-key(bsdf.inputs["Emission Strength"], "default_value", 0, 2)
-bsdf.inputs["Emission Color"].default_value = (1, 0.5, 0.2, 1)
-key(material, "diffuse_color", (1, 0, 0, 1), (0, 1, 0, 1))
-key(material, "use_backface_culling", True, False)
-ramp = nodes.new("ShaderNodeValToRGB")
-ramp.name = 'A "ramp"'
-key(ramp.color_ramp.elements[0], "position", 0.1, 0.6)
-key(ramp.color_ramp.elements[1], "color", (1, 1, 1, 1), (0, 0.5, 1, 1))
-mapping = nodes.new("ShaderNodeMapping")
-key(mapping.inputs["Location"], "default_value", 0, 3, index=1)
-value = nodes.new("ShaderNodeValue")
-key(value.outputs[0], "default_value", -1, 5, 2)
-mix = nodes.new("ShaderNodeMix")
-key(mix, "clamp_factor", True, False, True)
-group = bpy.data.node_groups.new("Group", "ShaderNodeTree")
-math = group.nodes.new("ShaderNodeMath")
-key(math.inputs[0], "default_value", 1, 2)
-shown = nodes.new("ShaderNodeGroup")
-shown.node_tree = group
+# The faces, their corners and the edges in any order; UVs that part nowhere, at some edges and everywhere
+for uv in ("none", "whole", "some", "apart"):
+    for segments in (1, 3):
+        for seed in range(2):
+            random.seed(seed)
+            faces = []
+            for f in random.sample(SIDES, 6):
+                k = random.randrange(4)
+                faces.append(f[k:] + f[:k])
+            pairs = sorted({tuple(sorted((f[i], f[i - 1]))) for f in faces for i in range(4)})
+            ob = put("Box %s %d %d" % (uv, segments, seed), CORNERS, faces, [tuple(random.sample(e, 2)) for e in random.sample(pairs, 12)])
+            me = ob.data
+            for m in materials:
+                me.materials.append(m)
+            for p in me.polygons:
+                p.material_index = random.randrange(6)
+            if uv != "none":
+                layer = me.uv_layers.new(name="UVMap")
+                for p in me.polygons:
+                    off = 0.1 * p.index if uv == "apart" or uv == "some" and p.index % 2 else 0
+                    for i in p.loop_indices:
+                        x, y, z = CORNERS[me.loops[i].vertex_index]
+                        layer.data[i].uv = (x + 0.3 * z + off, y + 0.2 * z)
+            b = ob.modifiers.new("Bevel", "BEVEL")
+            b.width = 0.1
+            b.segments = segments
+            bpy.ops.object.modifier_apply(modifier="Bevel")
 
-key(light.data, "energy", 1000, 50, 400)
-key(light.data, "color", (1, 1, 1), (1, 0.2, 0))
-key(camera.data, "lens", 35, 85)
-key(camera.data, "shift_x", 0, 0.5)
-key(world, "color", (0, 0, 0), (1, 0.5, 0.25))
-key(world.node_tree.nodes["Background"].inputs["Strength"], "default_value", 1, 0)
 
-bevel = cube.modifiers.new("Round", "BEVEL")
-key(bevel, "width", 0.1, 0.5)
-key(bevel, "segments", 1, 7)
-key(bevel, "show_viewport", True, False, True)
-array = cube.modifiers.new("Row", "ARRAY")
-key(array, "count", 1, 5)
-key(array, "relative_offset_displace", 1, 2, index=0)
-turn = cube.constraints.new("LIMIT_ROTATION")
-key(turn, "max_x", 0, 1)
-key(turn, "use_limit_x", False, True)
+# A top of two faces in one plane, one of which goes on past the other's end; its last corner at (4, t, 1 + rise)
+def step(name, chosen, segments, t=0.0, rise=0.0):
+    top = [(0, 0, 1), (2, 0, 1), (2, -2, 1), (0, -2, 1), (4, t, 1 + rise), (4, 2, 1 + rise), (0, 2, 1)]
+    rim = [0, 3, 2, 1, 4, 5, 6]
+    walls = [(rim[i], rim[i] + 7, rim[(i + 1) % 7] + 7, rim[(i + 1) % 7]) for i in range(7)]
+    put(name, top + [(x, y, -1) for x, y, _ in top], [(0, 3, 2, 1), (6, 0, 1, 4, 5)] + walls + [(13, 12, 11, 8, 9, 10, 7)])
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="EDGE")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.normals_make_consistent(inside=False)
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(bpy.context.object.data)
+    for e in bm.edges:
+        e.select_set(tuple(sorted(v.index for v in e.verts)) in chosen)
+    bpy.ops.mesh.bevel(offset=0.1, segments=segments)
+    bpy.ops.object.mode_set(mode="OBJECT")
 
-line = bpy.data.objects.new("Line", bpy.data.curves.new("Line", "CURVE"))
-line.data.dimensions = "3D"
-line.data.splines.new("BEZIER").bezier_points.add(1)
-key(line.data, "bevel_depth", 0.1, 0.4)
-key(line.data, "bevel_factor_end", 1, 0.2)
-key(line.data.splines[0].bezier_points[1], "co", (1, 0, 0), (2, 3, 1))
-key(line.data.splines[0].bezier_points[0], "tilt", 0, 1)
-balls = bpy.data.objects.new("Balls", bpy.data.metaballs.new("Balls"))
-key(balls.data, "threshold", 0.6, 0.1)
-balls.data.elements.new().co = (1, 0, 0)
-key(balls.data.elements[0], "radius", 2, 4)
-cage = bpy.data.objects.new("Cage", bpy.data.lattices.new("Cage"))
-key(cage.data.points[3], "co_deform", (0, 0, 0), (1, 2, 3))
-for o in (line, balls, cage):
-    scene.collection.objects.link(o)
-noise = bpy.data.textures.new("Noise", "CLOUDS")
-key(noise, "noise_scale", 0.25, 2)
-waves = cube.modifiers.new("Waves", "DISPLACE")
-waves.texture, waves.strength = noise, 0
-cube["heat"], cube["row"] = 1.0, [1.0, 2.0]
-for i, v in enumerate((1.0, 8.0)):
-    cube["heat"] = v
-    cube.keyframe_insert('["heat"]', frame=1 + 10 * i)
-    cube["row"] = [v, -v]
-    cube.keyframe_insert('["row"]', index=1, frame=1 + 10 * i)
 
-frames = [f * 0.7 - 1 for f in range(40)]
-rows = {name: [] for name, _, _ in followed}
-rows["heat"] = []
-for f in frames:
-    scene.frame_set(int(f // 1), subframe=f % 1)
-    for name, of, path in followed:
-        v = getattr(of, path)
-        rows[name].append(list(v) if hasattr(v, "__len__") else [v])
-    rows["heat"].append([cube["heat"], *cube["row"]])
-for name, values in rows.items():
-    for k in range(len(values[0])):
-        me = bpy.data.meshes.new(f"{name} {k}")
-        me.from_pydata([(f * 0.1, v[k], z) for f, v in zip(frames, values) for z in (0, 1)], [], [(i, i + 1, i + 3, i + 2) for i in range(0, len(values) * 2 - 2, 2)])
-        scene.collection.objects.link(bpy.data.objects.new(me.name, me))
-said = sorted((a.name, s.identifier, f.data_path, f.array_index, [(k.co.x, k.interpolation) for k in f.keyframe_points]) for a in bpy.data.actions for s in a.slots for f in a.layers[0].strips[0].channelbag(s).fcurves)
-for i, line in enumerate(said):
-    empty = bpy.data.objects.new(f"Said {i}", None)
-    empty["said"] = repr(line)
-    scene.collection.objects.link(empty)
-scene.frame_set(8)
-bpy.ops.export_scene.gltf(filepath="/tmp/bpy-diff-193.glb", export_apply=True, export_cameras=True, export_lights=True, export_extras=True, export_current_frame=True)
-bpy.ops.export_scene.gltf(filepath="/tmp/bpy-diff-193-start.glb", export_apply=True, export_cameras=True, export_lights=True)
+for segments in (1, 2, 3, 4):
+    step("Three %d" % segments, {(0, 1), (1, 2), (1, 4)}, segments)
+    step("Four %d" % segments, {(0, 1), (1, 2), (1, 4), (1, 8)}, segments)
+    step("Flat %d" % segments, {(0, 1)}, segments)
+for i, (t, rise) in enumerate(((-0.3, 0), (-0.05, 0), (0.05, 0), (0.08, 0), (0.3, 0), (0, 0.3), (0, 0.7), (-1, 1))):
+    step("End %d" % i, {(0, 1)}, 1, t, rise)
+
+for segments in (3, 4):
+    bpy.ops.mesh.primitive_cube_add(location=(count % 8 * 6, count // 8 * 6, 0))
+    count += 1
+    bpy.context.object.name = "Cut %d" % segments
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.subdivide(number_cuts=1)
+    bpy.ops.mesh.bevel(offset=0.1, segments=segments)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+bpy.ops.export_scene.gltf(filepath="/tmp/bpy-diff-193.glb", export_format="GLB", export_yup=False)

@@ -5,8 +5,8 @@ import type { Row } from '../columns';
 import { at, f32, type Mat4, type Vec3 } from '../math';
 import { turnMode, type Placed } from '../placed';
 import { blenderHas, missing } from '../rna';
-import { BpyError, copyInto, ID, ID_LETTERS, kindOfLetters, unsupported, type Animated, type Blend, type Movable } from '../scene';
-import { ASSIGN, bool, enumOf, floats, int, isRecord, mathValue, matrix, num, refOf, str, vec3, vec4, type MathValue, type Ref } from '../values';
+import { Action, BpyError, Collection, copyInto, dataType, ID, ID_LETTERS, kindOfLetters, Obj, unsupported, type Animated, type Blend, type Movable } from '../scene';
+import { ASSIGN, bool, enumOf, floats, int, isRecord, mathValue, matrix, num, pyType, refOf, str, vec3, vec4, type MathValue, type Ref } from '../values';
 
 /** What Python asks about: a property, method or collection of what a reference names */
 export class Place {
@@ -242,11 +242,18 @@ export const animationData = {
     }
   } satisfies Record<string, Method<Animated>>
 };
+/** Everything that uses the ID uses another instead. What it is parent of, or an action or a collection holds, is not looked at here */
+const userRemap: Method<ID> = (o, a, kw, p) => {
+  const to = a[0] ?? kw.new_id;
+  if (!(to instanceof ID)) throw new BpyError('TypeError', `ID.user_remap(): error with argument 1, "new_id" - Function.new_id expected a ID type, not ${pyType(to ?? null)}`);
+  if (o instanceof Obj || o instanceof Collection || o instanceof Action) throw unsupported(`${dataType(o)}.user_remap()`, 'Set what uses it one by one.');
+  if (dataType(to) === dataType(o)) p.s.blend.remap(o, to);
+};
 /** A type of datablock: what they all have, a copy made in a new one of its kind, and its own */
 export const datablock = <T extends ID>(make: (b: Blend, name: string, o: T) => T, own: Struct<T>): Struct<T> => ({
   ...own,
   props: { id_type: { get: (o) => kindOfLetters(ID_LETTERS[o.kind]) }, ...idProps, ...own.props },
-  methods: { ...customProps, copy: (o, _a, _kw, p) => p.s.id(copyInto(o, make(p.s.blend, o.name, o))), ...own.methods }
+  methods: { ...customProps, user_remap: userRemap, copy: (o, _a, _kw, p) => p.s.id(copyInto(o, make(p.s.blend, o.name, o))), ...own.methods }
 });
 /** One of a type that actions may move */
 export const movable = <T extends Movable>(make: (b: Blend, name: string, o: T) => T, own: Struct<T>): Struct<T> =>

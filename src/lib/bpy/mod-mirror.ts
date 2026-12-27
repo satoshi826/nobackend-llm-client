@@ -95,7 +95,7 @@ export function mirror(me: MeshData, s: Settings, _ctx: unknown, o: Obj): MeshDa
     const k: Vec3 = [1, 1, 1];
     k[axis] = -1;
     const next = out.copy();
-    next.append(copy, mul(frame, mul(scaling(k), back)), Array.from({ length: 32767 }, (_, i) => i));
+    next.append(copy, mul(frame, mul(scaling(k), back)));
     if (merge) {
       const map = Array.from({ length: next.vertCount }, (_, i) => i);
       const pairs: [number, number][] = [];

@@ -25,6 +25,7 @@ export function convertMeta(s: Session): void {
     if (!(mother?.data instanceof MetaBall)) continue;
     const me = b.newMesh('Mesh');
     me.data = metaMesh(mother, b);
+    me.data.deselect();
     me.materials = [...mother.data.materials];
     const made = b.newObject(mother.name, me);
     copyInto(mother, made).data = me;

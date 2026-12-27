@@ -101,9 +101,10 @@ export function dissolveFaces(bm: BMesh, faces: BMFace[], withVerts: boolean): B
 
 /** bmesh.ops.dissolve_verts: the faces around each become one, or its two edges, without it */
 export function dissolveVerts(bm: BMesh, verts: BMVert[]): void {
-  for (const v of [...verts].sort((a, b) => a.slot - b.slot)) {
+  for (const [v, edges] of edgeCounts(verts)) {
+    if (!v.alive) continue;
     let last: BMFace | undefined;
-    if (v.edges.length !== 2) for (const e of v.edges.slice()) if (e.alive) last = joinAcross(bm, e, last) ?? last;
+    if (edges !== 2) for (const e of v.edges.slice()) if (e.alive) last = joinAcross(bm, e, last) ?? last;
     if (!v.alive) continue;
     if (v.edges.length === 2) straighten(bm, v);
     else if (!v.faces.length) bm.killVert(v);
@@ -133,6 +134,7 @@ export function splitEdges(bm: BMesh, edges: BMEdge[]): BMEdge[] {
     for (const part of parts.slice(0, -1)) {
       const copy = bm.newVert(v.co);
       bm.copyTo(copy, v);
+      copy.select = v.select;
       for (const f of part) own.set(f, (own.get(f) ?? new Map<BMVert, BMVert>()).set(v, copy));
     }
   }
@@ -140,16 +142,20 @@ export function splitEdges(bm: BMesh, edges: BMEdge[]): BMEdge[] {
     const [f] = bm.facesOfEdge(e);
     return [e, of(f, e.v1), of(f, e.v2)];
   });
-  const copies = [...cut].flatMap(([e, faces]) =>
-    faces.slice(1).flatMap((f) => {
+  // They are copied vertex by vertex
+  const order = new Set([...cut.keys()].flatMap((e) => [...e.v1.edges, ...e.v2.edges]));
+  const copies = [...order].flatMap((e) => {
+    const faces = cut.get(e) ?? [];
+    return faces.slice(1).flatMap((f) => {
       const [a, b] = [of(f, e.v1), of(f, e.v2)];
       return faces.some((g) => g !== f && of(g, e.v1) === a && of(g, e.v2) === b) ? [] : [{ e, a, b }];
-    })
-  );
+    });
+  });
   for (const [e, a, b] of at) bm.setEdgeVerts(e, a, b);
   const made = copies.map(({ e, a, b }) => {
     const copy = bm.newEdge(a, b, false);
     bm.copyTo(copy, e);
+    copy.select = e.select;
     return copy;
   });
   for (const [f, to] of own) bm.setFaceVerts(f, f.verts.map((v) => to.get(v) ?? v));

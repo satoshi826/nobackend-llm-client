@@ -61,12 +61,11 @@ export function array(me: MeshData, s: Settings, ctx: EvalContext, o: Obj): Mesh
 
   const n = me.vertCount;
   const out = me.copy();
-  const ident = Array.from({ length: 32767 }, (_, i) => i);
   const moved = [s.num('offset_u'), s.num('offset_v')];
   for (let k = 1; k < count; k++) {
     const copy = me.copy();
     if (moved.some(Boolean)) for (const { name, uv } of copy.uvLayers) if (!isCarried(name)) for (let i = 0; i < uv.length; i++) uv[i] = f32(at(uv, i) + f32(at(moved, i % 2) * k));
-    out.append(copy, at1(powers, k), ident);
+    out.append(copy, at1(powers, k));
   }
   const cap = (key: string, m: Mat4): { from: number; to: number } | undefined => {
     const other = s.get(key);
@@ -80,7 +79,7 @@ export function array(me: MeshData, s: Settings, ctx: EvalContext, o: Obj): Mesh
     own.shapes = [];
     own.attributes = [];
     const from = out.vertCount;
-    out.append(own, m, ident);
+    out.append(own, m);
     return { from, to: out.vertCount };
   };
   const start = cap('start_cap', invert(offset));

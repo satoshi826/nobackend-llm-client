@@ -196,8 +196,135 @@ result = [normal(0, 0.5), normal(0, -0.5), normal(5, 0.5), normal(-5, 0.5)]`);
   });
 
   test('an edit mode operator that is not there names the bmesh.ops that does the same', () => {
-    expect(() => run('import bpy\nbpy.ops.mesh.normals_make_consistent(inside=False)')).toThrow('bmesh.ops.recalc_face_normals(bm, faces=bm.faces)');
-    expect(() => run('import bpy\nbpy.ops.mesh.separate()')).toThrow('Edit meshes with bmesh instead');
+    expect(() => run('import bpy\nbpy.ops.mesh.fill()')).toThrow('bmesh.ops.triangle_fill(bm, edges=');
+    expect(() => run('import bpy\nbpy.ops.mesh.sort_elements()')).toThrow('Edit meshes with bmesh instead');
+  });
+
+  test('vertices moved and chosen at random are those Blender takes for the same seed', () => {
+    const r = run(`import bpy, bmesh
+def points(n):
+    me = bpy.data.meshes.new('Points')
+    me.from_pydata([(0, 0, 0)] * n, [], [])
+    o = bpy.data.objects.new('Points', me)
+    bpy.context.scene.collection.objects.link(o)
+    bpy.context.view_layer.objects.active = o
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_mode(type='VERT')
+    return bmesh.from_edit_mesh(me)
+bm = points(2)
+bpy.ops.mesh.select_all(action='SELECT')
+bpy.ops.transform.vertex_random(offset=1, seed=0)
+moved = [[round(c, 5) for c in v.co] for v in bm.verts]
+bpy.ops.object.mode_set(mode='OBJECT')
+bm = points(24)
+bpy.ops.mesh.select_all(action='DESELECT')
+bpy.ops.mesh.select_random(ratio=0.1, seed=1)
+result = [moved, [v.index for v in bm.verts if v.select]]
+bpy.ops.object.mode_set(mode='OBJECT')`);
+    expect(r).toEqual([[[0.12165, 0.08422, 0.08538], [0.19182, -0.83833, 0.13458]], [3, 13]]);
+  });
+
+  test('a bevel ends beside its edge where another runs straight on from it, and takes the material of the face Blender does', () => {
+    const r = run(`import bpy
+me = bpy.data.meshes.new('Step')
+top = [(0, 0, 1), (2, 0, 1), (2, -2, 1), (0, -2, 1), (4, 0, 1), (4, 2, 1), (0, 2, 1)]
+rim = [0, 3, 2, 1, 4, 5, 6]
+me.from_pydata(top + [(x, y, -1) for x, y, _ in top], [], [(0, 3, 2, 1), (6, 0, 1, 4, 5)] + [(rim[i], rim[i] + 7, rim[(i + 1) % 7] + 7, rim[(i + 1) % 7]) for i in range(7)] + [(13, 12, 11, 8, 9, 10, 7)])
+o = bpy.data.objects.new('Step', me)
+bpy.context.scene.collection.objects.link(o)
+bpy.context.view_layer.objects.active = o
+bpy.ops.object.mode_set(mode='EDIT')
+bpy.ops.mesh.select_mode(type='EDGE')
+bpy.ops.mesh.select_all(action='DESELECT')
+bpy.ops.object.mode_set(mode='OBJECT')
+for e in me.edges: e.select = set(e.vertices) == {0, 1}
+bpy.ops.object.mode_set(mode='EDIT')
+bpy.ops.mesh.bevel(offset=0.1, segments=1)
+bpy.ops.object.mode_set(mode='OBJECT')
+ends = sorted([round(c, 3) for c in v.co] for v in me.vertices if v.co.z > 0 and abs(v.co.y) < 0.2 and v.co.x < 3)
+bpy.ops.mesh.primitive_cube_add()
+cube = bpy.context.object
+for i, p in enumerate(cube.data.polygons):
+    cube.data.materials.append(bpy.data.materials.new('M'))
+    p.material_index = i
+b = cube.modifiers.new('Bevel', 'BEVEL')
+bpy.ops.object.modifier_apply(modifier='Bevel')
+result = [ends, [p.material_index for p in cube.data.polygons]]`);
+    expect(r).toEqual([[[0, -0.1, 1], [0, 0, 0.9], [0, 0.1, 1], [2, -0.1, 1], [2, 0, 0.9], [2, 0.1, 1]], [0, 0, 0, 0, 2, 2, 1, 1, 0, 0, 0, 1, 1, 1, 2, 4, 5, 3, 3, 3, 4, 0, 3, 5, 1, 2]]);
+  });
+
+  test('a bevel of vertices cuts the corners of a path, and one where solids only touch is refused', () => {
+    const r = run(`import bpy, bmesh
+bm = bmesh.new()
+vs = [bm.verts.new(c) for c in ((0, 0, 0), (1, 0, 0), (1, 1, 0))]
+for a, b in zip(vs, vs[1:]): bm.edges.new((a, b))
+bmesh.ops.bevel(bm, geom=[vs[1]], offset=0.25, segments=1, affect='VERTICES')
+result = [sorted([round(c, 3) for c in v.co] for v in bm.verts), len(bm.edges)]
+bm = bmesh.new()
+for x in (0, 1): bmesh.ops.create_cube(bm, size=1, matrix=__import__('mathutils').Matrix.Translation((x, x, 0)))
+bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.001)
+try: bmesh.ops.bevel(bm, geom=bm.edges[:], offset=0.1, affect='EDGES')
+except NotImplementedError as e: result.append('three faces or more' in str(e))`);
+    expect(r).toEqual([[[0, 0, 0], [0.75, 0, 0], [1, 0.25, 0], [1, 1, 0]], 3, true]);
+  });
+
+  test('the active face is one from the mesh to edit mode and back', () => {
+    const r = run(`import bpy, bmesh
+bpy.ops.mesh.primitive_cube_add()
+me = bpy.context.object.data
+me.polygons.active = 4
+bpy.ops.object.mode_set(mode='EDIT')
+bm = bmesh.from_edit_mesh(me)
+result = [bm.faces.active.index]
+bm.faces.ensure_lookup_table()
+bm.faces.active = bm.faces[2]
+bpy.ops.object.mode_set(mode='OBJECT')
+result.append(me.polygons.active)`);
+    expect(r).toEqual([4, 2]);
+  });
+
+  test('objects that share a mesh get their own, or take the materials of the active one', () => {
+    const r = run(`import bpy
+O = bpy.ops.object
+O.select_all(action='DESELECT')
+bpy.ops.mesh.primitive_plane_add()
+a = bpy.context.object
+b = a.copy()
+bpy.context.scene.collection.objects.link(b)
+b.select_set(True)
+O.make_single_user(obdata=True)
+red, blue = bpy.data.materials.new('Red'), bpy.data.materials.new('Blue')
+a.data.materials.append(red)
+O.make_links_data(type='MATERIAL')
+result = [a.data == b.data, a.data.users, b.active_material.name]
+red.user_remap(blue)
+result += [a.active_material.name, red.users, blue.users]`);
+    expect(r).toEqual([false, 1, 'Red', 'Blue', 0, 2]);
+  });
+
+  test('edit mode operators that dissolve, join, fill and cut what is selected, and number what they leave', () => {
+    const r = run(`import bpy, bmesh
+M = bpy.ops.mesh
+def edited(kind, **kw):
+    if bpy.context.mode != 'OBJECT': bpy.ops.object.mode_set(mode='OBJECT')
+    getattr(M, f'primitive_{kind}_add')(**kw)
+    bpy.ops.object.mode_set(mode='EDIT')
+def counts():
+    bm = bmesh.from_edit_mesh(bpy.context.object.data)
+    assert [v.index for v in bm.verts] == list(range(len(bm.verts)))
+    return [len(bm.verts), len(bm.edges), len(bm.faces)]
+result = []
+edited('grid', x_subdivisions=4, y_subdivisions=4); M.dissolve_limited(); result.append(counts())
+edited('cube'); M.quads_convert_to_tris(); result.append(counts()); M.tris_convert_to_quads(); result.append(counts())
+edited('cube'); M.merge(type='CENTER'); result.append(counts())
+edited('circle', vertices=16); M.fill_grid(); result.append(counts())
+edited('cylinder', vertices=8, end_fill_type='NOTHING')
+bm = bmesh.from_edit_mesh(bpy.context.object.data)
+M.select_mode(type='EDGE'); M.select_all(action='DESELECT')
+for e in bm.edges: e.select_set(abs(e.verts[0].co.z - e.verts[1].co.z) > 1)
+M.subdivide_edgering(number_cuts=3, interpolation='LINEAR', smoothness=0); result.append(counts())
+bpy.ops.object.mode_set(mode='OBJECT')`);
+    expect(r).toEqual([[4, 4, 1], [8, 18, 12], [8, 12, 6], [1, 0, 0], [25, 40, 16], [40, 72, 32]]);
   });
 
   test('bmesh.ops that make faces between edges: a bridge, a filled rim, a loop, and a mirrored half', () => {
@@ -1199,6 +1326,8 @@ result = out
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings()
 o = bpy.context.object
+for x in [*o.data.vertices, *o.data.edges]:
+    x.select = False
 for p in o.data.polygons:
     p.select = p.normal.z > 0.9
 bpy.context.tool_settings.mesh_select_mode = (False, False, True)
@@ -1208,7 +1337,7 @@ for _ in range(2):
 bpy.ops.object.mode_set(mode="OBJECT")
 me = o.data
 result = [len(me.polygons), sorted(round(v.co.z, 4) for v in me.vertices if v.select)]
-for kw in ({"TRANSFORM_OT_translate": {"value": (0, 0, 1), "snap": True}}, {"TRANSFORM_OT_translate": {"values": (0, 0, 1)}}):
+for kw in ({"TRANSFORM_OT_translate": {"values": (0, 0, 1)}},):
     bpy.ops.object.mode_set(mode="EDIT")
     try:
         bpy.ops.mesh.extrude_region_move(**kw)
@@ -1216,7 +1345,106 @@ for kw in ({"TRANSFORM_OT_translate": {"value": (0, 0, 1), "snap": True}}, {"TRA
         result.append(f"{type(e).__name__}: {e}")
     bpy.ops.object.mode_set(mode="OBJECT")
 result.append(len(me.polygons))`);
-    expect(r).toEqual([14, [3, 3, 3, 3], expect.stringMatching(/^NotImplementedError: .*snap/), expect.stringMatching(/^TypeError: .*"values"/), 14]);
+    expect(r).toEqual([14, [3, 3, 3, 3], expect.stringMatching(/^TypeError: .*"values"/), 14]);
+  });
+
+  test('what edit mode selects goes by the mode, and fails where the two sides of a loop are alike', () => {
+    const r = run(`import bpy, bmesh
+bpy.ops.wm.read_factory_settings(use_empty=True)
+M = bpy.ops.mesh
+out = []
+def count():
+    bm = bmesh.from_edit_mesh(bpy.context.object.data)
+    return [sum(x.select for x in s) for s in (bm.verts, bm.edges, bm.faces)]
+def error(f):
+    try:
+        f()
+    except (RuntimeError, NotImplementedError) as e:
+        return str(e)
+M.primitive_cube_add()
+bpy.ops.object.mode_set(mode="EDIT")
+M.select_mode(type="FACE")
+M.select_all(action="DESELECT")
+bm = bmesh.from_edit_mesh(bpy.context.object.data)
+for f in bm.faces:
+    f.select_set(f.normal.z > 0.5)
+out.append(error(M.select_non_manifold))
+M.delete(type="FACE")
+M.select_mode(type="VERT")
+M.select_non_manifold()
+out.append(count())
+M.select_more()
+out.append(count())
+M.select_random(ratio=0.5)
+M.select_all(action="DESELECT")
+M.select_random(ratio=0.5, seed=3)
+out.append(count()[0])
+M.primitive_grid_add(x_subdivisions=2, y_subdivisions=2)
+M.select_mode(type="EDGE")
+M.select_all(action="DESELECT")
+bm = bmesh.from_edit_mesh(bpy.context.object.data)
+for e in bm.edges:
+    e.select_set(len(e.link_faces) == 2 and abs(e.verts[0].co.x) < 0.01 and abs(e.verts[1].co.x) < 0.01 and e.verts[0].co.z == 0)
+out.append(error(M.loop_to_region))
+result = out`);
+    expect(r).toEqual([expect.stringMatching(/vertex or edge selection mode is required/), [4, 4, 0], [8, 12, 5], 4, expect.stringMatching(/two sides of as many faces/)]);
+  });
+
+  test('edit mode works on what is selected, and objects are copied, taken apart, joined and given an origin, as in Blender', () => {
+    const r = run(`import bpy, bmesh, math
+bpy.ops.wm.read_factory_settings(use_empty=True)
+O, M = bpy.ops.object, bpy.ops.mesh
+out = []
+M.primitive_cube_add(location=(2, 0, 0))
+o = bpy.context.object
+O.mode_set(mode="EDIT")
+M.select_mode(type="FACE")
+M.select_all(action="DESELECT")
+bm = bmesh.from_edit_mesh(o.data)
+for f in bm.faces:
+    f.select_set(f.normal.z > 0.5)
+bmesh.update_edit_mesh(o.data)
+M.inset(thickness=0.4, depth=0.1)
+out.append(len(o.data.polygons))
+O.mode_set(mode="OBJECT")
+out.append([len(o.data.polygons), [round(x, 3) for p in o.data.polygons if p.select for x in p.center], sum(v.select for v in o.data.vertices)])
+O.mode_set(mode="EDIT")
+bpy.ops.transform.translate(value=(0, 0, 1))
+M.select_all(action="INVERT")
+M.select_all(action="SELECT")
+M.bevel(offset=0.05, segments=2)
+O.mode_set(mode="OBJECT")
+out.append([len(o.data.vertices), len(o.data.polygons), round(max(v.co.z for v in o.data.vertices), 3)])
+O.origin_set(type="ORIGIN_GEOMETRY", center="BOUNDS")
+out.append([[round(x, 3) for x in o.location], round(max(v.co.z for v in o.data.vertices), 3)])
+O.duplicate_move(TRANSFORM_OT_translate={"value": (0, 4, 0)})
+d = bpy.context.object
+O.mode_set(mode="EDIT")
+M.primitive_cube_add(size=1, location=(9, 9, 9))
+M.separate(type="LOOSE")
+O.mode_set(mode="OBJECT")
+out.append(sorted([x.name, len(x.data.polygons), [round(c, 3) for c in x.location]] for x in bpy.data.objects))
+O.select_all(action="DESELECT")
+M.primitive_plane_add()
+p = bpy.context.object
+m = p.modifiers.new("s", "SOLIDIFY")
+m.thickness = -0.1
+O.modifier_apply(modifier="s")
+out.append([[round(f.center.z, 3), round(f.normal.z)] for f in p.data.polygons if abs(f.normal.z) > 0.5])
+p.data.materials.append(bpy.data.materials.new("A"))
+M.primitive_cube_add()
+q = bpy.context.object
+p.select_set(True)
+bpy.context.view_layer.objects.active = p
+O.join()
+out.append([[s.material and s.material.name for s in p.material_slots], [f.material_index for f in p.data.polygons]])
+result = out`);
+    expect(r).toEqual([
+      6, [10, [0, 0, 1.1], 4], [92, 90, 2.1], [[2, 0, 0.55], 1.55],
+      [['Cube', 90, [2, 0, 0.55]], ['Cube.001', 90, [2, 4, 0.55]], ['Cube.002', 6, [2, 4, 0.55]]],
+      [[0.1, 1], [0, -1]],
+      [['A', null], [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1]]
+    ]);
   });
 
   test('Screw closes a cup on its axis and faces it out, and a Boolean brings the cutter\'s material or not', () => {

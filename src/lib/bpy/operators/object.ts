@@ -1,13 +1,13 @@
 // bpy.ops.object
 import type { Session } from '../api';
-import { hang, setMode, skinTo } from '../armature';
+import { hang, skinTo } from '../armature';
 import { moveBone, newBone } from '../bones';
-import { flushSelect } from '../edit';
-import { at, det3, f32, f32v, identity, invert, mul, scaling, transformPoint, translation, type Mat4, type Vec3 } from '../math';
+import { at, det3, f32, f32v, identity, invert, mul, scaling, translation, type Mat4, type Vec3 } from '../math';
 import { shownBy } from '../instances';
 import { MeshData } from '../mesh';
 import { transformLattice } from '../lattice';
 import { transformMeta } from '../metaball';
+import { switchMode } from '../mode';
 import { addModifier, applyModifier, evalContext, evaluatedCurve, evaluatedMesh, MODIFIER_NAMES, newModifier, removeModifiers, NODES, isSmoothByAngle } from '../modifiers';
 import { rotationOf } from '../placed';
 import { titled } from '../rna';
@@ -18,6 +18,7 @@ import { shownMesh } from '../structs/object';
 import { voxelRemesh } from '../voxel-remesh';
 import { OpArgs } from './args';
 import { convertMeta } from './metaball';
+import { scaleCurve } from './move';
 import { addObject, CANCELLED, FINISHED, PASS_THROUGH, pollFailed, type OpFn } from './operator';
 
 /** What an operator does to every selected mesh object */
@@ -159,6 +160,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     const b = s.blend;
     const active = b.viewLayer.active;
     if (active?.data instanceof Armature) throw unsupported('Joining armatures', 'Make all the bones in one armature: rig.data.edit_bones.new(name) in its edit mode.');
+    if (b.mode === 'EDIT') throw new BpyError('RuntimeError', 'Error: This data does not support joining in edit mode');
     if (!active || !(active.data instanceof Mesh) || !b.viewLayer.selected.has(active)) throw pollFailed('object.join');
     const others = b.selectedObjects().filter((o) => o !== active && o.data instanceof Mesh);
     if (!others.length) throw new BpyError('RuntimeError', 'Error: No mesh objects are selected');
@@ -169,17 +171,25 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     // The active mesh is changed in place: other users of it see the join too
     const inv = invert(active.matrixWorld);
     const keyed = target.data.shapes.length > 0;
-    const mats = target.materials;
+    // One slot for each material of all. A mesh without any has an empty one among them, where its faces go unless a script gave them numbers, which they keep
+    const slotsOf = (o: Obj) => Array.from({ length: Math.max(1, o.slotCount) }, (_, i) => o.slotMaterialAt(i));
+    const mats = [...new Set([active, ...others].flatMap(slotsOf))];
+    const numbers = (o: Obj, of: MeshData) => {
+      const to = slotsOf(o).map((m) => mats.indexOf(m));
+      return o.slotCount || !of.materialIndex.some(Boolean) ? of.materialIndex.map((m) => at(to, Math.min(m, to.length - 1))) : of.materialIndex.slice();
+    };
+    target.data.materialIndex.set(numbers(active, target.data));
+    if (active.slotCount || mats.some(Boolean)) {
+      target.materials = mats;
+      Object.assign(active, { slotLink: [], slotMaterial: [] });
+    }
     for (const o of others) {
       if (!(o.data instanceof Mesh)) continue;
-      const map = Array.from({ length: o.slotCount }, (_, i) => {
-        const m = o.slotMaterialAt(i);
-        if (!mats.includes(m)) mats.push(m);
-        return mats.indexOf(m);
-      });
       const m = mul(inv, o.matrixWorld);
       // A mirrored object's faces keep their order of vertices, as in Blender: they end up facing the other way
-      target.data.append(o.data.data, m, map.length ? map : [0]);
+      const first = target.data.faceCount;
+      target.data.append(o.data.data, m);
+      target.data.materialIndex.set(numbers(o, o.data.data), first);
       for (const c of b.objects) if (c.parent === o) {
         const w = c.matrixWorld;
         hang(c, active);
@@ -237,6 +247,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     const single = a.bool('single_user', false);
     a.bool('all_keyframes', false);
     activeOnly(a);
+    if (s.blend.mode === 'EDIT') throw new BpyError('RuntimeError', 'Operator bpy.ops.object.modifier_apply.poll() This modifier operation is not allowed from Edit mode');
     const o = s.blend.viewLayer.active;
     const m = o?.modifiers.find((x) => x.name === name);
     if (!o || !m || !(o.data instanceof Mesh)) return CANCELLED;
@@ -245,7 +256,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     if (!single && s.blend.users(o.data) > 1) throw new BpyError('RuntimeError', 'Error: Modifiers cannot be applied to multi-user data');
     const me = ownMesh(s, o, o.data);
     if (o.modifiers[0] !== m) s.messages.push('Info: Applied modifier was not first, result may not be as expected');
-    bake(me, applyModifier(me.data.copy(), m, o, evalContext(o)));
+    bake(me, selecting(me.data.copy(), DESELECTS.has(m.type), (data) => applyModifier(data, m, o, evalContext(o))));
     o.modifiers = o.modifiers.filter((x) => x !== m);
     return FINISHED;
   },
@@ -292,13 +303,15 @@ export const OBJECT_OPS: Record<string, OpFn> = {
       // The curve's mesh becomes the object's data, under the curve's name; the curve stays in bpy.data
       const me = s.blend.newMesh(o.data.name);
       me.data = evaluatedCurve(o, o.data);
+      me.data.deselect();
       me.materials = [...o.data.materials];
       o.data = me;
     }
     convertMeta(s);
     return selectedMeshes(s, (o, me) => {
       if (!o.modifiers.length && !me.data.shapes.length) return;
-      bake(ownMesh(s, o, me), evaluatedMesh(o, me));
+      const deselects = o.modifiers.some((m) => m.showViewport && DESELECTS.has(m.type));
+      bake(ownMesh(s, o, me), selecting(me.data.copy(), deselects, (data) => evaluatedMesh(o, Object.assign(new Mesh(), { data }))));
       o.modifiers = [];
     });
   },
@@ -309,12 +322,15 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     if (!o) throw pollFailed('object.mode_set');
     const want = toggle && mode === o.mode ? 'OBJECT' : mode === 'EDIT' || mode === 'POSE' ? mode : 'OBJECT';
     if (want !== 'OBJECT' && o.hideViewport) throw new BpyError('RuntimeError', 'Operator bpy.ops.object.mode_set.poll() Cannot edit hidden object');
-    if (want === 'EDIT' && !(o.data instanceof Armature)) {
-      if (!(o.data instanceof Mesh)) throw unsupported(`Edit mode on a ${o.type.toLowerCase()} object`, 'Edit mode works on meshes and armatures here.');
-      if (o.mode !== 'EDIT') flushSelect(o.data.data, s.blend.selectMode);
-    }
+    if (want === 'EDIT' && !(o.data instanceof Armature || o.data instanceof Mesh)) throw unsupported(`Edit mode on a ${o.type.toLowerCase()} object`, 'Edit mode works on meshes and armatures here.');
     if (want === 'POSE' && !(o.data instanceof Armature)) throw new BpyError('TypeError', `Converting py args to operator properties: enum "POSE" not found in ('OBJECT', 'EDIT'): the active object, ${o.name}, is no armature`);
-    setMode(s.blend, o, want);
+    switchMode(s.blend, o, want);
+    return FINISHED;
+  },
+  'object.editmode_toggle': (s) => {
+    const o = s.blend.viewLayer.active;
+    if (!(o?.data instanceof Armature || o?.data instanceof Mesh)) throw pollFailed('object.editmode_toggle');
+    switchMode(s.blend, o, o.mode === 'EDIT' ? 'OBJECT' : 'EDIT');
     return FINISHED;
   },
   'object.parent_set': (s, a) => {
@@ -450,18 +466,32 @@ function moveModifier(s: Session, a: OpArgs, to: (i: number) => number): unknown
   return FINISHED;
 }
 
-/** Moves a curve's points; with its properties, what is one number for all directions (a point's radius, a text's size) takes the mean of the scale */
-function scaleCurve(c: Curve, m: Mat4, properties: boolean): void {
-  const mean = !properties ? 1 : f32(Math.sqrt([0, 1, 2].reduce((sum, i) => sum + at(m, i) ** 2 + at(m, 4 + i) ** 2 + at(m, 8 + i) ** 2, 0) / 3));
-  const move = (p: Vec3) => f32v(transformPoint(m, p));
-  if (c instanceof TextCurve) c.size = f32(c.size * mean);
-  for (const s of c.splines) {
-    s.bezierPoints = s.bezierPoints.map((p) => ({ ...p, co: move(p.co), handleLeft: move(p.handleLeft), handleRight: move(p.handleRight), radius: f32(p.radius * mean) }));
-    s.points = s.points.map((p) => ({ ...p, co: [...move([p.co[0], p.co[1], p.co[2]]), p.co[3]], radius: f32(p.radius * mean) }));
-  }
-}
-
 /** Gives a mesh its evaluated data, with the material slots the modifiers gave it */
+/** Modifiers whose mesh has nothing selected, whatever was */
+const DESELECTS = new Set(['BEVEL', 'REMESH', 'WIREFRAME']);
+/** Makes a mesh from another that is selected where the other was: the selection goes along as attributes do */
+function selecting(from: MeshData, deselects: boolean, make: (from: MeshData) => MeshData): MeshData {
+  const { select } = from;
+  if (select) from.attributes.push({ name: SELECTED.vert, type: 'BOOLEAN', domain: 'POINT', v: select.vert.map(Number) }, { name: SELECTED.face, type: 'BOOLEAN', domain: 'FACE', v: select.face.map(Number) });
+  from.select = undefined;
+  const out = make(from);
+  if (deselects || select?.vert.every((x) => !x)) {
+    out.deselect();
+    return out;
+  }
+  if (!select) return out;
+  const on = (name: string, n: number): boolean[] => {
+    const v = out.attributes.find((a) => a.name === name)?.v ?? [];
+    return Array.from({ length: n }, (_, i) => !!v[i]);
+  };
+  const vert = on(SELECTED.vert, out.vertCount);
+  const edge = Array.from({ length: out.edges.length / 2 }, (_, e) => !!vert[at(out.edges, e * 2)] && !!vert[at(out.edges, e * 2 + 1)]);
+  out.select = { vert, edge, face: on(SELECTED.face, out.faceCount) };
+  out.attributes = out.attributes.filter((a) => a.name !== SELECTED.vert && a.name !== SELECTED.face);
+  return out;
+}
+const SELECTED = { vert: '.select_vert', face: '.select_poly' };
+
 function bake(me: Mesh, data: MeshData): void {
   if (data.slots) me.materials = data.slots;
   data.slots = undefined;

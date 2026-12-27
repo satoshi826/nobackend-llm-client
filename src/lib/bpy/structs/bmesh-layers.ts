@@ -31,12 +31,6 @@ const named = (o: BMesh, seq: string, kind: string): string[] => {
   return of.filter((x) => x.domain === domain && x.type === (COLORS[kind] ?? VALUES[kind])).map((x) => x.name);
 };
 
-/** Gives every face the corners' numbers of layers just added */
-function begin(o: BMesh, names: string[]): void {
-  const added = layersOf(o.carried).filter((l) => names.includes(l.name));
-  for (const f of o.faces.all) for (const l of added) f.uv.set(l.name, f.verts.flatMap((v) => l.start(v.co)));
-}
-
 function add(o: BMesh, seq: string, kind: string, asked: string): string {
   if (seq === 'edges') {
     if (asked !== CREASE_EDGE || o.creased) throw unsupported(`The layer "${asked}" of bm.edges`, EDGE_LAYERS);
@@ -58,11 +52,8 @@ function add(o: BMesh, seq: string, kind: string, asked: string): string {
   const [color, type] = [COLORS[kind], VALUES[kind]];
   if (color && domain !== 'FACE') {
     colors.push({ name, type: color, domain });
-    begin(o, colorLayers(name));
-  } else if (type) {
-    attributes.push({ name, type, domain });
-    begin(o, attributeLayers({ name, type }));
-  }
+    o.begin(colorLayers(name));
+  } else if (type) o.addAttribute({ name, type, domain });
   return name;
 }
 
@@ -144,7 +135,7 @@ export const deformMethods = {
     while (groups.length <= i) {
       const g = { id: Math.max(0, ...groups.map((x) => x.id)) + 1 };
       groups.push(g);
-      begin(o.bm, [groupLayer(g)]);
+      o.bm.begin([groupLayer(g)]);
     }
     const g = groups[i];
     if (g) o.bm.setOfVert(o, groupLayer(g), [weightOf(num(a[1], 'BMDeformVert[key]')), 1]);

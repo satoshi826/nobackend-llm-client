@@ -308,6 +308,7 @@ class Memory:
     def __init__(self, address, name):
         self.address, self.name = address, name
         self.fields = list(flat(name))
+        self.pointers = {f for f, kind, *_ in self.fields if kind == "*"}
 
     def now(self):
         size = max(o + c * s for *_, c, o, s in self.fields)
@@ -332,6 +333,7 @@ DYNAMIC = {
 def probe(owner, prop, memories):
     """The field a property is kept in, as [struct's place, field, ...]: how its values are written there"""
     rna = owner.bl_rna.properties[prop]
+    kind = rna.type
     before = getattr(owner, prop)
     if hasattr(before, "__len__") and not isinstance(before, (str, set)):
         before = tuple(before)
@@ -352,9 +354,9 @@ def probe(owner, prop, memories):
         return seen
 
     def changed(a, b):
-        return [(i, f) for i in range(len(memories)) for f in a[i] if a[i][f] != b[i][f]]
+        # Setting a value may move what a pointer leads to: only a pointer is kept in one
+        return [(i, f) for i, m in enumerate(memories) for f in a[i] if a[i][f] != b[i][f] and (f in m.pointers) == (kind == "POINTER")]
 
-    kind = rna.type
     if kind == "BOOLEAN":
         many = getattr(rna, "is_array", False)
         n = rna.array_length if many else 1

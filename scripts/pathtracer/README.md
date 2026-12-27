@@ -27,6 +27,37 @@ draws a scene's shot (`sandbox/view-3d.js`); the rest here is no part of the app
 every section, or `measure.ts speed cache` for some; the header of `measure.ts` lists the sections and what each
 needs. `bench.ts --keep` in the same way for the time of a sample. They need `trial/` set up as below.
 
+## On WebGL2
+
+`src/lib/pathtracer/gl/` draws the same prepared scene with fragment shaders, for a browser without WebGPU. Its live
+picture is called as the WebGPU one is (`gl/index.ts`: a frame per scene and camera, `finished` for a still), so what
+shows it chooses a renderer and nothing else. Its
+shader is the WebGPU one's modules in GLSL, function for function (`gl/glsl/`, beside `gpu/wgsl/`): a change to one is
+made to the other, and `check.ts beside` holds the two pictures together. It leaves out the paths from the lights
+(what mirrors and glass throw is found by the eye's paths alone), the colours glass bends apart, and the cache of
+light; a scene that asks for those is drawn without them. In their place a live picture lets the light of a sun, a
+point or a spot light go straight on through clear things to the surfaces behind (`GlOptions.clear`): a lighter shadow
+in their colour, not the pattern they throw, and nothing for what a mirror or water reflects.
+
+A draw takes every pixel's path one segment further, and a pixel whose path has ended starts its next sample in the
+same draw: a pixel with short paths has more samples than one with long paths, unless the picture is given a count of
+samples (as the checks do, for the same bits as the other renderers). A draw that takes each path whole
+(`GlRenderer.whole`, the page's `?whole`, `speed`'s `gl-whole`) is what a device without six targets of integers gets,
+and what the other is timed against: the GPUs measured run neighbouring pixels in step, so there every pixel waits for
+the longest path near it.
+
+The scene and the picture's targets take no more than an eighth of the device's memory, as far as the browser tells it
+(`GlRenderer.memory`, the page's `?memory=` in MB): a scene that takes more has its textures' sides halved until it
+fits, and one that still does not fit, or a picture too large for the rest, is refused with `TooLarge` before anything
+is sent to the device. The page then draws the scene with three.js's own renderer and says why. The page's size
+"device" is the size the picture is shown at on the screen, with at most 640 × 360 pixels where a finger points.
+
+| Path | What it is |
+|---|---|
+| `webgl2/serve.ts` | Serves `webgl2/index.html` on this machine, the page that tries it by hand: a scene turned by dragging, WebGL2 beside WebGPU with the same view, and a table of what each takes. `--showcase=folder` offers the showcase scenes beside the test scenes. |
+| `webgl2/build.ts` | Builds that page into a folder of its own and, with `--serve`, serves that folder and nothing else to a phone on the same network. The page says what the phone gives: float targets, the time to build the shaders, a frame's and a sample's time, contexts lost. |
+| `webgl2/check.ts` | In a real browser on this machine's GPU: a few small pictures that fail the run when they are off (`quick`, which `npm run pathtracer:webgl2` runs in seconds; run it after a change to `gl/` or to a shader module of either renderer, since no test in vitest draws with WebGL2), its picture against the CPU reference's with the same random numbers (`against`), beside the WebGPU renderer's without what this one leaves out (`beside`, for the scenes the CPU reference does not draw), the time a sample takes beside the WebGPU renderer's (`speed`), a live picture that turns and then stands beside the WebGPU one (`settle`), the context lost and given back (`lose`), pictures to look at (`shots`) |
+
 ## The same bits
 
 - One scene, one camera and one set of options give the same image bit for bit on one device and browser,

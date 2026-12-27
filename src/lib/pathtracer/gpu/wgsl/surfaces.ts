@@ -1,13 +1,14 @@
-import { TRIANGLE, TRIANGLE_WORDS } from '../../layout.ts';
+import { INSTANCE, TRIANGLE, TRIANGLE_WORDS } from '../../layout.ts';
 import { declared, REST_GROUP } from './bindings.ts';
 import { LOOKING } from './guides.ts';
-import { GROUP, vec3f } from './storage.ts';
+import { GROUP, u32, vec3f } from './storage.ts';
 
 /**
  * Which point of which surface each pixel shows, told so that it is told again in another frame of a film: through
  * the pixel's middle, the first surface the guides do not look through (guides.ts), as where that point is at rest
  * (Mesh.rest: the same in every frame, however the surface moves or bends), and the way the ray took to it (which
- * mirrors and glasses, off or through, and which instance and material it ends at) as one number. Where the ray
+ * mirrors and glasses, off or through, and which instance and material it ends at: the instance by its number in
+ * the scene's list, which stays when it moves) as one number. Where the ray
  * leaves the scene, its direction far away. One vec4f a pixel where the kernel keeps the image's sums: x, y, z, and
  * the way as a float between 1 and 2 (23 bits of a hash).
  */
@@ -38,6 +39,7 @@ fn surfaces(@builtin(global_invocation_id) id: vec3u) {
       break;
     }
     let sp = surfaceAt(hit, direction);
+    let listed = ${u32('instanceAt(hit.instance)', INSTANCE.listed)};
     let share = shareThere(sp);
     var on = Beyond(false, direction, vec3f(1.0), false);
     if (share >= 1.0) { on = beyond(sp, direction); }
@@ -45,10 +47,10 @@ fn surfaces(@builtin(global_invocation_id) id: vec3u) {
     if (!on.goes && share >= 0.5) {
       let corners = hit.triangle * ${TRIANGLE_WORDS / 4}u;
       at = ${vec3f('corners', TRIANGLE.corners[0], 'rest')} * (1.0 - hit.u - hit.v) + ${vec3f('corners', TRIANGLE.corners[1], 'rest')} * hit.u + ${vec3f('corners', TRIANGLE.corners[2], 'rest')} * hit.v;
-      way = (way * 31u + 3u + sp.material * 64u) * 31u + hit.instance;
+      way = (way * 31u + 3u + sp.material * 64u) * 31u + listed;
       break;
     }
-    if (on.goes) { way = (way * 31u + select(1u, 2u, on.through) + sp.material * 64u) * 31u + hit.instance; }
+    if (on.goes) { way = (way * 31u + select(1u, 2u, on.through) + sp.material * 64u) * 31u + listed; }
     origin += direction * hit.t;
     direction = on.direction;
     skipInstance = hit.instance;

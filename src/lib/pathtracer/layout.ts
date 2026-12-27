@@ -44,8 +44,9 @@ export const INSTANCE = {
   // World to object and object to world: the three rows of each, four numbers a row
   toObject: [0, 4, 8],
   toWorld: [12, 16, 20],
-  // Integers: the node its mesh's tree starts at, and the number of its material
-  root: 24, material: 25
+  // Integers: the node its mesh's tree starts at, the number of its material, and its own number as the scene lists
+  // the instances that have triangles (the same wherever it is: its place in the tree's order is not)
+  root: 24, material: 25, listed: 26
 } as const;
 
 /** A material: its numbers, and the textures that go with them */
@@ -61,7 +62,7 @@ export const MATERIAL = {
   attenuation: 16, transmission: 19,
   // ior: the index of refraction. thin, an integer: 1 for a thin wall, 2 for a pane. side: the one side the surface
   // has (1: the front, −1: the back, 0: both). emittingSides, an integer: the sides emission leaves (1: the front,
-  // 2: the back, added)
+  // 2: the back, added), and 4 added where the vertices' colours multiply it
   ior: 20, thin: 21, side: 22, emittingSides: 23,
   // clearcoat: the clear coat's strength
   specularColor: 24, clearcoat: 27,
@@ -112,7 +113,8 @@ export const EMITTER = {
 } as const;
 /** A point, spot or directional light (LIGHT_WORDS) */
 export const PUNCTUAL = {
-  position: 0,
+  // radius: of the ball its light leaves (0: a point; a directional light has disc)
+  position: 0, radius: 3,
   // The way it shines, and its range (0: none)
   direction: 4, range: 7,
   // The cosines of the cone's half angle and of the angle the light is whole inside (a point light: both −2). For a

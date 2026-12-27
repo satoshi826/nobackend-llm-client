@@ -1,19 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
 import { layerF0 } from './cpu/bsdf.ts';
 import { leafItems, NODE, NODE_WORDS } from './bvh.ts';
-import { extractCamera, extractScene, SUN_ANGLE, type ObjectLike } from './extract.ts';
+import { extractCamera, extractScene, SUN_ANGLE, type LeftOut, type ObjectLike } from './extract.ts';
 import { diffuseTransmission, nodeVisibility, roughnessOf, scatter, specularGlossiness, type ParserLike } from './gltf-plugins.ts';
 import { renderCpu } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
-import { EMITTER, LIGHT_WORDS, MATERIAL, MATERIAL_WORDS, PUNCTUAL, TRIANGLE_WORDS } from './layout.ts';
+import { ATTRIBUTE_WORDS, EMITTER, LIGHT_WORDS, MATERIAL, MATERIAL_WORDS, PUNCTUAL, TRIANGLE_WORDS } from './layout.ts';
 import { chooseLight, halfMean, judgedAt, judgedLight, judgedRows, LIGHT_CHOSEN_AT, LIGHT_HALF } from './gpu/light.ts';
 import { EYE_GROUP, layoutEntries, LIGHT_GROUP, SCENE_GROUP } from './gpu/wgsl/bindings.ts';
 import { aimShares } from './gpu/aims.ts';
-import { ballsAround, CAUSTIC_BALLS, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, prepareScene, readTables, SKY_LAMP_PEAK } from './prepare.ts';
+import { ballsAround, CAUSTIC_BALLS, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, placeScene, prepareScene, skyParts, readTables, sceneParts, SKY_LAMP_PEAK } from './prepare.ts';
+import { makeReady } from './preparing.ts';
 import { punctualAt, spotShare } from './punctual.ts';
 import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
 import type { Camera, Scene } from './scene.ts';
-import { environmentPdf, environmentRadiance, environmentTable, packColor, sampleEnvironment, unpackColor } from './environment.ts';
+import { environmentPdf, environmentRadiance, environmentTable, packColor, pictureTable, sampleEnvironment, unpackColor } from './environment.ts';
 import { cornell, furnace, lampsLit, mean, OPTIONS, skyMap } from './test-scenes.ts';
 import { WAVELENGTHS } from './spectrum.ts';
 import { at, type Vec3 } from './vec.ts';
@@ -306,7 +307,66 @@ describe('taking a scene from three.js', () => {
     // The matrix itself where three.js is told not to make it (held column by column)
     expect(read({ matrixAutoUpdate: false, repeat: { x: 9, y: 9 }, matrix: { elements: [1, 4, 0, 2, 5, 0, 3, 6, 1] } }).textures?.[0]?.transform).toEqual([1, 2, 3, 4, 5, 6]);
     expect(read({ channel: 1 }).textures?.[0]?.set).toBe(1);
-    expect(() => read({ channel: 2 })).toThrow(/set 2 is not supported/);
+    expect(() => read({ channel: 4 })).toThrow(/set 4 is not supported/);
+  });
+
+  it('gives a mesh the two sets of uvs its material reads, and refuses a material that reads three', () => {
+    // Every corner of set n is at (n, n / 10)
+    const setAt = (n: number) => attribute([0, 1, 2, 3].flatMap(() => [n, n / 10]), 2);
+    const shape = { attributes: { position: geometry.attributes.position, uv: setAt(0), uv1: setAt(1), uv2: setAt(2), uv3: setAt(3) }, index: geometry.index, groups: geometry.groups };
+    const image = { width: 1, height: 1, data: new Uint8Array([255, 255, 255, 255]) };
+    const on = (channel: number) => ({ image, channel, version: 0 });
+    const read = (material: ObjectLike['material'], instances: boolean): Scene => extractScene({ matrixWorld: identity, children: [{ isMesh: true, geometry: shape, material, matrixWorld: identity, children: [] }] }, [0, 0, 0], { instances });
+    /** The u that a material's texture is read at, on the mesh or the triangles that have the material */
+    const uOf = (scene: Scene, material: number, texture: number | undefined): number | undefined => {
+      const mesh = scene.meshes[scene.instances.find((instance) => instance.material === material)?.mesh ?? 0];
+      const from = scene.textures?.[texture ?? -1]?.set === 1 ? mesh?.uvs2 : mesh?.uvs;
+      return from?.[Math.max(0, mesh?.materials?.indexOf(material) ?? 0) * 6];
+    };
+    // One texture on set 1 shared by two materials: the second set of the one, the first of the other
+    const shared = on(1);
+    const materials = [
+      { map: on(0), emissiveMap: shared },
+      { map: shared, emissiveMap: on(2) }
+    ];
+    for (const instances of [true, false]) {
+      const scene = read(materials, instances);
+      expect(scene.materials.map((made, i) => [uOf(scene, i, made.baseColorTexture), uOf(scene, i, made.emissiveTexture)])).toEqual([
+        [0, 1],
+        [1, 2]
+      ]);
+      expect(scene.textures?.map((texture) => texture.set)).toEqual([undefined, 1, undefined, 1]);
+      const alone = read({ map: on(3) }, instances);
+      expect(uOf(alone, 0, 0)).toBe(3);
+      // The textures and meshes are the same objects when the scene is read again
+      const again = read(materials, instances);
+      expect(again.textures?.every((texture, i) => texture === scene.textures?.[i])).toBe(true);
+    }
+    expect(() => read({ map: on(0), emissiveMap: on(1), normalMap: on(2) }, true)).toThrow(/sets 0, 1, 2 is not supported/);
+    // Anisotropy runs along the first set's u; a map that is not read counts for nothing
+    expect(() => read({ map: on(1), emissiveMap: on(2), anisotropy: 1 }, true)).toThrow(/sets 0, 1, 2 is not supported/);
+    expect(uOf(read({ map: on(1), emissiveMap: on(2), sheenColorMap: on(0) }, true), 0, 0)).toBe(1);
+  });
+
+  it('tells what it leaves out: points, lines, a texture it cannot read', () => {
+    const told: LeftOut[] = [];
+    const colored = { ...geometry, attributes: { ...geometry.attributes, color: attribute([1, 0, 0, 0.5, 0, 1, 0, 0.5, 0, 0, 1, 0.5, 1, 1, 1, 0.5], 4) } };
+    const child = (more: Partial<ObjectLike>): ObjectLike => ({ matrixWorld: identity, children: [], ...more });
+    const children = [
+      child({ name: 'dust', isPoints: true, geometry, material: red }),
+      child({ name: '', isLine: true, geometry, material: red }),
+      child({ name: 'sign', isMesh: true, geometry: colored, material: { isMeshBasicMaterial: true, vertexColors: true } }),
+      child({ name: 'wall', isMesh: true, geometry: colored, material: { vertexColors: true } }),
+      child({ name: 'plain', isMesh: true, geometry, material: { isMeshBasicMaterial: true, vertexColors: true } }),
+      child({ name: 'crate', isMesh: true, geometry, material: { map: { name: 'wood', image: {} } } }),
+      child({ name: 'hidden', visible: false, isPoints: true })
+    ];
+    const scene = extractScene({ matrixWorld: identity, children }, [0, 0, 0], { instances: true, onLeftOut: (left) => told.push(left) });
+    expect(told).toEqual([{ kind: 'points', name: 'dust' }, { kind: 'line' }, { kind: 'texture', name: 'wood' }]);
+    expect(scene.instances).toHaveLength(4);
+    // Nothing is told of a scene that is read whole, and nothing is needed to read one that is not
+    expect(extractScene({ matrixWorld: identity, children }, [0, 0, 0], { instances: true }).instances).toHaveLength(4);
+    extractScene(root, [0, 0, 0], { onLeftOut: () => expect.unreachable() });
   });
 
   it('takes roughness and metalness from one picture, also where each map is an object of its own', () => {
@@ -342,6 +402,151 @@ describe('taking a scene from three.js', () => {
     const apart = renderCpu(prepareScene(lit(extractScene(root, [1, 1, 1], { instances: true }))), camera, options).pixels;
     expect(mean(merged)).toBeGreaterThan(0);
     expect(mean(merged)).toBeCloseTo(mean(apart), 5);
+  });
+
+  it('reads a scene again with the meshes and textures it had, and makes it ready without them where only a thing has moved', () => {
+    const counted = (values: number[], itemSize: number): ReturnType<typeof attribute> & { version: number } => ({ ...attribute(values, itemSize), version: 0 });
+    const shape = { attributes: { position: counted([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], 3) }, index: counted([0, 1, 2, 0, 2, 3], 1) };
+    const material = { color: { r: 1, g: 1, b: 1 }, map: { image: { width: 1, height: 1, data: new Uint8Array([255, 0, 0, 255]) }, version: 0 } };
+    const along = (x: number): { elements: number[] } => ({ elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1] });
+    const read = (x: number): Scene =>
+      extractScene({ matrixWorld: identity, children: [0, x].map((to) => ({ isMesh: true, geometry: shape, material, matrixWorld: along(to), children: [] })) }, [1, 1, 1], { instances: true });
+    const first = read(2);
+    const second = read(5);
+    expect(second.meshes[0]).toBe(first.meshes[0]);
+    expect(second.textures?.[0]).toBe(first.textures?.[0]);
+    // Placed over the first scene's parts, without its own meshes and pixels: what the whole scene made ready has
+    const whole = prepareScene(second);
+    const light = { ...second, meshes: [], textures: (second.textures ?? []).map((texture) => ({ ...texture, data: new Uint8Array(0) })) };
+    const placed = placeScene(light, sceneParts(first));
+    expect(Array.from(new Uint32Array(placed.tables))).toEqual(Array.from(new Uint32Array(whole.tables)));
+    expect(Array.from(new Uint32Array(placed.nodes))).toEqual(Array.from(new Uint32Array(whole.nodes, 0, placed.nodes.byteLength / 4)));
+    expect(placed.features).toBe(whole.features);
+    // Beside tables as long, with as long a head: the head alone
+    const head = placeScene(light, sceneParts(first), { bytes: whole.tables.byteLength, head: whole.head });
+    expect(head.tables.byteLength).toBe(whole.head);
+    expect(Array.from(new Uint32Array(head.tables))).toEqual(Array.from(new Uint32Array(whole.tables, 0, whole.head / 4)));
+    expect(whole.head).toBeLessThan(whole.tables.byteLength);
+    // Numbers that have changed, as three.js counts it: read anew
+    shape.attributes.position.version = 1;
+    expect(read(5).meshes[0]).not.toBe(first.meshes[0]);
+  });
+
+  it('makes a scene with a thing more ready whole: the meshes\' trees come after the tree over the things, which is longer', async () => {
+    const shape = { attributes: { position: { ...attribute([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], 3), version: 0 } }, index: { ...attribute([0, 1, 2, 0, 2, 3], 1), version: 0 } };
+    const material = { color: { r: 1, g: 1, b: 1 } };
+    const along = (x: number): { elements: number[] } => ({ elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1] });
+    const read = (places: number[]): Scene => extractScene({ matrixWorld: identity, children: places.map((to) => ({ isMesh: true, geometry: shape, material, matrixWorld: along(to), children: [] })) }, [1, 1, 1], { instances: true });
+    const [first, moved, more] = [read([0, 2]), read([0, 3]), read([0, 3, 6])];
+    expect(more.meshes[0]).toBe(first.meshes[0]);
+    const before = await makeReady(first);
+    const held = { scene: first, tables: { bytes: before.tables.byteLength, head: before.head } };
+    expect('triangles' in (await makeReady(moved, held))).toBe(false);
+    const whole = await makeReady(more, { scene: moved, tables: held.tables });
+    expect('triangles' in whole).toBe(true);
+    expect(whole.nodes.byteLength).toBeGreaterThan(before.nodes.byteLength);
+  });
+
+  it('makes a scene with another sky ready over the meshes it had', async () => {
+    const skyOf = (red: number): NonNullable<Scene['environmentMap']> => ({ width: 4, height: 2, data: new Float32Array(4 * 2 * 3).map((_, i) => (i % 3 === 0 ? red : 1)) });
+    // (the second sky is the background too: its picture is the table's texels)
+    const first: Scene = { ...cornell().scene, environmentMap: skyOf(1) };
+    const other = skyOf(3);
+    const second: Scene = { ...first, environmentMap: other, backgroundMap: other };
+    expect(Array.from(new Uint32Array(skyParts(second).picture ?? new ArrayBuffer(0)))).toEqual(Array.from(new Uint32Array(pictureTable(other))));
+    const whole = prepareScene(second);
+    const before = await makeReady(first);
+    const placed = await makeReady(second, { scene: first, tables: { bytes: before.tables.byteLength, head: before.head } });
+    expect('triangles' in placed).toBe(false);
+    expect(Array.from(new Uint32Array(placed.tables))).toEqual(Array.from(new Uint32Array(whole.tables)));
+    // The same sky again, a lamp changed: the head alone
+    const third: Scene = { ...second, environment: [0.5, 0.5, 0.5] };
+    const head = await makeReady(third, { scene: second, tables: { bytes: placed.tables.byteLength, head: placed.head } });
+    expect(head.tables.byteLength).toBe(whole.head);
+  });
+
+  it('makes a scene with a mesh posed otherwise ready over the tree that mesh had, with that mesh\'s part alone', async () => {
+    const counted = (values: number[], itemSize: number): ReturnType<typeof attribute> & { version: number } => ({ ...attribute(values, itemSize), version: 0 });
+    // A sheet of 12 × 12 squares that a morph target folds, beside a square that stays
+    const side = 12;
+    const flat: number[] = [];
+    const fold: number[] = [];
+    const index: number[] = [];
+    for (let y = 0; y <= side; y++)
+      for (let x = 0; x <= side; x++) {
+        flat.push(x / side, y / side, 0);
+        fold.push(0.2 * Math.sin(y), 0.3 * Math.cos(x * 0.7), Math.sin(x * 0.9) * Math.cos(y * 0.6));
+        if (x < side && y < side) index.push(...[0, 1, side + 2, 0, side + 2, side + 1].map((corner) => y * (side + 1) + x + corner));
+      }
+    const sheet = { attributes: { position: counted(flat, 3) }, index: counted(index, 1), morphAttributes: { position: [counted(fold, 3)] }, morphTargetsRelative: true };
+    const square = { attributes: { position: counted([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], 3) }, index: counted([0, 1, 2, 0, 2, 3], 1) };
+    const material = { color: { r: 1, g: 1, b: 1 } };
+    const read = (folded: number): Scene =>
+      extractScene({ matrixWorld: identity, children: [{ isMesh: true, geometry: square, material, matrixWorld: moved, children: [] }, { isMesh: true, geometry: sheet, material, morphTargetInfluences: [folded], matrixWorld: identity, children: [] }] }, [1, 1, 1], { instances: true });
+    const [first, second] = [read(0.3), read(1)];
+    // The pose alone is another: the mesh that stays, the triangles' vertices and where they are at rest are the very objects
+    expect(second.meshes[0]).toBe(first.meshes[0]);
+    expect(second.meshes[1]).not.toBe(first.meshes[1]);
+    expect(second.meshes[1]?.indices).toBe(first.meshes[1]?.indices);
+    expect(second.meshes[1]?.rest).toBe(first.meshes[1]?.rest);
+    expect(Array.from(second.meshes[1]?.rest?.subarray(0, 6) ?? [])).toEqual(flat.slice(0, 6).map(Math.fround));
+    const before = await makeReady(first);
+    if (!('triangles' in before)) throw new Error('The first scene was not made ready whole');
+    const placed = await makeReady(second, { scene: first, tables: { bytes: before.tables.byteLength, head: before.head } });
+    if ('triangles' in placed) throw new Error('The posed scene was made ready whole');
+    expect(placed.posed).toHaveLength(1);
+    // Written over the first scene's buffers as the device does it (gpu/scene.ts moveScene): rays meet what they
+    // meet in the scene made ready whole
+    const patched = { ...before, ...placed, nodes: before.nodes.slice(0), tables: before.tables.slice(0), triangles: before.triangles.slice(), attributes: before.attributes.slice() };
+    new Uint32Array(patched.nodes).set(new Uint32Array(placed.nodes));
+    new Uint32Array(patched.tables).set(new Uint32Array(placed.tables));
+    for (const part of placed.posed ?? []) {
+      new Uint32Array(patched.nodes).set(part.nodes, part.node * NODE_WORDS);
+      patched.triangles.set(part.triangles, part.triangle * TRIANGLE_WORDS);
+      patched.attributes.set(part.attributes, part.triangle * ATTRIBUTE_WORDS);
+    }
+    const whole = prepareScene(second);
+    // (of the tables their head alone: what a pose changes of them is there)
+    expect(placed.tables.byteLength).toBe(whole.head);
+    expect(Array.from(new Uint32Array(patched.tables))).toEqual(Array.from(new Uint32Array(whole.tables)));
+    const [over, anew] = [new Tracer(patched), new Tracer(whole)];
+    let hits = 0;
+    for (let i = 0; i < 600; i++) {
+      const u = (k: number): number => random(41, i, k);
+      const o: Vec3 = [u(0) * 1.4 - 0.2, u(1) * 1.4 - 0.2, 3];
+      const to: Vec3 = [u(2) - o[0], u(3) - o[1], u(4) * 0.4 - 0.2 - o[2]];
+      const d: Vec3 = [to[0] / Math.hypot(...to), to[1] / Math.hypot(...to), to[2] / Math.hypot(...to)];
+      const [a, b] = [over.closest(o, d, Infinity, 0xffffffff, 0xffffffff), anew.closest(o, d, Infinity, 0xffffffff, 0xffffffff)];
+      expect(a === null).toBe(b === null);
+      if (a && b) {
+        hits++;
+        expect(a.t).toBeCloseTo(b.t, 5);
+      }
+    }
+    expect(hits).toBeGreaterThan(300);
+    // Posed a third time, from the second pose's part
+    const third = read(0.6);
+    const again = await makeReady(third, { scene: second, tables: { bytes: placed.tables.byteLength, head: placed.head } });
+    const part = 'triangles' in again ? undefined : again.posed?.[0];
+    const fresh = prepareScene(third);
+    const sorted = (triangles: Float32Array): string[] => Array.from({ length: triangles.length / TRIANGLE_WORDS }, (_, t) => Array.from(triangles.subarray(t * TRIANGLE_WORDS, (t + 1) * TRIANGLE_WORDS)).join(' ')).sort();
+    expect(sorted(part?.triangles ?? new Float32Array(0))).toEqual(sorted(fresh.triangles.subarray((part?.triangle ?? 0) * TRIANGLE_WORDS)));
+  });
+
+  it('multiplies an unlit material\'s emission by its vertices\' colours, and gives a point or spot light its radius', () => {
+    const unlit = { isMeshBasicMaterial: true, color: { r: 1, g: 1, b: 1 }, vertexColors: true };
+    const lamp = { isSpotLight: true, color: { r: 1, g: 1, b: 1 }, intensity: 2, radius: 0.05, matrixWorld: identity, children: [] };
+    const scene = extractScene({ matrixWorld: identity, children: [{ isMesh: true, geometry, material: unlit, matrixWorld: identity, children: [] }, lamp] }, [0, 0, 0]);
+    expect(scene.materials[0]).toMatchObject({ emission: [1, 1, 1], emissionColored: true });
+    expect(scene.lights?.[0]).toMatchObject({ kind: 'spot', radius: 0.05 });
+    const record = (colored: boolean, radius?: number): { sides: number; radius: number } => {
+      const base = cornell().scene;
+      const tables = readTables(prepareScene({ ...base, materials: base.materials.map((m) => ({ ...m, emissionColored: colored })), lights: [{ kind: 'point', position: [0, 1, 0], intensity: [1, 1, 1], ...(radius ? { radius } : {}) }] }).tables);
+      const sides = base.materials.map((_, i) => at(tables.words, tables.materials + i * MATERIAL_WORDS + MATERIAL.emittingSides));
+      return { sides: Math.max(...sides), radius: at(tables.floats, tables.lights + tables.lightCount * LIGHT_WORDS + PUNCTUAL.radius) };
+    };
+    expect(record(false)).toEqual({ sides: 1, radius: 0 });
+    expect(record(true, 0.25)).toEqual({ sides: 5, radius: 0.25 });
   });
 
   it('makes an unlit material a surface that only emits its colour, its map\'s alpha still cutting it', () => {
@@ -413,7 +618,7 @@ describe('taking a scene from three.js', () => {
     // A picture 2 wide and 2 high as three.js holds it: rows from the bottom of the sky
     const texture = (data: Float32Array | Uint16Array | Uint8Array, more: object = {}) => ({ isTexture: true, mapping: 303, image: { width: 2, height: 2, data }, ...more });
     const sky = texture(new Float32Array([1, 2, 3, 1, 4, 5, 6, 1, 7, 8, 9, 1, 10, 11, 12, 1]));
-    const withRoot = (more: Partial<ObjectLike>): Scene => extractScene({ matrixWorld: identity, children: [], ...more }, [0.5, 0.5, 0.5]);
+    const withRoot = (more: Partial<ObjectLike>, onLeftOut?: (left: LeftOut) => void): Scene => extractScene({ matrixWorld: identity, children: [], ...more }, [0.5, 0.5, 0.5], { onLeftOut });
 
     it('reads an equirectangular texture of floats, half floats or bytes as the sky, its top row first', () => {
       const scene = withRoot({ environment: sky, environmentIntensity: 2 });
@@ -468,6 +673,96 @@ describe('taking a scene from three.js', () => {
       // A background texture alone does not light the scene
       const backdrop = withRoot({ background: sky });
       expect([backdrop.environment, backdrop.environmentMap, backdrop.background, backdrop.backgroundMap?.width]).toEqual([[0.5, 0.5, 0.5], undefined, [1, 1, 1], 2]);
+    });
+
+    // Six faces of `size` × `size` texels from what a cube map holds towards (x, y, z), each face's middle, and the
+    // ways s and t (the columns and the rows) run on it, as OpenGL's specification has them
+    const FACES: [Vec3, Vec3, Vec3][] = [
+      [[1, 0, 0], [0, 0, -1], [0, -1, 0]],
+      [[-1, 0, 0], [0, 0, 1], [0, -1, 0]],
+      [[0, 1, 0], [1, 0, 0], [0, 0, 1]],
+      [[0, -1, 0], [1, 0, 0], [0, 0, -1]],
+      [[0, 0, 1], [1, 0, 0], [0, -1, 0]],
+      [[0, 0, -1], [-1, 0, 0], [0, -1, 0]]
+    ];
+    const cube = (size: number, value: (d: Vec3, face: number) => Vec3) => ({
+      isTexture: true,
+      isCubeTexture: true,
+      mapping: 301,
+      version: 0,
+      image: FACES.map(([middle, s, t], face) => {
+        const across = (i: number): number => ((i + 0.5) / size) * 2 - 1;
+        const texel = (i: number): Vec3 => {
+          const [a, b] = [across(i % size), across(Math.floor(i / size))];
+          const d: Vec3 = [middle[0] + s[0] * a + t[0] * b, middle[1] + s[1] * a + t[1] * b, middle[2] + s[2] * a + t[2] * b];
+          const length = Math.hypot(...d);
+          return value([d[0] / length, d[1] / length, d[2] / length], face);
+        };
+        return { width: size, height: size, data: new Float32Array(Array.from({ length: size * size }, (_, i) => [...texel(i), 1]).flat()) };
+      })
+    });
+    const seen = (map: Scene['environmentMap'], d: Vec3): Vec3 => {
+      if (!map) throw new Error('No picture');
+      const { table } = environmentTable(map);
+      return environmentRadiance({ floats: new Float32Array(table), words: new Uint32Array(table), start: 0 }, d);
+    };
+
+    it('reads a cube texture as three.js shows it: its second image towards +x, its first towards -x', () => {
+      const colours: Vec3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0], [0, 1, 1], [1, 0, 1]];
+      const map = withRoot({ environment: cube(8, (_, face) => colours[face] ?? [0, 0, 0]) }).environmentMap;
+      expect([map?.width, map?.height]).toEqual([32, 16]);
+      const ways: Vec3[] = [[-1, 0, 0], [1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+      ways.forEach((d, face) => expect(seen(map, d)).toEqual(colours[face]));
+      // Within the faces too: a picture whose colour is the direction itself, x turned around, is that all around
+      const smooth = withRoot({ background: cube(32, ([x, y, z]) => [1 - x, 1 + y, 1 + z]) }).backgroundMap;
+      for (let i = 0; i < 200; i++) {
+        const y = 1 - (2 * (i + 0.5)) / 200;
+        const [x, z] = [Math.sqrt(1 - y * y) * Math.cos(i * 2.4), Math.sqrt(1 - y * y) * Math.sin(i * 2.4)];
+        const colour = seen(smooth, [x, y, z]);
+        [1 + x, 1 + y, 1 + z].forEach((v, k) => expect(Math.abs(at(colour, k) - v)).toBeLessThan(0.05));
+      }
+    });
+
+    it('reads a cube texture of bytes, of DataTextures or turned over, once; and of large faces a picture no wider than 2048', () => {
+      const bytes = (value: number) => ({ width: 4, height: 4, data: new Uint8Array(4 * 4 * 4).fill(value) });
+      const dark = { ...cube(4, () => [0, 0, 0]), image: [255, 128, 0, 0, 0, 0].map(bytes) };
+      expect(seen(withRoot({ environment: { ...dark, colorSpace: 'srgb' } }).environmentMap, [1, 0, 0])[0]).toBeCloseTo(0.2158605, 2);
+      expect(seen(withRoot({ environment: dark }).environmentMap, [1, 0, 0])[0]).toBeCloseTo(128 / 255, 2);
+      // One colour on every face is that colour
+      expect(withRoot({ environment: { ...dark, image: Array.from({ length: 6 }, () => bytes(255)) } }).environment).toEqual([1, 1, 1]);
+      const source = cube(16, ([, y]) => [y > 0 ? 1 : 0, 0, 0]);
+      const first = withRoot({ environment: source });
+      expect(withRoot({ environment: source }).environmentMap).toBe(first.environmentMap);
+      expect(withRoot({ environment: { ...source, image: source.image.map((image) => ({ isDataTexture: true, image })) } }).environmentMap).toEqual(first.environmentMap);
+      // Turned over, the upper half of a side is the lower
+      expect([seen(first.environmentMap, [0.8, 0.6, 0])[0], seen(withRoot({ environment: { ...source, flipY: true } }).environmentMap, [0.8, 0.6, 0])[0]]).toEqual([1, 0]);
+      // The light of a small sun, 8 × 8 texels of a large face, is kept
+      const large = Array.from({ length: 6 }, () => ({ width: 1024, height: 1024, data: new Float32Array(1024 * 1024 * 3) }));
+      for (let row = 512; row < 520; row++) large[4]?.data.fill(900, (row * 1024 + 512) * 3, (row * 1024 + 520) * 3);
+      const map = withRoot({ environment: { ...source, image: large } }).environmentMap;
+      expect([map?.width, map?.height]).toEqual([2048, 1024]);
+      // (near the horizon a texel spans (π / 1024)², a face's middle texel (2 / 1024)²)
+      expect((map?.data.reduce((sum, v) => sum + v, 0) ?? 0) / 3 / ((64 * 900 * 4) / Math.PI ** 2)).toBeCloseTo(1, 1);
+    });
+
+    it('tells what it does not read of the sky, the background and the fog', () => {
+      const told = (more: Partial<ObjectLike>): LeftOut[] => {
+        const all: LeftOut[] = [];
+        withRoot(more, (left) => all.push(left));
+        return all;
+      };
+      const pmrem = { name: 'studio', isTexture: true, isRenderTargetTexture: true, mapping: 306 };
+      expect(told({ environment: pmrem, background: { ...pmrem, name: '' } })).toEqual([{ kind: 'environment', name: 'studio' }, { kind: 'background' }]);
+      // A cube texture without its six square images of one size
+      const whole = cube(2, () => [1, 2, 3]);
+      const odd = { width: 1, height: 1, data: new Float32Array(3) };
+      for (const image of [[], whole.image.slice(1), [...whole.image.slice(1), odd], [...whole.image.slice(1), {}]]) expect(told({ environment: { ...whole, image } })).toEqual([{ kind: 'environment' }]);
+      // A blurred background, the environment's own picture too; a colour has nothing to blur
+      expect(told({ background: sky, backgroundBlurriness: 0.5 })).toEqual([{ kind: 'backgroundBlurriness' }]);
+      expect(told({ environment: sky, background: sky, backgroundBlurriness: 0.5 })).toEqual([{ kind: 'backgroundBlurriness' }]);
+      expect(told({ background: { isColor: true, r: 1, g: 0, b: 0 }, backgroundBlurriness: 0.5 })).toEqual([]);
+      expect(told({ fog: { name: 'haze', isFog: true, color: { r: 1, g: 1, b: 1 } } })).toEqual([{ kind: 'linearFog', name: 'haze' }]);
+      expect(told({ environment: sky, background: sky, fog: { isFogExp2: true, density: 0.2, color: { r: 1, g: 1, b: 1 } } })).toEqual([]);
     });
 
     it('leaves out what it does not read, and refuses nothing', () => {

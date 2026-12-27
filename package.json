@@ -27,6 +27,7 @@
     "perf": "node --no-warnings=ExperimentalWarning scripts/perf/run.ts",
     "e2e": "node --no-warnings=ExperimentalWarning scripts/e2e/run.ts",
     "e2e:cli": "vitest run --config cli/e2e/vitest.config.ts",
+    "pathtracer:webgl2": "node --no-warnings=ExperimentalWarning scripts/pathtracer/webgl2/check.ts quick",
     "sizes": "node --no-warnings=ExperimentalWarning scripts/sizes.ts",
     "tags:update": "node --no-warnings=ExperimentalWarning scripts/update-tags.ts"
   },

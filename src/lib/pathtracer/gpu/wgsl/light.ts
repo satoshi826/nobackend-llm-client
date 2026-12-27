@@ -325,6 +325,9 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
       beta = color * share;
       range = axis.w;
       point = true;
+      // (a lamp with a size: from a point of it)
+      let radius = ${f32('lb', PUNCTUAL.radius)};
+      if (radius > 0.0) { origin += lampDisc(direction, radius, random(sequence, sample, 4u), random(sequence, sample, 5u)); }
     }
   } else if (${has(FEATURE_ENVIRONMENT)} && u < pointPower + skyPower) {
     // The sky's picture: a direction by its table (4, 5), then as the sun

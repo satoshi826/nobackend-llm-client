@@ -11,6 +11,11 @@ import { RENDER, f32, has, renders, u32, vec3f, vec4f } from './storage.ts';
 export const MAX_BOUNCES = 127;
 
 export const PATH = /* wgsl */ `
+// Where a path that meets a pane first goes both ways (RENDER.twice), how far its pixel's sample is: 0, no such pane
+// met yet; 1, the path has crossed one, and its twin is to follow; 2, the path is the twin, which starts as the
+// first did; 3, the twin has met the pane and was reflected. shade (kernels.ts) keeps it between the kernels, in
+// quarters of the pixel's count of samples.
+var<private> paneStage: u32 = 0u;
 // Takes the path over the surface its ray has hit. lamps: the ways to a light from there (lit() looks along them):
 // to a point on a light, in the sky or on an emitting triangle, and to a light without a size. False when the path
 // has ended; what lit() finds along the ways still joins its radiance.
@@ -117,14 +122,15 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     if (${has(FEATURE_PUNCTUAL)}) {
       let picked = punctualPick(pos, vec3f(0.0), true, random(key, index, dim + ${rng.DIM_LIGHT_V}u));
       if (picked.scale > 0.0) {
-        var wi = picked.light.wi;
+        let seen = lampSeen(picked, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u));
+        var wi = seen.xyz;
         var amount = picked.scale;
         if (picked.disc > 0.0) {
           // A sun with a size: a direction in its disc, weighed against finding it by the next direction (sunsSeen)
           wi = sunPoint(wi, picked.disc, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u));
           amount *= 2.0 / (2.0 - picked.disc) * powerHeuristic(0.5 / (PI * picked.disc), phase);
         }
-        (*lamps)[1] = Shadow(wi, picked.light.dist * (1.0 - 1e-4), (*path).throughput * phase * picked.light.irradiance * amount, segmentKey + 3u);
+        (*lamps)[1] = Shadow(wi, seen.w * (1.0 - 1e-4), (*path).throughput * phase * picked.light.irradiance * amount, segmentKey + 3u);
       }
     }
     (*path).direction = everyWay(random(key, index, dim + ${rng.DIM_BSDF_U}u), random(key, index, dim + ${rng.DIM_BSDF_V}u));
@@ -253,17 +259,26 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   if (${has(FEATURE_PANES)} && ${u32('sp.material', MATERIAL.thin)} == 2u) {
     let cosine = abs(dot(direction, ng));
     let chance = paneThrough(sp.material, vec3f(1.0), cosine).x;
-    if (independent(hash32(key ^ hash32(hit.triangle + hit.instance * 0x9e3779b9u)), index, bounce) < chance) {
-      (*path).throughput *= paneThrough(sp.material, sp.base, cosine) / chance;
+    var crosses = independent(hash32(key ^ hash32(hit.triangle + hit.instance * 0x9e3779b9u)), index, bounce) < chance;
+    var share = select(1.0 - chance, chance, crosses);
+    // The first pane a camera's ray meets is crossed by the sample's first path and reflects its twin, each with
+    // all it carries (RENDER.twice): the choice by chance gives what a window reflects one sample in twenty
+    if (${renders(RENDER.twice)} && bounce == 0u && (paneStage & 1u) == 0u) {
+      crosses = paneStage == 0u;
+      share = 1.0;
+      paneStage += 1u;
+    }
+    if (crosses) {
+      (*path).throughput *= paneThrough(sp.material, sp.base, cosine) / share;
       (*path).instance = leavingWithin(PANE, solid);
       (*path).triangle = bitcast<u32>(hit.t);
       if (bounce == 0u) { (*path).status = seeingBackground((*path).status); }
       return true;
     }
-    (*path).throughput /= 1.0 - chance;
+    (*path).throughput /= share;
     pane = true;
   }
-  if (${has(FEATURE_DISPERSION)}) {
+  if (${has(FEATURE_DISPERSION)} && !(${renders(RENDER.whole)})) {
     // Glass that bends colours apart: from the first such glass on, the path carries one wavelength, a row of
     // WAVELENGTHS picked alike, and takes its weight; each such glass bends it by its index there
     let spread = ${f32('sp.material', MATERIAL.dispersionSpread)};
@@ -363,11 +378,12 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   // sun with a size shares it with the path's next direction (sunsSeen).
   if (${has(FEATURE_PUNCTUAL)}) {
     var picked = punctualPick(pos, ng, farSide, random(key, index, dim + ${rng.DIM_LIGHT_V}u));
-    var wi = picked.light.wi;
-    if (picked.disc > 0.0) {
-      wi = sunPoint(wi, picked.disc, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u));
-      if (!farSide && !(dot(wi, ng) > 0.0)) { picked.scale = 0.0; }
-    }
+    // (a lamp with a size: towards a point of it)
+    let seen = lampSeen(picked, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u));
+    var wi = seen.xyz;
+    picked.light.dist = seen.w;
+    if (picked.disc > 0.0) { wi = sunPoint(wi, picked.disc, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u)); }
+    if ((picked.disc > 0.0 || picked.radius > 0.0) && !farSide && !(dot(wi, ng) > 0.0)) { picked.scale = 0.0; }
     if (picked.disc > 0.0 && beam * 0.5 / (PI * picked.disc) > 1.0) {
       // A sun smaller than the beam, as the emitting triangle above
       if (picked.scale > 0.0) {

@@ -49,3 +49,37 @@ it("deletes the folder's copy with all data, and names the folder where it canno
   access.mockReturnValue('needed');
   expect(await forgetFolderCopy()).toEqual({ folder: 'notes', name: '.nobackend-llm-client' });
 });
+
+it.each(['writeCopy', 'removeCopy'] as const)('deletes the rest, and names the folder, where its disk does not answer (%s)', async (stuck) => {
+  vi.resetModules();
+  const { folderChoice } = await import('../lib/db/files');
+  const { tableWritten } = await import('../lib/db/changes');
+  const { tabState } = await import('./tab');
+  const { loadLaterData } = await import('./lifecycle');
+  const copy = await import('../lib/db/folder-copy');
+  const { forgetFolderCopy, watchFolderCopy } = await import('./folder-copy');
+  if (!folderChoice) throw new Error('No folder can be picked');
+  vi.spyOn(folderChoice, 'picked').mockReturnValue(fake<FileSystemDirectoryHandle>({ name: 'notes' }));
+  vi.spyOn(folderChoice, 'access').mockReturnValue('allowed');
+  vi.spyOn(copy, 'readCopyInfo').mockResolvedValue({ writer: 'this', at: 1 });
+  vi.spyOn(copy, 'ownsCopy').mockResolvedValue(true);
+  vi.spyOn(copy, 'writeCopy').mockResolvedValue({ at: 1 });
+  vi.spyOn(copy, 'removeCopy').mockResolvedValue(undefined);
+  tabState.value = 'active';
+  await loadLaterData();
+  // From here on its disk does not answer
+  vi.spyOn(copy, stuck).mockReturnValue(new Promise<never>(() => {}));
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    watchFolderCopy();
+    tableWritten('conversations', [{ id: 'c1' }]);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(copy.writeCopy).toHaveBeenLastCalledWith(expect.anything(), ['conversations/c1']);
+    const left = vi.fn();
+    void forgetFolderCopy().then(left);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(left).toHaveBeenCalledWith({ folder: 'notes', name: '.nobackend-llm-client' });
+  } finally {
+    vi.useRealTimers();
+  }
+});

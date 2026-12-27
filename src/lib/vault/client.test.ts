@@ -205,6 +205,14 @@ describe('connecting to the key vault', () => {
     expect(frames[1]!.removed).toBe(false);
   });
 
+  it('fails at once when the vault cannot read its keys, and tries again on the next use', async () => {
+    greeting = (v) => v.send({ type: 'unreadable' });
+    const { vault } = await load();
+    await expect(vault.requestStatus()).rejects.toThrow(t('unreadable'));
+    greeting = (v) => v.send(READY);
+    await expect(vault.requestStatus()).resolves.toBeUndefined();
+  });
+
   it('fails after 15 seconds when the vault page never answers (an error page loads too)', async () => {
     vi.useFakeTimers();
     greeting = () => {};

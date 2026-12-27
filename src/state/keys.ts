@@ -1,4 +1,5 @@
 // Key state. The keys themselves live only in the key vault (a separate page); the main app only knows whether each is set.
+import { inTime } from '../lib/in-time';
 import { messageOf } from '../lib/parse';
 import { signal } from '@preact/signals';
 import { clearDatabase, isStored } from '../lib/db/place';
@@ -6,11 +7,12 @@ import { vault, vaultIsolated } from '../lib/vault/client';
 import { EMPTY_KEY_STATUS, type KeyStatus } from '../lib/keys/accounts';
 import type { AuthRef } from '../lib/providers/types';
 import type { KeysPlace, KeysRestored } from '../lib/vault/protocol';
-import { showToast } from './toast';
 
 export const keyInfos = signal<Record<string, KeyStatus>>({});
 /** Whether the vault's status has been received at least once (until then keyInfos is a placeholder) */
 export const vaultStatusKnown = signal(false);
+/** Why the status was not received (empty: it was, or is still waited for): shown where keys are set, as without it the connections look never made */
+export const keysUnread = signal('');
 /** Where the vault says its keys are (diagnostics) */
 export const keysPlace = signal<KeysPlace | null>(null);
 /** When the vault last brought its keys back from its copy in localStorage (diagnostics) */
@@ -39,12 +41,13 @@ export async function connectKeys() {
       keysRestored.value = restored ?? null;
       keysPlace.value = place ?? null;
       vaultStatusKnown.value = true;
+      keysUnread.value = '';
     });
   }
   try {
     await vault.requestStatus();
   } catch (e) {
-    showToast(messageOf(e), 'error');
+    keysUnread.value = messageOf(e);
   }
 }
 
@@ -81,11 +84,10 @@ const CLEAR_MS = 3000;
  * @returns whether they are gone, as far as can be told
  */
 export async function clearAllKeys(): Promise<boolean> {
-  const asked = vault.clearAll().then(
+  const cleared = await inTime(vault.clearAll(), CLEAR_MS).then(
     () => true,
     () => false
   );
-  const cleared = await Promise.race([asked, new Promise<false>((r) => setTimeout(() => r(false), CLEAR_MS))]);
   const gone = await clearLocalKeys();
   return vaultIsolated ? cleared : gone;
 }

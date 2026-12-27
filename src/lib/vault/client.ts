@@ -65,7 +65,7 @@ class VaultConnection {
       iframe.allow = 'loopback-network';
       iframe.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden';
       // Connected once the vault answers with its first status: the frame's load event fires for an error page
-      // too. A failure (no answer, another protocol version) is forgotten, so the next use tries again
+      // too. A failure (no answer, another protocol version, keys that cannot be read) is forgotten, so the next use tries again
       let connected = false;
       const fail = (message: string) => {
         clearTimeout(timer);
@@ -82,6 +82,7 @@ class VaultConnection {
           const m = parseFromVault(e.data);
           if (!m) return;
           if (m.type === 'mismatch') return fail(t('versionMismatch'));
+          if (m.type === 'unreadable' && !connected) return fail(t('unreadable'));
           if (m.type === 'status' && !connected) {
             connected = true;
             clearTimeout(timer);
@@ -143,7 +144,7 @@ class VaultConnection {
       return;
     }
     // Handled while connecting
-    if (m.type === 'mismatch') return;
+    if (m.type === 'mismatch' || m.type === 'unreadable') return;
     const p = this.pending.get(m.id);
     if (!p) return;
     switch (m.type) {

@@ -36,6 +36,7 @@
   "keyboard-settings-first": {"seconds":{"chromium":204,"webkit":28},"loads":["src/features/sandbox","src/lib/providers","src/lib/sandbox"]},
   "keyboard-settings-second": {"seconds":{"chromium":145,"webkit":41},"loads":["fetch","src/lib/providers"]},
   "keys-moved-later": {"seconds":{"chromium":4},"loads":["src/lib/providers"]},
+  "keys-unread": {"seconds":{"chromium":5},"loads":["src/lib/providers"]},
   "left-running": {"seconds":{"chromium":7},"loads":["src/lib/providers"]},
   "local": {"seconds":{"chromium":30,"webkit":13},"loads":["src/lib/providers"]},
   "long-text": {"seconds":{"chromium":20},"loads":["src/components/code-editor","src/lib/db","src/lib/providers","src/lib/vfs"]},

@@ -49,8 +49,8 @@ const appOrigin = params.get('app') ?? '';
 const target = window.parent !== window && APP_ORIGINS.includes(appOrigin) ? appOrigin : null;
 const url = fetchableUrl(params.get('url') ?? '');
 const mode: FetchMode = params.get('mode') === 'read' ? 'read' : params.get('mode') === 'page' ? 'page' : 'save';
-/** Opened from the app's settings to manage what this page keeps, instead of to fetch */
-const settingsView = params.get('view') === 'settings';
+/** Opened to manage what this page keeps (settings, from the app's), or to forget it (clear, as all data is deleted), instead of to fetch */
+const view = params.get('view');
 
 // ---- this page's storage: sites the user chose not to be asked about again, and the Jina Reader key ----
 // (Kept here, not in the key vault: the app never reaches Jina, so the key is only of use to this page)
@@ -306,6 +306,16 @@ const close = () => post({ type: 'fetch-close' });
 /** Deleting the key waits for a second press (no confirm()) */
 let confirmingKey = false;
 
+/** Forgets all this page keeps, and tells the app: not where the browser refuses, which the app takes for not done */
+function forget() {
+  try {
+    for (const key of Object.values(FETCH_KEEPS)) localStorage.removeItem(key);
+  } catch {
+    return;
+  }
+  post({ type: 'fetch-forgotten' });
+}
+
 /** The settings view: the Jina Reader key and the remembered sites */
 function renderSettings() {
   const key = load(FETCH_KEEPS.jina);
@@ -489,7 +499,8 @@ function render() {
     root.replaceChildren(h('p', { class: 'muted' }, t('embedOnly')));
     return;
   }
-  if (settingsView) return renderSettings();
+  if (view === 'settings') return renderSettings();
+  if (view === 'clear') return forget();
   if (mode === 'page') return startPageMode();
   if (!url) {
     root.replaceChildren(

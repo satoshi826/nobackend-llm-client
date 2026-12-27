@@ -544,7 +544,7 @@ function question(r: Req) {
     try {
       const got = await fetchFor(r, (n) => (status.textContent = t('progress', { size: formatBytes(n) })));
       if (rememberAll.checked) toRemember.push(ALL_SITES);
-      else if (remember.checked) toRemember.push(u.host);
+      else if (remember.checked && !remembers(allowedSites()[mode], u.host)) toRemember.push(u.host);
       if ('ask' in got) return question(got.ask);
       if (toRemember.length) setAllowed(mode, [...allowedSites()[mode], ...toRemember]);
       post({ type: 'fetch-result', asked, ...got }, [got.data]);

@@ -6,6 +6,7 @@ import { at, det3, f32, f32v, identity, invert, mul, scaling, translation, type 
 import { shownBy } from '../instances';
 import { MeshData } from '../mesh';
 import { transformLattice } from '../lattice';
+import { meshSplines } from '../mesh-splines';
 import { transformMeta } from '../metaball';
 import { switchMode } from '../mode';
 import { addModifier, applyModifier, evalContext, evaluatedCurve, evaluatedMesh, MODIFIER_NAMES, newModifier, removeModifiers, NODES, isSmoothByAngle } from '../modifiers';
@@ -294,9 +295,24 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     return FINISHED;
   },
   'object.convert': (s, a) => {
-    a.enum('target', ['CURVE', 'CURVES', 'MESH', 'GPENCIL', 'POINTCLOUD', 'GREASEPENCIL'], 'MESH', ['MESH']);
+    const target = a.enum('target', ['CURVE', 'CURVES', 'MESH', 'GPENCIL', 'POINTCLOUD', 'GREASEPENCIL'], 'MESH', ['MESH', 'CURVE']);
     a.onlyDefault('keep_original', false, 'Copy the object first (obj.copy()) to keep it.');
     for (const k of ['merge_customdata', 'thickness', 'faces', 'offset']) a.any(k);
+    if (target === 'CURVE') {
+      for (const o of s.blend.selectedObjects()) {
+        if (o.data instanceof TextCurve) throw unsupported("bpy.ops.object.convert(target='CURVE') of a text", "Make it a mesh (target='MESH'), or keep the text: it has bevel_depth and extrude too.");
+        if (!(o.data instanceof Mesh)) continue;
+        // The mesh stays in bpy.data; its materials and modifiers do not go over
+        const splines = meshSplines(evaluatedMesh(o, o.data));
+        if (!splines.length) continue;
+        const curve = s.blend.newCurve(o.name);
+        curve.dimensions = '3D';
+        curve.splines = splines;
+        o.data = curve;
+        o.modifiers = [];
+      }
+      return FINISHED;
+    }
     const curves = s.blend.selectedObjects().filter((o) => o.data instanceof Curve);
     for (const o of curves) {
       if (!(o.data instanceof Curve)) continue;

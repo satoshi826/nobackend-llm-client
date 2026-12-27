@@ -2996,6 +2996,27 @@ result = '; '.join(map(str, [export('a.glb'), export('a.glb'), export('b.glb')])
   });
 
 
+  test('a path of edges becomes a curve and a pipe, and a closed mesh stays a mesh', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+me = bpy.data.meshes.new("Path")
+me.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0)], [(0, 1), (1, 2)], [])
+ob = bpy.data.objects.new("Pipe", me)
+bpy.context.scene.collection.objects.link(ob)
+bpy.context.view_layer.objects.active = ob
+ob.select_set(True)
+bpy.ops.object.convert(target="CURVE")
+spline = ob.data.splines[0]
+result = [ob.type, ob.data.name, spline.type, spline.use_cyclic_u, [tuple(p.co)[:3] for p in spline.points]]
+ob.data.bevel_depth = 0.1
+bpy.ops.object.convert(target="MESH")
+result += [ob.type, len(ob.data.polygons) > 0]
+bpy.ops.mesh.primitive_cube_add()
+bpy.ops.object.convert(target="CURVE")
+result.append(bpy.context.object.type)`);
+    expect(r).toEqual(['CURVE', 'Pipe', 'POLY', false, [[0, 0, 0], [1, 0, 0], [1, 1, 0]], 'MESH', true, 'MESH']);
+  });
+
   test('what objects show beside themselves is in the main file, and no object of its own when it opens again', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)

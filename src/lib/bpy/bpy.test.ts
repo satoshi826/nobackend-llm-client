@@ -2010,22 +2010,34 @@ for what in (lambda: A.new("a", "QUATERNION", "POINT"), lambda: A.new("a", "FLOA
     ]);
   });
 
-  test('export warns of shape keys the file has not as they are', () => {
+  test('shape keys go on moving under modifiers in a glTF where each keeps the faces, and what they lose is said', () => {
     const said: string[] = [];
     py.setStdout({ batched: (line) => said.push(line) });
-    run(`import bpy
+    const r = run(`import bpy
 bpy.ops.wm.read_factory_settings()
 o = bpy.context.object
 for name in ("Basis", "Up"):
     o.shape_key_add(name=name).vertex_group = "Top"
 bpy.ops.export_scene.gltf(filepath="/tmp/a.glb")
-o.modifiers.new("Bevel", "BEVEL")
-bpy.ops.export_scene.gltf(filepath="/tmp/a.glb", export_apply=True)
-result = 0`);
+up = o.data.shape_keys.key_blocks["Up"]
+up.vertex_group = ""
+up.value = 0.5
+for p in up.data:
+    p.co.z = max(p.co.z, 0.999)
+def targets():
+    bpy.ops.export_scene.gltf(filepath="/tmp/a.glb", export_apply=True)
+    raw = open("/tmp/a.glb", "rb").read()
+    mesh = json.loads(raw[20:20 + int.from_bytes(raw[12:16], "little")])["meshes"][0]
+    return [mesh.get("weights"), len(mesh["primitives"][0].get("targets", []))]
+o.modifiers.new("Subdivision", "SUBSURF")
+result = [targets()]
+o.modifiers.new("Weld", "WELD").merge_threshold = 0.1
+result.append(targets())`);
     py.setStdout({});
+    expect(r).toEqual([[[0.5], 1], [null, 0]]);
     expect(said.filter((l) => l.includes('shape keys'))).toEqual([
       expect.stringContaining('the shape keys of Cube are in the file without their vertex_group and relative_key'),
-      expect.stringContaining('the shape keys of Cube do not move in the file, as in Blender: export_apply=True')
+      expect.stringContaining('the shape keys of Cube do not move in the file: the modifiers make other faces from some of them')
     ]);
   });
 

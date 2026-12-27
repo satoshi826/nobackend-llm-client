@@ -163,7 +163,9 @@ export function exportOp(s: Session, a: OpArgs): string[] {
   const evaluated = new Map<Obj, MeshData>();
   const evaluate = (o: Obj, me: Mesh, posed = !opt.skin.on): MeshData => {
     // Without export_current_frame Blender evaluates the modifiers at frame 0
-    const data = evaluated.get(o) ?? (opt.currentFrame ? evaluatedMesh(o, me, posed) : atFrame(0, () => evaluatedMesh(o, me, posed)));
+    // Not Blender's, whose file has the mesh once: shape keys go on moving where the modifiers leave each the same faces
+    const work = () => (opt.morph.on && me.data.shapes.length > 1 ? evaluatedShapes(o, me, posed) : undefined) ?? evaluatedMesh(o, me, posed);
+    const data = evaluated.get(o) ?? (opt.currentFrame ? work() : atFrame(0, work));
     evaluated.set(o, data);
     return data;
   };
@@ -238,9 +240,9 @@ function exportWarnings(s: Session, opt: ExportOptions, evaluate: (o: Obj, me: M
   const driven = mode && mode !== 'SCENE' && opt.morph.on ? meshes.filter((o) => o.data instanceof Mesh && !(o.parent?.data instanceof Armature && everyCurve(o.parent).length) && !everyCurve(o.data).length && driversOf(o.data).some((c) => leads(c))) : [];
   if (driven.length) out.push(`Warning: drivers move the shape keys of ${names(driven)}, but not in the file, as in Blender: they have no keys, and their object is no child of an armature that has. Pass export_animation_mode='SCENE', or key them too.`);
   const moving = opt.morph.on ? meshes.filter((o) => o.data instanceof Mesh && o.data.data.shapes.length > 1) : [];
-  const flat = opt.applyModifiers ? moving.filter((o) => modified.includes(o)) : [];
-  if (flat.length) out.push(`Warning: the shape keys of ${names(flat)} do not move in the file, as in Blender: export_apply=True writes the mesh its modifiers make once. Apply the modifiers before adding shape keys (bpy.ops.object.modifier_apply).`);
-  const partial = moving.filter((o) => !flat.includes(o) && o.data instanceof Mesh && o.data.data.shapes.some((k, i, [first]) => i > 0 && (k.vertexGroup || k.relative !== first?.id)));
+  const flat = opt.applyModifiers ? moving.filter((o) => modified.includes(o) && o.data instanceof Mesh && !evaluate(o, o.data).shapes.length) : [];
+  if (flat.length) out.push(`Warning: the shape keys of ${names(flat)} do not move in the file: the modifiers make other faces from some of them. Apply the modifiers before adding shape keys (bpy.ops.object.modifier_apply).`);
+  const partial = moving.filter((o) => !(opt.applyModifiers && modified.includes(o)) && o.data instanceof Mesh && o.data.data.shapes.some((k, i, [first]) => i > 0 && (k.vertexGroup || k.relative !== first?.id)));
   if (partial.length) out.push(`Warning: the shape keys of ${names(partial)} are in the file without their vertex_group and relative_key, as in Blender: write the places they give into the keys' data.`);
   const empty = meshes.filter((o) => o.data instanceof Mesh && !o.data.data.faceCount);
   if (empty.length) out.push(`Warning: ${names(empty)} ${empty.length > 1 ? 'have' : 'has'} no faces.`);

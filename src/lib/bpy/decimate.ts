@@ -1,13 +1,15 @@
 // The Decimate modifier: fewer triangles for the same shape. Edges are collapsed one after another, the one that moves
 // the surface least first (the squared distance to the planes of the faces that were there: Garland and Heckbert, 1997).
 // With a vertex group, an edge goes later the less its ends belong to it, and one with an end outside it never
+import { BMesh } from './bmesh';
 import { UvLayer } from './columns';
+import { dissolveLimited, type Delimit } from './dissolve-limit';
 import { groupNamed, influence } from './influence';
 import { add, at, cross, dot, length, scale, sub, type Vec3 } from './math';
 import { edgeEnds, edgeKey, MeshData, type EdgeMark } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { triangulate } from './polyfill';
-import type { Obj } from './scene';
+import { unsupported, type Obj } from './scene';
 
 interface Triangle {
   verts: [number, number, number];
@@ -34,7 +36,19 @@ interface Wanted {
   factor: number;
 }
 
+/** DISSOLVE: the faces and edges of nearly flat places joined, as bmesh.ops.dissolve_limit does */
+function planar(me: MeshData, s: Settings): MeshData {
+  const bm = new BMesh();
+  bm.fromMesh(me);
+  const delimit = s.get('delimit');
+  dissolveLimited(bm, [...bm.verts.all], [...bm.edges.all], s.num('angle_limit'), s.bool('use_dissolve_boundaries'), new Set(['NORMAL', 'MATERIAL', 'SEAM', 'SHARP', 'UV'].filter((x): x is Delimit => Array.isArray(delimit) && delimit.includes(x))));
+  return Object.assign(bm.toMesh(), { activeUv: me.activeUv, renderUv: me.renderUv, select: undefined });
+}
+
 export function decimate(me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, { groups }: MeshData): MeshData {
+  const type = s.str('decimate_type');
+  if (type === 'UNSUBDIV') throw unsupported("DecimateModifier.decimate_type 'UNSUBDIV'", 'Use COLLAPSE with ratio, or DISSOLVE.');
+  if (type === 'DISSOLVE') return planar(me, s);
   const triangles: Triangle[] = [];
   for (let f = 0; f < me.faceCount; f++) {
     const corners = triangulate(me, f);

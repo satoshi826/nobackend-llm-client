@@ -1,7 +1,8 @@
 // A curve's splines: Blender's automatic handles, and the points a spline is drawn through (a Bézier segment at
 // resolution_u steps, a poly spline at its points, a NURBS spline at places spaced evenly over its knots)
-import { add, at, length, normalize, scale, sub, type Vec3 } from './math';
-import type { BezierPoint, Spline, SplinePoint } from './scene';
+import { add, at, cross, dot, length, normalize, scale, sub, type Quat, type Vec3 } from './math';
+import { evalNotes } from './eval-notes';
+import type { BezierPoint, Curve, Spline, SplinePoint } from './scene';
 
 /** Blender's automatic handles for the points of a Bézier spline whose handles are AUTO or VECTOR */
 export function calcHandles(s: Spline): void {
@@ -144,4 +145,90 @@ function bezier(a: BezierPoint, d: BezierPoint, t: number, segment: number): Sam
   const co: Vec3 = [0, 0, 0];
   for (let j = 0; j < 3; j++) co[j] = w0 * at(a.co, j) + w1 * at(b, j) + w2 * at(c, j) + w3 * at(d.co, j);
   return { co, radius: a.radius + (d.radius - a.radius) * t, tilt: a.tilt + (d.tilt - a.tilt) * t, segment };
+}
+
+// How the samples are turned -------------------------------------------------------------------------------------
+
+/** The tangent at each sample: the ends along their handles, unless the curve is one step, the rest halfway between the two segments */
+export function tangents(pts: Sample[], cyclic: boolean, first?: Vec3, last?: Vec3): Vec3[] {
+  const n = pts.length;
+  const [start, end] = n > 2 ? [first, last] : [];
+  return pts.map((p, i) => {
+    const prev = pts[i - 1] ?? (cyclic ? pts[n - 1] : undefined);
+    const next = pts[i + 1] ?? (cyclic ? pts[0] : undefined);
+    if (!prev) return norm(start && len(start) > 0 ? start : sub(at2(pts, 1).co, p.co));
+    if (!next) return norm(end && len(end) > 0 ? end : sub(p.co, prev.co));
+    return norm(add(norm(sub(p.co, prev.co)), norm(sub(next.co, p.co))));
+  });
+}
+
+/**
+ * How each sample of a 3D spline is turned: Y along the curve, X up, and then by its tilt. With Z_UP each sample brings
+ * X up by itself, else the turn goes on from sample to sample with the least twist
+ */
+export function frames(dirs: Vec3[], pts: Sample[], cyclic: boolean, { name, twistMode, twistSmooth }: Curve): Quat[] {
+  // From a file: a script can set neither
+  if (twistMode === 'TANGENT' || twistSmooth) evalNotes.add(`Warning: this bpy does not work out twist_mode TANGENT or twist_smooth of the curve "${name}", and turns it as with MINIMUM: they are kept in the .blend file, and show in Blender.`);
+  const tilted = (qs: Quat[]) => qs.map((q, i) => qmul(q, axisAngle([0, 1, 0], at2(pts, i).tilt)));
+  if (twistMode === 'Z_UP') return tilted(dirs.map(vecToQuat));
+  const n = pts.length;
+  // A closed spline's frame starts at its last sample
+  const from = at2(dirs, cyclic ? n - 1 : 0);
+  const qs: Quat[] = [qmul(between(from, at2(dirs, 0)), vecToQuat(from))];
+  for (let i = 1; i < n; i++) qs.push(qmul(between(at2(dirs, i - 1), at2(dirs, i)), at2(qs, i - 1)));
+  if (cyclic) {
+    // Carried on to the start, the frame comes back turned: every sample takes its share of that,
+    // counted, as in Blender, from two samples before the first
+    const back = rotate(qmul(between(at2(dirs, n - 1), at2(dirs, 0)), at2(qs, n - 1)), [0, 0, 1]);
+    const start = rotate(at2(qs, 0), [0, 0, 1]);
+    const turn = Math.atan2(dot(cross(back, start), at2(dirs, 0)), dot(back, start));
+    qs.forEach((q, i) => {
+      qs[i] = qmul(axisAngle(at2(dirs, i), (turn * (i + 2)) / n), q);
+    });
+  }
+  return tilted(qs);
+}
+
+const at2 = <T>(a: readonly T[], i: number): T => {
+  const x = a[i];
+  if (x === undefined) throw new RangeError(`index ${i} of ${a.length}`);
+  return x;
+};
+export const len = (a: Vec3): number => Math.hypot(a[0], a[1], a[2]);
+export const norm = (a: Vec3): Vec3 => {
+  const l = len(a);
+  return l > 0 ? scale(a, 1 / l) : a;
+};
+const qmul = (a: Quat, b: Quat): Quat => [
+  a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+  a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+  a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+  a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]
+];
+export function rotate(q: Quat, v: Vec3): Vec3 {
+  const r = qmul(qmul(q, [0, v[0], v[1], v[2]]), [q[0], -q[1], -q[2], -q[3]]);
+  return [r[1], r[2], r[3]];
+}
+const axisAngle = (axis: Vec3, a: number): Quat => {
+  const s = Math.sin(a / 2);
+  return [Math.cos(a / 2), axis[0] * s, axis[1] * s, axis[2] * s];
+};
+/** The rotation taking one direction to another the shortest way */
+function between(a: Vec3, b: Vec3): Quat {
+  const axis = cross(a, b);
+  const l = len(axis);
+  return l < 1e-12 ? [1, 0, 0, 0] : axisAngle(scale(axis, 1 / l), Math.acos(Math.max(-1, Math.min(1, dot(a, b)))));
+}
+/** The first sample's frame: Y along the tangent, then turned about it to bring X up, as Blender starts the twist */
+export function vecToQuat(dir: Vec3): Quat {
+  const way = norm(dir);
+  // Straight up or down nothing but rounding turns it: down, Blender's comes out as if leaning to -Y
+  const t: Vec3 = Math.hypot(way[0], way[1]) < 1e-7 ? [0, way[2] < 0 ? -1e-9 : 0, way[2]] : way;
+  const nor0: Vec3 = [t[2], 0, -t[0]];
+  const nor: Vec3 = Math.abs(t[0]) + Math.abs(t[2]) < 1e-4 ? [nor0[0], nor0[1], 1] : nor0;
+  let q = axisAngle(norm(nor), Math.acos(Math.max(-1, Math.min(1, t[1]))));
+  const z = rotate(q, [0, 0, 1]);
+  const angle = -0.5 * Math.atan2(z[2], z[0]);
+  q = qmul([Math.cos(angle), t[0] * Math.sin(angle), t[1] * Math.sin(angle), t[2] * Math.sin(angle)], q);
+  return q;
 }

@@ -80,6 +80,17 @@ def shape(n):
     return [(s.identifier, s.type) for s in [*n.inputs, *n.outputs]]
 
 
+def turned(n, names, values):
+    """Sets settings, of which one may only take its value after another; says whether all took theirs"""
+    for _ in names:
+        for k, v in zip(names, values):
+            try:
+                setattr(n, k, v)
+            except (TypeError, RuntimeError):
+                pass
+    return all(getattr(n, k) == v for k, v in zip(names, values))
+
+
 def switched(n, props):
     """Which sockets are on for each value of the settings that turn some on or off. A setting that gives the node
     other sockets altogether (a type of data) has the sockets of each of its values written out"""
@@ -96,22 +107,31 @@ def switched(n, props):
             if (bits(n) != base or shape(n) != sockets) and k not in by:
                 by.append(k)
         setattr(n, k, start[k])
-    lists = [props[k].get("items", [False, True]) for k in by]
-    if not by or len(list(itertools.product(*lists))) > MOST:
+    # One that shows only when another is set to something else: a Mix's factor of vectors
+    for k, other in itertools.product([k for k in enums if k not in by], list(by)):
+        for v in props[other].get("items", [False, True]):
+            if not turned(n, [other], [v]):
+                continue
+            now = bits(n), shape(n)
+            for x in props[k].get("items", [False, True]):
+                if turned(n, [k], [x]) and (bits(n), shape(n)) != now and k not in by:
+                    by.append(k)
+            turned(n, [k], [start[k]])
+        turned(n, [other], [start[other]])
+    combos = [c for c in itertools.product(*[props[k].get("items", [False, True]) for k in by]) if by and turned(n, by, c)]
+    if not combos or len(combos) > MOST:
         return {}
-    when, forms = {}, {}
-    for combo in itertools.product(*lists):
-        try:
-            for k, v in zip(by, combo):
-                setattr(n, k, v)
-        except (TypeError, RuntimeError):
-            continue
-        key = "|".join(str(v) for v in combo)
+    when, forms, first = {}, {}, {}
+    for combo in combos:
+        turned(n, by, combo)
+        key = "|".join(str(v).lower() if isinstance(v, bool) else v for v in combo)
         when[key] = bits(n)
         if shape(n) != sockets:
-            forms[key] = {"inputs": [socket(s) for s in n.inputs], "outputs": [socket(s) for s in n.outputs]}
-    for k, v in start.items():
-        setattr(n, k, v)
+            made = {"inputs": [socket(s) for s in n.inputs], "outputs": [socket(s) for s in n.outputs]}
+            # The same as of other values: those are named
+            same = first.setdefault(json.dumps(made), key)
+            forms[key] = made if same == key else same
+    turned(n, list(start), list(start.values()))
     return {"on": {"by": by, "when": when}, **({"forms": forms} if forms else {})}
 
 

@@ -438,8 +438,9 @@ export class MeshData {
   }
 
   /** Flips the faces whose winding a transform with a negative determinant turned inside out (as transform_apply does) */
-  flipFaces(): void {
+  flipFaces(which: (face: number) => boolean = () => true): void {
     for (let f = 0; f < this.faceCount; f++) {
+      if (!which(f)) continue;
       const s = at(this.loopStart, f);
       const n = at(this.loopTotal, f);
       // Blender keeps the first corner and reverses the rest

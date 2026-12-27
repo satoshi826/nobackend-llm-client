@@ -1,9 +1,9 @@
-// The Screw modifier: a profile turned about an axis of the object, in steps
+// The Screw modifier: a profile turned in steps about an axis of the object, or of another object through that one's origin
 import { UvLayer } from './columns';
-import { at, f32, length, sub, type Vec3 } from './math';
+import { add, at, cross, dot, f32, invert, length, mul, normalize, scale, sub, transformPoint, type Vec3 } from './math';
 import { edgeKey, MeshData } from './mesh';
 import type { Settings } from './modifiers';
-import { unsupported } from './scene';
+import { Obj, unsupported } from './scene';
 
 type Edge = [number, number];
 
@@ -11,13 +11,22 @@ type Edge = [number, number];
  * The profile turned in steps, rising by the screw offset, as many times as the iterations. Merging puts the vertices
  * near the axis on it, once each, so that the quads on them become triangles; a turn that rises merges nothing
  */
-export function screw(me: MeshData, s: Settings): MeshData {
+export function screw(me: MeshData, s: Settings, _: unknown, o: Obj): MeshData {
   const axis = 'XYZ'.indexOf(s.str('axis'));
-  const [a, b] = axis === 0 ? [1, 2] : axis === 1 ? [2, 0] : [0, 1];
   const steps = Math.max(1, Math.round(s.num('steps')));
   const iterations = Math.max(1, Math.round(s.num('iterations')));
   const angle = s.num('angle');
-  const offset = s.num('screw_offset');
+  // The axis in this object's space: a point on it and its direction. Another object's scale does not count
+  const other = s.get('object');
+  const to = other instanceof Obj ? mul(invert(o.matrixWorld), other.matrixWorld) : undefined;
+  const center: Vec3 = to ? transformPoint(to, [0, 0, 0]) : [0, 0, 0];
+  const column = (i: number): Vec3 => {
+    const unit: Vec3 = [Number(i === 0), Number(i === 1), Number(i === 2)];
+    return to ? normalize(sub(transformPoint(to, unit), center)) : unit;
+  };
+  const along = column(axis);
+  // With the object's screw offset a turn rises as far as that object lies along the axis
+  const offset = to && s.bool('use_object_screw_offset') ? dot(center, along) : s.num('screw_offset');
   const n = me.vertCount;
   const turns = steps * iterations;
   // A full turn of two steps stays open
@@ -25,9 +34,14 @@ export function screw(me: MeshData, s: Settings): MeshData {
   const rings = closed ? turns : turns + 1;
   const profile = Array.from({ length: n }, (_, v) => me.vert(v));
   const merge = s.bool('use_merge_vertices') && offset === 0;
-  const onAxis = profile.map((p) => merge && Math.hypot(at(p, a), at(p, b)) <= s.num('merge_threshold'));
+  /** The point of the axis level with a point, and the way from there to it */
+  const split = (p: Vec3): [Vec3, Vec3] => {
+    const foot = add(center, scale(along, dot(sub(p, center), along)));
+    return [foot, sub(p, foot)];
+  };
+  const onAxis = profile.map((p) => merge && length(split(p)[1]) <= s.num('merge_threshold'));
   profile.forEach((p, v) => {
-    if (onAxis[v]) p[a] = p[b] = 0;
+    if (onAxis[v]) profile[v] = split(p)[0];
   });
   const out = new MeshData();
   // Each ring's copy of each profile vertex
@@ -40,12 +54,9 @@ export function screw(me: MeshData, s: Settings): MeshData {
         ring.push(at(copy[0] ?? [], v));
         return;
       }
-      const q: Vec3 = [...p];
-      q[a] = at(p, a) * c - at(p, b) * sn;
-      q[b] = at(p, a) * sn + at(p, b) * c;
-      q[axis] = at(p, axis) + (offset * k) / steps;
+      const [foot, from] = split(p);
       ring.push(out.vertCount);
-      out.addVert(...q);
+      out.addVert(...add(add(foot, scale(along, (offset * k) / steps)), add(scale(from, c), scale(cross(along, from), sn))));
     });
   });
   const beside = lastFaces(me);
@@ -53,19 +64,21 @@ export function screw(me: MeshData, s: Settings): MeshData {
     const own: Edge = [at(me.edges, e * 2), at(me.edges, e * 2 + 1)];
     return beside.get(edgeKey(...own))?.edge ?? own;
   });
-  const edges = s.bool('use_normal_calculate') && !me.faceCount ? facingOut(lines, profile, axis, angle) : lines;
+  const edges = s.bool('use_normal_calculate') && !me.faceCount ? facingOut(lines, to ? profile.map((p): Vec3 => [dot(sub(p, center), column(0)), dot(sub(p, center), column(1)), dot(sub(p, center), column(2))]) : profile, axis, angle) : lines;
   const edge = (x: number | undefined, y: number | undefined) => {
     if (x !== undefined && y !== undefined) out.addEdge(x, y);
   };
   for (const [v1, v2] of edges) edge(v1, v2);
   for (let k = 1; k <= rings - (closed ? 0 : 1); k++) for (let v = 0; v < n; v++) if (!onAxis[v]) edge(copy[k % rings]?.[v], copy[k - 1]?.[v]);
   const flip = s.bool('use_normal_flip');
+  // How far the texture goes in one step: a whole one in a full turn, or with use_stretch_u in the steps of one
+  const step = s.bool('use_stretch_u') ? 1 / steps : angle / steps / (2 * Math.PI);
   // The last corner at each vertex
   const loops = new Map(Array.from(me.loopVert, (v, i) => [v, i]));
   out.uvLayers = me.faceCount ? me.uvLayers.map(({ name }) => new UvLayer(name)) : [];
   for (const [v1, v2] of edges) {
     if (onAxis[v1] && onAxis[v2]) continue;
-    // Its faces look as the face it came from does; the texture goes on around the axis, a whole one in a full turn
+    // Its faces look as the face it came from does; the texture goes on around the axis
     const from = beside.get(edgeKey(v1, v2));
     copy.forEach((ring, k) => {
       const next = copy[(k + 1) % rings];
@@ -77,7 +90,7 @@ export function screw(me: MeshData, s: Settings): MeshData {
       me.uvLayers.forEach(({ uv }, layer) => {
         const corner = (v: number, turn: number) => {
           const loop = loops.get(v);
-          return loop === undefined ? [0, 0] : [f32(at(uv, loop * 2) + ((onAxis[v] ? k + 0.5 : turn) * angle) / steps / (2 * Math.PI)), at(uv, loop * 2 + 1)];
+          return loop === undefined ? [0, 0] : [f32(at(uv, loop * 2) + (onAxis[v] ? k + 0.5 : turn) * step), at(uv, loop * 2 + 1)];
         };
         out.uvLayers[layer]?.add(...face.flatMap((x) => corner(x === p1 || x === q1 ? v1 : v2, x === p1 || x === p2 ? k : k + 1)));
       });

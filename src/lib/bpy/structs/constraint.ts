@@ -1,20 +1,22 @@
 // Constraints of objects and of the bones they pose: the switches all have, and the settings of each type
 // (constraint-rna.json)
-import { bonePath, constraintPath, renamePaths } from '../animation';
-import { CONSTRAINT_RNA, type Constraint } from '../constraints';
+import '../constraint-action';
+import '../constraint-shrinkwrap';
+import { bonePath, constraintPath, renamePaths, slotMoves } from '../animation';
+import { CONSTRAINT_RNA, SOLVED, type Constraint } from '../constraints';
 import { identity, type Mat4 } from '../math';
 import { isBlenderConstraint, titled } from '../rna';
-import { Armature, BpyError, Mesh, numbered, Obj, unsupported } from '../scene';
+import { Action, Armature, BpyError, Curve, Mesh, numbered, Obj, unsupported, type ActionSlot } from '../scene';
 import { defaultSettings } from '../settings';
-import { ASSIGN, bool, enumOf, int, pyType, str } from '../values';
+import { ASSIGN, bool, enumOf, int, pointer, pyType, str } from '../values';
 import { deleteKeys, insertKeys } from './animation';
 import { settingProp } from './modifier';
-import { fixed, flag, float, matrixProp, objects, onlyAs, type List, type Method, type Place, type Prop, type Props, type Struct } from './struct';
+import { fixed, flag, float, matrixProp, objects, type List, type Method, type Place, type Prop, type Props, type Struct } from './struct';
 
 const words = (type: string): string[] => type.split('_').map(titled);
 /** Blender's class of a constraint type, and what it calls a new one */
-const classOf = (type: string): string => `${type === 'IK' ? 'Kinematic' : words(type).join('')}Constraint`;
-const nameOf = (type: string): string => (type === 'IK' ? 'IK' : words(type).join(' '));
+const classOf = (type: string): string => `${{ IK: 'Kinematic', SPLINE_IK: 'SplineIK' }[type] ?? words(type).join('')}Constraint`;
+const nameOf = (type: string): string => ({ IK: 'IK', SPLINE_IK: 'Spline IK', TRANSFORM: 'Transformation' })[type] ?? words(type).join(' ');
 
 /** Settings that must keep Blender's default, each with what to do instead */
 const FIXED: Record<string, string | undefined> = {
@@ -26,6 +28,46 @@ const FIXED: Record<string, string | undefined> = {
 };
 const SPACES = ['WORLD', 'CUSTOM', 'LOCAL'];
 const BONE_SPACES = ['WORLD', 'CUSTOM', 'POSE', 'LOCAL_WITH_PARENT', 'LOCAL'];
+
+/** The slots of an Action constraint's action that an object's own place or a bone's can run from */
+const slotsOf = (c: Constraint): ActionSlot[] => {
+  const action = c.settings.get('action');
+  return action instanceof Action ? action.slots.filter((s) => slotMoves(s) === 'object') : [];
+};
+const slotIn = (c: Constraint): ActionSlot | undefined => slotsOf(c).find((s) => s.handle === c.settings.get('action_slot_handle'));
+const takeSlot = (c: Constraint, slot: ActionSlot | undefined): void => {
+  c.settings.set('action_slot_handle', slot?.handle ?? 0);
+  if (slot) c.settings.set('last_slot_identifier', `OB${slot.name}`);
+};
+
+const actionProps: Props<Constraint> = {
+  action: {
+    get: (o, p) => {
+      const action = o.settings.get('action');
+      return p.s.id(action instanceof Action ? action : null);
+    },
+    set: (o, v, p) => {
+      const action = pointer(v, Action, 'Action', p.what);
+      o.settings.set('action', action);
+      // The slot it ran before, or the one of its owner's name, or the only one there is
+      const slots = slotsOf(o);
+      const names = [o.settings.get('last_slot_identifier'), `OB${ownerOf(p, o).name}`];
+      takeSlot(o, names.map((n) => slots.find((s) => `OB${s.name}` === n)).find(Boolean) ?? (slots.length === 1 ? slots[0] : undefined));
+    }
+  },
+  action_slot: {
+    get: (o, p) => {
+      const slot = slotIn(o);
+      return slot ? p.s.ref(slot, 'ActionSlot') : null;
+    },
+    set: (o, v) => {
+      const slot = slotsOf(o).find((s) => s === v);
+      if (v !== null && !slot) throw new BpyError('TypeError', `${ASSIGN} ActionConstraint.action_slot expected a slot of its action for an object`);
+      takeSlot(o, slot);
+    }
+  },
+  action_suitable_slots: { get: (o, p) => slotsOf(o).map((s) => p.s.ref(s, 'ActionSlot')) }
+};
 
 /** Whose a constraint is */
 function ownerOf(p: Place, c: Constraint): Obj {
@@ -42,9 +84,7 @@ const space = (key: 'ownerSpace' | 'targetSpace'): Prop<Constraint> => ({
   get: (o) => o[key],
   set: (o, v) => {
     const all = o.bone === undefined ? SPACES : key === 'ownerSpace' ? BONE_SPACES : [...BONE_SPACES, 'LOCAL_OWNER_ORIENT'];
-    const to = enumOf(v, all, ASSIGN);
-    if (to === 'CUSTOM') throw unsupported("The space 'CUSTOM' of a constraint", 'Use WORLD or LOCAL.');
-    o[key] = to;
+    o[key] = enumOf(v, all, ASSIGN);
   }
 });
 
@@ -66,7 +106,14 @@ function constraintProps(type: string): Props<Constraint> {
     influence: float('influence', 0, 1),
     owner_space: space('ownerSpace'),
     target_space: space('targetSpace'),
-    space_object: onlyAs(`${t}.space_object`, null, 'Use the space WORLD or LOCAL.'),
+    space_object: {
+      get: (o, p) => {
+        const v = o.settings.get('space_object');
+        return p.s.id(v instanceof Obj ? v : null);
+      },
+      set: (o, v, p) => void o.settings.set('space_object', pointer(v, Obj, 'Object', p.what))
+    },
+    space_subtarget: { get: (o) => o.settings.get('space_subtarget') ?? '', set: (o, v, p) => void o.settings.set('space_subtarget', str(v, p.what)) },
     is_valid: { get: (o) => !('target' in (CONSTRAINT_RNA[type] ?? {})) || o.settings.get('target') instanceof Obj },
     show_expanded: fixed(true, bool),
     is_override_data: { get: () => false }
@@ -83,8 +130,20 @@ function constraintProps(type: string): Props<Constraint> {
         const [target, name] = k === aim ? [v, o.settings.get(k.replace('target', 'subtarget'))] : [o.settings.get(aim), v];
         if (target instanceof Obj && target.data instanceof Mesh && target.data.data.groups.some((g) => g.name === name)) throw unsupported(`${t}.${k}: a vertex group as the target`, 'Add an empty where the group is and target that.');
         prop.set?.(o, v, p);
+        // As in Blender, a curve to go along is set going
+        if (['FOLLOW_PATH', 'CLAMP_TO', 'SPLINE_IK'].includes(type) && target instanceof Obj && target.data instanceof Curve) target.data.usePath = true;
       }
     };
+  }
+  if (type === 'ACTION') {
+    Object.assign(props, actionProps);
+    // As in Blender, the way of mixing also sets the space: the world for what is added after, else the owner's own
+    const mix = props.mix_mode;
+    if (mix) props.mix_mode = { ...mix, set: (o, v, p) => {
+      mix.set?.(o, v, p);
+      const to = o.settings.get('mix_mode');
+      o.ownerSpace = to === 'AFTER' || to === 'AFTER_FULL' ? 'WORLD' : 'LOCAL';
+    } };
   }
   // The switch of older files is one of the ways to mix
   if (type === 'COPY_ROTATION') props.use_offset = { get: (o) => o.settings.get('mix_mode') === 'OFFSET', set: (o, v, p) => void o.settings.set('mix_mode', bool(v, p.what, p.float) ? 'OFFSET' : 'REPLACE') };
@@ -117,14 +176,18 @@ export const constraintStructs: Record<string, Struct<Constraint>> = Object.from
 
 /** Adds a constraint of this type to an object, or to a bone it poses */
 export function newConstraint(o: Obj, type: string, bone?: number): Constraint {
-  const types = Object.keys(CONSTRAINT_RNA);
+  const types = SOLVED;
   if (!types.includes(type)) {
     if (!isBlenderConstraint(type)) throw new BpyError('TypeError', `${bone === undefined ? 'Object' : 'PoseBone'}Constraints.new(): error with argument 1, "type" -  enum "${type}" not found in (${types.map((k) => `'${k}'`).join(', ')}, and others not supported here)`);
     throw unsupported(`Constraint '${type}'`, `Supported: ${types.join(', ')}; otherwise work the movement out in the script and key it.`);
   }
-  if (type === 'IK' && bone === undefined) throw unsupported("An 'IK' constraint on an object", 'Add it to a posed bone: obj.pose.bones[name].constraints.new("IK").');
+  if ((type === 'IK' || type === 'SPLINE_IK') && bone === undefined) throw unsupported(`An '${type}' constraint on an object`, `Add it to a posed bone: obj.pose.bones[name].constraints.new("${type}").`);
   // On a bone Blender's limits and turns start from the pose, on an object from the world
   const c: Constraint = { name: '', type, ...(bone !== undefined && { bone }), mute: false, influence: 1, ownerSpace: bone !== undefined && type === 'CHILD_OF' ? 'POSE' : 'WORLD', targetSpace: 'WORLD', settings: defaultSettings(CONSTRAINT_RNA[type]) };
+  if (type === 'ACTION' && bone !== undefined) {
+    c.ownerSpace = 'LOCAL';
+    c.settings.set('mix_mode', 'BEFORE_SPLIT');
+  }
   c.name = numbered(nameOf(type), (n) => besides(o, c).some((x) => x.name === n));
   o.constraints.push(c);
   return c;

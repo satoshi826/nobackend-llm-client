@@ -1,5 +1,6 @@
 // The trees of nodes that materials, worlds and lights have, and the groups of shader and geometry nodes
-import { ID, Image, NODE_TYPES, NodeGroup, ShaderNode, socketClass, type GroupSocket, type NodeLink, type NodeTree, type SocketType, type SocketValue } from './core';
+import { ID, Image, NODE_TYPES, NodeGroup, ShaderNode, socketClass, type GroupSocket, type NodeLink, type NodeTree, type Sockets, type SocketType, type SocketValue } from './core';
+import { menuAt, menuOf, nameIn } from './menus';
 import type { Fields, Rec } from './rec';
 import { getProps, nodeKind, rnaPlaces, setProps, socketKind, socketType } from './tables';
 import type { BlendWriter } from './writer';
@@ -7,6 +8,8 @@ import type { BlendWriter } from './writer';
 const SOCKET = { plain: 64, unavailable: 8, many: 2048, input: 1, output: 2, manyLinks: 4095 };
 const LINK = { valid: 2, muted: 16 };
 const NODE = { selected: 1, hidden: 8, active: 16, muted: 512, activeTexture: 16384, colored: 32768 };
+/** The socket that takes a link to make a new one of */
+const EXTEND = '__extend__';
 /** The largest number a float holds */
 const WIDEST = (2 - 2 ** -23) * 2 ** 127;
 /** An ID in another, as a material's tree is */
@@ -29,8 +32,8 @@ function valueOf(w: BlendWriter, idname: string, v: SocketValue | undefined, ran
 function treeOf(w: BlendWriter, tree: NodeTree, where: string, left: Set<string>): Fields {
   const { activeNode, activeTexture } = tree;
   const nodes = tree.nodes.filter((n) => {
-    // One in the file that is saved over keeps there what bpy does not know of it
-    const can = n.isKnown || w.unknown.has(n);
+    // One in the file that is saved over keeps there what bpy does not know of it, as what its own sockets are for
+    const can = w.unknown.has(n) || (n.isKnown && (!n.sockets || !isOpen(n)));
     if (!can) left.add(`the node ${n.name} of ${where}`);
     return can;
   });
@@ -67,9 +70,10 @@ function treeOf(w: BlendWriter, tree: NodeTree, where: string, left: Set<string>
       });
       return w.listed('bNodeSocket', list.map((s): Fields => {
         const idname = socketClass(s);
+        const v = side === 'in' ? n.inputs.get(s.id) : n.outputValue(s.id);
         return {
           identifier: s.id, name: s.n, type: socketKind(idname).type, idname, flag: SOCKET.plain | (n.isOn(s) ? 0 : SOCKET.unavailable) | (s.many ? SOCKET.many : 0), limit: side === 'in' ? 1 : SOCKET.manyLinks, in_out: side === 'in' ? SOCKET.input : SOCKET.output,
-          default_value: valueOf(w, idname, side === 'in' ? n.inputs.get(s.id) : n.outputValue(s.id)), ...(side === 'in' && { link: linkTo.get(key(n, side, s.id)) ?? 0n })
+          default_value: valueOf(w, idname, s.t === 'MENU' && typeof v === 'string' ? menuAt(tree, n, s.id)?.get(v) : v), ...(side === 'in' && { link: linkTo.get(key(n, side, s.id)) ?? 0n })
         };
       }), places);
     };
@@ -80,9 +84,9 @@ function treeOf(w: BlendWriter, tree: NodeTree, where: string, left: Set<string>
     const flags: [number, boolean][] = [[NODE.selected, n.select], [NODE.hidden, n.hide], [NODE.active, n === activeNode], [NODE.muted, n.mute], [NODE.activeTexture, n === activeTexture], [NODE.colored, n.hasColor]];
     rec.set({
       flag: flags.reduce((f, [bit, on]) => (on ? f | bit : f & ~bit), rec.num('flag')), name: n.name, label: n.label, idname: n.idname, identifier: uidOf[i], ui_order: i, location: n.location, width: n.width, color: n.color,
-      parent: n.parent && number.has(n.parent) ? w.of(n.parent) : 0n, id: id instanceof Image || id instanceof NodeGroup ? w.of(id) : 0n
+      parent: n.parent && number.has(n.parent) ? w.of(n.parent) : 0n, id: id instanceof ID ? w.of(id) : 0n
     });
-    if (kind) setProps(storage ? [rec, storage] : [rec], kind.places, n.props);
+    if (kind) setProps(storage ? [rec, storage] : [rec], kind.places, n.props, w.of, (s) => w.raw(s));
     if (n.ramp && storage) {
       storage.set({ tot: n.ramp.stops.length, data: n.ramp.stops.map(({ position, color: [r, g, b, a] }) => ({ r, g, b, a, pos: position })) });
       setProps([storage], rnaPlaces('ColorRamp'), [['interpolation', n.ramp.interpolation], ['color_mode', n.ramp.colorMode]]);
@@ -106,7 +110,7 @@ export function writeGroup(w: BlendWriter, g: NodeGroup, id: Fields, left: Set<s
     const idname = socketClass(s);
     const rec = w.one('bNodeTreeInterfaceSocket', {
       item: { item_type: 1 }, name: w.raw(s.n), socket_type: w.raw(idname), flag: s.out ? SOCKET.output : SOCKET.input, identifier: w.raw(s.id), description: textOf(w, s.props.get('description')), default_attribute_name: textOf(w, s.props.get('default_attribute_name')),
-      socket_data: valueOf(w, idname, s.d, { min: numberOf(s.props.get('min_value')), max: numberOf(s.props.get('max_value')) })
+      socket_data: valueOf(w, idname, s.t === 'MENU' && typeof s.d === 'string' ? (menuOf(g, s.id)?.get(s.d) ?? -1) : s.d, { min: numberOf(s.props.get('min_value')), max: numberOf(s.props.get('max_value')) })
     });
     setProps([rec], rnaPlaces('Interface'), s.props);
     return w.data([rec]);
@@ -175,7 +179,6 @@ export function readTree(tree: Rec, { idOf, left, unknown }: Reading, group?: No
       if (!group || group.idname !== GEOMETRY.idname) left.add(`nodes of the type ${idname}`);
     }
     n.group = group;
-    if (idname === 'NodeReroute') n.sockets = own();
     n.location = [r.num('location'), r.num('location', 1)];
     n.label = r.text('label');
     n.width = r.num('width');
@@ -191,7 +194,7 @@ export function readTree(tree: Rec, { idOf, left, unknown }: Reading, group?: No
     const id = idOf(r.id('id'));
     const kind = nodeKind(idname);
     const storage = r.to('storage');
-    if (kind) for (const [k, v] of getProps(storage ? [r, storage] : [r], kind.places)) if (n.props.has(k) && v !== undefined) n.props.set(k, v);
+    if (kind) for (const [k, v] of getProps(storage ? [r, storage] : [r], kind.places, (x, field) => idOf(x.id(field)))) if (n.props.has(k) && v !== undefined) n.props.set(k, v);
     if (id instanceof Image) n.props.set('image', id);
     if (id instanceof NodeGroup) n.props.set('node_tree', id);
     if (n.ramp && storage) {
@@ -202,6 +205,13 @@ export function readTree(tree: Rec, { idOf, left, unknown }: Reading, group?: No
         colorMode: String(props.get('color_mode'))
       };
     }
+    // Some have as many as they are given: an Index Switch, a Repeat zone
+    const more = known && isOpen(n) && !sameSockets(n.kind, own());
+    if (more) unknown.add(n);
+    if (more || idname === 'NodeReroute' || otherTypes(n, inputs)) n.sockets = own();
+    // Its settings may have given it others of the same name
+    n.inputs.clear();
+    n.fillInputs();
     const type = n.kind;
     const sockets = new Map<bigint, string>();
     for (const [field, list, values] of [['inputs', inputs, n.inputs], ['outputs', outputs, n.outputs]] as const) {
@@ -212,8 +222,8 @@ export function readTree(tree: Rec, { idOf, left, unknown }: Reading, group?: No
         sockets.set(places[k] ?? 0n, name);
         const now = byId.get(name);
         const v = readValue(s, 'default_value', idOf);
-        if (now?.d === undefined || v === undefined) return;
-        if (field === 'inputs' || (HELD.has(idname) && !sameValue(v, now.d))) values.set(name, v);
+        if (!now || v === undefined || (now.d === undefined && !(v instanceof ID))) return;
+        if (field === 'inputs' || (HELD.has(idname) && now.d !== undefined && !sameValue(v, now.d))) values.set(name, v);
       });
     }
     nodes.push(n);
@@ -228,6 +238,31 @@ export function readTree(tree: Rec, { idOf, left, unknown }: Reading, group?: No
   });
   return { nodes, links, ...active };
 }
+/** Whether a type of node can be given more sockets than it has */
+const isOpen = (n: ShaderNode): boolean => n.idname !== 'NodeGroupInput' && n.idname !== 'NodeGroupOutput' && [...n.kind.inputs, ...n.kind.outputs].some((s) => s.id === EXTEND);
+/** Whether what a node is set to is nothing bpy knows the sockets of: Blender lets a Compare be set to what its menus do not have */
+const otherTypes = (n: ShaderNode, inputs: Rec[]): boolean => {
+  if (n.group && (n.idname === 'NodeGroupInput' || n.idname === 'NodeGroupOutput')) return false;
+  const types = new Map(n.kind.inputs.map((s) => [s.id, s.t]));
+  return inputs.some((s) => (types.get(s.text('identifier')) ?? 'CUSTOM') !== 'CUSTOM' && types.get(s.text('identifier')) !== socketType(s.num('type')));
+};
+const sameSockets = (a: Sockets, b: Sockets): boolean => {
+  const all = ({ inputs, outputs }: Sockets) => [inputs, outputs].map((side) => side.flatMap((s) => (s.id === EXTEND ? [] : [`${s.id} ${s.t} ${s.n}`])).join('\n')).join('\n\n');
+  return all(a) === all(b);
+};
+
+/** Gives the menus in a tree the names of their choices, once all trees are read: a menu of a group leads into it */
+export function nameMenus(tree: NodeTree): void {
+  for (const n of tree.nodes) for (const s of n.kind.inputs) {
+    const name = s.t === 'MENU' ? nameIn(menuAt(tree, n, s.id), n.inputs.get(s.id)) : undefined;
+    if (name !== undefined) n.inputs.set(s.id, name);
+  }
+  if (tree instanceof NodeGroup) for (const s of tree.inputs) {
+    const name = s.t === 'MENU' ? nameIn(menuOf(tree, s.id), s.d) : undefined;
+    if (name !== undefined) s.d = name;
+  }
+}
+
 /** Links, where those into one socket come in the order it takes them */
 function inOrder(links: Rec[]): Rec[] {
   const into = new Map<bigint, Rec[]>();

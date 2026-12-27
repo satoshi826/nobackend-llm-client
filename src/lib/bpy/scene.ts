@@ -6,9 +6,9 @@ import { toSrgb } from './colors';
 import { Column } from './columns';
 import type { Bone, PoseBone } from './bones';
 import type { Constraint } from './constraints';
-import { f32, f32v, identity, invert, mul, translation, type Mat4, type Quat, type Vec3 } from './math';
+import { f32, f32v, identity, invert, mul, type Mat4, type Quat, type Vec3 } from './math';
 import { MeshData } from './mesh';
-import { placeAt, placeOf, type Placed } from './placed';
+import { placeAt, placeOf, withDelta, withoutDelta, type Placed } from './placed';
 import GEOMETRY from './geometry-nodes.json';
 import NODES from './shader-nodes.json';
 import { parentMatrix, parentPlace, worldOf } from './stands';
@@ -27,10 +27,10 @@ export class BpyError extends Error {
 /** What is not supported: it fails at once, naming what and what to use instead */
 export const unsupported = (what: string, instead: string): BpyError => new BpyError('NotImplementedError', `${what} is not supported by this bpy (Blender 5.3 compatible). ${instead}`);
 
-export type IdKind = 'objects' | 'actions' | 'images' | 'meshes' | 'curves' | 'metaballs' | 'armatures' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'textures' | 'node_groups' | 'collections' | 'scenes';
+export type IdKind = 'objects' | 'actions' | 'images' | 'meshes' | 'curves' | 'metaballs' | 'lattices' | 'armatures' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'textures' | 'node_groups' | 'collections' | 'scenes';
 
 /** Blender's name for each kind */
-export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', actions: 'Action', images: 'Image', meshes: 'Mesh', curves: 'Curve', metaballs: 'MetaBall', armatures: 'Armature', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', textures: 'Texture', node_groups: 'NodeGroup', collections: 'Collection', scenes: 'Scene' };
+export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', actions: 'Action', images: 'Image', meshes: 'Mesh', curves: 'Curve', metaballs: 'MetaBall', lattices: 'Lattice', armatures: 'Armature', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', textures: 'Texture', node_groups: 'NodeGroup', collections: 'Collection', scenes: 'Scene' };
 export const isIdKind = (k: string): k is IdKind => Object.hasOwn(ID_TYPES, k);
 
 export abstract class ID {
@@ -129,6 +129,19 @@ export class Curve extends ID {
   fillBack = false;
   splines: Spline[] = [];
   materials: (Material | null)[] = [];
+  /** How a 3D spline is turned along its length, and how much that is smoothed */
+  twistMode: 'Z_UP' | 'MINIMUM' | 'TANGENT' = 'MINIMUM';
+  twistSmooth = 0;
+  /** Whether what follows it goes along it, and how far: evalTime of pathDuration */
+  usePath = false;
+  usePathFollow = false;
+  pathDuration = 100;
+  evalTime = 0;
+  /** What a Curve modifier takes from it */
+  useRadius = true;
+  useStretch = false;
+  useDeformBounds = false;
+  animation: Animation | null = null;
 
   get fillMode(): FillMode {
     if (this.fillFront && this.fillBack) return this.dimensions === '2D' ? 'BOTH' : 'HALF';
@@ -172,6 +185,49 @@ export class MetaBall extends ID {
   materials: (Material | null)[] = [];
 }
 
+export const LATTICE_INTERPOLATIONS = ['KEY_LINEAR', 'KEY_CARDINAL', 'KEY_CATMULL_ROM', 'KEY_BSPLINE'] as const;
+type LatticeInterpolation = (typeof LATTICE_INTERPOLATIONS)[number];
+/** A lattice's point: where it rests, and where it has been moved to, which bends what the lattice deforms */
+export interface LatticePoint {
+  co: Vec3;
+  coDeform: Vec3;
+  select: boolean;
+}
+
+/** Lattices (bpy.data.lattices): a box of points that deforms what has a Lattice modifier with it (mod-lattice.ts) */
+export class Lattice extends ID {
+  readonly kind = 'lattices';
+  pointsU = 2;
+  pointsV = 2;
+  pointsW = 2;
+  interpolationU: LatticeInterpolation = 'KEY_BSPLINE';
+  interpolationV: LatticeInterpolation = 'KEY_BSPLINE';
+  interpolationW: LatticeInterpolation = 'KEY_BSPLINE';
+  useOutside = false;
+  vertexGroup = '';
+  /** Where the first point rests, and how far the next one is, along each axis */
+  start: Vec3 = [-0.5, -0.5, -0.5];
+  step: Vec3 = [1, 1, 1];
+  /** Along u first, then v, then w */
+  points: LatticePoint[] = [];
+
+  constructor() {
+    super();
+    this.rest();
+  }
+
+  /** Puts every point where it rests */
+  rest(): void {
+    const counts = [this.pointsU, this.pointsV, this.pointsW];
+    this.points = Array.from({ length: this.pointsU * this.pointsV * this.pointsW }, (_, i) => {
+      const places = [i % this.pointsU, Math.floor(i / this.pointsU) % this.pointsV, Math.floor(i / (this.pointsU * this.pointsV))];
+      const co: Vec3 = [0, 0, 0];
+      for (let a = 0; a < 3; a++) co[a] = counts[a] === 1 ? 0 : f32((this.start[a] ?? 0) + (places[a] ?? 0) * (this.step[a] ?? 0));
+      return { co, coDeform: [...co], select: false };
+    });
+  }
+}
+
 export const ALIGN_X = ['LEFT', 'CENTER', 'RIGHT', 'JUSTIFY', 'FLUSH'] as const;
 export const ALIGN_Y = ['TOP', 'TOP_BASELINE', 'CENTER', 'BOTTOM_BASELINE', 'BOTTOM'] as const;
 
@@ -207,7 +263,8 @@ export class Armature extends ID {
 
 /** The file of a picture, whose first bytes say what it is */
 export interface ImageFile {
-  format: 'PNG' | 'JPEG' | 'WEBP';
+  /** As Blender names it; glTF holds the first three */
+  format: 'PNG' | 'JPEG' | 'WEBP' | 'TARGA' | 'BMP' | 'TIFF' | 'HDR' | 'OPEN_EXR';
   bytes: Uint8Array;
   /** Bits a pixel, as Blender counts them: a channel of a PNG with 16 has 32 */
   depth: number;
@@ -307,8 +364,8 @@ export interface ShaderNodeType extends Sockets {
   props: Record<string, { t: string; d: unknown; items?: string[]; min?: number; max?: number }>;
   /** Which sockets are on: a 1 or 0 for each input, then each output, by the values of the settings that switch them */
   on?: { by: string[]; when: Record<string, string | undefined> };
-  /** The sockets it has instead, by the values of the same settings: a Random Value of vectors */
-  forms?: Record<string, Sockets | undefined>;
+  /** The sockets it has instead, by the values of the same settings, or the values that have the same: a Random Value of vectors */
+  forms?: Record<string, Sockets | string | undefined>;
 }
 /** Where a new link makes a group a new socket in Blender's window */
 const EXTEND: SocketType = { n: '', id: '__extend__', t: 'CUSTOM' };
@@ -320,9 +377,14 @@ const COMMON_NODES: Record<string, ShaderNodeType> = {
   NodeReroute: { type: 'REROUTE', name: 'Reroute', world: false, ...passing('RGBA', [0, 0, 0, 1]), props: {} },
   NodeFrame: { type: 'FRAME', name: 'Frame', world: false, inputs: [], outputs: [], props: { shrink: { t: 'boolean', d: true }, label_size: { t: 'int', d: 20, min: 1, max: 32767 } } }
 };
-/** Those of geometry node trees (geometry-nodes.json, read from Blender); the ones shader trees have too are the same there */
+/** Those of geometry node trees (geometry-nodes.json, read from Blender) */
 const GEOMETRY_NODES: Record<string, ShaderNodeType> = Object.fromEntries(Object.entries(GEOMETRY).map(([k, v]) => [k, { ...v, world: false }]));
-export const NODE_TYPES: Record<string, ShaderNodeType | undefined> = { ...GEOMETRY_NODES, ...NODES, ...COMMON_NODES };
+export const NODE_TYPES: Record<string, ShaderNodeType | undefined> = {
+  ...GEOMETRY_NODES,
+  // Of one that both have, theirs says the classes of its sockets, and the rotations a Mix takes there
+  ...Object.fromEntries(Object.entries(NODES).map(([k, v]) => [k, { ...v, ...GEOMETRY_NODES[k], world: v.world }])),
+  ...COMMON_NODES
+};
 /** Whether nodes of a type show a group: what they are given is in `node_tree` */
 export const showsGroup = (idname: string): boolean => idname === 'ShaderNodeGroup' || idname === 'GeometryNodeGroup';
 
@@ -385,8 +447,9 @@ export class ShaderNode {
     if (shown instanceof NodeGroup) return { ...made, inputs: shown.inputs, outputs: shown.outputs };
     if (group && this.idname === 'NodeGroupInput') return { ...made, outputs: [...group.inputs, ...made.outputs] };
     if (group && this.idname === 'NodeGroupOutput') return { ...made, inputs: [...group.outputs, ...made.inputs] };
-    const form = this.sockets ?? made.forms?.[this.setTo(made)];
-    return form ? { ...made, ...form } : made;
+    const own = this.sockets ?? made.forms?.[this.setTo(made)];
+    const form = typeof own === 'string' ? made.forms?.[own] : own;
+    return typeof form === 'object' ? { ...made, ...form } : made;
   }
   get isTexture(): boolean {
     return this.idname.startsWith('ShaderNodeTex') && this.idname !== 'ShaderNodeTexCoord';
@@ -626,20 +689,26 @@ export class Collection extends ID {
   allObjects(): Obj[] {
     return [...new Set([...this.objects, ...this.children.flatMap((c) => c.allObjects())])];
   }
+  /** Itself, the collections in it, and those in them */
+  withAll(): Collection[] {
+    return [this, ...this.children.flatMap((c) => c.withAll())];
+  }
   hideViewport = false;
   hideRender = false;
+  /** The point of it that stands where an object shows it */
+  instanceOffset: Vec3 = [0, 0, 0];
 }
 
 /** An object's data as Blender's messages name it */
 export const dataType = (d: ID): string => (d instanceof MetaBall ? 'Metaball' : ID_TYPES[d.kind]);
 
-export type ObjectType = 'MESH' | 'CURVE' | 'FONT' | 'META' | 'ARMATURE' | 'CAMERA' | 'LIGHT' | 'EMPTY';
-export type ObjectData = Mesh | Curve | MetaBall | Armature | Camera | Light | null;
+export type ObjectType = 'MESH' | 'CURVE' | 'FONT' | 'META' | 'LATTICE' | 'ARMATURE' | 'CAMERA' | 'LIGHT' | 'EMPTY';
+export type ObjectData = Mesh | Curve | MetaBall | Lattice | Armature | Camera | Light | null;
 /** What an object with this data is */
 export const typeWith = (d: ObjectData): ObjectType =>
-  d instanceof Mesh ? 'MESH' : d instanceof TextCurve ? 'FONT' : d instanceof Curve ? 'CURVE' : d instanceof MetaBall ? 'META' : d instanceof Armature ? 'ARMATURE' : d instanceof Camera ? 'CAMERA' : d instanceof Light ? 'LIGHT' : 'EMPTY';
+  d instanceof Mesh ? 'MESH' : d instanceof TextCurve ? 'FONT' : d instanceof Curve ? 'CURVE' : d instanceof MetaBall ? 'META' : d instanceof Lattice ? 'LATTICE' : d instanceof Armature ? 'ARMATURE' : d instanceof Camera ? 'CAMERA' : d instanceof Light ? 'LIGHT' : 'EMPTY';
 /** Whether an ID is data that an object can have */
-export const isObjectData = (d: unknown): d is NonNullable<ObjectData> => d instanceof Mesh || d instanceof Curve || d instanceof MetaBall || d instanceof Armature || d instanceof Camera || d instanceof Light;
+export const isObjectData = (d: unknown): d is NonNullable<ObjectData> => d instanceof Mesh || d instanceof Curve || d instanceof MetaBall || d instanceof Lattice || d instanceof Armature || d instanceof Camera || d instanceof Light;
 /** The data that has a surface, and so materials */
 export type Surfaced = Mesh | Curve | MetaBall;
 export const isSurfaced = (d: unknown): d is Surfaced => d instanceof Mesh || d instanceof Curve || d instanceof MetaBall;
@@ -652,6 +721,8 @@ export interface Modifier {
   showRender: boolean;
   /** Its settings, by Blender's property names */
   settings: Map<string, unknown>;
+  /** Read from a .blend file: it may be set to what bpy cannot work out */
+  fromFile?: boolean;
 }
 
 /** How an empty is drawn in Blender's window */
@@ -687,8 +758,9 @@ export interface FCurve {
 export interface ActionSlot {
   handle: number;
   name: string;
-  /** Whether it is for the shape keys of a mesh; else it is for an object */
+  /** Whether it is for the shape keys of a mesh, or for a curve; else it is for an object */
   shapes?: boolean;
+  curve?: boolean;
   /** Its curves in the action's strip (a channelbag); null until there is one */
   curves: FCurve[] | null;
 }
@@ -733,8 +805,10 @@ export interface NlaStrip {
   mute: boolean;
 }
 const stripsOf = ({ tracks = [] }: Animation): NlaStrip[] => tracks.flatMap((t) => t.strips);
-/** What an action moves: an object with the bones it poses, or the shape keys of a mesh */
-export type Animated = Obj | Mesh;
+/** What an action moves: an object with the bones it poses, the shape keys of a mesh, or a curve */
+export type Animated = Obj | Mesh | Curve;
+
+export const INSTANCE_TYPES = ['NONE', 'VERTS', 'FACES', 'COLLECTION'] as const;
 
 export class Obj extends ID implements Placed {
   readonly kind = 'objects';
@@ -744,11 +818,26 @@ export class Obj extends ID implements Placed {
   rotationQuaternion: Quat = [1, 0, 0, 0];
   rotationAxisAngle: [number, number, number, number] = [0, 0, 1, 0];
   scale: Vec3 = [1, 1, 1];
+  /** What comes on top of its place: animation and scripts may use one and leave the other */
   deltaLocation: Vec3 = [0, 0, 0];
+  deltaRotationEuler: Vec3 = [0, 0, 0];
+  deltaRotationQuaternion: Quat = [1, 0, 0, 0];
+  deltaScale: Vec3 = [1, 1, 1];
   parent: Obj | null = null;
-  /** Whether it hangs on a bone of its parent, and the bone's name */
-  parentType: 'OBJECT' | 'BONE' = 'OBJECT';
+  /** What of its parent it hangs on: a bone, by its name, or one or three vertices of its mesh */
+  parentType: 'OBJECT' | 'BONE' | 'VERTEX' | 'VERTEX_3' = 'OBJECT';
   parentBone = '';
+  parentVertices: Vec3 = [0, 0, 0];
+  /** What it shows beside itself: a collection, or its children at each of its vertices or faces */
+  instanceType: (typeof INSTANCE_TYPES)[number] = 'NONE';
+  instanceCollection: Collection | null = null;
+  /** Children at vertices turn with the normals; those at faces take their size, times this */
+  useInstanceVerticesRotation = false;
+  useInstanceFacesScale = false;
+  instanceFacesScale = 1;
+  /** Whether it shows itself too */
+  showInstancerForViewport = true;
+  showInstancerForRender = true;
   mode: 'OBJECT' | 'EDIT' | 'POSE' = 'OBJECT';
   /** How its armature's bones are posed; a bone not here is at rest */
   pose: PoseBone[] = [];
@@ -785,15 +874,16 @@ export class Obj extends ID implements Placed {
 
   /** location, rotation and scale as a matrix (matrix_basis) */
   get matrixBasis(): Mat4 {
-    return mul(translation(this.deltaLocation), placeOf(this));
+    return placeOf(withDelta(this));
   }
   set matrixBasis(m: Mat4) {
-    const [x, y, z] = this.deltaLocation;
-    placeAt(this, mul(translation([-x, -y, -z]), m));
+    placeAt(this, m);
+    withoutDelta(this);
   }
   setParent(parent: Obj | null): void {
     this.parent = parent;
-    if (parent?.data instanceof Armature) return;
+    const { parentType: on } = this;
+    if (parent?.data instanceof Armature ? on === 'OBJECT' || on === 'BONE' : parent?.data instanceof Mesh && on !== 'BONE') return;
     this.parentType = 'OBJECT';
     this.parentBone = '';
   }
@@ -907,6 +997,9 @@ export class ViewLayer {
   name = 'ViewLayer';
   selected = new Set<Obj>();
   active: Obj | null = null;
+  /** The collections it leaves out, and those it hides, each with those in it */
+  excluded = new Set<Collection>();
+  hidden = new Set<Collection>();
 }
 
 /** The whole of a session's data, as bpy.data and bpy.context see it */
@@ -915,6 +1008,7 @@ export class Blend {
   meshes: Mesh[] = [];
   curves: Curve[] = [];
   metaballs: MetaBall[] = [];
+  lattices: Lattice[] = [];
   armatures: Armature[] = [];
   images: Image[] = [];
   actions: Action[] = [];
@@ -1018,6 +1112,9 @@ export class Blend {
   newCurve(name: string, type: 'CURVE' | 'FONT' = 'CURVE'): Curve {
     return this.add(type === 'FONT' ? new TextCurve() : new Curve(), name);
   }
+  newLattice(name: string): Lattice {
+    return this.add(new Lattice(), name);
+  }
   newMetaBall(name: string): MetaBall {
     return this.add(new MetaBall(), name);
   }
@@ -1081,7 +1178,7 @@ export class Blend {
   visibleObjects(): Obj[] {
     const shown = new Set<Obj>();
     const walk = (c: Collection): void => {
-      if (c.hideViewport) return;
+      if (c.hideViewport || this.viewLayer.excluded.has(c) || this.viewLayer.hidden.has(c)) return;
       for (const o of c.objects) if (!o.hidden && !o.hideViewport) shown.add(o);
       c.children.forEach(walk);
     };
@@ -1089,8 +1186,15 @@ export class Blend {
     return this.sceneObjects().filter((o) => shown.has(o));
   }
 
+  /** Those of the scene that are in the view layer: in a collection it does not leave out */
+  layerObjects(): Obj[] {
+    const { excluded } = this.viewLayer;
+    if (!excluded.size) return this.sceneObjects();
+    const there = new Set(this.sceneCollections().flatMap((c) => (excluded.has(c) ? [] : c.objects)));
+    return this.sceneObjects().filter((o) => there.has(o));
+  }
   inViewLayer(o: Obj): boolean {
-    return this.sceneCollections().some((c) => c.objects.includes(o));
+    return this.sceneCollections().some((c) => c.objects.includes(o) && !this.viewLayer.excluded.has(c));
   }
 
   usersCollection(o: Obj): Collection[] {
@@ -1168,13 +1272,15 @@ export class Blend {
       if (this.scene.world === id) this.scene.world = null;
     } else if (id instanceof Collection) {
       for (const c of this.everyCollection()) c.children = c.children.filter((x) => x !== id);
+      for (const o of this.objects) if (o.instanceCollection === id) o.instanceCollection = null;
+      for (const of of [this.viewLayer.excluded, this.viewLayer.hidden]) of.delete(id);
       if (this.activeCollection === id) this.activeCollection = this.scene.collection;
     }
   }
 
   /** What actions may move */
   get animated(): Animated[] {
-    return [...this.objects, ...this.meshes.filter((m) => m.animation && m.data.shapes.length)];
+    return [...this.objects, ...this.meshes.filter((m) => m.animation && m.data.shapes.length), ...this.curves.filter((c) => c.animation)];
   }
   /** Gives the shape keys of a mesh a name that no other mesh's have */
   nameKeys(me: Mesh, name = 'Key'): void {
@@ -1200,17 +1306,23 @@ export class Blend {
     return this.trees().flatMap((t) => t.nodes);
   }
 
+  /** How often an ID is given to a socket, or to a modifier for one */
+  private given(id: ID): number {
+    const inputs = this.objects.flatMap((o) => o.modifiers.map((m) => m.settings.get('inputs')));
+    const all: unknown[] = [...this.shaderNodes().map((n) => n.inputs), ...inputs].flatMap((m) => (m instanceof Map ? Array.from<unknown>(m.values()) : []));
+    return [...all, ...this.node_groups.flatMap((g) => g.inputs.map((s) => s.d))].filter((v) => v === id).length;
+  }
   /** How many users an ID has, as Blender counts them for the cases scripts read */
   users(id: ID): number {
     if (isObjectData(id)) return this.objects.filter((o) => o.data === id).length + (id.useFakeUser ? 1 : 0);
-    if (id instanceof Material) return this.surfaced.reduce((n, m) => n + m.materials.filter((x) => x === id).length, 0) + this.objects.reduce((n, o) => n + o.slotMaterial.filter((x) => x === id).length, 0) + (id.useFakeUser ? 1 : 0);
-    if (id instanceof Obj) return this.everyCollection().filter((c) => c.objects.includes(id)).length;
-    if (id instanceof Image) return this.shaderNodes().filter((n) => n.props.get('image') === id).length + (id.useFakeUser ? 1 : 0);
-    if (id instanceof NodeGroup) return this.shaderNodes().filter((n) => n.props.get('node_tree') === id).length + (id.useFakeUser ? 1 : 0);
+    if (id instanceof Material) return this.surfaced.reduce((n, m) => n + m.materials.filter((x) => x === id).length, 0) + this.objects.reduce((n, o) => n + o.slotMaterial.filter((x) => x === id).length, 0) + this.shaderNodes().filter((n) => n.props.get('material') === id).length + this.given(id) + (id.useFakeUser ? 1 : 0);
+    if (id instanceof Obj) return this.everyCollection().filter((c) => c.objects.includes(id)).length + this.given(id);
+    if (id instanceof Image) return this.shaderNodes().filter((n) => n.props.get('image') === id).length + this.given(id) + (id.useFakeUser ? 1 : 0);
+    if (id instanceof NodeGroup) return this.shaderNodes().filter((n) => n.props.get('node_tree') === id).length + this.objects.flatMap((o) => o.modifiers).filter((m) => m.settings.get('node_group') === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof Action) return this.animated.flatMap(({ animation }) => (animation ? [animation, ...stripsOf(animation)] : [])).filter((x) => x.action === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof World) return this.scene.world === id ? 1 : 0;
     if (id instanceof Texture) return this.objects.flatMap((o) => o.modifiers).filter((m) => m.settings.get('texture') === id).length + (id.useFakeUser ? 1 : 0);
-    if (id instanceof Collection) return this.everyCollection().filter((c) => c.children.includes(id)).length;
+    if (id instanceof Collection) return this.everyCollection().filter((c) => c.children.includes(id)).length + this.objects.filter((o) => o.instanceCollection === id).length + this.given(id);
     return 1;
   }
 }

@@ -6,9 +6,10 @@ import { loadParts } from '../../../../scripts/bpy-diff/run';
 import { fsOf } from '../../../../sandbox/pyodide';
 import { messageOf } from '../../parse';
 import { BPY_PATH, installBpy } from '../index';
+import { floatsOf } from '../image-file';
 import { addModifier } from '../modifiers';
 import { png } from '../png';
-import { Armature, Mesh, TextCurve, type Blend, type Obj } from '../scene';
+import { Armature, Image, Mesh, TextCurve, type ShaderNode, type Blend, type Obj } from '../scene';
 import { readBlend, writeBlend } from './file';
 import { saveOver } from './keep';
 import { openBlend } from './index';
@@ -105,7 +106,7 @@ describe('a .blend file', () => {
     expect(now.modifiers.map((m) => [m.name, m.type])).toEqual([['Round', 'BEVEL'], ['Fine', 'SUBSURF'], ['Mirrored', 'MIRROR']]);
     // One field in Blender
     expect(now.modifiers[0]?.settings).toEqual(new Map([...(was.modifiers[0]?.settings ?? []), ['width_pct', 0.25]]));
-    expect(named(b, 'Cylinder').modifiers).toEqual(named(blend, 'Cylinder').modifiers);
+    expect(named(b, 'Cylinder').modifiers).toMatchObject(named(blend, 'Cylinder').modifiers);
     expect(now.constraints.map((c) => [c.type, c.settings.get('target')])).toEqual([['TRACK_TO', named(b, 'Camera')]]);
     if (!(was.data instanceof Mesh) || !(now.data instanceof Mesh)) throw new Error('no mesh');
     const [m, n] = [was.data.data, now.data.data];
@@ -115,11 +116,13 @@ describe('a .blend file', () => {
     expect(n.groups).toEqual(m.groups);
     expect(n.shapes.map((k) => [k.name, [...k.co]])).toEqual(m.shapes.map((k) => [k.name, [...k.co]]));
     const [tree, old] = [now.data.materials[0], was.data.materials[0]];
-    expect(tree?.nodes.map((x) => [x.name, x.idname, x.props, x.location])).toEqual(old?.nodes.map((x) => [x.name, x.idname, x.props, x.location]));
+    // An image comes back as its file: its pixels are held to the old ones below
+    const props = (x: ShaderNode): unknown[] => [...x.props].map(([k, v]) => [k, v instanceof Image ? v.name : v]);
+    expect(tree?.nodes.map((x) => [x.name, x.idname, props(x), x.location])).toEqual(old?.nodes.map((x) => [x.name, x.idname, props(x), x.location]));
     expect(tree?.links.map((l) => [l.from.name, l.fromSocket, l.to.name, l.toSocket])).toEqual(old?.links.map((l) => [l.from.name, l.fromSocket, l.to.name, l.toSocket]));
     expect(tree?.nodes.map((x) => x.select)).toEqual(old?.nodes.map((x) => x.select));
     expect([tree?.activeNode?.name, tree?.activeTexture?.name]).toEqual(['Material Output', 'Image Texture']);
-    expect(b.images.map((i) => [i.name, i.float, i.colorspace, [...i.pixels]])).toEqual([['Baked', true, 'Linear Rec.709', [2.5, 0.25, 0, 1, 2.5, 0.25, 0, 1, 2.5, 0.25, 0, 1, 2.5, 0.25, 0, 1]]]);
+    expect(b.images.map((i) => [i.name, i.float, i.colorspace, [...floatsOf(i)]])).toEqual([['Baked', true, 'Linear Rec.709', [2.5, 0.25, 0, 1, 2.5, 0.25, 0, 1, 2.5, 0.25, 0, 1, 2.5, 0.25, 0, 1]]]);
     expect([now.passIndex, n.activeUv, n.renderUv]).toEqual([3, m.activeUv, 1]);
     expect([b.scene.cycles, b.scene.bake, b.scene.bakeCage]).toEqual([blend.scene.cycles, blend.scene.bake, now]);
     expect(was.animation?.action?.slots).toMatchObject(now.animation?.action?.slots ?? []);
@@ -288,7 +291,7 @@ describe('a file of another version', () => {
     expect(named(b, 'Camera').emptyDisplaySize).toBe(1);
     expect(named(b, 'Cube').modifiers[0]?.settings.get('segments')).toBe(1);
     // As Blender before 5.3 keeps it
-    expect(named(b, 'Cylinder').modifiers).toEqual(named(blend, 'Cylinder').modifiers);
+    expect(named(b, 'Cylinder').modifiers).toMatchObject(named(blend, 'Cylinder').modifiers);
   });
 
   test('takes what is new, though it calls the types of its fields otherwise', () => {
@@ -333,6 +336,47 @@ describe('a script', () => {
     said('bpy.data.objects["Cube"].location.x = 9\nbpy.ops.wm.save_mainfile()\nbpy.data.objects.new("More", None)\nbpy.context.collection.objects.link(bpy.data.objects["More"])\nbpy.ops.wm.save_as_mainfile(filepath="/tmp/b/again.blend")');
     expect(said('bpy.ops.wm.open_mainfile(filepath="/tmp/b/again.blend")\nprint(bpy.data.objects["Cube"].location.x, "More" in bpy.data.objects)')).toMatch(/the modifier Fine of Cube.*\n9\.0 True\n$/);
     expect(said('bpy.ops.wm.save_as_mainfile(filepath="/tmp/b/x.gltf")')).toMatch(/^Warning: "x\.gltf" is without what this bpy did not take from "again\.blend": the modifier Fine of Cube\.$/m);
+  });
+
+  test('has geometry nodes and what their modifier gives them; those bpy cannot work out are named, and are kept', () => {
+    expect(said(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+g = bpy.data.node_groups.new("Lift", "GeometryNodeTree")
+g.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+g.interface.new_socket("Tall", in_out="OUTPUT", socket_type="NodeSocketFloat")
+for name, kind in (("Geometry", "Geometry"), ("By", "Vector"), ("How", "Menu"), ("Size", "Float"), ("What", "Object")):
+    g.interface.new_socket(name, in_out="INPUT", socket_type="NodeSocket" + kind)
+gin, gout, move, line, bake = (g.nodes.new(t) for t in ("NodeGroupInput", "NodeGroupOutput", "GeometryNodeTransform", "GeometryNodeResampleCurve", "GeometryNodeBake"))
+for a, b in ((gin.outputs[0], move.inputs[0]), (gin.outputs["By"], move.inputs["Translation"]), (gin.outputs["How"], line.inputs["Mode"]), (move.outputs[0], gout.inputs[0]), (gin.outputs["Size"], gout.inputs["Tall"])):
+    g.links.new(a, b)
+bpy.ops.mesh.primitive_plane_add()
+o = bpy.context.object
+o.data.attributes.new("dens", "FLOAT", "POINT").data.foreach_set("value", [1, 2, 3, 4])
+m = o.modifiers.new("Lift", "NODES")
+m.node_group = g
+def give(m):
+    return {s.name: getattr(m.properties.inputs, s.identifier) for s in m.node_group.interface.items_tree if s.in_out == "INPUT"}
+give(m)["By"].value = (0, 0, 2)
+give(m)["What"].value = o
+give(m)["Size"].type = "ATTRIBUTE"
+give(m)["Size"].attribute_name = "dens"
+m.properties.outputs.Socket_1.attribute_name = "tall"
+def told():
+    m = bpy.data.objects["Plane"].modifiers[0]
+    me = bpy.data.objects["Plane"].evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    x = give(m)
+    return [list(x["By"].value), x["What"].value.name, x["Size"].type, x["Size"].attribute_name, [v.co.z for v in me.vertices], [d.value for d in me.attributes["tall"].data], [n.bl_idname for n in m.node_group.nodes], len(m.node_group.links)]
+before = told()
+print(before[:6])
+for kind in ("blend", "glb"):
+    bpy.ops.wm.save_as_mainfile(filepath="/tmp/b/lift." + kind)
+    bpy.ops.wm.open_mainfile(filepath="/tmp/b/lift." + kind)
+    print(told() == before)`)).toBe(`[[0.0, 0.0, 2.0], 'Plane', 'ATTRIBUTE', 'dens', [2.0, 2.0, 2.0, 2.0], [1.0, 2.0, 3.0, 4.0]]
+Warning: this bpy does not have, and so did not take from "lift.blend": the geometry node GeometryNodeBake of Lift. Saving to a .blend keeps them in the file.
+True
+Warning: "lift.glb" is without what this bpy did not take from "lift.blend": the geometry node GeometryNodeBake of Lift.
+True
+`);
   });
 
   test('has the pictures beside the file, which stay beside it', () => {

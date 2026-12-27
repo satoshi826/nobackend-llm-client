@@ -23,7 +23,9 @@ type Files = Map<string, Uint8Array>;
 const TOOL = 'scripts/bpy-diff/blend.py';
 const KEPT = 'tmp/bpy-diff/blend';
 const RICH = 'blend-kept';
-const cases = scripts().map((s) => ({ ...s, name: s.name.slice(0, -3).replaceAll('/', '-') }));
+/** Those of geometry.test.ts, which has Blender run them: they hold every node, and curves with modifiers */
+const NODE_CASES = 'geometry-';
+const cases = [...scripts(), ...scripts('scripts/bpy-diff/geometry', NODE_CASES)].map((s) => ({ ...s, name: s.name.slice(0, -3).replaceAll('/', '-') }));
 const asked = cases.filter((c) => c.asked).map((c) => c.name);
 
 /** Has Blender make a .blend file of each script, or open each .blend file, all in one process; the results are in KEPT/<folder> */
@@ -79,10 +81,10 @@ function judge(what: string, known: Known[], found: Map<string, string[]>): stri
 }
 
 /** Has Blender open the files that make() gives, but for those with a fault, and compares what it says of them */
-async function compared(folder: string, make: (name: string) => Uint8Array | Promise<Uint8Array>, compare: (name: string) => string[]): Promise<Map<string, string[]>> {
+async function compared(names: string[], folder: string, make: (name: string) => Uint8Array | Promise<Uint8Array>, compare: (name: string) => string[]): Promise<Map<string, string[]>> {
   const found = new Map<string, string[]>();
   const sound: Files = new Map();
-  for (const name of asked) {
+  for (const name of names) {
     try {
       const bytes = await make(name);
       const wrong = faults(bytes, fromBlender(name), full);
@@ -100,6 +102,7 @@ async function compared(folder: string, make: (name: string) => Uint8Array | Pro
 test('a script leaves the same in our file as in Blender’s', async () => {
   const sources = new Map(cases.map((c) => [c.name, readFileSync(c.file, 'utf8')]));
   const found = await compared(
+    asked.filter((name) => !name.startsWith(NODE_CASES)),
     'ours',
     async (name) => writeBlend(writeBlendFile((await runOurs(sources.get(name) ?? '')).blend).file),
     (name) => exported(name, 'ours')
@@ -108,7 +111,7 @@ test('a script leaves the same in our file as in Blender’s', async () => {
 });
 
 test('a file of Blender’s is the same once we have read and written it', async () => {
-  const found = await compared('round', (name) => writeBlend(writeBlendFile(readBlendFile(fromBlender(name)).blend).file), (name) => [...compareStates(stateOf('blender', name), stateOf('round', name)), ...exported(name, 'round')]);
+  const found = await compared(asked, 'round', (name) => writeBlend(writeBlendFile(readBlendFile(fromBlender(name)).blend).file), (name) => [...compareStates(stateOf('blender', name), stateOf('round', name)), ...exported(name, 'round')]);
   const evaluated = [...found.values()].filter((all) => !all.some((d) => /^(evaluated|fault|stopped):/.test(d)));
   console.log(`round: the evaluated objects equal in ${evaluated.length}`);
   expect(judge('round', ROUND, found)).toEqual([]);

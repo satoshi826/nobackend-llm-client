@@ -3,16 +3,19 @@ import type { Session } from '../api';
 import { hang, skinTo } from '../armature';
 import { moveBone, newBone } from '../bones';
 import { curveToMesh } from '../curve-mesh';
-import { at, det3, f32, identity, invert, mul, scaling, translation, type Vec3 } from '../math';
+import { at, det3, f32, f32v, identity, invert, mul, scaling, translation, type Mat4, type Vec3 } from '../math';
+import { shownBy } from '../instances';
 import { MeshData } from '../mesh';
+import { transformLattice } from '../lattice';
 import { transformMeta } from '../metaball';
 import { switchMode } from '../mode';
 import { addModifier, applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, newModifier, removeModifiers, NODES, isSmoothByAngle } from '../modifiers';
 import { rotationOf } from '../placed';
 import { titled } from '../rna';
-import { Armature, BpyError, Camera, Curve, dataType, EMPTY_TYPES, Light, Mesh, MetaBall, Obj, ShaderNode, TextCurve, unsupported } from '../scene';
+import { Armature, BpyError, Camera, copyInto, Curve, dataType, EMPTY_TYPES, Lattice, Light, Mesh, MetaBall, Obj, ShaderNode, TextCurve, unsupported } from '../scene';
 import { addShape, removeShape } from '../shapes';
-import { parentPlace } from '../stands';
+import { parentMatrix, parentPlace } from '../stands';
+import { shownMesh } from '../structs/object';
 import { voxelRemesh } from '../voxel-remesh';
 import { OpArgs } from './args';
 import { convertMeta } from './metaball';
@@ -119,7 +122,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     // Shared data would be changed for every user: Blender refuses
     for (const o of objs) {
       const { name, data } = o;
-      if ((data instanceof Mesh || data instanceof Curve || data instanceof MetaBall || data instanceof Armature) && s.blend.users(data) > 1) throw new BpyError('RuntimeError', `Error: Cannot apply to a multi user: Object "${name}", ${dataType(data)} "${data.name}", aborting`);
+      if ((data instanceof Mesh || data instanceof Curve || data instanceof MetaBall || data instanceof Lattice || data instanceof Armature) && s.blend.users(data) > 1) throw new BpyError('RuntimeError', `Error: Cannot apply to a multi user: Object "${name}", ${dataType(data)} "${data.name}", aborting`);
       if (data instanceof Light && (loc || rot)) throw new BpyError('RuntimeError', `Error: Area Lights can only have scale applied: "${name}"`);
       if (data instanceof TextCurve && (loc || rot)) throw new BpyError('RuntimeError', `Error: Text objects can only have their scale applied: "${name}"`);
       if (data instanceof Curve && data.dimensions === '2D' && (loc || rot)) throw new BpyError('RuntimeError', `Error: Rotation/Location cannot apply to a 2D curve: Object "${name}", Curve "${data.name}", aborting`);
@@ -137,6 +140,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
         if (det3(delta) < 0) o.data.data.flipFaces();
       } else if (o.data instanceof Curve) scaleCurve(o.data, delta, properties);
       else if (o.data instanceof MetaBall) transformMeta(o.data, delta, properties);
+      else if (o.data instanceof Lattice) transformLattice(o.data, delta);
       else if (o.data instanceof Armature) for (const bone of o.data.bones) moveBone(bone, delta, true, true);
       else if (o.data instanceof Light && scl) Object.assign(o.data, { size: f32(o.data.size * o.scale[0]), sizeY: f32(o.data.sizeY * o.scale[1]) });
       else if (!o.data && scl) o.emptyDisplaySize = f32(o.emptyDisplaySize * Math.max(...o.scale.map(Math.abs)));
@@ -365,6 +369,17 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     }
     return FINISHED;
   },
+  'object.add': (s, a) => {
+    const type = a.enum('type', ['MESH', 'CURVE', 'SURFACE', 'META', 'FONT', 'CURVES', 'POINTCLOUD', 'VOLUME', 'GREASEPENCIL', 'ARMATURE', 'LATTICE', 'EMPTY', 'LIGHT', 'LIGHT_PROBE', 'CAMERA', 'SPEAKER'], 'EMPTY', ['EMPTY', 'LATTICE']);
+    const radius = f32(a.num('radius', 1, 0));
+    a.any('scale');
+    const done = addObject(s, titled(type), type === 'LATTICE' ? s.blend.newLattice('Lattice') : null, a);
+    const o = s.blend.viewLayer.active;
+    // The radius is the size of an empty as it is drawn, and the scale of a lattice
+    if (o && type === 'LATTICE') o.scale = f32v([radius, radius, radius]);
+    else if (o) o.emptyDisplaySize = radius;
+    return done;
+  },
   'object.armature_add': (s, a) => {
     const armature = s.blend.newArmature('Armature');
     const bone = newBone((armature.active = ++armature.last), 'Bone');
@@ -395,6 +410,47 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     const done = addObject(s, 'Empty', null, a);
     if (s.blend.viewLayer.active) Object.assign(s.blend.viewLayer.active, { emptyDisplayType, emptyDisplaySize });
     return done;
+  },
+  'object.collection_instance_add': (s, a) => {
+    const name = a.str('collection', '') || a.str('name', '');
+    const c = s.blend.collections.find((x) => x.name === name);
+    if (!c) throw new BpyError('TypeError', `Converting py args to operator properties:  enum "${name}" not found in (${s.blend.collections.map((x) => `'${x.name}'`).join(', ')})`);
+    const done = addObject(s, c.name, null, a);
+    if (s.blend.viewLayer.active) Object.assign(s.blend.viewLayer.active, { instanceType: 'COLLECTION', instanceCollection: c });
+    return done;
+  },
+  'object.duplicates_make_real': (s, a) => {
+    const b = s.blend;
+    const onBase = a.bool('use_base_parent', false);
+    const asBefore = a.bool('use_hierarchy', false);
+    for (const o of b.selectedObjects()) {
+      const all = shownBy(o, b.sceneObjects(), (x) => shownMesh(b, x));
+      const made = new Map(all.map((x) => [x, b.newObject(x.of.name, null)]));
+      const world = new Map<Obj, Mat4>();
+      for (const [x, to] of made) {
+        const { of } = x;
+        copyInto(of, to);
+        const above = asBefore ? all.find((y) => y.of === of.parent && y.group === x.group) : undefined;
+        const base = asBefore && x.by ? made.get(x.by) : undefined;
+        const parent = (above && made.get(above)) ?? (onBase ? (base ?? o) : null);
+        Object.assign(to, { parent, instanceType: 'NONE', ...(!above && { parentType: 'OBJECT' }) });
+        world.set(to, x.at);
+        for (const c of b.usersCollection(o)) b.link(c, to);
+        b.viewLayer.selected.add(to);
+      }
+      // Parents first: a place is told from the one it hangs on
+      const put = (to: Obj): void => {
+        const at = world.get(to);
+        if (!at) return;
+        world.delete(to);
+        if (to.parent) put(to.parent);
+        to.matrixBasis = to.parent ? mul(invert(parentMatrix(to)), at) : at;
+      };
+      for (const to of made.values()) put(to);
+      o.instanceType = 'NONE';
+      b.viewLayer.selected.delete(o);
+    }
+    return FINISHED;
   }
 };
 
@@ -413,7 +469,7 @@ function moveModifier(s: Session, a: OpArgs, to: (i: number) => number): unknown
 
 /** Gives a mesh its evaluated data, with the material slots the modifiers gave it */
 /** Modifiers whose mesh has nothing selected, whatever was */
-const DESELECTS = new Set(['BEVEL', 'REMESH']);
+const DESELECTS = new Set(['BEVEL', 'REMESH', 'WIREFRAME']);
 /** Makes a mesh from another that is selected where the other was: the selection goes along as attributes do */
 function selecting(from: MeshData, deselects: boolean, make: (from: MeshData) => MeshData): MeshData {
   const { select } = from;

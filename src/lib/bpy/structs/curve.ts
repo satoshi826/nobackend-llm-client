@@ -6,7 +6,11 @@ import { calcHandles } from '../spline';
 import { checkText } from '../text';
 import { ASSIGN, bool, enumOf, int, num, pointer, str, vec4 } from '../values';
 import { materials } from './material';
+import { deleteKeys, insertKeys } from './animation';
 import { choice, datablock, fixed, flag, float, integer, itemOf, ofItem, onlyAs, places, vector, type List, type Place, type Prop, type Struct } from './struct';
+
+/** The last frame Blender counts to */
+const MAXFRAME = 1048574;
 
 /** What a reference to a part of a curve names */
 const spline = (o: Curve, p: Place): Spline | undefined => o.splines[p.i];
@@ -99,7 +103,19 @@ export const curveStructs = {
           o.fillBack = m === 'BACK' || m === 'BOTH' || m === 'HALF';
         }
       },
-      twist_mode: onlyAs('twist_mode', 'MINIMUM', "Leave twist_mode at 'MINIMUM'."),
+      use_path: { get: (o) => o.usePath, set: (o, v, p) => (o.usePath = bool(v, p.what)) },
+      use_path_follow: { get: (o) => o.usePathFollow, set: (o, v, p) => (o.usePathFollow = bool(v, p.what)) },
+      path_duration: { get: (o) => o.pathDuration, set: (o, v, p) => (o.pathDuration = Math.max(1, Math.min(MAXFRAME, int(v, p.what, p.float)))) },
+      eval_time: { get: (o) => o.evalTime, set: (o, v, p) => (o.evalTime = f32(num(v, p.what))) },
+      animation_data: { get: (o, p) => (o.animation ? p.s.ref(o, 'AnimData') : null) },
+      twist_mode: {
+        get: (o) => o.twistMode,
+        set: (o, v) => {
+          const m = enumOf(v, ['Z_UP', 'MINIMUM', 'TANGENT'], ASSIGN);
+          if (m === 'TANGENT') throw unsupported("twist_mode = 'TANGENT'", "Use 'MINIMUM' or 'Z_UP', and turn the points with their tilt.");
+          o.twistMode = m;
+        }
+      },
       bevel_mode: {
         get: (o) => o.bevelMode,
         set: (o, v) => {
@@ -109,8 +125,13 @@ export const curveStructs = {
         }
       },
       offset: float('offset'),
-      twist_smooth: onlyAs('twist_smooth', 0, 'Leave twist_smooth at 0.'),
-      use_radius: fixed(true, bool),
+      twist_smooth: {
+        get: (o) => o.twistSmooth,
+        set: (_o, v, p) => {
+          if (num(v, p.what) !== 0) throw unsupported('A twist_smooth other than 0', 'Leave it 0.');
+        }
+      },
+      use_radius: { get: (o) => o.useRadius, set: (o, v, p) => (o.useRadius = bool(v, p.what)) },
       bevel_object: curveObject('bevelObject'),
       taper_object: curveObject('taperObject'),
       taper_radius_mode: choice('taperRadiusMode', ['OVERRIDE', 'MULTIPLY', 'ADD']),
@@ -127,6 +148,8 @@ export const curveStructs = {
           o.body = body;
         }
       }),
+      use_stretch: { get: (o) => o.useStretch, set: (o, v, p) => (o.useStretch = bool(v, p.what)) },
+      use_deform_bounds: { get: (o) => o.useDeformBounds, set: (o, v, p) => (o.useDeformBounds = bool(v, p.what)) },
       size: ofText(float('size', 1e-4, 10000)),
       align_x: ofText(choice('alignX', ALIGN_X)),
       align_y: ofText(choice('alignY', ALIGN_Y)),
@@ -138,6 +161,17 @@ export const curveStructs = {
       shear: ofText(float('shear', -1, 1)),
       follow_curve: ofText(onlyAs('follow_curve', null, 'Make an object for each letter and place them along the curve.')),
       overflow: ofText(onlyAs('overflow', 'NONE', 'Break the lines with \\n and choose the size.'))
+    },
+    methods: {
+      animation_data_create: (o, _a, _kw, p) => {
+        o.animation ??= { action: null, slot: 0 };
+        return p.s.ref(o, 'AnimData');
+      },
+      animation_data_clear: (o) => {
+        o.animation = null;
+      },
+      keyframe_insert: (o, a, kw, p) => insertKeys(p, o, a, kw),
+      keyframe_delete: (o, a, kw, p) => deleteKeys(p, o, a, kw)
     },
     lists: {
       materials: (o, p) => materials(p, o),

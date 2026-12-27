@@ -162,5 +162,7 @@ export function carriedLicenses(): string {
   for (const [p, file] of [['oidn-webgpu', 'LICENSE'], ['@petamoriken/float16', 'LICENSE']] as const)
     parts.push(`${p} ${installedVersion(p)}\n\n${readFileSync(resolve(root, 'node_modules', p, file), 'utf8').trim()}`);
   parts.push(`Intel Open Image Denoise weights (rt_hdr_alb_nrm_small, RenderKit/oidn-weights 28883d17)\n\n${readFileSync(resolve(root, 'sandbox/denoiser/LICENSE.txt'), 'utf8').trim()}`);
+  // Which bpy's reader of OpenEXR pictures follows (src/lib/bpy/pictures)
+  parts.push(`OpenEXR\n\n${readFileSync(resolve(root, 'src/lib/bpy/pictures/LICENSE-OpenEXR.txt'), 'utf8').trim()}`);
   return `${parts.join('\n\n---\n\n')}\n`;
 }

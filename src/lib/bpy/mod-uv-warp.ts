@@ -2,6 +2,7 @@
 import { influence } from './influence';
 import { at, f32, invert, mul, transformPoint, type Vec3 } from './math';
 import type { MeshData } from './mesh';
+import { targetPlace } from './mod-hook';
 import type { Settings } from './modifiers';
 import { Obj } from './scene';
 
@@ -14,7 +15,7 @@ export function uvWarp(me: MeshData, s: Settings): MeshData {
   const angle = s.num('rotation');
   const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
   const [from, to] = [s.get('object_from'), s.get('object_to')];
-  const seen = from instanceof Obj && to instanceof Obj ? mul(invert(to.matrixWorld), from.matrixWorld) : undefined;
+  const seen = from instanceof Obj && to instanceof Obj ? mul(invert(targetPlace(to, s.get('bone_to'))), targetPlace(from, s.get('bone_from'))) : undefined;
   const [u, v] = ['XYZ'.indexOf(s.str('axis_u')), 'XYZ'.indexOf(s.str('axis_v'))];
   const warp = (x: number, y: number): [number, number] => {
     const [a, b] = [x - cu + du, y - cv + dv];

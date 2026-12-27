@@ -8,7 +8,7 @@ import { add, at, f32, f32v, invert, mul, normalize, scale, transformPoint, type
 import { MeshData, type VertexGroup } from '../mesh';
 import { metaMesh } from '../metaball';
 import { evaluatedCurve, evaluatedMesh, newModifier, removeModifiers } from '../modifiers';
-import { Armature, BpyError, Collection, copyInto, Curve, cut, dataType, EMPTY_TYPES, ID_TYPES, INSTANCE_TYPES, isObjectData, isSurfaced, Material, Mesh, MetaBall, numbered, Obj, typeWith, unsupported, type Blend, type Modifier, type Surfaced } from '../scene';
+import { Armature, BpyError, Collection, copyInto, Curve, cut, dataType, EMPTY_TYPES, ID_TYPES, INSTANCE_TYPES, isObjectData, isSurfaced, Lattice, Material, Mesh, MetaBall, numbered, Obj, typeWith, unsupported, type Blend, type Modifier, type Surfaced } from '../scene';
 import { addShape, removeShape } from '../shapes';
 import { parentPlace, posedAt } from '../stands';
 import { ASSIGN, bool, enumOf, int, mathValue, num, pointer, pyType, refOf, str, vec3, vec4 } from '../values';
@@ -283,7 +283,7 @@ export const objectStructs = {
     },
     lists: {
       vertex_groups: (o, p) => {
-        const me = o.data instanceof Mesh ? o.data : undefined;
+        const me = o.data instanceof Mesh || o.data instanceof Lattice ? o.data : undefined;
         const groups = me?.data.groups.filter((g) => g.name !== undefined) ?? [];
         const ref = (g: VertexGroup | undefined) => (me && g ? p.s.ref(me, 'VertexGroup', g.id) : null);
         const active = () => groups.findIndex((g) => g.id === me?.data.activeGroup);
@@ -321,7 +321,7 @@ export const objectStructs = {
         const ref = (m: Modifier) => p.s.ref(m, modifierClass(m.type));
         return objects(o.modifiers, ref, (m) => m.name, {
           new: (a) => {
-            if (!(o.data instanceof Mesh || o.data instanceof Curve)) throw unsupported(`Modifiers on a ${o.type} object`, isSurfaced(o.data) ? "Convert it to a mesh first: bpy.ops.object.convert(target='MESH')." : 'Add modifiers to mesh, curve and text objects.');
+            if (!(o.data instanceof Mesh || o.data instanceof Curve || o.data instanceof Lattice)) throw unsupported(`Modifiers on a ${o.type} object`, isSurfaced(o.data) ? "Convert it to a mesh first: bpy.ops.object.convert(target='MESH')." : 'Add modifiers to mesh, curve, text and lattice objects.');
             return ref(newModifier(o, str(a[0], 'name'), str(a[1], 'type')));
           },
           remove: (a) => {

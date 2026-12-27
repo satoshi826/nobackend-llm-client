@@ -8,7 +8,7 @@ import { influence, taken } from './influence';
 import { add, at, dot, f32, invert, length, mul, scale, sub, transformPoint, UP, type Vec3 } from './math';
 import { edgeKey, MeshData, type EdgeMark } from './mesh';
 import type { Settings } from './modifiers';
-import { Obj, unsupported } from './scene';
+import { Obj } from './scene';
 import { textureShare } from './mod-texture';
 import { splitNgon, splitsFromFirst, type QuadMethod } from './triangulate';
 import { nearX, weld } from './weld';
@@ -127,23 +127,22 @@ function joinShort(me: MeshData, thr: number, loose: boolean, takes: (v: number)
 
 /** Displace: every vertex moves by (texture − mid level) · strength, along its normal or an axis; without a texture, as by one of 1 everywhere */
 export function displace(me: MeshData, s: Settings, _: unknown, o: Obj): MeshData {
-  if (s.str('space') === 'GLOBAL' && s.str('direction') !== 'NORMAL') throw unsupported("DisplaceModifier.space 'GLOBAL'", 'Use LOCAL.');
   const dir = s.str('direction');
-  if (dir === 'CUSTOM_NORMAL' || dir === 'RGB_TO_XYZ') throw unsupported(`DisplaceModifier.direction '${dir}'`, 'Use NORMAL, X, Y or Z.');
+  // Without a texture there are no colors to go by
+  if (dir === 'RGB_TO_XYZ' && !s.get('texture')) return me;
   const textured = textureShare(me, s, o);
   const out = me.copy();
-  const normals = dir === 'NORMAL' ? me.vertexNormals() : [];
+  const normals = dir === 'NORMAL' || dir === 'CUSTOM_NORMAL' ? me.vertexNormals(dir === 'NORMAL') : undefined;
   const axis = 'XYZ'.indexOf(dir);
+  // The textures here are gray: the three of a color are one number
+  const own: Vec3 = axis < 0 ? [1, 1, 1] : [Number(axis === 0), Number(axis === 1), Number(axis === 2)];
+  // An axis of the world as Blender takes it into the object: longer by the object's scale, where it should be shorter
+  const along = (k: number) => dot(own, [at(o.matrixWorld, k), at(o.matrixWorld, 4 + k), at(o.matrixWorld, 8 + k)]);
+  const way: Vec3 = s.str('space') === 'GLOBAL' ? [along(0), along(1), along(2)] : own;
   const share = influence(me.groups, s);
   for (let v = 0; v < me.vertCount; v++) {
-    const p = me.vert(v);
     const d = (textured(v) - s.num('mid_level')) * s.num('strength') * share(v);
-    if (axis >= 0) p[axis] = at(p, axis) + d;
-    else {
-      const n = normals[v] ?? [0, 0, 0];
-      for (let i = 0; i < 3; i++) p[i] = at(p, i) + at(n, i) * d;
-    }
-    out.setVert(v, p);
+    out.setVert(v, add(me.vert(v), scale(normals ? (normals[v] ?? [0, 0, 0]) : way, d)));
   }
   return out;
 }

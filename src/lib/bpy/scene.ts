@@ -225,6 +225,8 @@ export class Lattice extends Movable {
   step: Vec3 = [1, 1, 1];
   /** Along u first, then v, then w */
   points: LatticePoint[] = [];
+  /** A mesh of a vertex per point, which has the vertex groups of the points */
+  data = new MeshData();
 
   constructor() {
     super();
@@ -233,13 +235,18 @@ export class Lattice extends Movable {
 
   /** Puts every point where it rests */
   rest(): void {
+    const { activeGroup, groups } = this.data;
+    this.data = new MeshData();
     const counts = [this.pointsU, this.pointsV, this.pointsW];
     this.points = Array.from({ length: this.pointsU * this.pointsV * this.pointsW }, (_, i) => {
       const places = [i % this.pointsU, Math.floor(i / this.pointsU) % this.pointsV, Math.floor(i / (this.pointsU * this.pointsV))];
       const co: Vec3 = [0, 0, 0];
       for (let a = 0; a < 3; a++) co[a] = counts[a] === 1 ? 0 : f32((this.start[a] ?? 0) + (places[a] ?? 0) * (this.step[a] ?? 0));
+      this.data.addVert(...co);
       return { co, coDeform: [...co], select: false };
     });
+    // A new number of points leaves the groups without any
+    Object.assign(this.data, { activeGroup, groups: groups.map((g) => ({ ...g, w: this.points.map(() => -1) })) });
   }
 }
 

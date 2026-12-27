@@ -9,8 +9,8 @@ export interface Lid {
   top: Vec3;
   tris: number[];
 }
-/** joined: the vertex that stands for each at its place */
-export function lidsOf(m: MeshData, tris: number[], joined: (v: number) => number): Lid[] {
+/** joined: the vertex that stands for each at its place. height: of the point, against the size of the rim; no round one by itself, so that a tent's sides run along nothing */
+export function lidsOf(m: MeshData, tris: number[], joined: (v: number) => number, height = 0.7321): Lid[] {
   const size = m.vertCount;
   const open = new Map<number, [number, number]>();
   for (let i = 0; i < tris.length; i++) {
@@ -30,8 +30,7 @@ export function lidsOf(m: MeshData, tris: number[], joined: (v: number) => numbe
     }
     const points = rim.map(([v]) => m.vert(v));
     const middle = scale(points.reduce(add), 1 / points.length);
-    // No round share of its size, so that the tent's sides run along nothing
-    const reach = 0.7321 * points.reduce((r, p) => Math.max(r, length(sub(p, middle))), 0);
+    const reach = height * points.reduce((r, p) => Math.max(r, length(sub(p, middle))), 0);
     lids.push({ top: add(middle, scale(polygonNormal(points), reach)), tris: rim.flatMap(([v, w]) => [v, w, size + lids.length]) });
   }
   return lids;

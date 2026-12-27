@@ -6,15 +6,18 @@ import { at, dot, f32, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import type { Settings } from './modifiers';
 import { triangulate } from './polyfill';
-import { BpyError } from './scene';
+import { octreeRemesh } from './remesh-octree';
+import { BpyError, unsupported } from './scene';
 
 export function remesh(me: MeshData, s: Settings): MeshData {
-  const size = s.num('voxel_size');
-  if (!(size > 0)) {
+  const [mode, size] = [s.str('mode'), s.num('voxel_size')];
+  const voxels = mode === 'VOXEL';
+  if (voxels && !(size > 0)) {
     evalNotes.add('Warning: a Remesh with voxel_size 0 leaves nothing.');
     return new MeshData();
   }
-  const out = voxelSurface(me, size, 0);
+  if (mode === 'SHARP' && s.num('sharpness') < 0.1) throw unsupported('RemeshModifier.sharpness below 0.1', 'Use the mode SMOOTH for rounder edges.');
+  const out = voxels ? voxelSurface(me, size, 0) : octreeRemesh(me, { mode, depth: s.num('octree_depth'), share: s.num('scale'), least: s.bool('use_remove_disconnected') ? s.num('threshold') : 0 });
   if (!s.bool('use_smooth_shade')) out.sharpFace.fill(1);
   out.calcEdges();
   return out;

@@ -602,6 +602,27 @@ except NotImplementedError as e:
     expect(r).toMatch(/CLOTH.*not supported/);
   });
 
+  test('Remesh in BLOCKS makes steps of a shape, and leaves out its small parts', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add(size=1, location=(3, 0, 0))
+bpy.ops.mesh.primitive_cube_add(size=2)
+o = bpy.context.object
+bpy.ops.object.select_all(action="SELECT")
+bpy.ops.object.join()
+m = o.modifiers.new("", "REMESH")
+m.mode, m.octree_depth = "BLOCKS", 4
+def shape():
+    me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    size = lambda k: round(max(v.co[k] for v in me.vertices) - min(v.co[k] for v in me.vertices), 3)
+    return [len(me.vertices), len(me.polygons), size(0), size(2)]
+large = shape()
+m.use_remove_disconnected = False
+result = [large, shape()]
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual([[296, 294, 2.188, 2.188], [364, 360, 4.688, 2.188]]);
+  });
+
   test('Remesh fuses overlapping parts into one closed mesh of quads, one voxel apart as OpenVDB makes it', () => {
     const r = run(`import bpy, bmesh
 from mathutils import Matrix
@@ -627,14 +648,15 @@ def error(**settings):
     try:
         after(**settings)
     except (NotImplementedError, RuntimeError) as e:
+        bpy.context.object.modifiers.clear()
         return str(e)
-result = [after(voxel_size=0.25), after(voxel_size=0.2, use_smooth_shade=True), after(voxel_size=0)[0], error(mode="SHARP"), error(adaptivity=0.1), error(voxel_size=0.0001)]
+result = [after(voxel_size=0.25), after(voxel_size=0.2, use_smooth_shade=True), after(voxel_size=0)[0], error(mode="SHARP", sharpness=0), error(adaptivity=0.1), error(voxel_size=0.0001)]
 bpy.ops.wm.read_factory_settings()`);
     expect(r).toEqual([
       [248, true, true, false, [-0.5, -0.5, -0.5, -0.5, -0.5, -0.375]],
       [314, true, true, true, [-0.4333, -0.4333, -0.4333, -0.45, -0.45, -0.3]],
       0,
-      expect.stringMatching(/mode.*VOXEL/),
+      expect.stringMatching(/sharpness.*SMOOTH/),
       expect.stringMatching(/adaptivity.*larger voxel_size/),
       expect.stringMatching(/million/)
     ]);

@@ -325,6 +325,34 @@ export interface Scene {
   fog?: { density: number; color: Vec3 };
 }
 
+type Numbers = Float32Array | Uint32Array | Uint8Array;
+const isNumbers = (x: object): x is Numbers => x instanceof Float32Array || x instanceof Uint32Array || x instanceof Uint8Array;
+
+/** The bits of an array four bytes at a time (a loop over arrays of one kind alone runs tens of times faster) */
+const wordsOf = (x: Numbers): Uint32Array => (x.byteOffset % 4 === 0 && x.byteLength % 4 === 0 ? new Uint32Array(x.buffer, x.byteOffset, x.byteLength / 4) : Uint32Array.from(x));
+
+function sameNumbers(a: Uint32Array, b: Uint32Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (isNumbers(a)) return isNumbers(b) && a.length === b.length && sameNumbers(wordsOf(a), wordsOf(b));
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((value, i) => same(value, b[i]));
+  const entries = Object.entries(a);
+  return entries.length === Object.keys(b).length && entries.every(([key, value]) => key in b && same(value, Reflect.get(b, key)));
+}
+
+/**
+ * Whether two scenes hold the same. A mesh, a texture or a picture of the sky that is the very object in both (as
+ * extract.ts gives those that have not changed) is not looked into; of others the numbers are compared, up to the
+ * first that differs.
+ */
+export const sameScene = (a: Scene, b: Scene): boolean => same(a, b);
+
 export interface Camera {
   position: Vec3;
   target: Vec3;

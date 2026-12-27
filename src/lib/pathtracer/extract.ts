@@ -11,8 +11,9 @@
 // has one, as its size; a directional light is given the
 // sun's size, ExtractOptions.sunAngle) and rectangular area lights.
 //
-// Of a three.js Scene: its environment (an equirectangular texture or a cube texture of floats, half floats or bytes,
-// RGB or RGBA, times environmentIntensity, turned by environmentRotation), its background (a colour, or such a texture
+// Of a three.js Scene: its environment (an equirectangular texture, also one whose mapping is still the UVMapping that
+// three.js's loaders leave, or a cube texture, of floats, half floats or bytes, RGB or RGBA, times
+// environmentIntensity, turned by environmentRotation), its background (a colour, or such a texture
 // times backgroundIntensity, turned by backgroundRotation) and its fog (FogExp2 only). A cube texture is made an
 // equirectangular picture. A picture of one colour becomes that colour. A scene without a background shows the
 // environment (three.js shows the renderer's clear colour, which the scene does not hold).
@@ -31,6 +32,7 @@
 // - an environment or a background whose picture cannot be read, such as a render target (a PMREM's), which lives on
 //   the GPU only. Without the environment's the scene is lit by the `environment` colour given to extractScene; without
 //   the background's the camera sees the environment
+// - a background with UVMapping that is not the environment too: three.js shows it flat behind the scene, not as a sky
 // - backgroundBlurriness: the background is sharp
 // - a linear Fog (near, far): it has no physical counterpart
 // Not needed, and not told: an occlusion map and a light map (the paths find both), a material's own envMap.
@@ -349,6 +351,9 @@ export interface ObjectLike {
   geometry?: GeometryLike;
   material?: MaterialLike | MaterialLike[];
   matrixWorld: MatrixLike;
+  /** Whether three.js's renderer brings the world matrices under the object up to date before it draws */
+  matrixWorldAutoUpdate?: boolean;
+  updateMatrixWorld?(): void;
   children: ObjectLike[];
   /** How much of each morph target of the geometry the mesh has now */
   morphTargetInfluences?: number[];
@@ -417,8 +422,10 @@ interface SkyTextureLike {
   colorSpace?: string;
 }
 
-// three.js's EquirectangularReflectionMapping and EquirectangularRefractionMapping
-const EQUIRECTANGULAR = [303, 304];
+// three.js's UVMapping, a texture's where nothing else is said: that of a picture its loaders give
+const UV_MAPPING = 300;
+// Those of a picture that is taken as equirectangular: this one, EquirectangularReflectionMapping and EquirectangularRefractionMapping
+const EQUIRECTANGULAR = [UV_MAPPING, 303, 304];
 
 /** Linear values of sRGB-encoded bytes */
 const SRGB = Array.from({ length: 256 }, (_, i) => (i <= 10 ? i / 255 / 12.92 : ((i / 255 + 0.055) / 1.055) ** 2.4));
@@ -442,7 +449,7 @@ function skyPicture(source: SkyTextureLike, pixels: (image: unknown) => ImagePix
     if (!source.isTexture || source.isRenderTargetTexture) return null;
     if (source.isCubeTexture) return cubeRead(source, pixels);
     // three.js puts the first row of the image (turned over first where flipY) at the bottom of the sky
-    return EQUIRECTANGULAR.includes(source.mapping ?? 300) ? linearRead(source.image, source.colorSpace === 'srgb', !source.flipY, pixels) : null;
+    return EQUIRECTANGULAR.includes(source.mapping ?? UV_MAPPING) ? linearRead(source.image, source.colorSpace === 'srgb', !source.flipY, pixels) : null;
   });
 }
 
@@ -631,7 +638,9 @@ function readBackdrop(root: ObjectLike, scene: Scene, pixels: (image: unknown) =
     const own = background === root.environment;
     // The environment's own picture, as bright and turned as the environment, is what the camera sees without a background
     const seen = own && scene.environmentMap === sky && strength === intensity && sameRotation(backgroundTurn, turn);
-    const picture = own ? sky : skyPicture(background, pixels);
+    // Of another with UVMapping three.js fills the image, whichever way the camera looks: that is no sky
+    const flat = !background.isCubeTexture && (background.mapping ?? UV_MAPPING) === UV_MAPPING;
+    const picture = own ? sky : flat ? null : skyPicture(background, pixels);
     const one = picture && oneColour(picture);
     if (!picture) leaveOut('background', background);
     else if (one) shown([one[0] * strength, one[1] * strength, one[2] * strength]);
@@ -659,6 +668,9 @@ export interface CameraLike {
   /** Vertical field of view, in degrees */
   fov: number;
   matrixWorld: { elements: ArrayLike<number> };
+  parent?: object | null;
+  matrixWorldAutoUpdate?: boolean;
+  updateMatrixWorld?(): void;
   /**
    * three-gpu-pathtracer's PhysicalCamera: the lens' diameter in mm (its focal length over its f-number), and the
    * distance along the view that it keeps sharp, in the scene's units
@@ -740,7 +752,12 @@ export function readImage(image: unknown): ImagePixels | null {
   return context.getImageData(0, 0, width, height, { colorSpace: 'srgb' });
 }
 
+/**
+ * The camera where it is now: its world matrix is brought up to date as three.js's renderer does it, which leaves one
+ * with a parent to its scene (extractScene)
+ */
 export function extractCamera(camera: CameraLike): Camera {
+  if (camera.parent === null && camera.matrixWorldAutoUpdate) camera.updateMatrixWorld?.();
   const e = (i: number): number => camera.matrixWorld.elements[i] ?? 0;
   const position: Vec3 = [e(12), e(13), e(14)];
   // A three.js camera looks down its own -z, with +y up
@@ -783,10 +800,12 @@ export interface ExtractOptions {
 export const SUN_ANGLE = (0.53 * Math.PI) / 180;
 
 /**
- * The scene under `root` (its world matrices up to date), lit by the environment `root` has where it is a three.js
- * Scene with one that is read, else by `environment` (radiance from every direction)
+ * The scene under `root` (its world matrices are brought up to date first, where three.js's renderer does so), lit by
+ * the environment `root` has where it is a three.js Scene with one that is read, else by `environment` (radiance from
+ * every direction)
  */
 export function extractScene(root: ObjectLike, environment: Vec3, { pixels = readImage, onLeftOut, instances = false, sunAngle = SUN_ANGLE }: ExtractOptions = {}): Scene {
+  if (root.matrixWorldAutoUpdate) root.updateMatrixWorld?.();
   const scene: Scene = { meshes: [], materials: [], instances: [], textures: [], environment };
   const leaveOut: LeaveOut = (kind, { name }) => onLeftOut?.(name ? { kind, name } : { kind });
   readBackdrop(root, scene, pixels, leaveOut);

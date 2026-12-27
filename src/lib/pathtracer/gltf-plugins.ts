@@ -26,8 +26,8 @@ interface MaterialDef {
 interface TextureLike {
   image: unknown;
   /** Where three.js keeps the image; a texture and its clones share it */
-  source: { constructor: new (data: unknown) => object };
-  clone(): { source: object; colorSpace?: string; needsUpdate?: boolean };
+  source: object;
+  clone(): { source: unknown; colorSpace?: string; needsUpdate?: boolean };
 }
 
 export interface ParserLike {
@@ -44,15 +44,19 @@ export interface ParserLike {
 export function nodeVisibility(parser: ParserLike) {
   return {
     name: 'KHR_node_visibility',
-    afterRoot(): void {
+    afterRoot(): null {
       for (const [object, made] of parser.associations) {
         const nodes = made?.nodes;
         const visibility = nodes === undefined ? undefined : parser.json.nodes?.[nodes]?.extensions?.KHR_node_visibility;
         if (typeof visibility === 'object' && visibility !== null && 'visible' in visibility && visibility.visible === false) object.visible = false;
       }
+      return null;
     }
   };
 }
+
+/** Another of three.js's Source, the class of `source`, which is not imported, that holds `data` */
+const sourceLike = (source: object, data: unknown): unknown => Reflect.construct(source.constructor, [data]);
 
 /** The share of light a dielectric of index 1.5 reflects head-on, which glTF's specular colour multiplies */
 const F0 = 0.04;
@@ -112,7 +116,7 @@ export function specularGlossiness(parser: ParserLike) {
         if (!texture || !pixels || typeof ImageData === 'undefined') return;
         // The texture's sampling and placement, with a picture of its own
         const made = texture.clone();
-        made.source = new texture.source.constructor(new ImageData(roughnessOf(pixels, found.glossiness), pixels.width, pixels.height));
+        made.source = sourceLike(texture.source, new ImageData(roughnessOf(pixels, found.glossiness), pixels.width, pixels.height));
         made.colorSpace = '';
         made.needsUpdate = true;
         params.roughnessMap = made;

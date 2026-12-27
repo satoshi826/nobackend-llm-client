@@ -33,7 +33,6 @@ export const ROUND: Known[] = [
   { what: /^curves:.*\/(point_count_v|order_v|weight_softbody|points\/\d+\/select):/, why: 'Not in bpy, and not in the shape of the curve' },
   { what: /^meshes:.*\/attribute position: added, \["POINT","FLOAT_VECTOR",\[\]\]/, why: 'A mesh without vertices has places for none, or none, by how it was made' },
   { in: ['45', '90', '95', ...Array.from({ length: 9 }, (_, i) => `${134 + i}`), '145', '202'], what: /^images:|Texture: /, why: 'An image Blender generates anew, having saved no pixels of it, is written with those pixels as its file' },
-  { in: ['46', '99'], what: /\/keyframe_points\/\d+\/handle_(left|right):/, why: 'The outer handles of the first and last key are placed anew, a third of the way to the next key; the curve between is the same' },
   { in: ['60'], what: /^curves:.*\/fill_rule:/, why: 'bpy has the fill rule of a new curve alone' },
   { in: ['62'], what: /\/mesh\/uv:/, why: 'No UV map is the one to render: bpy takes the first' },
   { in: ['66'], what: /^node_groups:Smooth by Angle\//, why: 'The nodes of this modifier are our own, which do the same' },

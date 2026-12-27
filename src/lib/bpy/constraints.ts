@@ -3,7 +3,7 @@
 // stands where is worked out in stands.ts
 import { curveOf, pathOf } from './constraint-path';
 import RNA from './constraint-rna.json';
-import { add, at, axisAngleToQuat, cross, det3, dot, eulerToMat, f32, identity, invert, length, matToEuler, matToQuat, mul, mulQuat, normalize, quatToMat, scale, slerp, sub, transformDir, transformPoint, type Mat4, type Vec3 } from './math';
+import { across, add, at, axisAngleToQuat, column, cross, det3, dot, eulerToMat, f32, fromColumns, identity, invert, length, matToEuler, matToQuat, mul, mulQuat, normalize, quatToMat, scale, sizes, slerp, sub, transformDir, transformPoint, turnOf, upright, type Mat4, type Space, type Vec3 } from './math';
 import type { Curve, Obj } from './scene';
 import { settingsRna } from './settings';
 import { calcHandles, rotate } from './spline';
@@ -22,15 +22,25 @@ export interface Constraint {
   settings: Map<string, unknown>;
   /** What of its target Child Of takes as no move */
   inverse?: Mat4;
+  /** The bones that carry the owner of an Armature constraint */
+  targets?: ConstraintTarget[];
 }
+export interface ConstraintTarget {
+  target: Obj | null;
+  subtarget: string;
+  weight: number;
+}
+/** Whether there are bones to carry the owner, and each is one of an armature */
+export const carries = (targets: readonly ConstraintTarget[]): boolean =>
+  targets.length > 0 && targets.every(({ target, subtarget }) => !!target?.data && 'bones' in target.data && target.data.bones.some((b) => b.name === subtarget));
 
 export const CONSTRAINT_RNA = settingsRna(RNA);
 
 /** What a constraint moves or looks at, as it stands in the world */
 export interface Stand {
   world: Mat4;
-  /** What a space tells places from, in the world */
-  space(name: string): Mat4;
+  /** A space that places are told in */
+  space(name: string): Space;
   /** The order of its rotation's angles */
   order: string;
   /** The object a target that is no bone names */
@@ -41,19 +51,7 @@ export interface Stand {
 }
 
 const origin = (m: Mat4): Vec3 => [at(m, 3), at(m, 7), at(m, 11)];
-const column = (m: Mat4, k: number): Vec3 => [at(m, k), at(m, 4 + k), at(m, 8 + k)];
-const fromColumns = (x: Vec3, y: Vec3, z: Vec3, p: Vec3): Mat4 => [x[0], y[0], z[0], p[0], x[1], y[1], z[1], p[1], x[2], y[2], z[2], p[2], 0, 0, 0, 1];
 const each = (f: (i: number) => number): Vec3 => [f(0), f(1), f(2)];
-export const sizes = (m: Mat4): Vec3 => each((i) => length(column(m, i)));
-/** Its rotation alone */
-export const turnOf = (m: Mat4): Mat4 => fromColumns(normalize(column(m, 0)), normalize(column(m, 1)), normalize(column(m, 2)), [0, 0, 0]);
-/** The rotation of a matrix whose axes are not at right angles: Y stays, and the others give way as much */
-function upright(m: Mat4): Mat4 {
-  const y = normalize(column(m, 1));
-  const [x, z] = [across(column(m, 0), y), across(column(m, 2), y)];
-  const [half, rest] = [normalize(add(x, z)), normalize(sub(x, z))];
-  return fromColumns(scale(add(half, rest), Math.SQRT1_2), y, scale(sub(half, rest), Math.SQRT1_2), [0, 0, 0]);
-}
 export const placed = (turn: Mat4, size: Vec3, p: Vec3): Mat4 => fromColumns(scale(column(turn, 0), size[0]), scale(column(turn, 1), size[1]), scale(column(turn, 2), size[2]), p);
 export const moved = (m: Mat4, p: Vec3): Mat4 => placed(m, [1, 1, 1], p);
 
@@ -107,8 +105,6 @@ function axes(i: number, a: Vec3, j: number, b: Vec3): Mat4 {
   all[k] = c;
   return fromColumns(all[0] ?? a, all[1] ?? a, all[2] ?? a, [0, 0, 0]);
 }
-/** What of a direction is across another, at length 1 */
-const across = (v: Vec3, along: Vec3): Vec3 => normalize(sub(v, scale(along, dot(v, along))));
 
 /** A constraint as it is worked out: where its owner stands and its target, each in the space told */
 export interface Task {
@@ -121,6 +117,8 @@ export interface Task {
   order: string;
   on: (name: string) => boolean;
   num: (name: string) => number;
+  /** What the bones that carry it make of its place in the world */
+  carry: Mat4 | undefined;
 }
 
 /**
@@ -240,6 +238,7 @@ const SOLVE: Partial<Record<string, (t: Task) => Mat4>> = {
     const turn = keep === 'SWING_Y' ? mul(shortest(normalize(column(m, 1)), y), turnOf(m)) : keep === 'PLANE_X' ? axes(1, y, 0, across(x, y)) : axes(1, y, 2, across(z, y));
     return placed(turn, each((i) => at(sizes(m), i) * at(wide, i)), origin(m));
   },
+  ARMATURE: ({ m, carry }) => (carry ? mul(carry, m) : m),
   TRANSFORM: transformation,
   CLAMP_TO: clampTo,
   SHRINKWRAP: fromHanded,
@@ -415,16 +414,16 @@ const limits = (v: Vec3, on: Task['on'], num: Task['num']): Vec3 =>
 
 /** Those that are worked out here (IK in ik.ts, Spline IK in constraint-spline.ts); others are kept as they are in a file */
 export const SOLVED = ['IK', 'SPLINE_IK', ...Object.keys(SOLVE)];
-const NO_TARGET = new Set(['LIMIT_LOCATION', 'LIMIT_ROTATION', 'LIMIT_SCALE', 'PIVOT', 'MAINTAIN_VOLUME', 'ACTION']);
+const NO_TARGET = new Set(['LIMIT_LOCATION', 'LIMIT_ROTATION', 'LIMIT_SCALE', 'PIVOT', 'MAINTAIN_VOLUME', 'ACTION', 'ARMATURE']);
 
 /** Keeps what a constraint takes from where its target first is: Stretch To its length, Limit Distance its distance, Child Of the place it counts from */
 export function settleConstraint(c: Constraint, owner: Stand, target: Stand): void {
   if (c.type === 'STRETCH_TO' && !c.settings.get('rest_length')) {
-    const m = mul(invert(owner.space(c.ownerSpace)), owner.world);
+    const m = owner.space(c.ownerSpace).into(owner.world);
     c.settings.set('rest_length', f32(length(sub(origin(seen(c, owner, target)), origin(m))) / at(sizes(m), 1)));
   }
   if (c.type === 'LIMIT_DISTANCE' && !c.settings.get('distance')) {
-    const m = mul(invert(owner.space(c.ownerSpace)), owner.world);
+    const m = owner.space(c.ownerSpace).into(owner.world);
     c.settings.set('distance', f32(length(sub(origin(seen(c, owner, target)), origin(m)))));
   }
   if (c.type !== 'CHILD_OF' || c.settings.get('set_inverse_pending') !== true) return;
@@ -433,14 +432,14 @@ export function settleConstraint(c: Constraint, owner: Stand, target: Stand): vo
 }
 
 /** What makes Child Of leave its owner where it is, as seen from the armature for a bone */
-const childInverse = (c: Constraint, owner: Stand, target: Stand): Mat4 => mul(invert(taken(c, seen(c, owner, target), orderOf(c, owner))), c.bone === undefined ? identity() : owner.space('POSE'));
+const childInverse = (c: Constraint, owner: Stand, target: Stand): Mat4 => mul(invert(taken(c, seen(c, owner, target), orderOf(c, owner))), c.bone === undefined ? identity() : owner.space('POSE').at);
 const orderOf = ({ settings }: Constraint, owner: Stand): string => {
   const order = settings.get('euler_order');
   return typeof order === 'string' && order !== 'AUTO' ? order : owner.order;
 };
 
 /** Where a constraint puts its owner in the world. A target it needs and has not leaves it where it is */
-export function constrain(c: Constraint, owner: Stand, target: Stand | undefined): Mat4 {
+export function constrain(c: Constraint, owner: Stand, target: Stand | undefined, carry?: Mat4): Mat4 {
   const solve = SOLVE[c.type];
   // A custom space that names no object stops the constraint, as in Blender
   const unnamed = !c.settings.get('space_object') && (c.ownerSpace === 'CUSTOM' || c.targetSpace === 'CUSTOM');
@@ -449,16 +448,17 @@ export function constrain(c: Constraint, owner: Stand, target: Stand | undefined
   const { settings } = c;
   const to = solve({
     c,
-    m: mul(invert(from), owner.world),
+    m: from.into(owner.world),
     owner,
     target: target ? seen(c, owner, target) : identity(),
     aim: target,
     order: orderOf(c, owner),
     on: (name) => settings.get(name) === true,
-    num: (name) => Number(settings.get(name))
+    num: (name) => Number(settings.get(name)),
+    carry
   });
   // Child Of takes its owner in the space told, and puts it in the world
-  return between(owner.world, c.type === 'CHILD_OF' ? to : mul(from, to), c.influence);
+  return between(owner.world, c.type === 'CHILD_OF' ? to : from.out(to), c.influence);
 }
 
 /** Where a target is, in the space the constraint tells it in; some look at a place along a bone */
@@ -466,7 +466,7 @@ function seen(c: Constraint, owner: Stand, target: Stand): Mat4 {
   const along = Number(c.settings.get('head_tail') ?? 0);
   const [p, end] = [origin(target.world), target.tail];
   const world = along && end ? moved(target.world, add(p, scale(sub(end, p), along))) : target.world;
-  const m = mul(invert(target.space(c.targetSpace)), world);
+  const m = target.space(c.targetSpace).into(world);
   if (c.targetSpace !== 'LOCAL_OWNER_ORIENT' || !target.rest || !owner.rest) return m;
   // As it moves from its own rest, in the axes of the owner's
   const turn = mul(invert(turnOf(owner.rest)), turnOf(target.rest));

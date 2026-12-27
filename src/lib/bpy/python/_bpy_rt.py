@@ -579,8 +579,13 @@ class FCurve(bpy_struct):
 
 class Curve(ID):
     __slots__ = ()
-    _colls = ("splines", "materials")
+    _colls = ("splines", "materials", "text_boxes", "body_format")
     _methods = ("copy", "user_remap")
+
+
+class VectorFont(ID):
+    __slots__ = ()
+    _methods = ("copy", "user_remap", "pack")
 
 
 class MetaBall(ID):
@@ -627,6 +632,11 @@ class PoseBone(bpy_struct):
 
 class Constraint(bpy_struct):
     __slots__ = ()
+
+
+class ArmatureConstraint(Constraint):
+    __slots__ = ()
+    _colls = ("targets",)
 
 
 class HookModifier(bpy_struct):
@@ -974,12 +984,13 @@ class _Attributes(_ColorAttributes):
 
 class _Images(bpy_prop_collection):
     __slots__ = ()
+    _type = "BlendDataImages"
 
     def load(self, filepath=None, *, check_existing=False):
         if filepath is None:
-            raise TypeError('BlendDataImages.load(): required parameter "filepath" not specified')
+            raise TypeError(f'{self._type}.load(): required parameter "filepath" not specified')
         if not isinstance(filepath, str):
-            raise TypeError(f'BlendDataImages.load(): error with argument 1, "filepath" -  Function.filepath expected a string type, not {type(filepath).__name__}')
+            raise TypeError(f'{self._type}.load(): error with argument 1, "filepath" -  Function.filepath expected a string type, not {type(filepath).__name__}')
         path = filepath
         if path.startswith("//"):
             path = os.path.join(os.path.dirname(call("context", "filepath")), path[2:])
@@ -989,6 +1000,11 @@ class _Images(bpy_prop_collection):
         except OSError as e:
             raise RuntimeError(f"Error: Cannot read '{filepath}': {e.strerror}") from None
         return self._op("load", filepath, b64encode(data).decode(), bool(check_existing))
+
+
+class _Fonts(_Images):
+    __slots__ = ()
+    _type = "BlendDataFonts"
 
 
 class _FCurves(bpy_prop_collection):
@@ -1067,10 +1083,11 @@ TYPES = {
 }
 for _t in ("Kinematic", "CopyLocation", "CopyRotation", "CopyScale", "CopyTransforms", "LimitLocation", "LimitRotation", "LimitScale", "DampedTrack", "TrackTo", "LockedTrack", "StretchTo", "ChildOf", "FollowPath", "LimitDistance", "Floor", "Transform", "MaintainVolume", "ClampTo", "Pivot", "Shrinkwrap", "Action", "SplineIK"):
     TYPES[_t + "Constraint"] = Constraint
+TYPES["ArmatureConstraint"] = ArmatureConstraint
 # What has lists of elements: the first one brings in their classes (_bpy_elements.py)
 _WITH_ELEMENTS = ("Mesh", "MeshUVLoopLayer", "ColorAttribute", "ShapeKey")
-COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("Mesh", "attributes"): _Attributes, ("Mesh", "uv_layers"): _WithActive, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("AnimData", "drivers"): _Drivers, ("NodeTree", "nodes"): _Nodes, ("NodeGroup", "nodes"): _Nodes, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
-KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "MetaBall": "metaballs", "Lattice": "lattices", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Texture": "textures", "NodeGroup": "node_groups", "Collection": "collections", "Scene": "scenes"}
+COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("Mesh", "attributes"): _Attributes, ("Mesh", "uv_layers"): _WithActive, ("BlendData", "images"): _Images, ("BlendData", "fonts"): _Fonts, ("ActionChannelbag", "fcurves"): _FCurves, ("AnimData", "drivers"): _Drivers, ("NodeTree", "nodes"): _Nodes, ("NodeGroup", "nodes"): _Nodes, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
+KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "MetaBall": "metaballs", "Lattice": "lattices", "Armature": "armatures", "VectorFont": "fonts", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Texture": "textures", "NodeGroup": "node_groups", "Collection": "collections", "Scene": "scenes"}
 
 
 def ensure_dir_of(path):

@@ -1,12 +1,9 @@
 # String to Curves: a text's characters as instances of their outlines, in lines, in a box, with what each node output says
 import os
-import sys
 
 import bpy
 
-# The outlines here are Inter's: Blender gets them as a font. The scripts here have no fonts to load
-INTER = os.path.join(os.path.dirname(sys.argv[-2]), "..", "inter.otf") if len(sys.argv) > 2 else ""
-FONT = bpy.data.fonts.load(os.path.abspath(INTER)) if INTER and os.path.exists(INTER) else None
+FONT = bpy.data.fonts.load(os.environ["FONT_FILE"])
 
 
 def case(name, make):
@@ -41,7 +38,7 @@ def case(name, make):
 def text(n, string, **inputs):
     """The node; an input is named with _ for its spaces"""
     given = {k.replace("_", " "): v for k, v in inputs.items()}
-    return n("StringToCurves", {"String": string, **({"Font": FONT} if FONT else {}), **given})
+    return n("StringToCurves", {"String": string, "Font": FONT, **given})
 
 
 def told(n, t):
@@ -64,6 +61,7 @@ def both(name, string, **inputs):
 both("one", "g")
 both("none", "")
 both("word", "Letter")
+both("no_font", "Letter", Font=None)
 both("lines", "Two lines\nof text")
 both("blanks", "  a  b \t c\n\n d ")
 both("signs", "S8&@%Øæ{}!?i;", Size=2.5)

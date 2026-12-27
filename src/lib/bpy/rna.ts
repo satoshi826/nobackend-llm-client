@@ -54,10 +54,6 @@ const INSTEAD: Record<string, string | undefined> = {
   'Bone.color': "Leave it out: it only shows in Blender's window.",
   'EditBone.color': "Leave it out: it only shows in Blender's window.",
   'Armature.collections': "Leave them out: they only sort the bones in Blender's window.",
-  'BlendData.fonts': 'Leave out loading a font: text is drawn in the one font here, Inter.',
-  'TextCurve.font': 'Leave it out: text is drawn in the one font here, Inter.',
-  'TextCurve.text_boxes': 'Break the lines with \\n in curve.body.',
-  'TextCurve.body_format': 'Make a text object for each part that looks different.',
   'BlendData.lattices': 'Move the vertices with bmesh.',
   'BlendData.libraries': 'Open glTF files with bpy.ops.import_scene.gltf.'
 };

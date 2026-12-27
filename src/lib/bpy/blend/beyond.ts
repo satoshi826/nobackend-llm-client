@@ -11,6 +11,7 @@ const PROFILE = 2;
 /** A light's own nodes: these two and the link between them */
 const LIGHT_NODES = ['ShaderNodeEmission', 'ShaderNodeOutputLight'];
 const DOF = 1;
+const ITASC = 1;
 const TRANSPARENT = 1;
 const MOTION_BLUR = 1 << 14;
 /** Where the picture of an image is not one file */
@@ -18,7 +19,6 @@ const SOURCES: Record<number, string | undefined> = { 2: 'the sequence of pictur
 /** How Blender shows a new scene */
 const LOOK = [['view_transform', 'AgX'], ['look', 'None']] as const;
 const LIGHTNESS = [['exposure', 0], ['gamma', 1]] as const;
-const BUILT_IN = '<builtin>';
 
 /** code: the two letters the ID's kind goes by */
 export function beyond(r: Rec, code: string): string[] {
@@ -28,17 +28,11 @@ export function beyond(r: Rec, code: string): string[] {
     case 'OB': {
       const usual = r.num('type') === LIGHT ? LIGHT_SEEN : 0;
       return [
-        ...say(!!r.to('rigidbody_object'), 'the rigid body of'), ...say((r.to('pd')?.num('forcefield') ?? 0) > 0, 'the force field of'), ...say((r.num('restrictflag') & SEEN) !== usual, 'which rays see'),
+        ...say(!!r.to('rigidbody_object'), 'the rigid body of'), ...say((r.to('pd')?.num('forcefield') ?? 0) > 0, 'the force field of'), ...say((r.num('restrictflag') & SEEN) !== usual, 'which rays see'), ...say(r.to('pose')?.num('iksolver') === ITASC, 'the iTaSC solver (it is worked out as Standard) of'),
         ...say(!!r.to('light_linking'), 'which objects are lit by')
       ];
     }
-    case 'CU': {
-      const font = r.id('vfont');
-      return [
-        ...say(r.num('bevel_mode') === PROFILE, 'the bevel profile of'),
-        ...say((font?.text('name') ?? BUILT_IN) !== BUILT_IN, `the font ${font ? nameOf(font) : ''} of the text`)
-      ];
-    }
+    case 'CU': return say(r.num('bevel_mode') === PROFILE, 'the bevel profile of');
     case 'AR': return say(bones(r).some((b) => b.num('segments') > 1), 'the bending bones of');
     case 'LA': {
       const nodes = r.to('nodetree')?.list('nodes') ?? [];

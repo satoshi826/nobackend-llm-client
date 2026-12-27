@@ -13,6 +13,10 @@ export interface Joint {
   rest: Quat;
   /** What each of its own axes may do */
   axes: { locked: boolean; min: number; max: number; stiffness: number }[];
+  /** How freely it grows or shrinks along its Y axis; 0: not at all */
+  stretch: number;
+  /** How long it is */
+  long: number;
 }
 /** An end of a chain, carried by a joint, and where it is to be */
 export interface Reach {
@@ -32,6 +36,8 @@ export interface Turned {
   head: Vec3;
   /** How far it is turned from where it stood */
   by: Quat;
+  /** How much longer it is than it was */
+  grown: number;
 }
 
 /** The most a joint turns in a step */
@@ -41,6 +47,11 @@ const PATIENCE = 20;
 const DETOUR = 5;
 /** A chain that still turns this much in a step has not come to rest */
 const SWING = 0.05;
+/** How short a bone may get, beside its chain, and how little a way is free that is not locked */
+const LEAST = 0.001;
+const STIFFEST = 0.01;
+/** The way of a joint that is no turn, after its three axes */
+const LENGTH = 3;
 const AXES: Vec3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 const UNTURNED: Quat = [1, 0, 0, 0];
 const back = ([w, x, y, z]: Quat): Quat => [w, -x, -y, -z];
@@ -61,27 +72,34 @@ const unit = (v: Vec3): Vec3 => {
 };
 const across = (v: Vec3, axis: Vec3): Vec3 => sub(axis, scale(unit(v), dot(axis, unit(v))));
 const most = (v: number[]): number => v.reduce((a, x) => Math.max(a, Math.abs(x)), 0);
-/** Made smaller as a whole until none is over the limit */
-const within = (v: number[], limit: number): number[] => (most(v) > limit ? v.map((x) => (x * limit) / most(v)) : v);
+/** Made smaller as a whole until no turn is over the limit */
+function within(v: number[], limit: number, turning: boolean[]): number[] {
+  const far = most(v.filter((_, i) => turning[i]));
+  return far > limit ? v.map((x) => (x * limit) / far) : v;
+}
 const clamp = (x: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, x));
 
 /** The joints turned so that each end is where it is to be, or as near as they come */
 export function reach(joints: Joint[], ends: Reach[], iterations: number): Turned[] {
   // How each is turned from where it stood, beside its parent
   let own: Quat[] = joints.map(() => UNTURNED);
+  // How much longer each is than it was
+  let grown = joints.map(() => 0);
+  const along = joints.map((j) => turned(j.turn, [0, 1, 0]));
   const now = (): Turned[] => {
     const all: Turned[] = [];
     joints.forEach((j, i) => {
       const parent = all[j.parent];
       const from = joints[j.parent];
       const by = own[i] ?? UNTURNED;
-      all.push(parent && from ? { by: mulQuat(parent.by, by), head: add(parent.head, turned(parent.by, sub(j.head, from.head))) } : { by, head: j.head });
+      const more = at(grown, i);
+      all.push(parent && from ? { by: mulQuat(parent.by, by), grown: more, head: add(parent.head, turned(parent.by, add(sub(j.head, from.head), scale(along[j.parent] ?? [0, 0, 0], parent.grown)))) } : { by, grown: more, head: j.head });
     });
     return all;
   };
   const tipOf = (e: Reach, all: Turned[]): Vec3 => {
     const [j, t] = [joints[e.joint], all[e.joint]];
-    return j && t ? add(t.head, turned(t.by, sub(e.tip, j.head))) : e.tip;
+    return j && t ? add(t.head, turned(t.by, add(sub(e.tip, j.head), scale(along[e.joint] ?? [0, 0, 0], t.grown)))) : e.tip;
   };
   const over = (e: Reach): number[] => {
     const chain: number[] = [];
@@ -96,14 +114,16 @@ export function reach(joints: Joint[], ends: Reach[], iterations: number): Turne
   const size = lengths.reduce((a, b) => a + b, 0);
   const stride = size / joints.length / 2;
   if (!size) return now();
-  const partly = (all: Quat[]): Turned[] => {
-    own = all.map((q, i) => slerp(UNTURNED, q, Math.min(1, ...ends.flatMap((e, n) => (chains[n]?.includes(i) ? [e.part] : [])))));
+  const partly = (all: Quat[], much: number[]): Turned[] => {
+    const part = joints.map((_, i) => Math.min(1, ...ends.flatMap((e, n) => (chains[n]?.includes(i) ? [e.part] : []))));
+    own = all.map((q, i) => slerp(UNTURNED, q, at(part, i)));
+    grown = much.map((x, i) => x * at(part, i));
     return now();
   };
   const folded = (all: Turned[]) => ends.some((e, i) => length(sub(tipOf(e, all), joints[chains[i]?.at(-1) ?? 0]?.head ?? e.tip)) < stride);
   // A chain folded onto its first joint can go to and fro there: one that gets no nearer goes aside a few times and tries
   // again from there, and the best it had is what counts
-  let best = { far: Infinity, own };
+  let best = { far: Infinity, own, grown };
   let since = 0;
   let aside = 0;
   let margin = 0;
@@ -117,11 +137,11 @@ export function reach(joints: Joint[], ends: Reach[], iterations: number): Turne
       const turn = t && j ? axisOf(mulQuat(e.turn, back(mulQuat(t.by, j.turn)))) : way;
       return [...(e.weight ? [{ v: way, end: i, turns: false, weight: e.weight }] : []), ...(e.turnWeight ? [{ v: turn, end: i, turns: true, weight: e.turnWeight }] : [])];
     });
-    if (errors.every(({ v, turns }) => length(v) < (turns ? 1e-5 : size * 1e-6))) return partly(own);
+    if (errors.every(({ v, turns }) => length(v) < (turns ? 1e-5 : size * 1e-6))) return partly(own, grown);
     const far = Math.hypot(...errors.flatMap(({ v, weight }) => scale(v, weight)));
     since = far < best.far - size * 1e-6 ? 0 : since + 1;
     if (far < best.far - margin) {
-      best = { far, own: [...own] };
+      best = { far, own: [...own], grown };
       margin = 0;
     }
     if (since > PATIENCE) {
@@ -137,24 +157,29 @@ export function reach(joints: Joint[], ends: Reach[], iterations: number): Turne
     const ways = joints.flatMap((j, i) => {
       const t = all[i];
       if (!t) return [];
-      return j.axes.flatMap((limits, k) => {
+      const turns = j.axes.flatMap((limits, k) => {
         if (limits.locked || limits.stiffness >= 1) return [];
         const axis = turned(mulQuat(t.by, j.turn), AXES[k] ?? [0, 0, 0]);
         const free = 1 - limits.stiffness;
         const moves = errors.map(({ end, turns, weight }): Vec3 => {
           const e = ends[end];
           if (!e || !chains[end]?.includes(i)) return [0, 0, 0];
-          return scale(turns ? axis : cross(axis, sub(tipOf(e, all), t.head)), weight * free);
+          return scale(turns ? axis : cross(axis, sub(tipOf(e, all), t.head)), weight * Math.sqrt(free));
         });
         return [{ joint: i, k, axis, free, moves }];
       });
+      if (!j.stretch) return turns;
+      // Longer or shorter, told in lengths of the chain
+      const axis = turned(t.by, along[i] ?? [0, 0, 0]);
+      const free = Math.max(STIFFEST, j.stretch ** 2) * size;
+      return [...turns, { joint: i, k: LENGTH, axis, free, moves: errors.map(({ end, turns: turning, weight }): Vec3 => (turning || !chains[end]?.includes(i) ? [0, 0, 0] : scale(axis, weight * Math.sqrt(free * size)))) }];
     });
     let turns = ways.map(() => 0);
     const stopped = new Set<number>();
     // An axis at its limit goes no further, and the others do what it would have done
     for (let again = true; again; ) {
       again = false;
-      turns = step(ways.map((w, i) => (stopped.has(i) ? [] : w.moves.flat())), goals);
+      turns = step(ways.map((w, i) => (stopped.has(i) ? [] : w.moves.flat())), goals, ways.map((w) => w.k !== LENGTH));
       for (const [i, w] of ways.entries()) {
         const j = joints[w.joint];
         const limits = j?.axes[w.k];
@@ -168,17 +193,18 @@ export function reach(joints: Joint[], ends: Reach[], iterations: number): Turne
       }
     }
     last = most(turns);
+    grown = grown.map((x, i) => Math.max(LEAST * size - (joints[i]?.long ?? 0), x + ways.reduce((s, w, n) => (w.joint === i && w.k === LENGTH ? s + at(turns, n) * w.free : s), 0)));
     if (last < 1e-9) break;
     joints.forEach((j, i) => {
       const above = all[j.parent]?.by ?? UNTURNED;
       let by: Vec3 = [0, 0, 0];
       ways.forEach((w, n) => {
-        if (w.joint === i) by = add(by, scale(w.axis, at(turns, n) * w.free));
+        if (w.joint === i && w.k !== LENGTH) by = add(by, scale(w.axis, at(turns, n) * w.free));
       });
       own[i] = normalizeQuat(mulQuat(mulQuat(back(above), mulQuat(turnBy(by), above)), own[i] ?? UNTURNED));
     });
   }
-  return partly(best.own);
+  return partly(best.own, best.grown);
 }
 
 /** How far a joint is turned from its rest about each of its own axes: about Y along its length, and by the swing of that */
@@ -210,7 +236,7 @@ function facing(joints: Joint[], e: Reach, pole: NonNullable<Reach['pole']>): Qu
 }
 
 /** How far each way turns to bring the ends nearer: along each direction the ends can go together, no further than is safe there */
-function step(ways: number[][], goals: number[]): number[] {
+function step(ways: number[][], goals: number[], turning: boolean[]): number[] {
   const n = goals.length;
   const square = goals.map((_, a) => goals.map((_x, b) => ways.reduce((s, w) => s + at(w, a) * at(w, b), 0)));
   let turns = ways.map(() => 0);
@@ -225,10 +251,10 @@ function step(ways: number[][], goals: number[]): number[] {
       ways.forEach((w, i) => (moved += Math.abs(at(each, i)) * Math.hypot(at(w, a), at(w, a + 1), at(w, a + 2))));
     }
     const far = goals.reduce((s, g, a) => s + g * at(vector, a), 0) / gain;
-    const part = within(each.map((x) => x * far), STEP * clamp((ends * gain) / moved, 0, 1));
+    const part = within(each.map((x) => x * far), STEP * clamp((ends * gain) / moved, 0, 1), turning);
     turns = turns.map((t, i) => t + at(part, i));
   }
-  return within(turns, STEP);
+  return within(turns, STEP, turning);
 }
 
 /** The directions a symmetric matrix only stretches, and by how much each (Jacobi) */

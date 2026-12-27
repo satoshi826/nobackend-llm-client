@@ -14,19 +14,20 @@ export const listOf = (addresses: bigint[]): Fields => ({ first: addresses[0] ??
 
 /**
  * The addresses that IDs have in the file they came from, and the nodes of Smooth by Angle modifiers (`smooth` of
- * tables.ts); of a mesh, its shape keys' too; and of the font of its texts.
+ * tables.ts); and of a mesh, its shape keys' too.
  * taken: all that the file uses, which nothing new may have
  */
 export interface Known {
   ids: Map<object, bigint>;
   keys: Map<ID, bigint>;
-  font?: bigint;
   taken: ReadonlySet<bigint>;
-  /** The pictures that were read from files beside it: they stay there */
-  beside?: ReadonlyMap<ID, ImageFile>;
+  beside?: Beside;
   /** The nodes in it whose types bpy does not have */
   unknown?: ReadonlySet<object>;
 }
+
+/** The files that pictures and fonts were read from, which lie beside it: they stay there */
+export type Beside = ReadonlyMap<ID, ImageFile | Uint8Array>;
 
 export class BlendWriter {
   private readonly blocks: Block[] = [];
@@ -38,21 +39,18 @@ export class BlendWriter {
   private readonly known: Map<object, bigint>;
   private readonly keys: Map<ID, bigint>;
   private readonly taken: ReadonlySet<bigint>;
-  /** The font of all texts */
-  readonly font: bigint;
-  readonly beside: ReadonlyMap<ID, ImageFile>;
+  readonly beside: Beside;
   readonly unknown: ReadonlySet<object>;
   /** What has a block of its own, among all that is pointed at */
   private readonly heads: Set<bigint>;
-  constructor(dna: Sdna, { ids, keys, font, taken, beside, unknown }: Known = { ids: new Map(), keys: new Map(), taken: new Set() }) {
+  constructor(dna: Sdna, { ids, keys, taken, beside, unknown }: Known = { ids: new Map(), keys: new Map(), taken: new Set() }) {
     this.beside = beside ?? new Map();
     this.unknown = unknown ?? new Set();
-    this.heads = new Set([...ids.values(), ...(font ? [font] : [])]);
+    this.heads = new Set(ids.values());
     this.dna = dna;
     this.known = new Map(ids);
     this.keys = new Map(keys);
     this.taken = taken;
-    this.font = font ?? this.address();
     this.number = new Map(dna.structs.map((s, i) => [s.name, i]));
   }
   /** An address nothing else has */
@@ -172,6 +170,6 @@ export class BlendWriter {
   }
   /** Where everything is, for the next time these are saved over this file */
   now(): Omit<Known, 'taken'> {
-    return { ids: new Map([...this.known].filter(([, at]) => this.heads.has(at))), keys: this.keys, ...(this.heads.has(this.font) && { font: this.font }), beside: this.beside, unknown: this.unknown };
+    return { ids: new Map([...this.known].filter(([, at]) => this.heads.has(at))), keys: this.keys, beside: this.beside, unknown: this.unknown };
   }
 }

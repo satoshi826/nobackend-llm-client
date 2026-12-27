@@ -137,7 +137,7 @@ export function sceneOf(dump: unknown): { blend: Blend; objects: Map<string, Obj
 function named({ blend, objects, collections }: ReturnType<typeof sceneOf>, trees: Map<string, NodeGroup>, v: unknown): unknown {
   const { ref, name } = fieldsOf(v);
   if (typeof ref !== 'string' || typeof name !== 'string') return v;
-  return ref === 'object' ? (objects.get(name) ?? null) : ref === 'collection' ? (collections.get(name) ?? null) : ref === 'material' ? (blend.materials.find((m) => m.name === name) ?? blend.newMaterial(name)) : ref === 'image' ? (blend.images.find((i) => i.name === name) ?? null) : ref === 'group' ? (trees.get(name) ?? null) : null;
+  return ref === 'object' ? (objects.get(name) ?? null) : ref === 'collection' ? (collections.get(name) ?? null) : ref === 'material' ? (blend.materials.find((m) => m.name === name) ?? blend.newMaterial(name)) : ref === 'image' ? (blend.images.find((i) => i.name === name) ?? null) : ref === 'group' ? (trees.get(name) ?? null) : ref === 'font' ? blend.plainFont() : null;
 }
 
 /** The node groups of a dump as the scene's groups: what a socket or a setting names (an object, a material) is the scene's */

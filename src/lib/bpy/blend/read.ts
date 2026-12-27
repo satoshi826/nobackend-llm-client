@@ -1,10 +1,10 @@
 // A .blend file as bpy.data: the IDs bpy has kinds for, in the order of their names
-import { Action, Armature, Blend, Camera, Collection, Curve, f32v, Image, isWorkedOut, Lattice, Light, Material, Mesh, MetaBall, Movable, NodeGroup, nodesOf, Obj, Scene, SELECT_MODES, TextCurve, Texture, World, type ID } from './core';
+import { Action, Armature, Blend, Camera, Collection, Curve, f32v, Image, isWorkedOut, Lattice, Light, Material, Mesh, MetaBall, Movable, NodeGroup, nodesOf, Obj, Scene, SELECT_MODES, TextCurve, Texture, VectorFont, World, type ID } from './core';
 import { readAction, readAnimation } from './action';
 import { readArmature } from './armature';
 import { beyond, beyondMoves } from './beyond';
 import { BrokenFile } from './bytes';
-import { isSurface, isText, readCurve } from './curve';
+import { isSurface, isText, readCurve, readFace } from './curve';
 import { readBlend } from './file';
 import { readPicture } from './image';
 import { readKeys, readMesh } from './mesh';
@@ -39,6 +39,7 @@ const newOf = (code: string, r: Rec): ID | undefined => {
     case 'LT': return new Lattice();
     case 'CU': return isSurface(r) ? undefined : isText(r) ? new TextCurve() : new Curve();
     case 'AR': return new Armature();
+    case 'VF': return new VectorFont();
     case 'MA': return new Material();
     case 'CA': return new Camera();
     case 'LA': return new Light('POINT');
@@ -54,15 +55,15 @@ const assign = <T extends object>(o: T, table: readonly (readonly [keyof T, stri
   for (const [k, name] of table) if (props.get(name) !== undefined) Reflect.set(o, k, props.get(name));
 };
 
-/** known: where each ID is in the file. left: what of the file bpy does not have. pictures: the images that hold none */
-export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; left: string[]; pictures: Image[] } {
+/** known: where each ID is in the file. left: what of the file bpy does not have. files: the images and fonts that hold none */
+export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; left: string[]; files: (Image | VectorFont)[] } {
   const file = readBlend(bytes);
   if (file.version < OLDEST) throw new BrokenFile(`Blender ${Math.floor(file.version / 100)}.${file.version % 100} saved it, and only files of Blender 5.0 and later can be opened here; saved again in Blender 5, it opens`);
   const records = new Records(file, freshOne);
   const b = new Blend();
   b.scenes.length = 0;
   const left = new Set<string>();
-  const pictures: Image[] = [];
+  const files: (Image | VectorFont)[] = [];
   const ids = new Map<bigint, ID>();
   const of = new Map<ID, Rec>();
   const known: Known = { ids: new Map(), keys: new Map(), taken: new Set(file.blocks.map((r) => r.address)) };
@@ -131,7 +132,9 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
       for (const [part, table] of LIGHT_PARTS) assign<Light>(id, table, getProps([r], rnaPlaces(part)));
       id.color = [r.num('r'), r.num('g'), r.num('b')];
     } else if (id instanceof Image) {
-      if (!readPicture(r, id)) pictures.push(id);
+      if (!readPicture(r, id)) files.push(id);
+    } else if (id instanceof VectorFont) {
+      if (!readFace(r, id)) files.push(id);
     } else if (id instanceof Texture) {
       const props = getProps([r], rnaPlaces('Voronoi'));
       assign(id, TEXTURE, new Map([...props, ...getProps([r], rnaPlaces('Clouds'))]));
@@ -164,8 +167,7 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
   const current = idOf(main?.id('curscene'));
   b.scene = current instanceof Scene ? current : (b.scenes[0] ?? b.newScene('Scene'));
   readView(of.get(b.scene), b, idOf, objectOf);
-  const font = records.ids.find((r) => records.codeOf(r) === 'VF');
-  return { blend: b, known: { ...known, ...(font && { font: font.home }) }, left: [...left], pictures };
+  return { blend: b, known, left: [...left], files };
 }
 
 /** Whether one of them leads back to itself */

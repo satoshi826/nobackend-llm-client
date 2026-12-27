@@ -2,6 +2,7 @@
 import { loadPyodide, type PyodideAPI } from 'pyodide';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { faults } from '../../../../scripts/bpy-diff/blend-check';
+import interUrl from '../../../../scripts/bpy-diff/inter.otf?url&inline';
 import { loadParts } from '../../../../scripts/bpy-diff/run';
 import { fsOf } from '../../../../sandbox/pyodide';
 import { messageOf } from '../../parse';
@@ -404,5 +405,34 @@ bpy.ops.wm.save_as_mainfile(filepath="/tmp/b/wood.blend", compress=False)`);
     const holds = () => new Records(readBlend(fsOf(py).readFile('/tmp/b/wood.blend'))).ids.find((r) => r.has('packedfiles'))?.list('packedfiles').length;
     expect(holds()).toBe(0);
     expect(said('import os\nos.remove("/tmp/b/textures/wood.png")\nbpy.ops.wm.open_mainfile(filepath="/tmp/b/wood.blend")')).toMatch(/the picture of the image wood\.png \(\/\/textures\/wood\.png\)/);
+  });
+
+  test('has the fonts of its texts, in it or beside it, and how each character looks', () => {
+    const font = new Uint8Array(Buffer.from(interUrl.slice(interUrl.indexOf(',') + 1), 'base64'));
+    fsOf(py).writeFile('/tmp/inter.otf', font);
+    said(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.object.text_add()
+text = bpy.context.object.data
+text.font = bpy.data.fonts.load("/tmp/inter.otf")
+text.body = "né o"
+text.body_format[1].use_underline = True
+text.body_format[2].kerning = 3
+text.text_boxes[0].width = 0.5
+bpy.ops.font.textbox_add()
+text.text_boxes[1].x = 4
+text.overflow = "TRUNCATE"
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/text.blend", compress=False)`);
+    const look = 'text = bpy.data.curves[0]\nprint(text.font.name, [f.use_underline for f in text.body_format], text.body_format[2].kerning, [(round(b.x, 3), round(b.width, 3)) for b in text.text_boxes], text.overflow, round(bpy.data.objects[0].dimensions.x, 3))\n';
+    const now = said(look);
+    expect(now).toMatch(/^Inter outlines Regular \[False, True, False, False\] 3\.0 \[\(0\.0, 0\.5\), \(4\.0, 0\.5\)\] TRUNCATE \d/);
+    expect(said(`bpy.ops.wm.open_mainfile(filepath="/tmp/text.blend")\n${look}`)).toBe(now);
+    // Beside it, as Blender leaves a font that is not packed
+    const file = readBlend(fsOf(py).readFile('/tmp/text.blend'));
+    const held = new Records(file).ids.find((r) => r.has('packedfile') && r.to('packedfile'));
+    held?.set({ name: '//inter.otf', packedfile: 0n });
+    fsOf(py).writeFile('/tmp/text.blend', writeBlend(file));
+    expect(said(`bpy.ops.wm.open_mainfile(filepath="/tmp/text.blend")\n${look}`)).toBe(now);
+    expect(said('import os\nos.remove("/tmp/inter.otf")\nbpy.ops.wm.open_mainfile(filepath="/tmp/text.blend")')).toMatch(/the font Inter outlines Regular \(\/\/inter\.otf\), whose texts are drawn in the built-in one/);
   });
 });

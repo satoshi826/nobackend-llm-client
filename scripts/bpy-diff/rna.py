@@ -10,6 +10,7 @@ import bpy
 # The types a script reaches in bpy, and those they inherit from. A type here that bpy has no table for costs a few
 # bytes and nothing else; one bpy has and this lacks fails src/lib/bpy/rna.test.ts
 TYPES = """ID Object Mesh Material Curve TextCurve Camera Light PointLight SunLight SpotLight AreaLight World Texture CloudsTexture VoronoiTexture Collection Scene
+TextBox TextCharacterFormat BlendDataFonts
 Image PackedFile ColorManagedInputColorspaceSettings
 Action AnimData AnimDataDrivers NlaTracks NlaTrack NlaStrips NlaStrip ActionSlot ActionLayer ActionStrip ActionKeyframeStrip ActionChannelbag ActionSlots ActionLayers
 ActionStrips ActionChannelbags ActionChannelbagFCurves FCurve FCurveKeyframePoints FCurveModifiers FModifier FModifierCycles FModifierNoise FModifierGenerator FModifierFunctionGenerator FModifierLimits FModifierStepped FModifierEnvelope FModifierEnvelopeControlPoints FModifierEnvelopeControlPoint FModifierSmooth Keyframe Preferences PreferencesEdit
@@ -26,7 +27,7 @@ MeshVertices MeshEdges MeshPolygons MeshLoops UVLoopLayers IDMaterials ObjectMod
 CollectionObjects CollectionChildren SceneObjects LayerObjects Nodes NodeLinks ColorRampElements CurveMapPoints CurveSplines
 SplineBezierPoints SplinePoints ObjectConstraints PoseBoneConstraints Constraint KinematicConstraint CopyLocationConstraint CopyRotationConstraint CopyScaleConstraint
 CopyTransformsConstraint LimitLocationConstraint LimitRotationConstraint LimitScaleConstraint DampedTrackConstraint TrackToConstraint LockedTrackConstraint StretchToConstraint
-ChildOfConstraint FollowPathConstraint FloorConstraint LimitDistanceConstraint MaintainVolumeConstraint PivotConstraint ShrinkwrapConstraint TransformConstraint ClampToConstraint SplineIKConstraint
+ChildOfConstraint FollowPathConstraint FloorConstraint LimitDistanceConstraint MaintainVolumeConstraint PivotConstraint ShrinkwrapConstraint TransformConstraint ClampToConstraint SplineIKConstraint ArmatureConstraint ArmatureConstraintTargets ConstraintTarget ConstraintTargetBone
 ActionConstraint LatticePoint BlendDataLattices Driver ChannelDriverVariables DriverVariable DriverTarget LayerCollection BakeSettings CyclesRenderSettings""".split()
 # The modules of operators a script that makes things calls: a wrong name in the others is said to be unsupported
 OPS = "armature constraint curve export_scene font import_scene material mball mesh nla object pose transform uv wm".split()

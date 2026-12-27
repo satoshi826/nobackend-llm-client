@@ -10,7 +10,7 @@ case, target = sys.argv[-2:]
 exec(compile(open(case).read(), case, "exec"), {"__name__": "__main__"})
 
 COMMON = {p.identifier for p in bpy.types.Node.bl_rna.properties} | {"interface"}
-KINDS = {"Object": "object", "Collection": "collection", "Material": "material", "Image": "image", "NodeTree": "group"}
+KINDS = {"Object": "object", "Collection": "collection", "Material": "material", "Image": "image", "NodeTree": "group", "VectorFont": "font"}
 
 
 def plain(v):

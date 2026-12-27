@@ -1,8 +1,9 @@
 // The Armature modifier: each vertex moves with the bones whose names its vertex groups have, as much with each as it
-// belongs to its group, and all of it as much as the modifier's own group says
+// belongs to its group, or with those whose envelopes it is in, and all of it as much as the modifier's own group says
 import { restMatrix, type Bone } from './bones';
+import { carried, inEnvelope } from './deform';
 import { influence } from './influence';
-import { add, at, invert, mul, scale, sub, transformPoint, type Vec3 } from './math';
+import { add, at, invert, mul, scale, sub, transformPoint } from './math';
 import type { MeshData, VertexGroup } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { Armature, Obj } from './scene';
@@ -14,20 +15,34 @@ export const skinBones = (me: MeshData, armature: Armature): { bone: Bone; group
 
 export function deform(me: MeshData, s: Settings, _ctx: EvalContext, o: Obj): MeshData {
   const by = s.get('object');
-  if (!(by instanceof Obj) || !(by.data instanceof Armature) || !s.bool('use_vertex_groups')) return me;
+  if (!(by instanceof Obj) || !(by.data instanceof Armature)) return me;
   const armature = by.data;
   // From the mesh's space to the armature's, and back
   const into = mul(invert(by.matrixWorld), o.matrixWorld);
   const back = invert(into);
-  const moves = atOnce(() => skinBones(me, armature).map(({ bone, group }) => ({ w: group.w, m: mul(mul(back, mul(posedAt(by, armature, bone), invert(restMatrix(bone)))), into) })));
+  const byGroup = s.bool('use_vertex_groups') ? skinBones(me, armature) : [];
+  const near = s.bool('use_bone_envelopes') ? armature.bones.filter((b) => b.deform) : [];
+  const carriers = atOnce(() => new Map([...byGroup.map(({ bone }) => bone), ...near].map((bone) => {
+    const rest = restMatrix(bone);
+    return [bone, { rest: mul(back, rest), move: mul(mul(back, mul(posedAt(by, armature, bone), invert(rest))), into) }] as const;
+  })));
   const share = influence(me.groups, s);
+  const keepsVolume = s.bool('use_deform_preserve_volume');
   for (let v = 0; v < me.vertCount; v++) {
-    const here = moves.filter(({ w }) => at(w, v) > 0);
-    const total = here.reduce((n, { w }) => n + at(w, v), 0);
-    if (total <= 1e-4) continue;
     const p = me.vert(v);
-    const to: Vec3 = [0, 0, 0];
-    for (const { w, m } of here) transformPoint(m, p).forEach((x, i) => (to[i] = at(to, i) + (x * at(w, v)) / total));
+    const here = byGroup.filter(({ group }) => at(group.w, v) > 0).map(({ bone, group }) => ({ bone, weight: at(group.w, v) }));
+    // An envelope takes what no group does
+    if (!here.length && near.length) {
+      const q = transformPoint(into, p);
+      here.push(...near.map((bone) => ({ bone, weight: inEnvelope(bone, q) * bone.envelopeWeight })));
+    }
+    if (here.reduce((n, { weight }) => n + weight, 0) <= 1e-4) continue;
+    const m = carried(here.flatMap(({ bone, weight }) => {
+      const c = carriers.get(bone);
+      return c ? [{ ...c, weight }] : [];
+    }), keepsVolume ? p : undefined);
+    if (!m) continue;
+    const to = transformPoint(m, p);
     const w = share(v);
     me.setVert(v, w === 1 ? to : add(p, scale(sub(to, p), w)));
   }

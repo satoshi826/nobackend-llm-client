@@ -1,14 +1,14 @@
 // What a geometry node is given and what it gives
-import type { Collection, Image, Material, Obj } from '../scene';
+import type { Collection, Image, Material, Obj, VectorFont } from '../scene';
 import type { Field } from './field';
 import type { Bundle, Geo, InstanceRef, Kind } from './set';
 import type { ShaderNode } from '../scene';
 import type { Env } from './tree';
 
-/** A value that is neither a geometry nor a field: a text, a material, an object, a collection, an image, or nothing */
+/** A value that is neither a geometry nor a field: a text, a material, an object, a collection, an image, a font, or nothing */
 export class Thing {
-  readonly v: string | Material | Obj | Collection | Image | null;
-  constructor(v: string | Material | Obj | Collection | Image | null) {
+  readonly v: string | Material | Obj | Collection | Image | VectorFont | null;
+  constructor(v: Thing['v']) {
     this.v = v;
   }
 }

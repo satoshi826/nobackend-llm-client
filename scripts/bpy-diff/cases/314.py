@@ -1,124 +1,113 @@
-# object.bake of Float Curve, RGB Curves and Vector Curves, and what a script reads and changes of their curves
-# Pictures within 0.1 in the mean and 1 at most
+# Armatures that carry things by bones: the Armature constraint of objects and of bones, and skins by envelopes and with their volume kept
+from math import sin
+
+import bmesh
 import bpy
-
-bpy.ops.wm.read_factory_settings(use_empty=True)
-scene = bpy.context.scene
-scene.render.engine = "CYCLES"
-scene.cycles.samples = 1
-said = []
-
-S = [(0, 0), (0.25, 0.1), (0.75, 0.9), (1, 1)]
-ZIG = [(0, 0), (0.3, 0.8), (0.6, 0.1), (1, 1)]
+from mathutils import Vector
 
 
-def draw(node, curve, points, handles="AUTO"):
-    c = node.mapping.curves[curve]
-    for x, y in points[1:-1]:
-        c.points.new(x, y)
-    for i, q in enumerate(points):
-        p = c.points[i]
-        p.location, p.handle_type, p.select = q, handles, False
+def rig(name, location, turn=(0.1, 0.2, 0.3)):
+    a = bpy.data.armatures.new(name)
+    o = bpy.data.objects.new(name, a)
+    bpy.context.collection.objects.link(o)
+    bpy.context.view_layer.objects.active = o
+    bpy.ops.object.mode_set(mode="EDIT")
+    for n, head, tail, parent, roll in (("root", (0, 0, 0), (0, 0, 1), None, 0), ("arm", (0, 0, 1), (0.3, 0, 2), "root", 0.4), ("hand", (0.3, 0, 2), (1, 0.2, 2.5), "arm", 0), ("free", (1, 1, 0), (1, 1.5, 0.5), None, 0.2)):
+        b = a.edit_bones.new(n)
+        b.head, b.tail, b.roll = head, tail, roll
+        if parent:
+            b.parent = a.edit_bones[parent]
+    bpy.ops.object.mode_set(mode="OBJECT")
+    o.location, o.rotation_euler = location, turn
+    for n, r, s in (("root", (0.3, 0.1, 0), 1), ("arm", (0.9, 0.4, -0.5), (1.2, 0.8, 1.5)), ("hand", (-0.7, 0.2, 1), 1)):
+        p = o.pose.bones[n]
+        p.rotation_mode = "XYZ"
+        p.rotation_euler = r
+        p.scale = (s, s, s) if s == 1 else s
+    for n, head, tail, far, weight in (("arm", 0.3, 0.6, 0.8, 0.7), ("free", 0.4, 0.2, 2.5, 1.4)):
+        b = a.bones[n]
+        b.head_radius, b.tail_radius, b.envelope_distance, b.envelope_weight = head, tail, far, weight
+    return o
 
 
-def float_curve(n):
-    draw(n, 0, ZIG)
+def carry(owner, *targets, **settings):
+    c = owner.constraints.new("ARMATURE")
+    for ob, bone, weight in targets:
+        t = c.targets.new()
+        t.target, t.subtarget, t.weight = ob, bone, weight
+    for k, v in settings.items():
+        setattr(c, k, v)
+    return c
 
 
-def shares(n):
-    draw(n, 0, S)
-    n.inputs[0].default_value = 0.6
+A = rig("A", (1, 2, 0))
+hold = bpy.data.objects.new("Hold", None)
+hold["side"] = 0.25
+bpy.context.collection.objects.link(hold)
+hold.location, hold.rotation_euler = (0, 0, 1), (0.5, 0, 0)
+KINDS = [
+    ((A, "arm", 1),),
+    ((A, "arm", 0.25), (A, "root", 0.75)),
+    ((A, "arm", 1), (A, "hand", 0.5), {"use_deform_preserve_volume": True}),
+    ((A, "arm", 1), (A, "free", 1), {"use_bone_envelopes": True}),
+    ((A, "arm", 1), (A, "root", 1), {"influence": 0.5}),
+    ((A, "arm", 1), {"owner_space": "LOCAL"}),
+    ((A, "arm", 1), (A, "none", 1)),
+]
+for i, kind in enumerate(KINDS):
+    for parent in (None, hold):
+        e = bpy.data.objects.new(f"E{i}{'P' if parent else ''}", None)
+        bpy.context.collection.objects.link(e)
+        e.location, e.rotation_euler, e.scale, e.parent = (1.3, 2.1, 1.8), (0.2, 0.5, 0.1), (1, 1.5, 0.7), parent
+        carry(e, *(t for t in kind if isinstance(t, tuple)), **next((t for t in kind if isinstance(t, dict)), {}))
 
+# Bones carried by another armature's, and by those of their own
+for i, targets in enumerate((lambda o: ((A, "arm", 1), (A, "hand", 1)), lambda o: ((o, "arm", 1), (o, "root", 0.5)))):
+    B = rig(f"B{i}", (i * 3, 6, 0))
+    carry(B.pose.bones["free"], *targets(B), use_deform_preserve_volume=i == 1)
+    carry(B.pose.bones["free"], *targets(A), influence=0.3, use_current_location=True)
 
-def rgb(n):
-    draw(n, 0, ZIG, "VECTOR")
-    draw(n, 1, [(0, 1), (1, 0)])
-    draw(n, 2, [(0, 0.2), (0.5, 0.5), (1, 0.6)], "AUTO_CLAMPED")
-    draw(n, 3, S)
-    n.mapping.black_level, n.mapping.white_level, n.mapping.tone = (0.1, 0, 0), (1, 0.5, 1), "FILMLIKE"
+# How much each bone counts, by a driver and by keys
+key = bpy.data.objects.new("Keyed", None)
+bpy.context.collection.objects.link(key)
+key.location = (2, 2, 2)
+c = carry(key, (A, "arm", 1), (A, "root", 0))
+c.targets[1].keyframe_insert("weight", frame=1)
+c.targets[1].weight = 1
+c.targets[1].keyframe_insert("weight", frame=9)
+led = bpy.data.objects.new("Led", None)
+bpy.context.collection.objects.link(led)
+led.location = (2, 2, 2)
+c = carry(led, (A, "arm", 1), (A, "root", 0))
+d = c.targets[1].driver_add("weight").driver
+v = d.variables.new()
+v.targets[0].id, v.targets[0].data_path = hold, '["side"]'
+d.expression = "var * 2"
 
+# Skins: a mesh in the envelopes, one that keeps its volume, both
+for i, settings in enumerate(({"use_deform_preserve_volume": True}, {"use_bone_envelopes": True}, {"use_bone_envelopes": True, "use_vertex_groups": False}, {"use_bone_envelopes": True, "use_deform_preserve_volume": True})):
+    S = rig(f"S{i}", (i * 3, 9, 0), (0, 0, 0))
+    me = bpy.data.meshes.new(f"Skin{i}")
+    bm = bmesh.new()
+    bmesh.ops.create_grid(bm, x_segments=5, y_segments=5, size=1)
+    for v in bm.verts:
+        v.co.z = 1.2 + sin(v.co.x * 2) * 0.5
+    bm.to_mesh(me)
+    bm.free()
+    o = bpy.data.objects.new(f"Skin{i}", me)
+    bpy.context.collection.objects.link(o)
+    o.location = (i * 3, 9, 0)
+    for name, some in (("arm", range(0, 14)), ("root", range(8, 20))):
+        g = o.vertex_groups.new(name=name)
+        for j in some:
+            g.add([j], 0.3 + j * 0.03, "REPLACE")
+    m = o.modifiers.new("Armature", "ARMATURE")
+    m.object = S
+    for k, x in settings.items():
+        setattr(m, k, x)
+    if i:
+        # Moved in place: the file has the mesh as the bones put it
+        bpy.context.view_layer.objects.active = o
+        bpy.ops.object.modifier_apply(modifier=m.name)
 
-def flat(n):
-    n.mapping.extend, n.mapping.use_clip = "HORIZONTAL", False
-    draw(n, 0, [(-0.2, 0.1), (0.4, 0.88), (0.7, 0.3)])
-    draw(n, 1, [(0.2, 0.9), (0.6, 0.2)])
-
-
-def vector(n):
-    draw(n, 0, [(-1, -1), (0.2, 0.7), (1, 1)])
-    draw(n, 1, [(-1, 1), (1, 0)])
-
-
-for kind, setup in [("Float", float_curve), ("Float", shares), ("RGB", rgb), ("RGB", flat), ("Vector", vector)]:
-    bpy.ops.mesh.primitive_plane_add(size=1, location=(len(scene.objects), 0, 0))
-    ob = bpy.context.object
-    ob.name = setup.__name__
-    m = bpy.data.materials.new(setup.__name__)
-    ob.data.materials.append(m)
-    t = m.node_tree
-    t.nodes.clear()
-    out, glow, at = t.nodes.new("ShaderNodeOutputMaterial"), t.nodes.new("ShaderNodeEmission"), t.nodes.new("ShaderNodeTexCoord")
-    node = t.nodes.new(f"ShaderNode{kind}Curve")
-    setup(node)
-    node.mapping.update()
-    said.append([round(node.mapping.evaluate(c, x), 4) for c in node.mapping.curves for x in (-0.5, 0.1, 0.33, 0.8, 1.5)])
-    source = at.outputs["UV"]
-    if kind == "Float":
-        parts = t.nodes.new("ShaderNodeSeparateXYZ")
-        t.links.new(source, parts.inputs[0])
-        source = parts.outputs[0]
-    t.links.new(source, node.inputs[1])
-    t.links.new(node.outputs[0], glow.inputs[0])
-    t.links.new(glow.outputs[0], out.inputs[0])
-    image = bpy.data.images.new(setup.__name__, 128, 32)
-    target = t.nodes.new("ShaderNodeTexImage")
-    target.image = image
-    t.nodes.active = target
-    scene.render.bake.margin = 0
-    bpy.ops.object.bake(type="EMIT")
-    image.pack()
-    t.nodes.clear()
-    p, out = t.nodes.new("ShaderNodeBsdfPrincipled"), t.nodes.new("ShaderNodeOutputMaterial")
-    shown = t.nodes.new("ShaderNodeTexImage")
-    shown.image = image
-    t.links.new(shown.outputs[0], p.inputs["Base Color"])
-    t.links.new(p.outputs[0], out.inputs[0])
-
-# A new node's curves, and what changes them when
-t = bpy.data.materials.new("Curves").node_tree
-for kind in ("Float", "RGB", "Vector"):
-    m = t.nodes.new(f"ShaderNode{kind}Curve").mapping
-    said.append([len(m.curves), m.extend, m.tone, m.use_clip, m.clip_min_x, m.clip_min_y, m.clip_max_x, m.clip_max_y, list(m.black_level), list(m.white_level), [[list(p.location), p.handle_type, p.select] for p in m.curves[0].points]])
-
-
-def state(m):
-    return [[round(v, 4) for v in p.location] + [p.handle_type, p.select] for p in m.curves[0].points] + [round(m.evaluate(m.curves[0], 0.3), 4)]
-
-
-m = t.nodes["Float Curve"].mapping
-said.append(state(m))
-m.curves[0].points.new(0.5, 0.9)
-m.curves[0].points.new(position=0.5, value=0.2)
-said.append(state(m))
-m.initialize()
-said.append(state(m))
-m.update()
-said.append(state(m))
-m.curves[0].points[2].location = (1.4, -0.3)
-m.curves[0].points[2].handle_type = "VECTOR"
-m.update()
-said.append(state(m))
-m.curves[0].points.remove(m.curves[0].points[1])
-m.clip_min_x, m.clip_max_x, m.clip_max_y, m.clip_min_y = 2, -1, 500, -3
-said.append([m.clip_min_x, m.clip_min_y, m.clip_max_x, m.clip_max_y])
-m.curves[0].points[0].location = (0.1, 0.4)
-said.append(state(m))
-m.use_clip = False
-said.append(state(m))
-m.extend = "HORIZONTAL"
-said.append(state(m) + [m.evaluate(position=3, curve=m.curves[0])])
-copied = t.nodes["Float Curve"].id_data.nodes["RGB Curves"].mapping
-copied.curves[2].points.new(0.4, 0.1)
-said.append([len(c.points) for c in copied.curves])
-scene["said"] = [str(s) for s in said]
-bpy.ops.export_scene.gltf(filepath="/tmp/bpy-diff-314.glb", export_extras=True)
+bpy.ops.export_scene.gltf(filepath="/tmp/bpy-diff-314.glb")

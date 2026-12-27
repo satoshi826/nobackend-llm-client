@@ -1,7 +1,7 @@
 // Armatures: bones at rest, in edit mode, and posed by an object
 import { renameBone } from '../armature';
-import { alignRoll, boneLength, childrenOf, layAlong, moveBone, newBone, parentOf, poseMatrix, poseOf, removeBone, restMatrix, setConnect, setHead, setParent, setTail, type Bone, type PoseBone } from '../bones';
-import { add, at, f32, f32v, identity, invert, mul, normalize, scale, sub, transformPoint, translation, type Mat4, type Vec3 } from '../math';
+import { alignRoll, boneLength, INHERITED, childrenOf, layAlong, moveBone, newBone, parentOf, poseMatrix, poseOf, removeBone, restMatrix, setConnect, setHead, setParent, setTail, type Bone, type PoseBone } from '../bones';
+import { add, at, column, f32, f32v, identity, invert, mul, normalize, scale, sub, transformPoint, translation, type Mat4, type Vec3 } from '../math';
 import { placeAt } from '../placed';
 import { Armature, BpyError, cut, numbered, type Obj, unsupported } from '../scene';
 import { inChain, posedAt, posedFrom } from '../stands';
@@ -34,8 +34,6 @@ const above = (bones: Bone[], b: Bone): Bone[] => {
   return parent ? [parent, ...above(bones, parent)] : [];
 };
 const below = (bones: Bone[], b: Bone): Bone[] => childrenOf(bones, b).flatMap((c) => [c, ...below(bones, c)]);
-/** One of a matrix's columns */
-const column = (m: Mat4, k: number): Vec3 => [at(m, k), at(m, 4 + k), at(m, 8 + k)];
 /** A bone at rest from its parent's axes */
 function fromParent(o: Armature, b: Bone): Mat4 {
   const parent = parentOf(o.bones, b);
@@ -66,9 +64,9 @@ const boneProps = (t: 'Bone' | 'EditBone'): Props<Armature> => {
     tail_radius: ofItem(boneAt, float('tailRadius', 0)),
     envelope_distance: ofItem(boneAt, float('envelopeDistance', 0, 1000)),
     envelope_weight: ofItem(boneAt, float('envelopeWeight', 0, 1000)),
-    use_inherit_rotation: onlyAs('use_inherit_rotation', true, 'Leave it on: a bone turns with its parent in glTF.'),
-    inherit_scale: onlyAs('inherit_scale', 'FULL', "Leave it 'FULL': a bone is scaled with its parent in glTF."),
-    use_local_location: onlyAs('use_local_location', true, 'Leave it on.'),
+    use_inherit_rotation: ofItem(boneAt, flag('inheritRotation')),
+    inherit_scale: ofItem(boneAt, choice('inheritScale', INHERITED)),
+    use_local_location: ofItem(boneAt, flag('localLocation')),
     bbone_segments: onlyAs('bbone_segments', 1, 'Leave it 1: glTF bones do not bend. Make a chain of bones.'),
     hide: fixed(false, bool)
   };
@@ -87,16 +85,17 @@ const boneList = (p: Place, o: Armature, t: 'Bone' | 'EditBone', ops: List['ops'
 
 /** What IK may do with a bone about each of its axes */
 function ikProps(): Props<Obj> {
-  const free = (): NonNullable<PoseBone['ik']> => ({ lock: [false, false, false], limit: [false, false, false], min: [-Math.PI, -Math.PI, -Math.PI].map(f32), max: [Math.PI, Math.PI, Math.PI].map(f32), stiffness: [0, 0, 0] });
+  const free = (): NonNullable<PoseBone['ik']> => ({ lock: [false, false, false], limit: [false, false, false], min: [-Math.PI, -Math.PI, -Math.PI].map(f32), max: [Math.PI, Math.PI, Math.PI].map(f32), stiffness: [0, 0, 0], stretch: 0 });
   const flagAt = (key: 'lock' | 'limit', k: number): Prop<Obj> => ({ get: (o, p) => poseAtRef(o, p).ik?.[key][k] ?? false, set: (o, v, p) => ((poseAtRef(o, p).ik ??= free())[key][k] = bool(v, p.what, p.float)) });
   const numberAt = (key: 'min' | 'max' | 'stiffness', k: number, low: number, high: number): Prop<Obj> => ({ get: (o, p) => at((poseAtRef(o, p).ik ?? free())[key], k), set: (o, v, p) => ((poseAtRef(o, p).ik ??= free())[key][k] = f32(Math.min(high, Math.max(low, num(v, p.what))))) });
-  return Object.fromEntries(['x', 'y', 'z'].flatMap((x, k): [string, Prop<Obj>][] => [
+  const stretch: Prop<Obj> = { get: (o, p) => poseAtRef(o, p).ik?.stretch ?? 0, set: (o, v, p) => ((poseAtRef(o, p).ik ??= free()).stretch = f32(Math.min(1, Math.max(0, num(v, p.what))))) };
+  return Object.fromEntries([['ik_stretch', stretch] as const, ...['x', 'y', 'z'].flatMap((x, k): [string, Prop<Obj>][] => [
     [`lock_ik_${x}`, flagAt('lock', k)],
     [`use_ik_limit_${x}`, flagAt('limit', k)],
     [`ik_min_${x}`, numberAt('min', k, -Math.PI, 0)],
     [`ik_max_${x}`, numberAt('max', k, 0, Math.PI)],
     [`ik_stiffness_${x}`, numberAt('stiffness', k, 0, 0.99)]
-  ]));
+  ])]);
 }
 
 export const armatureStructs = {
@@ -218,7 +217,7 @@ export const armatureStructs = {
         }
       },
       children: { get: (o, p) => childrenOf(armatureOf(o).bones, posed(o, p)).map((b) => p.s.ref(o, 'PoseBone', b.id)) },
-      matrix: matrixProp(stands, (o, m, p) => placeAt(poseAtRef(o, p), mul(invert(posedFrom(o, armatureOf(o), posed(o, p))), m))),
+      matrix: matrixProp(stands, (o, m, p) => placeAt(poseAtRef(o, p), posedFrom(o, armatureOf(o), posed(o, p)).into(m))),
       matrix_basis: matrixProp((o, p) => poseMatrix(poseAtRef(o, p), posed(o, p)), (o, m, p) => placeAt(poseAtRef(o, p), m)),
       matrix_channel: matrixProp((o, p) => mul(stands(o, p), invert(restMatrix(posed(o, p))))),
       head: shown((o, p) => transformPoint(stands(o, p), [0, 0, 0])),
@@ -239,7 +238,6 @@ export const armatureStructs = {
       select: fixed(false, bool),
       is_in_ik_chain: { get: (o, p) => inChain(o, armatureOf(o), posed(o, p)) },
       ...ikProps(),
-      ik_stretch: onlyAs('PoseBone.ik_stretch', 0, 'Leave it 0: a chain that is too short does not reach.')
     },
     lists: { constraints: (o, p) => constraintList(o, p, posed(o, p).id) }
   } satisfies Struct<Obj>

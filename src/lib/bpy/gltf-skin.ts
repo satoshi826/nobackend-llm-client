@@ -1,5 +1,6 @@
 // Skins as Blender's exporter writes them: the bones of an armature as nodes, and which of them move each vertex
 import { parentOf, restMatrix, type Bone } from './bones';
+import { evalNotes } from './eval-notes';
 import { at, invert, mul, type Mat4 } from './math';
 import type { MeshData } from './mesh';
 import { Armature, Mesh, type Obj } from './scene';
@@ -68,7 +69,9 @@ export function rigOf(o: Obj, rigs: Map<Obj, Rig>): Rig | undefined {
   for (const m of o.modifiers) {
     const by = m.type === 'ARMATURE' && m.settings.get('use_vertex_groups') === true ? m.settings.get('object') : null;
     const rig = [...rigs].find(([r]) => r === by)?.[1];
-    if (rig && skinBones(o.data.data, rig.armature).length) return rig;
+    if (!rig || !skinBones(o.data.data, rig.armature).length) continue;
+    if (m.settings.get('use_deform_preserve_volume') === true) evalNotes.add(`Warning: the Armature modifier of "${o.name}" keeps the volume of what bends (use_deform_preserve_volume), which a glTF skin cannot: it bends thinner in the file, as in Blender's.`);
+    return rig;
   }
   return undefined;
 }

@@ -18,6 +18,7 @@ import { addShape, removeShape } from '../shapes';
 import { calcHandles } from '../spline';
 import { parentMatrix, parentPlace } from '../stands';
 import { shownMesh } from '../structs/object';
+import { letters } from '../text';
 import { voxelRemesh } from '../voxel-remesh';
 import { OpArgs } from './args';
 import { convertMeta } from './metaball';
@@ -72,6 +73,34 @@ function ownMesh(s: Session, o: Obj, me: Mesh): Mesh {
 
 /** A modifier's operator works on the active object */
 const activeOnly = (a: OpArgs): void => a.onlyDefault('use_selected_objects', false, 'Call it for each object, made active first (view_layer.objects.active = obj).');
+
+/** Texts become curves of their letters' outlines, whoever else has them; a curve is one already */
+function toCurves(s: Session): string[] {
+  const data = s.blend.selectedObjects().map((o) => o.data);
+  for (const o of s.blend.selectedObjects()) {
+    if (!(o.data instanceof Mesh)) continue;
+    // The mesh stays in bpy.data; its materials and modifiers do not go over
+    const splines = meshSplines(evaluatedMesh(o, o.data));
+    if (!splines.length) continue;
+    const curve = s.blend.newCurve(o.name);
+    curve.dimensions = '3D';
+    curve.splines = splines;
+    o.data = curve;
+    o.modifiers = [];
+  }
+  for (const text of new Set(data)) {
+    if (!(text instanceof TextCurve)) continue;
+    const curve = new Curve();
+    for (const k of Object.keys(curve)) if (k !== 'name') Reflect.set(curve, k, Reflect.get(text, k));
+    curve.splines = letters(text, s.blend.selectedObjects().find((o) => o.data === text)).flat();
+    const { name } = text;
+    s.blend.add(curve, name);
+    s.blend.remap(text, curve);
+    s.blend.remove(text);
+    s.blend.rename(curve, name);
+  }
+  return FINISHED;
+}
 
 export const OBJECT_OPS: Record<string, OpFn> = {
   'object.select_all': (s, a) => {
@@ -316,21 +345,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     const target = a.enum('target', ['CURVE', 'CURVES', 'MESH', 'GPENCIL', 'POINTCLOUD', 'GREASEPENCIL'], 'MESH', ['MESH', 'CURVE']);
     a.onlyDefault('keep_original', false, 'Copy the object first (obj.copy()) to keep it.');
     for (const k of ['merge_customdata', 'thickness', 'faces', 'offset']) a.any(k);
-    if (target === 'CURVE') {
-      for (const o of s.blend.selectedObjects()) {
-        if (o.data instanceof TextCurve) throw unsupported("bpy.ops.object.convert(target='CURVE') of a text", "Make it a mesh (target='MESH'), or keep the text: it has bevel_depth and extrude too.");
-        if (!(o.data instanceof Mesh)) continue;
-        // The mesh stays in bpy.data; its materials and modifiers do not go over
-        const splines = meshSplines(evaluatedMesh(o, o.data));
-        if (!splines.length) continue;
-        const curve = s.blend.newCurve(o.name);
-        curve.dimensions = '3D';
-        curve.splines = splines;
-        o.data = curve;
-        o.modifiers = [];
-      }
-      return FINISHED;
-    }
+    if (target === 'CURVE') return toCurves(s);
     const curves = s.blend.selectedObjects().filter((o) => o.data instanceof Curve);
     for (const o of curves) {
       if (!(o.data instanceof Curve)) continue;

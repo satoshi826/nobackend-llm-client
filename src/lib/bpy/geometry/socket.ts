@@ -1,6 +1,6 @@
 // What a socket holds when nothing is linked to it
 import { at, eulerToQuat } from '../math';
-import { Collection, ID, Image, Material, Obj } from '../scene';
+import { Collection, ID, Image, Material, Obj, VectorFont } from '../scene';
 import { constant, convert, Field } from './field';
 import { Closure, List, Thing, type Value } from './node';
 import { Bundle, Geo, WIDTH, type Kind } from './set';
@@ -20,7 +20,7 @@ export function socketValue(t: string, v: unknown): Value {
   if (kind === 'MATRIX' && list.length < 16) return constant(kind, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   return constant(kind, Array.from({ length: WIDTH[kind] }, (_, k) => list[k] ?? (kind === 'RGBA' && k === 3 ? 1 : 0)));
 }
-const thing = (v: string | ID): string | Material | Obj | Collection | Image | null => (typeof v === 'string' || v instanceof Material || v instanceof Obj || v instanceof Collection || v instanceof Image ? v : null);
+const thing = (v: string | ID): Thing['v'] => (typeof v === 'string' || v instanceof Material || v instanceof Obj || v instanceof Collection || v instanceof Image || v instanceof VectorFont ? v : null);
 
 const isValue = (v: unknown): v is Value => v instanceof Geo || v instanceof Field || v instanceof Thing || v instanceof Bundle || v instanceof Closure || v instanceof List;
 /** What a socket of a type takes of a value: a field as its kind, anything of another sort as the type's own nothing */

@@ -12,14 +12,14 @@ import { Materials } from './import-material';
 import { importMesh } from './import-mesh';
 import { nodeMatrix } from './gltf-node';
 import { importGltf, UNCORRECT, WHOLE } from './importer';
-import { parentOf as parentBone, poseOf, restMatrix } from './bones';
+import { newBone, parentOf as parentBone, poseOf, restMatrix } from './bones';
 import { f32v, invert, mul, translation, type Mat4 } from './math';
 import { MeshData } from './mesh';
 import { newModifier } from './fmodifiers';
 import { placeAt } from './placed';
 import { crc32, deflate, inflate } from './png';
 import { fromBase64, isRecord, toBase64 } from './values';
-import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, hasNodes, ID, Image, isObjectData, Lattice, Light, Material, Mesh, MetaBall, NodeGroup, Obj, Scene, ShaderNode, TextCurve, Texture, World, type FCurve, type IdKind, type SocketType, type SocketValue } from './scene';
+import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, hasNodes, ID, Image, isObjectData, Lattice, Light, Material, Mesh, MetaBall, NodeGroup, Obj, Scene, ShaderNode, TextCurve, Texture, VectorFont, World, type FCurve, type IdKind, type SocketType, type SocketValue } from './scene';
 
 /** An F-curve could only run on in cycles once, and a key be automatic without clamping */
 function curveOfOld(c: FCurve): void {
@@ -35,7 +35,7 @@ function curveOfOld(c: FCurve): void {
 }
 
 export const MAINFILE_VERSION = 1;
-const KINDS: IdKind[] = ['images', 'meshes', 'curves', 'metaballs', 'lattices', 'armatures', 'materials', 'cameras', 'lights', 'worlds', 'textures', 'node_groups', 'actions', 'collections', 'objects', 'scenes'];
+const KINDS: IdKind[] = ['images', 'meshes', 'fonts', 'curves', 'metaballs', 'lattices', 'armatures', 'materials', 'cameras', 'lights', 'worlds', 'textures', 'node_groups', 'actions', 'collections', 'objects', 'scenes'];
 
 // Writing -------------------------------------------------------------------------------------------------------
 
@@ -293,7 +293,8 @@ function restore(blend: Blend, data: Json): void {
       let id: ID;
       if (kind === 'images') id = new Image();
       else if (kind === 'meshes') id = new Mesh();
-      else if (kind === 'curves') id = j.body === undefined ? new Curve() : new TextCurve();
+      else if (kind === 'curves') id = j.body === undefined ? new Curve() : j.font === undefined ? blend.plainText() : new TextCurve();
+      else if (kind === 'fonts') id = new VectorFont();
       else if (kind === 'metaballs') id = new MetaBall();
       else if (kind === 'lattices') id = new Lattice();
       else if (kind === 'armatures') id = new Armature();
@@ -382,6 +383,9 @@ function restore(blend: Blend, data: Json): void {
     }
     // A group's inputs were all it had once
     if (target instanceof NodeGroup) target.sockets = target.sockets.map((s) => ({ ...s, out: s.out ?? false, props: s.props ?? new Map() }));
+    if (target instanceof Obj) for (const { ik } of target.pose) if (ik) ik.stretch ??= 0;
+    // Bones once took all from their parents
+    if (target instanceof Armature) target.bones = target.bones.map((b) => ({ ...newBone(b.id, b.name), ...b }));
     if (target instanceof Action) {
       // A slot once said only whether it was of shape keys or a curve
       target.slots.forEach((slot, i) => {

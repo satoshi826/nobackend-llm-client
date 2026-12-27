@@ -40,6 +40,7 @@ export function copyObjects(b: Blend, objects: Obj[], linked: boolean): Map<Obj,
   for (const c of copies.values()) {
     if (c.parent) c.parent = copies.get(c.parent) ?? c.parent;
     for (const { settings } of [...c.modifiers, ...c.constraints]) for (const [k, v] of settings) settings.set(k, own(v));
+    for (const t of c.constraints.flatMap((x) => x.targets ?? [])) t.target = (t.target && copies.get(t.target)) ?? t.target;
     if (c.data instanceof Curve && !linked) {
       if (c.data.bevelObject) c.data.bevelObject = copies.get(c.data.bevelObject) ?? c.data.bevelObject;
       if (c.data.taperObject) c.data.taperObject = copies.get(c.data.taperObject) ?? c.data.taperObject;

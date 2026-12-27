@@ -66,7 +66,7 @@ export function outlineMesh(c: Curve, shapes: Spline[][]): MeshData {
   // They are where the wall ends: its last point is the front's edge and its first the back's
   const ends = profile ? [...(c.fillFront ? [{ front: true, q: profile.points.at(-1) ?? FLAT }] : []), ...(c.fillBack ? [{ front: false, q: profile.points[0] ?? FLAT }] : [])] : [{ front: true, q: FLAT }];
   for (const { front, q } of filled ? ends : []) {
-    for (const { closed, turned } of [...drawn].reverse()) {
+    for (const { closed, turned } of drawn.flatMap(byMaterial).reverse()) {
       const edge = closed.map((l) => spots(l).map((spot) => spot(q)));
       // By the rule an outline runs the way it was given; without one, the way it was turned to
       const { points, tris } = fill(edge.map((l) => l.map(([x, y]): Vec2 => [x, y])), sweeps === plain ? turned : [], !sweeps && c.fillRule === 'EVEN_ODD');
@@ -93,6 +93,15 @@ export function outlineMesh(c: Curve, shapes: Spline[][]): MeshData {
   me.calcEdges();
   if (me.faceCount) me.uvLayers = [new UvLayer('UVMap', uv)];
   return me;
+}
+
+/** The outlines of each material, which are filled apart from the others: one is no hole in another's */
+function byMaterial({ closed, turned }: { closed: Line[]; turned: boolean[] }): { closed: Line[]; turned: boolean[] }[] {
+  const materials = [...new Set(closed.map((l) => l.s.materialIndex))].sort((a, b) => a - b);
+  return materials.map((m) => {
+    const own = (l: Line | undefined): boolean => l?.s.materialIndex === m;
+    return { closed: closed.filter(own), turned: turned.filter((_, i) => own(closed[i])) };
+  });
 }
 
 /** Starts a list from another of its places */

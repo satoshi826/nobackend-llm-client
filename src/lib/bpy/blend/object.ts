@@ -1,5 +1,5 @@
 // Objects with their modifiers and constraints
-import { Armature, CONSTRAINT_RNA, Curve, defaultSettings, hookMatrix, hookVertices, isObjectData, Material, Mesh, MetaBall, MODIFIER_RNA, NODES, Obj, isSmoothByAngle, type Constraint, type ID, type Modifier, type ObjectType, type PropRna } from './core';
+import { Armature, carries, CONSTRAINT_RNA, Curve, defaultSettings, hookMatrix, hookVertices, isObjectData, Material, Mesh, MetaBall, MODIFIER_RNA, NODES, Obj, isSmoothByAngle, type Constraint, type ConstraintTarget, type ID, type Modifier, type ObjectType, type PropRna } from './core';
 import { columns, fromColumns, readPose, three, writePose } from './armature';
 import { LIGHT_SEEN } from './beyond';
 import type { Fields, Rec } from './rec';
@@ -79,10 +79,11 @@ function constraintList(w: BlendWriter, all: Constraint[]): Fields {
     setProps([rec], rnaPlaces('Constraint'), [['mute', c.mute], ['influence', c.influence], ['owner_space', c.ownerSpace], ['target_space', c.targetSpace]]);
     setProps([rec, data], kind.places, c.settings, w.of);
     if (c.inverse) data.set({ invmat: columns(c.inverse) });
+    if (c.targets) data.set({ targets: w.list(c.targets.map((t) => w.one('bConstraintTarget', { tar: t.target ? w.of(t.target) : 0n, subtarget: t.subtarget, weight: t.weight }))) });
     const [space, part] = [c.settings.get('space_object'), c.settings.get('space_subtarget')];
     rec.set({ space_object: space instanceof Obj ? w.of(space) : 0n, space_subtarget: typeof part === 'string' ? part : '' });
-    // Blender works one out until it finds it has no place to take its space from
-    if (!(space instanceof Obj) && [c.ownerSpace, c.targetSpace].includes('CUSTOM')) rec.set({ flag: rec.num('flag') | INVALID });
+    // Blender works one out until it finds it has no place to take its space from, or a bone it lacks
+    if ((!(space instanceof Obj) && [c.ownerSpace, c.targetSpace].includes('CUSTOM')) || (c.targets && !carries(c.targets))) rec.set({ flag: rec.num('flag') | INVALID });
     return [rec.set({ data: w.data([data]) })];
   }));
 }
@@ -187,6 +188,10 @@ function readConstraint(c: Rec, bone: number | undefined, idOf: (r: Rec | undefi
   if (c.text('space_subtarget')) settings.set('space_subtarget', c.text('space_subtarget'));
   return [{
     name: c.text('name'), type, ...(bone !== undefined && { bone }), mute: p.get('mute') === true, influence: c.num('enforce'), ownerSpace: String(p.get('owner_space')), targetSpace: String(p.get('target_space')),
-    settings, ...(data.has('invmat') && { inverse: fromColumns(data.nums('invmat')) })
+    settings, ...(data.has('invmat') && { inverse: fromColumns(data.nums('invmat')) }),
+    ...(type === 'ARMATURE' && { targets: data.list('targets').map((t): ConstraintTarget => {
+      const to = idOf(t.id('tar'));
+      return { target: to instanceof Obj ? to : null, subtarget: t.text('subtarget'), weight: t.num('weight') };
+    }) })
   }];
 }

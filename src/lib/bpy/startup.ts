@@ -14,6 +14,7 @@ export function factorySettings(empty: boolean): Blend {
   const world = b.newWorld('World');
   const c = 0.05087608844041824;
   world.color = f32v([c, c, c]);
+  world.nodesName = 'Shader Nodetree';
   world.nodes.reverse();
   world.nodes[1]?.inputs.set('Color', f32v([c, c, c, 1]));
   b.scene.world = world;

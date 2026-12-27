@@ -64,7 +64,7 @@ export function turnMode(p: Placed, mode: string): void {
 }
 
 /** An Euler of a matrix, turned by whole turns to lie next to the old one, as Blender keeps rotations continuous */
-function compatibleEuler(e: Vec3, old: Vec3): Vec3 {
+export function compatibleEuler(e: Vec3, old: Vec3): Vec3 {
   // Blender's mat3_normalized_to_compatible_eul picks, of the two solutions, the one closer to the old angles
   const out: Vec3 = [...e];
   for (let i = 0; i < 3; i++) {

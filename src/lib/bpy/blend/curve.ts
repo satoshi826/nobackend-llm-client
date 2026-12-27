@@ -1,11 +1,10 @@
 // Curves and texts
 import { ALIGN_X, ALIGN_Y, Curve, newSpline, Obj, TextCurve, type BezierPoint, type ID, type Spline } from './core';
-import { readAnimation, writeAnimation } from './action';
 import type { Fields, Rec } from './rec';
 import { getProps, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';
 
-const TYPES = { CURVE: 2, FONT: 4 };
+const TYPES = { CURVE: 2, SURFACE: 3, FONT: 4 };
 const SPLINES = { POLY: 0, BEZIER: 1, NURBS: 4 } as const;
 /** A curve's fields and its names in Blender */
 const CURVE: [keyof Curve, string][] = [
@@ -22,7 +21,7 @@ const FILL = { front: 2, back: 4 };
 
 export function writeCurve(w: BlendWriter, c: Curve, id: Fields): Rec {
   const text = c instanceof TextCurve ? c : undefined;
-  const rec = w.one('Curve', { id, type: text ? TYPES.FONT : TYPES.CURVE, nurb: w.list(c.splines.map((s) => writeSpline(w, s))), adt: writeAnimation(w, c.animation, 'curve'), bevobj: w.of(c.bevelObject), taperobj: w.of(c.taperObject), width: 1 + c.offset });
+  const rec = w.one('Curve', { id, type: text ? TYPES.FONT : TYPES.CURVE, nurb: w.list(c.splines.map((s) => writeSpline(w, s))), bevobj: w.of(c.bevelObject), taperobj: w.of(c.taperObject), width: 1 + c.offset });
   setProps([rec], rnaPlaces('Curve'), CURVE.map(([k, name]) => [name, c[k]]));
   if (text) {
     setProps([rec], rnaPlaces('TextCurve'), TEXT.map(([k, name]) => [name, text[k]]));
@@ -62,8 +61,9 @@ function knots({ points, orderU, useCyclicU, useEndpointU, useBezierU }: Spline)
   });
 }
 
-/** Whether a curve's record is a text's; surfaces are neither */
+/** Whether a curve's record is a text's, or a surface's */
 export const isText = (r: Rec): boolean => r.num('type') === TYPES.FONT;
+export const isSurface = (r: Rec): boolean => r.num('type') === TYPES.SURFACE;
 
 export function readCurve(r: Rec, c: Curve, idOf: (r: Rec | undefined) => ID | null): void {
   const props = getProps([r], rnaPlaces('Curve'));
@@ -78,7 +78,6 @@ export function readCurve(r: Rec, c: Curve, idOf: (r: Rec | undefined) => ID | n
   c.fillFront = (r.num('flag') & FILL.front) !== 0;
   c.fillBack = (r.num('flag') & FILL.back) !== 0;
   c.splines = r.list('nurb').map(readSpline);
-  c.animation = readAnimation(r.to('adt'), idOf);
   if (!(c instanceof TextCurve)) return;
   c.body = r.line('str');
   const own = getProps([r], rnaPlaces('TextCurve'));

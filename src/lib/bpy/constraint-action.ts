@@ -1,6 +1,8 @@
 // The Action constraint: where the target stands on one channel, or eval_time, picks a frame of an action, and what the
 // action holds there is mixed into the owner's place
-import { partsOf, sampler } from './animation';
+import { moves } from './animation';
+import { partsOf } from './held';
+import { sampler } from './fcurve';
 import { poseOf } from './bones';
 import { combined, handIn, turnOf, type Task } from './constraints';
 import { f32, matToEuler, type Mat4 } from './math';
@@ -36,7 +38,7 @@ handIn('ACTION', ({ c, m, owner, target, aim, on, num }: Task) => {
   for (const curve of slot.curves ?? []) {
     const path = partsOf(curve.path);
     const to = values[CHANNELS.indexOf(path.prop)];
-    if (to && path.bone === of && !path.shape && curve.keys.length) to[curve.index] = f32(sampler(curve)(frame));
+    if (to && path.bone === of && !path.shape && moves(curve)) to[curve.index] = f32(sampler(curve)(frame));
   }
   return combined(String(c.settings.get('mix_mode')), m, placeOf(at));
 });

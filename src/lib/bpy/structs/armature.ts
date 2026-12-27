@@ -6,10 +6,8 @@ import { placeAt } from '../placed';
 import { Armature, BpyError, cut, numbered, type Obj, unsupported } from '../scene';
 import { inChain, posedAt, posedFrom } from '../stands';
 import { ASSIGN, bool, mathValue, matrix, num, pyType, refOf, sequence, str, vec3 } from '../values';
-import { bonePath } from '../animation';
-import { deleteKeys, insertKeys } from './animation';
 import { constraintList } from './constraint';
-import { choice, datablock, fixed, flag, float, matrixProp, objects, ofItem, onlyAs, placed, shown, type List, type Place, type Prop, type Props, type Struct } from './struct';
+import { choice, fixed, flag, float, matrixProp, objects, ofItem, onlyAs, placed, shown, movable, type List, type Place, type Prop, type Props, type Struct } from './struct';
 
 // A bone as its reference names it: by its id, in the armature or its edit mode, or posed by an object
 const boneAt = (o: Armature, p: Pick<Place, 'i' | 'ref'>): Bone => {
@@ -102,7 +100,7 @@ function ikProps(): Props<Obj> {
 }
 
 export const armatureStructs = {
-  Armature: datablock<Armature>((b, name) => b.newArmature(name), {
+  Armature: movable<Armature>((b, name) => b.newArmature(name), {
     props: {
       display_type: choice('displayType', ['OCTAHEDRAL', 'STICK', 'BBONE', 'ENVELOPE', 'WIRE']),
       pose_position: choice('posePosition', ['POSE', 'REST']),
@@ -243,10 +241,6 @@ export const armatureStructs = {
       ...ikProps(),
       ik_stretch: onlyAs('PoseBone.ik_stretch', 0, 'Leave it 0: a chain that is too short does not reach.')
     },
-    lists: { constraints: (o, p) => constraintList(o, p, posed(o, p).id) },
-    methods: {
-      keyframe_insert: (o, a, kw, p) => insertKeys(p, o, a, kw, bonePath(posed(o, p).name)),
-      keyframe_delete: (o, a, kw, p) => deleteKeys(p, o, a, kw, bonePath(posed(o, p).name))
-    }
+    lists: { constraints: (o, p) => constraintList(o, p, posed(o, p).id) }
   } satisfies Struct<Obj>
 };

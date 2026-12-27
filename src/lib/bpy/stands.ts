@@ -1,6 +1,6 @@
 // Where objects and posed bones stand, their constraints worked out. A thing that is asked for while it is being worked
 // out, as one that follows what follows it, stands there as if it had none
-import { boneLength, parentOf, posedMatrix, poseMatrix, restMatrix, type Bone } from './bones';
+import { atRest, boneLength, parentOf, posedMatrix, poseMatrix, restMatrix, type Bone } from './bones';
 import { alongCurve } from './constraint-spline';
 import { evalNotes } from './eval-notes';
 import { constrain, settleConstraint, turnOf, type Constraint, type Stand } from './constraints';
@@ -180,6 +180,20 @@ export function posedAt(o: Obj, a: Armature, b: Bone): Mat4 {
 
 /** What a posed bone's place is told from now */
 export const posedFrom = (o: Obj, a: Armature, b: Bone): Mat4 => fromParent(a, b, parentPosed(o, a, b));
+
+/** Where an object or a posed bone of it is, for a driver: in the world, by its own numbers alone, or with its constraints beside what it hangs on */
+export function placeFor(o: Obj, boneName: string, name: string): { m: Mat4; mode: string; euler: Vec3 } | undefined {
+  const armature = armatureOf(o);
+  if (!armature || !boneName) {
+    const stand = standOf(o, worldOf(o));
+    return { m: name === 'WORLD_SPACE' ? stand.world : name === 'TRANSFORM_SPACE' ? o.matrixBasis : mul(invert(stand.space('LOCAL')), stand.world), mode: o.rotationMode, euler: o.rotationEuler };
+  }
+  const bone = armature.bones.find((b) => b.name === boneName);
+  if (!bone) return undefined;
+  const pose = o.pose.find((p) => p.bone === bone.id) ?? atRest({ bone: bone.id, rotationMode: 'QUATERNION' });
+  const stand = boneStand(o, armature, bone, posedAt(o, armature, bone), () => posedFrom(o, armature, bone));
+  return { m: name === 'WORLD_SPACE' ? stand.world : name === 'TRANSFORM_SPACE' ? poseMatrix(pose, bone) : mul(invert(stand.space('LOCAL')), stand.world), mode: pose.rotationMode, euler: pose.rotationEuler };
+}
 
 // Chains --------------------------------------------------------------------------------------------------------------
 

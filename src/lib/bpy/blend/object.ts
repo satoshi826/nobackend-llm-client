@@ -1,7 +1,7 @@
 // Objects with their modifiers and constraints
 import { Armature, CONSTRAINT_RNA, Curve, defaultSettings, hookMatrix, hookVertices, isObjectData, Material, Mesh, MetaBall, MODIFIER_RNA, NODES, Obj, isSmoothByAngle, type Constraint, type ID, type Modifier, type ObjectType, type PropRna } from './core';
-import { writeAnimation, readAnimation } from './action';
 import { columns, fromColumns, readPose, three, writePose } from './armature';
+import { LIGHT_SEEN } from './beyond';
 import type { Fields, Rec } from './rec';
 import { readNodes, writeNodes } from './nodes-modifier';
 import { readSmooth, writeSmooth } from './smooth';
@@ -29,7 +29,7 @@ export function writeObject(w: BlendWriter, o: Obj, id: Fields, left: Set<string
   const [angle, ...axis] = o.rotationAxisAngle;
   const slots = Array.from({ length: o.slotCount }, (_, i) => i);
   const rec = w.one('Object', {
-    id, type: TYPES[o.type], ...(LOOKING.includes(o.type) && { trackflag: 5, upflag: 1 }), ...(o.type === 'EMPTY' && { ima_ofs: [-0.5, -0.5] }), adt: writeAnimation(w, o.animation, 'object'), data: w.of(o.data), parent: w.of(o.parent), parsubstr: o.parentBone, rotAxis: axis, rotAngle: angle, parentinv: columns(o.matrixParentInverse), shapenr: o.activeShape + (o.data instanceof Mesh && o.data.data.shapes.length ? 1 : 0),
+    id, type: TYPES[o.type], ...(LOOKING.includes(o.type) && { trackflag: 5, upflag: 1 }), ...(o.type === 'LIGHT' && { restrictflag: LIGHT_SEEN }), ...(o.type === 'EMPTY' && { ima_ofs: [-0.5, -0.5] }), data: w.of(o.data), parent: w.of(o.parent), parsubstr: o.parentBone, rotAxis: axis, rotAngle: angle, parentinv: columns(o.matrixParentInverse), shapenr: o.activeShape + (o.data instanceof Mesh && o.data.data.shapes.length ? 1 : 0),
     mat: w.pointers(slots.map((i) => (o.slotLink[i] === 'OBJECT' ? w.of(o.slotMaterial[i]) : 0n))), matbits: w.raw(Uint8Array.from(slots, (i) => Number(o.slotLink[i] === 'OBJECT'))), totcol: slots.length, actcol: slots.length ? o.activeMaterialIndex + 1 : 0,
     modifiers: w.list(o.modifiers.flatMap((m, i) => writeModifier(w, m, i + 1, left) ?? [])), constraints: constraintList(w, o.constraints.filter((c) => c.bone === undefined))
   });
@@ -134,7 +134,6 @@ export function readObject(r: Rec, o: Obj, idOf: (r: Rec | undefined) => ID | nu
   constraints(r.list('constraints'));
   const pose = r.to('pose');
   if (pose && o.data instanceof Armature) readPose(pose, o, o.data, constraints);
-  o.animation = readAnimation(r.to('adt'), idOf);
 }
 export const materialOf = (id: ID | null): Material | null => (id instanceof Material ? id : null);
 

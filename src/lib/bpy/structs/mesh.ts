@@ -1,6 +1,7 @@
 // Meshes: their elements, UV maps, color attributes and vertex groups
 import type { Session } from '../api';
-import { everyCurve, partsOf, shapePath } from '../animation';
+import { everyCurve } from '../animation';
+import { partsOf, shapePath } from '../held';
 import { keptColor, toSrgb } from '../colors';
 import { UvLayer, type Row } from '../columns';
 import { at, f32, polygonArea, polygonCenter, polygonNormal, type Vec3, scale } from '../math';
@@ -10,11 +11,10 @@ import { missing } from '../rna';
 import { BpyError, copyInto, cut, Material, numbered, unsupported, type Mesh } from '../scene';
 import type { ShapeKey } from '../shapes';
 import { ASSIGN, bool, decimal, enumOf, floats, int, matrix, num, pyType, refOf, sequence, str, vec3 } from '../values';
-import { deleteKeys, insertKeys } from './animation';
 import { CREASE_EDGE, CREASE_VERT, removeAttribute } from '../attributes';
 import { attributeList, attributeName, colorAttributes, creases, notEdited, removeUv } from './attribute';
 import { materials } from './material';
-import { always, datablock, fixed, flag, float, index, itemOf, nothing, objects, ofItem, onlyAs, places, text, uv, type List, type Place, type Prop, type Struct } from './struct';
+import { always, animationData, datablock, fixed, flag, float, index, itemOf, nothing, objects, ofItem, onlyAs, places, text, uv, type List, type Place, type Prop, type Struct } from './struct';
 
 export const skinRadius = (v: number[]): [number, number] => [f32(Math.max(0, at(v, 0))), f32(Math.max(0, at(v, 1)))];
 const attributeColor = (srgb: boolean): Prop<Mesh> => ({
@@ -390,19 +390,9 @@ export const meshStructs = {
       id_type: always('KEY'),
       reference_key: { get: (o, p) => p.s.ref(o, 'ShapeKey', o.data.shapes[0]?.id) },
       use_relative: onlyAs('shape_keys.use_relative', true, 'Leave it on, and key the value of each shape key.'),
-      animation_data: { get: (o, p) => (o.animation ? p.s.ref(o, 'AnimData') : null) }
+      animation_data: animationData.prop
     },
-    methods: {
-      animation_data_create: (o, _a, _kw, p) => {
-        o.animation ??= { action: null, slot: 0 };
-        return p.s.ref(o, 'AnimData');
-      },
-      animation_data_clear: (o) => {
-        o.animation = null;
-      },
-      keyframe_insert: (o, a, kw, p) => insertKeys(p, o, a, kw),
-      keyframe_delete: (o, a, kw, p) => deleteKeys(p, o, a, kw)
-    },
+    methods: animationData.methods,
     lists: { key_blocks: (o, p) => objects(o.data.shapes, (k) => p.s.ref(o, 'ShapeKey', k.id), (k) => k.name, {}) }
   } satisfies Struct<Mesh>,
 
@@ -436,10 +426,6 @@ export const meshStructs = {
         }
       },
       interpolation: onlyAs('shape_key.interpolation', 'KEY_LINEAR', 'Leave it out.')
-    },
-    methods: {
-      keyframe_insert: (o, a, kw, p) => insertKeys(p, o, a, kw, shapePath(shapeAt(o, p.i).name)),
-      keyframe_delete: (o, a, kw, p) => deleteKeys(p, o, a, kw, shapePath(shapeAt(o, p.i).name))
     },
     lists: { data: shapePoints, points: shapePoints }
   } satisfies Struct<Mesh>,

@@ -1906,6 +1906,125 @@ def state():
     return [o, me, round(bpy.data.materials["Material"].node_tree.nodes["Principled BSDF"].inputs["Coat Weight"].default_value, 4), bpy.data.lights["Area"].type, round(bpy.data.lights["Area"].size, 4), bpy.context.active_object.name, sorted(x.name for x in bpy.context.selected_objects), bpy.context.scene.world.name]
 `;
 
+  test('keeps drivers, which look at objects, shape keys and the nodes of a material, and leaves alone what one moves by an expression that is no arithmetic', () => {
+    const r = run(`import bpy, io, contextlib
+bpy.ops.wm.read_factory_settings()
+cube, light = bpy.data.objects["Cube"], bpy.data.objects["Light"]
+cube.shape_key_add(name="Basis")
+cube.shape_key_add(name="Up").value = 0.25
+rough = cube.active_material.node_tree.nodes["Principled BSDF"].inputs["Roughness"]
+def drive(of, path, index, expression, id_type, of_id, at):
+    d = of.driver_add(path, index).driver
+    d.expression = expression
+    v = d.variables.new()
+    v.targets[0].id_type, v.targets[0].id, v.targets[0].data_path = id_type, of_id, at
+drive(light, "location", 0, "var * 8", "KEY", cube.data.shape_keys, 'key_blocks["Up"].value')
+drive(light, "location", 1, "var + 1", "NODETREE", cube.active_material.node_tree, 'nodes["Principled BSDF"].inputs["Roughness"].default_value')
+drive(rough, "default_value", -1, "var / 10", "OBJECT", light, "location.x")
+light.location.z = 7
+drive(light, "location", 2, "noise.noise((var, 0, 0))", "OBJECT", cube, "location.x")
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    bpy.context.view_layer.update()
+    bpy.ops.object.select_all(action="DESELECT")
+def state():
+    bpy.context.view_layer.update()
+    o = bpy.data.objects["Light"]
+    return [[round(x, 4) for x in o.location], [(c.data_path, c.array_index, c.driver.expression, [t.id_type for v in c.driver.variables for t in v.targets], getattr(c.driver.variables[0].targets[0].id, 'name', None)) for c in o.animation_data.drivers]]
+before = state()
+for path in ("/tmp/driven.glb", "/tmp/driven.blend"):
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert state() == before, (path, state(), before)
+result = [before[0], [x[3:] for x in before[1]], said.getvalue()]`);
+    expect(r).toEqual([[2, 1.2, 7], [[['KEY'], 'Key'], [['NODETREE'], 'Shader Nodetree'], [['OBJECT'], 'Cube']], expect.stringContaining('is not worked out by this bpy, and what it moves stays as it is: "noise.noise((var, 0, 0))"')]);
+  });
+
+  test('says what drivers move that stands still in a glTF', () => {
+    const r = run(`import bpy, io, contextlib
+bpy.ops.wm.read_factory_settings()
+cube, light = bpy.data.objects["Cube"], bpy.data.objects["Light"]
+cube.shape_key_add(name="Basis")
+up = cube.shape_key_add(name="Up")
+for f in (0, 10):
+    cube.location.x = f
+    cube.keyframe_insert("location", index=0, frame=f)
+for of, path, i, expression in ((light, "location", 1, "var"), (up, "value", -1, "var / 10"), (cube.active_material, "metallic", -1, "frame / 10"), (light.data, "energy", -1, "50")):
+    d = of.driver_add(path, i).driver
+    d.expression = expression
+    v = d.variables.new()
+    v.targets[0].id, v.targets[0].data_path = (cube if expression != "50" else bpy.data.objects["Camera"]), "location.x"
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    bpy.ops.export_scene.gltf(filepath="/tmp/a.glb", export_lights=True, export_cameras=True)
+result = said.getvalue().splitlines()`);
+    expect(r).toEqual([
+      'Warning: what moves in Material (metallic) stands still in the file, as in Blender: glTF holds the movement of objects, bones and shape keys only.',
+      "Warning: Light follows what moves by constraints or drivers, but has no key of its own and does not move in the file, as in Blender. Pass export_animation_mode='SCENE', or key it too.",
+      "Warning: drivers move the shape keys of Cube, but not in the file, as in Blender: they have no keys, and their object is no child of an armature that has. Pass export_animation_mode='SCENE', or key them too."
+    ]);
+  });
+
+  test('keeps the keys of materials, their nodes, lights and modifiers, whose movement the export says is not in the glTF', () => {
+    const r = run(`import bpy, io, contextlib
+bpy.ops.wm.read_factory_settings()
+cube, light = bpy.data.objects["Cube"], bpy.data.objects["Light"]
+material = cube.active_material
+rough = material.node_tree.nodes["Principled BSDF"].inputs["Roughness"]
+bevel = cube.modifiers.new("Round", "BEVEL")
+def keys(of, path, *values):
+    for i, v in enumerate(values):
+        setattr(of, path, v)
+        of.keyframe_insert(path, frame=1 + 10 * i)
+keys(rough, "default_value", 0, 1)
+keys(material, "metallic", 0.5, 0.5)
+keys(light.data, "energy", 10, 30)
+keys(bevel, "segments", 1, 5)
+keys(bevel, "show_viewport", True, False)
+def state():
+    out = []
+    for f in (1, 6, 10, 11):
+        bpy.context.scene.frame_set(f)
+        m, l, c = bpy.data.materials["Material"], bpy.data.lights["Light"], bpy.data.objects["Cube"].modifiers["Round"]
+        out.append((round(m.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value, 4), round(l.energy, 4), c.segments, c.show_viewport))
+    return out
+before = state()
+for path in ("/tmp/moves.glb", "/tmp/moves.blend"):
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert state() == before, (path, state())
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    bpy.ops.export_scene.gltf(filepath="/tmp/moves_out.glb", export_apply=True, export_cameras=True, export_lights=True)
+result = [said.getvalue().split(" stands")[0], before, bpy.data.materials["Material"].node_tree.animation_data.action_slot.identifier]`);
+    expect(r).toEqual(['Warning: what moves in Cube (modifiers["Round"].segments, modifiers["Round"].show_viewport); Light (energy); the nodes of Material (nodes["Principled BSDF"].inputs[2].default_value)', [[0, 10, 1, true], [0.5, 20, 3, true], [0.972, 29.44, 5, true], [1, 30, 5, false]], 'NTShader Nodetree']);
+  });
+
+  test('of before F-curves had modifiers and handles of all kinds opens with its cycles and automatic keys', () => {
+    const r = run(`import bpy, json, struct
+bpy.ops.wm.read_factory_settings(use_empty=True)
+o = bpy.data.objects.new("Empty", None)
+bpy.context.collection.objects.link(o)
+for f in (1, 11):
+    o.location.x = f
+    o.keyframe_insert("location", index=0, frame=f)
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/old.glb")
+raw = open("/tmp/old.glb", "rb").read()
+size = struct.unpack("<I", raw[12:16])[0]
+g = json.loads(raw[20:20 + size])
+curve = g["extras"]["bpy"]["data"]["actions"][0]["slots"][0]["curves"][0]
+curve["cycles"] = {"before": "NONE", "after": "MIRROR", "timesBefore": 0, "timesAfter": 2}
+curve["keys"][1]["free"] = True
+text = json.dumps(g).encode()
+text += b" " * (-len(text) % 4)
+with open("/tmp/old.glb", "wb") as f:
+    f.write(raw[:8] + struct.pack("<I", len(raw) - size + len(text)) + struct.pack("<I", len(text)) + raw[16:20] + text + raw[20 + size:])
+bpy.ops.wm.open_mainfile(filepath="/tmp/old.glb")
+c = bpy.data.actions[0].layers[0].strips[0].channelbags[0].fcurves[0]
+result = [[(m.type, m.mode_before, m.mode_after, m.cycles_after) for m in c.modifiers], [k.handle_right_type for k in c.keyframe_points]]`);
+    expect(r).toEqual([[['CYCLES', 'NONE', 'MIRROR', 2]], ['AUTO_CLAMPED', 'AUTO']]);
+  });
+
   test('opens as it was saved, as .gltf and as .glb', () => {
     for (const ext of ['gltf', 'glb']) {
       const r = run(`${setup}${state}
@@ -2059,13 +2178,13 @@ o.keyframe_insert("location", frame=1)
 o.keyframe_insert("location", frame=5)
 curve = o.animation_data.action.layers[0].strips[0].channelbags[0].fcurves[0]
 curve.keyframe_points[0].co.y = 3
-result = [failure(f) for f in (lambda: o.keyframe_insert("location.x"), lambda: o.keyframe_insert("nothing"), lambda: o.keyframe_insert("name"), lambda: o.keyframe_insert("location", index=3), lambda: o.active_material.keyframe_insert("diffuse_color"), lambda: bpy.context.scene.frame_set(1), lambda: o.animation_data.action.fcurves)]`);
+result = [failure(f) for f in (lambda: o.keyframe_insert("location.x"), lambda: o.keyframe_insert("nothing"), lambda: o.keyframe_insert("name"), lambda: o.keyframe_insert("location", index=3), lambda: o.active_material.keyframe_insert("surface_render_method"), lambda: bpy.context.scene.frame_set(1), lambda: o.animation_data.action.fcurves)]`);
     expect(r).toEqual([
       'ValueError: bpy_struct.keyframe_insert() path includes index, must be a separate argument',
       'TypeError: bpy_struct.keyframe_insert() property "nothing" not found',
       'TypeError: bpy_struct.keyframe_insert() property "name" not animatable',
       'TypeError: bpy_struct.keyframe_insert() index out of range "location", given 3, array length is 3',
-      expect.stringContaining('NotImplementedError: Material.keyframe_insert is not supported'),
+      expect.stringContaining('NotImplementedError: Keying surface_render_method is not supported'),
       expect.stringContaining('NotImplementedError: Moving the keys of an F-curve without updating it'),
       "AttributeError: 'Action' object has no attribute 'fcurves'"
     ]);
@@ -2162,22 +2281,34 @@ for what in (lambda: A.new("a", "QUATERNION", "POINT"), lambda: A.new("a", "FLOA
     ]);
   });
 
-  test('export warns of shape keys the file has not as they are', () => {
+  test('shape keys go on moving under modifiers in a glTF where each keeps the faces, and what they lose is said', () => {
     const said: string[] = [];
     py.setStdout({ batched: (line) => said.push(line) });
-    run(`import bpy
+    const r = run(`import bpy
 bpy.ops.wm.read_factory_settings()
 o = bpy.context.object
 for name in ("Basis", "Up"):
     o.shape_key_add(name=name).vertex_group = "Top"
 bpy.ops.export_scene.gltf(filepath="/tmp/a.glb")
-o.modifiers.new("Bevel", "BEVEL")
-bpy.ops.export_scene.gltf(filepath="/tmp/a.glb", export_apply=True)
-result = 0`);
+up = o.data.shape_keys.key_blocks["Up"]
+up.vertex_group = ""
+up.value = 0.5
+for p in up.data:
+    p.co.z = max(p.co.z, 0.999)
+def targets():
+    bpy.ops.export_scene.gltf(filepath="/tmp/a.glb", export_apply=True)
+    raw = open("/tmp/a.glb", "rb").read()
+    mesh = json.loads(raw[20:20 + int.from_bytes(raw[12:16], "little")])["meshes"][0]
+    return [mesh.get("weights"), len(mesh["primitives"][0].get("targets", []))]
+o.modifiers.new("Subdivision", "SUBSURF")
+result = [targets()]
+o.modifiers.new("Weld", "WELD").merge_threshold = 0.1
+result.append(targets())`);
     py.setStdout({});
+    expect(r).toEqual([[[0.5], 1], [null, 0]]);
     expect(said.filter((l) => l.includes('shape keys'))).toEqual([
       expect.stringContaining('the shape keys of Cube are in the file without their vertex_group and relative_key'),
-      expect.stringContaining('the shape keys of Cube do not move in the file, as in Blender: export_apply=True')
+      expect.stringContaining('the shape keys of Cube do not move in the file: the modifiers make other faces from some of them')
     ]);
   });
 

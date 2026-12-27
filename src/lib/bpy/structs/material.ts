@@ -3,10 +3,10 @@ import { channelsOf, encodePicture, floatsOf, jpegQuality, readImage } from '../
 import { at, f32, f32v } from '../math';
 import { missing, titled } from '../rna';
 import { writeExr } from '../pictures/write-exr';
-import { BpyError, Collection, COLORSPACES, copyInto, ID, Image, leadsTo, linkedInput, Material, NODE_TYPES, NodeGroup, numbered, Obj, ShaderNode, socketClass, unsupported, type GroupPanel, type GroupSocket, type NodeLink, type NodeTree, type RampStop, type SocketType, type SocketValue, toByte, type Surfaced, type Texture, type World } from '../scene';
+import { BpyError, Collection, COLORSPACES, copyInto, ID, Image, leadsTo, linkedInput, Material, NODE_TYPES, NodeGroup, nodesOf, numbered, Obj, ShaderNode, socketClass, unsupported, type GroupPanel, type GroupSocket, type NodeLink, type NodeTree, type RampStop, type SocketType, type SocketValue, toByte, type Surfaced, type Texture, type World } from '../scene';
 import { textureAt } from '../texture';
 import { argument, ASSIGN, bool, decimal, enumOf, floats, fromBase64, int, mathValue, num, pointer, pyType, refOf, str, toBase64, vec3, type Ref } from '../values';
-import { always, choice, color, datablock, fixed, flag, float, ids, integer, itemOf, nothing, objects, ofKind, onlyAs, places, text, type List, type Place, type Prop, type Props, type Struct } from './struct';
+import { always, animationData, choice, color, datablock, fixed, flag, float, ids, integer, itemOf, nothing, objects, ofKind, onlyAs, places, text, movable, type List, type Place, type Prop, type Props, type Struct } from './struct';
 
 const TEXTURES = ['NONE', 'BLEND', 'CLOUDS', 'DISTORTED_NOISE', 'IMAGE', 'MAGIC', 'MARBLE', 'MUSGRAVE', 'NOISE', 'STUCCI', 'VORONOI', 'WOOD'];
 export const textureType = (v: unknown, what: string): Texture['type'] => {
@@ -332,7 +332,7 @@ const treeLists: NonNullable<Struct<Material | World | NodeGroup>['lists']> = {
 };
 
 export const materialStructs = {
-  Material: datablock<Material>((b, name) => b.newMaterial(name), {
+  Material: movable<Material>((b, name) => b.newMaterial(name), {
     props: {
       use_nodes: fixed(true, bool),
       node_tree: { get: (o, p) => p.s.ref(o, 'NodeTree') },
@@ -351,11 +351,17 @@ export const materialStructs = {
 
   NodeTree: {
     type: () => 'ShaderNodeTree',
-    props: { name: { get: (o) => (o instanceof Material ? 'Shader Nodetree' : 'World Nodetree') }, type: always('SHADER') },
+    props: { name: { get: (o) => o.nodesName }, id_type: always('NODETREE'), type: always('SHADER'), animation_data: { get: (o, p) => animationData.prop.get(nodesOf(o), p) } },
+    methods: {
+      animation_data_create: (o, a, kw, p) => animationData.methods.animation_data_create(nodesOf(o), a, kw, p),
+      animation_data_clear: (o) => {
+        o.nodeAnimation = null;
+      }
+    },
     lists: treeLists
   } satisfies Struct<Material | World>,
 
-  NodeGroup: datablock<NodeGroup>((b, name) => b.newNodeGroup(name), {
+  NodeGroup: movable<NodeGroup>((b, name) => b.newNodeGroup(name), {
     type: (o) => o.idname,
     props: {
       type: { get: (o) => (o.idname === 'GeometryNodeTree' ? 'GEOMETRY' : 'SHADER') },
@@ -810,7 +816,7 @@ export const materialStructs = {
 
   PackedFile: { props: { size: { get: (o) => (o.held ? o.file?.bytes : o.packed)?.length ?? 0 } } } satisfies Struct<Image>,
 
-  Texture: datablock<Texture>((b, name) => b.newTexture(name), {
+  Texture: movable<Texture>((b, name) => b.newTexture(name), {
     type: textureClass,
     props: {
       type: { get: (o) => o.type, set: (o, v) => (o.type = textureType(v, ASSIGN)) },

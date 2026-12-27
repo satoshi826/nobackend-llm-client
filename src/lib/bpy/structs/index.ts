@@ -1,6 +1,7 @@
 // What Python sees of each type, by the name a reference to one shows as
 import { MODIFIER_RNA, NODES } from '../modifiers';
 import { animationStructs } from './animation';
+import { driverStructs } from './driver';
 import { armatureStructs } from './armature';
 import { attributeStructs } from './attribute';
 import { bmeshStructs } from './bmesh';
@@ -27,6 +28,7 @@ export const STRUCTS: Record<string, Struct<unknown> | undefined> = {
   ...latticeStructs,
   ...materialStructs,
   ...animationStructs,
+  ...driverStructs,
   ...bmeshStructs,
   ...bvhStructs,
   ...constraintStructs,

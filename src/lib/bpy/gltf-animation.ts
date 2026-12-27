@@ -1,7 +1,8 @@
 // Animations as Blender's glTF exporter writes them: every frame of an action, or of the scene, read from the objects
 import type { Json } from './gltfread';
-import { animator, curvesOf, everyCurve, frameRange, keepValues, partsOf } from './animation';
+import { animator, curvesOf, everyCurve, keepValues, moves, partsOf } from './animation';
 import { atRest, poseOf, type Bone } from './bones';
+import { frameRange } from './fcurve';
 import type { Quat, Vec3 } from './math';
 import { slotOfStrip, stripEnd, tracksOf as nlaTracks } from './nla';
 import type { Placed } from './placed';
@@ -86,7 +87,7 @@ export function animationsJson(blend: Blend, opt: AnimationOptions, objects: Obj
   const inScene = opt.mode === 'SCENE';
   const clipCurves = opt.mode === 'ACTIONS' || opt.mode === 'ACTIVE_ACTIONS' ? curvesOf : everyCurve;
   const tracksOf = (o: Obj): Track[] => {
-    const parts = clipCurves(o).filter((c) => c.keys.length).map((curve) => ({ curve, ...partsOf(curve.path) }));
+    const parts = clipCurves(o).filter(moves).map((curve) => ({ curve, ...partsOf(curve.path) }));
     const track = (curves: FCurve[], bone?: Bone): Track => {
       const of = bone ? poseOf(o.pose, bone.id) : o;
       return { node: out.node(o, bone), read: () => ({ ...out.trs(o, bone) }), drives: (c) => drives(of, partsOf(c.path).prop), curves, whole: bone !== undefined, led: bone === undefined && o.constraints.some((c) => c.bone === undefined) };

@@ -1635,6 +1635,31 @@ def state():
     return [o, me, round(bpy.data.materials["Material"].node_tree.nodes["Principled BSDF"].inputs["Coat Weight"].default_value, 4), bpy.data.lights["Area"].type, round(bpy.data.lights["Area"].size, 4), bpy.context.active_object.name, sorted(x.name for x in bpy.context.selected_objects), bpy.context.scene.world.name]
 `;
 
+  test('of before F-curves had modifiers and handles of all kinds opens with its cycles and automatic keys', () => {
+    const r = run(`import bpy, json, struct
+bpy.ops.wm.read_factory_settings(use_empty=True)
+o = bpy.data.objects.new("Empty", None)
+bpy.context.collection.objects.link(o)
+for f in (1, 11):
+    o.location.x = f
+    o.keyframe_insert("location", index=0, frame=f)
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/old.glb")
+raw = open("/tmp/old.glb", "rb").read()
+size = struct.unpack("<I", raw[12:16])[0]
+g = json.loads(raw[20:20 + size])
+curve = g["extras"]["bpy"]["data"]["actions"][0]["slots"][0]["curves"][0]
+curve["cycles"] = {"before": "NONE", "after": "MIRROR", "timesBefore": 0, "timesAfter": 2}
+curve["keys"][1]["free"] = True
+text = json.dumps(g).encode()
+text += b" " * (-len(text) % 4)
+with open("/tmp/old.glb", "wb") as f:
+    f.write(raw[:8] + struct.pack("<I", len(raw) - size + len(text)) + struct.pack("<I", len(text)) + raw[16:20] + text + raw[20 + size:])
+bpy.ops.wm.open_mainfile(filepath="/tmp/old.glb")
+c = bpy.data.actions[0].layers[0].strips[0].channelbags[0].fcurves[0]
+result = [[(m.type, m.mode_before, m.mode_after, m.cycles_after) for m in c.modifiers], [k.handle_right_type for k in c.keyframe_points]]`);
+    expect(r).toEqual([[['CYCLES', 'NONE', 'MIRROR', 2]], ['AUTO_CLAMPED', 'AUTO']]);
+  });
+
   test('opens as it was saved, as .gltf and as .glb', () => {
     for (const ext of ['gltf', 'glb']) {
       const r = run(`${setup}${state}

@@ -14,10 +14,24 @@ import { importGltf, UNCORRECT, WHOLE } from './importer';
 import { parentOf as parentBone, poseOf, restMatrix } from './bones';
 import { f32v, invert, mul, translation, type Mat4 } from './math';
 import { MeshData } from './mesh';
+import { newModifier } from './fmodifiers';
 import { placeAt } from './placed';
 import { crc32, deflate, inflate } from './png';
 import { fromBase64, isRecord, toBase64 } from './values';
-import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, hasNodes, ID, Image, isObjectData, Lattice, Light, Material, Mesh, MetaBall, NodeGroup, Obj, Scene, ShaderNode, TextCurve, Texture, World, type IdKind, type SocketType, type SocketValue } from './scene';
+import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, hasNodes, ID, Image, isObjectData, Lattice, Light, Material, Mesh, MetaBall, NodeGroup, Obj, Scene, ShaderNode, TextCurve, Texture, World, type FCurve, type IdKind, type SocketType, type SocketValue } from './scene';
+
+/** An F-curve could only run on in cycles once, and a key be automatic without clamping */
+function curveOfOld(c: FCurve): void {
+  for (const k of c.keys) if ('free' in k) {
+    if (k.free) k.left = k.right = 'AUTO';
+    delete k.free;
+  }
+  if (!('cycles' in c)) return;
+  const o = obj(c.cycles);
+  const { settings } = newModifier(c, 'CYCLES');
+  for (const [k, v] of Object.entries({ mode_before: o.before, mode_after: o.after, cycles_before: o.timesBefore, cycles_after: o.timesAfter })) settings.set(k, v);
+  delete c.cycles;
+}
 
 export const MAINFILE_VERSION = 1;
 const KINDS: IdKind[] = ['images', 'meshes', 'curves', 'metaballs', 'lattices', 'armatures', 'materials', 'cameras', 'lights', 'worlds', 'textures', 'node_groups', 'actions', 'collections', 'objects', 'scenes'];
@@ -332,6 +346,7 @@ function restore(blend: Blend, data: Json): void {
     }
     // A group's inputs were all it had once
     if (target instanceof NodeGroup) target.sockets = target.sockets.map((s) => ({ ...s, out: s.out ?? false, props: s.props ?? new Map() }));
+    if (target instanceof Action) for (const c of target.slots.flatMap((s) => s.curves ?? [])) curveOfOld(c);
     if (hasNodes(target) && Array.isArray(fields.links)) {
       const nodes = target.nodes;
       nodes.forEach((n, i) => {

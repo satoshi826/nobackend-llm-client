@@ -61,34 +61,29 @@ export function beyond(r: Rec, code: string): string[] {
 
 /** The IDs whose keys bpy has */
 const MOVED = ['OB', 'CU', 'KE'];
-const [CYCLES, REPLACE] = [4, 0];
-const [CONSTANT, LINEAR, BEZIER] = [0, 1, 2];
-const [AUTO, CLAMPED] = [1, 4];
-/** What moves it that bpy does not work out: its drivers, its keys where bpy has none on its kind, how its strips go over each other */
+const NOISE = 5;
+/** What moves it that bpy does not work out: its drivers, its keys where bpy has none on its kind, the kinds of strips it has not */
 export function beyondMoves(r: Rec, code: string): string[] {
   const name = nameOf(r);
   const own = r.has('adt') ? r.to('adt') : undefined;
   const nodes = r.has('nodetree') ? r.to('nodetree')?.to('adt') : undefined;
   const has = (a: Rec) => a.pointer('action') !== 0n || a.list('nla_tracks').some((t) => t.list('strips').length > 0);
-  const blends = (own?.list('nla_tracks') ?? []).some((t) => t.list('strips').some((s) => s.num('blendmode') !== REPLACE || s.num('blendin') || s.num('blendout') || (s.num('flag') & (REVERSED | OWN_INFLUENCE | OWN_TIME)) !== 0 || s.num('type') !== 0));
+  const strips = (own?.list('nla_tracks') ?? []).flatMap((t) => t.list('strips'));
+  const beyond = strips.some((s) => s.num('type') !== 0 || (s.num('flag') & CYCLIC_TIME) !== 0 || s.list('modifiers').length);
   return [
     ...([own, nodes].some((a) => a?.list('drivers').length) ? [`the drivers of ${name}`] : []),
     ...((own && !MOVED.includes(code) && has(own)) || (nodes && has(nodes)) ? [`the animation of the ${KIND[code] ?? 'data'} ${name}`] : []),
-    ...(own && MOVED.includes(code) && blends ? [`how the NLA strips of ${name} blend`] : []),
+    ...(own && MOVED.includes(code) && beyond ? [`the NLA strips of ${name} that are no plain ones (of an action, without modifiers)`] : []),
     ...(code === 'AC' ? beyondKeys(r).map((what) => `${what} of the action ${name}`) : [])
   ];
 }
 const KIND: Record<string, string | undefined> = { MA: 'material', LA: 'light', CA: 'camera', WO: 'world', SC: 'scene', AR: 'armature', NT: 'group of nodes', ME: 'mesh', MB: 'metaball', LT: 'lattice', TE: 'texture' };
-const [REVERSED, OWN_INFLUENCE, OWN_TIME] = [16, 32, 64];
+const CYCLIC_TIME = 128;
+/** The noise of a curve is worked out by Blender's formula of today, that of files from before 4.4 is another */
 function beyondKeys(r: Rec): string[] {
   const curves = r.each('strip_keyframe_data_array').flatMap((d) => d.each('channelbag_array')).flatMap((b) => b.each('fcurve_array'));
-  const keys = curves.flatMap((c) => c.many('bezt'));
-  return [
-    ...(curves.some((c) => c.list('modifiers').some((m) => m.num('type') !== CYCLES)) ? ['the modifiers (but Cycles) on the curves'] : []),
-    ...(curves.some((c) => c.num('extend') !== 0) ? ['the straight way on beyond the keys'] : []),
-    ...(keys.some((k) => ![CONSTANT, LINEAR, BEZIER].includes(k.num('ipo'))) ? ['the easing between keys (they go on as BEZIER)'] : []),
-    ...(keys.some((k) => k.num('ipo') === BEZIER && ['h1', 'h2'].some((h) => ![AUTO, CLAMPED].includes(k.num(h)))) ? ['the handles set by hand on the keys'] : [])
-  ];
+  const old = curves.some((c) => c.list('modifiers').some((m) => m.num('type') === NOISE && (m.to('data')?.num('legacy_noise') ?? 0) !== 0));
+  return old ? ['the old noise on the curves (this one has the new kind)'] : [];
 }
 const strength = (node: Rec): number => node.list('inputs').find((s) => s.text('identifier') === 'Strength')?.to('default_value')?.num('value') ?? 1;
 const bones = (r: Rec): Rec[] => {

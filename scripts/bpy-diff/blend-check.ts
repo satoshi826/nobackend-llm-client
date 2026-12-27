@@ -33,7 +33,7 @@ const held = (b: Block, at: number) => new DataView(b.data.buffer, b.data.byteOf
  * What Cycles hangs on what it sees; the F-curves again for the Blenders before layered actions; what a scene or a world
  * just made by a script is without; the name of a group of nodes as a tool; the window, which a file of bpy.data.libraries.write is without
  */
-const MAY_BE_EMPTY = /\.id\.system_properties$|^bAction\.curves\.|^Scene\.(ed|id\.properties)$|^World\.preview$|^FileGlobal\.curscreen$|\.node_tool_idname$/;
+const MAY_BE_EMPTY = /\.id\.system_properties$|^FCurve\.bezt$|^bAction\.curves\.|^Scene\.(ed|id\.properties)$|^World\.preview$|^FileGlobal\.curscreen$|\.node_tool_idname$/;
 
 /** The pointers that always lead somewhere in files of Blender's, by struct */
 export function neverEmpty(files: Uint8Array[]): Set<string> {

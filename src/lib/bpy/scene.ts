@@ -724,21 +724,51 @@ export interface Modifier {
 /** How an empty is drawn in Blender's window */
 export const EMPTY_TYPES = ['PLAIN_AXES', 'ARROWS', 'SINGLE_ARROW', 'CIRCLE', 'CUBE', 'SPHERE', 'CONE', 'IMAGE'] as const;
 
-export type Interpolation = 'CONSTANT' | 'LINEAR' | 'BEZIER';
+export const INTERPOLATIONS = ['CONSTANT', 'LINEAR', 'BEZIER', 'SINE', 'QUAD', 'CUBIC', 'QUART', 'QUINT', 'EXPO', 'CIRC', 'BACK', 'BOUNCE', 'ELASTIC'] as const;
+export type Interpolation = (typeof INTERPOLATIONS)[number];
+export const EASINGS = ['AUTO', 'EASE_IN', 'EASE_OUT', 'EASE_IN_OUT'] as const;
+export type Easing = (typeof EASINGS)[number];
+export const KEY_HANDLES = ['FREE', 'ALIGNED', 'VECTOR', 'AUTO', 'AUTO_CLAMPED'] as const;
+export type KeyHandle = (typeof KEY_HANDLES)[number];
+export type Side = 'left' | 'right';
 /** A key of an F-curve: its value, and how the curve runs on to the next */
 export interface Key {
   frame: number;
   value: number;
   interpolation: Interpolation;
-  /** Its handles are Blender's AUTO, which may run past the values beside it; else AUTO_CLAMPED */
-  free?: boolean;
+  easing?: Easing;
+  back?: number;
+  amplitude?: number;
+  period?: number;
+  /** The kinds of its handles: AUTO_CLAMPED where there is none */
+  left?: KeyHandle;
+  right?: KeyHandle;
+  /** Where its handles are, from the key: those that were put there, or that a file has */
+  at?: Partial<Record<Side, [number, number]>>;
 }
-export const CYCLE_MODES = ['NONE', 'REPEAT', 'REPEAT_OFFSET', 'MIRROR'] as const;
-export interface Cycles {
-  before: (typeof CYCLE_MODES)[number];
-  after: (typeof CYCLE_MODES)[number];
-  timesBefore: number;
-  timesAfter: number;
+/** What works on an F-curve's values, one after the other */
+export interface FModifier {
+  type: string;
+  name: string;
+  mute: boolean;
+  /** Whether it works only from a frame to another, over how many of them it comes in and goes out */
+  ranged: boolean;
+  start: number;
+  end: number;
+  blendIn: number;
+  blendOut: number;
+  /** Whether it works only in part, and in which */
+  partly: boolean;
+  influence: number;
+  /** Its settings, by Blender's property names */
+  settings: Map<string, unknown>;
+  /** The points of an Envelope, in the order of their frames */
+  points?: EnvelopePoint[];
+}
+export interface EnvelopePoint {
+  frame: number;
+  min: number;
+  max: number;
 }
 /** One number of a property over time */
 export interface FCurve {
@@ -747,8 +777,12 @@ export interface FCurve {
   keys: Key[];
   /** Keys were moved since their handles were last worked out: Blender leaves those where they were until update() */
   loose?: boolean;
-  /** Its Cycles modifier: how it goes on outside its keys, and how many times (0: for ever) */
-  cycles?: Cycles;
+  /** LINEAR: outside its keys it goes straight on */
+  extrapolation?: 'LINEAR';
+  mute?: boolean;
+  /** NONE: its automatic handles do not make the bend go on over the keys */
+  smoothing?: 'NONE';
+  modifiers?: FModifier[];
 }
 /** What one object, or the shape keys of one mesh, run of an action */
 export interface ActionSlot {
@@ -775,7 +809,18 @@ export interface Animation {
   last?: string;
   /** Its NLA tracks, from the lowest up: they play under the action */
   tracks?: NlaTrack[];
+  /** How the action goes over them, how much of it, and what it gives outside its keys: it replaces them where nothing is said */
+  over?: Partial<Pick<NlaStrip, 'blend' | 'extrapolation'>> & { influence?: number };
+  /** The tracks do not play */
+  aside?: boolean;
 }
+/** A number of a strip with keys of its own, which count only where they are used */
+export interface Keyed {
+  value: number;
+  used: boolean;
+  curve?: FCurve;
+}
+export const NLA_BLENDS = ['REPLACE', 'COMBINE', 'ADD', 'SUBTRACT', 'MULTIPLY'] as const;
 export interface NlaTrack {
   name: string;
   mute: boolean;
@@ -799,6 +844,16 @@ export interface NlaStrip {
   /** What it gives outside its frames: nothing, its first and last values, or its last ones after it */
   extrapolation: 'NOTHING' | 'HOLD' | 'HOLD_FORWARD';
   mute: boolean;
+  /** How it goes over what is under it: it replaces that where nothing is said */
+  blend?: (typeof NLA_BLENDS)[number];
+  /** Over how many frames it comes in and goes out, which Blender may work out from its neighbors */
+  blendIn?: number;
+  blendOut?: number;
+  autoBlend?: boolean;
+  reverse?: boolean;
+  /** How much of it there is, and the frame of the action it shows, where these are keyed over the scene's frames */
+  influence?: Keyed;
+  time?: Keyed;
 }
 const stripsOf = ({ tracks = [] }: Animation): NlaStrip[] => tracks.flatMap((t) => t.strips);
 /** What an action moves: an object with the bones it poses, the shape keys of a mesh, or a curve */

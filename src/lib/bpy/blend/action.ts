@@ -1,5 +1,5 @@
 // Actions with their slots and F-curves, and which of them something runs
-import { Action, at, CYCLE_MODES, slopes, stripEnd, type ActionSlot, type Animation, type Cycles, type FCurve, type ID, type Interpolation, type Key, type NlaStrip } from './core';
+import { Action, AMPLITUDE, BACK, defaultSettings, EASINGS, FMODIFIER_RNA, handlesOf, handleType, INTERPOLATIONS, KEY_HANDLES, NLA_BLENDS, PERIOD, stripEnd, type ActionSlot, type Animation, type FCurve, type FModifier, type ID, type Key, type Keyed, type NlaStrip } from './core';
 import type { Fields, Rec } from './rec';
 import { getProps, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';
@@ -11,14 +11,14 @@ const kindNumber = (code: string): number => code.charCodeAt(0) | (code.charCode
 const slotName = (s: ActionSlot): string => codeOf(s) + s.name;
 /** The way the curves run on is worked out by Blender's rule for all of them */
 const CURVE_FLAGS = 3;
-const STRIP_OF_ACTION = 2;
+const [STRIP_OF_ACTION, OWN_INFLUENCE, OWN_TIME] = [2, 32, 64];
+/** What the settings of each modifier are in */
+const MODIFIERS = { CYCLES: 'FMod_Cycles', NOISE: 'FMod_Noise', GENERATOR: 'FMod_Generator', FNGENERATOR: 'FMod_FunctionGenerator', LIMITS: 'FMod_Limits', STEPPED: 'FMod_Stepped', ENVELOPE: 'FMod_Envelope', SMOOTH: 'FMod_Smooth' };
+const isKnown = (type: string): type is keyof typeof MODIFIERS => type in MODIFIERS;
 
 export function writeAction(w: BlendWriter, a: Action, id: Fields): Rec {
   const bags = a.slots.filter((s) => s.curves).map((s) => {
-    const curves = (s.curves ?? []).map((c) => {
-      const at = w.address();
-      return w.data([writeCurve(w, c, at)], [], at);
-    });
+    const curves = (s.curves ?? []).map((c) => curveAt(w, c));
     return w.data('ActionChannelBag', { slot_handle: s.handle, fcurve_array_num: curves.length, fcurve_array: w.pointers(curves) });
   });
   const strips = a.strip ? [w.data('ActionStrip', { frame_start: -Infinity, frame_end: Infinity })] : [];
@@ -30,26 +30,35 @@ export function writeAction(w: BlendWriter, a: Action, id: Fields): Rec {
     strip_keyframe_data_array: w.pointers(data), strip_keyframe_data_array_num: data.length, idroot: a.slots[0] ? kindNumber(codeOf(a.slots[0])) : 0
   });
 }
-const loops = (c: Cycles | undefined): boolean => !!c && !c.timesBefore && !c.timesAfter && [c.before, c.after].every((x) => x.startsWith('REPEAT'));
 
-function writeCurve(w: BlendWriter, c: FCurve, curve: bigint): Rec {
-  const loop = loops(c.cycles);
-  const slope = slopes(c.keys, loop);
-  // From each key to the next: a handle takes up a third of that, at an end as much as on the other side, or as at the other end of a loop
-  const gaps = c.keys.slice(1).map((k, i) => k.frame - (c.keys[i]?.frame ?? 0));
-  const gap = (i: number, other: number) => (gaps[i] ?? (loop ? gaps.at(i < 0 ? -1 : 0) : gaps[other]) ?? 1) / 3;
-  const keys = w.make('BezTriple', c.keys.map(({ frame, value }, i): Fields => {
-    const [before, after, s] = [gap(i - 1, i), gap(i, i - 1), at(slope, i)];
-    return { vec: [frame - before, value - before * s, 0, frame, value, 0, frame + after, value + after * s, 0], back: 1.70158, amplitude: 0.8, period: 4.1, auto_handle_type: 1 };
-  }));
-  keys.forEach((r, i) => setProps([r], rnaPlaces('Keyframe'), [['interpolation', c.keys[i]?.interpolation], ...['handle_left_type', 'handle_right_type'].map((k): [string, unknown] => [k, c.keys[i]?.free ? 'AUTO' : 'AUTO_CLAMPED'])]));
-  const cycles = c.cycles && cyclesOf(w, c.cycles, curve);
-  return w.one('FCurve', { bezt: w.data(keys), totvert: keys.length, flag: CURVE_FLAGS, rna_path: w.raw(c.path), array_index: c.index, ...(cycles && { modifiers: cycles }) });
+function curveAt(w: BlendWriter, c: FCurve): bigint {
+  const at = w.address();
+  return w.data([writeCurve(w, c, at)], [], at);
 }
-function cyclesOf(w: BlendWriter, c: Cycles, curve: bigint): Fields {
-  const r = w.one('FMod_Cycles');
-  setProps([r], rnaPlaces('Cycles'), [['mode_before', c.before], ['mode_after', c.after], ['cycles_before', c.timesBefore], ['cycles_after', c.timesAfter]]);
-  return w.listed('FModifier', [{ name: 'Cycles', curve, data: w.data([r]) }]);
+function writeCurve(w: BlendWriter, c: FCurve, curve: bigint): Rec {
+  const handles = handlesOf(c);
+  const keys = w.make('BezTriple', c.keys.map(({ frame, value }, i): Fields => {
+    const { left: [lx, ly], right: [rx, ry] } = handles[i] ?? { left: [0, 0], right: [0, 0] };
+    return { vec: [frame + lx, value + ly, 0, frame, value, 0, frame + rx, value + ry, 0], back: BACK, amplitude: AMPLITUDE, period: PERIOD, auto_handle_type: 1 };
+  }));
+  keys.forEach((r, i) => {
+    const k = c.keys[i];
+    if (k) setProps([r], rnaPlaces('Keyframe'), [['interpolation', k.interpolation], ['handle_left_type', handleType(k, 'left')], ['handle_right_type', handleType(k, 'right')], ...(['easing', 'back', 'amplitude', 'period'] as const).flatMap((f): [string, unknown][] => (k[f] === undefined ? [] : [[f, k[f]]]))]);
+  });
+  const r = w.one('FCurve', { bezt: w.data(keys), totvert: keys.length, flag: CURVE_FLAGS, rna_path: w.raw(c.path), array_index: c.index, modifiers: w.list((c.modifiers ?? []).map((m) => writeModifier(w, m, curve))) });
+  setProps([r], rnaPlaces('FCurve'), [['extrapolation', c.extrapolation ?? 'CONSTANT'], ['mute', c.mute === true], ['auto_smoothing', c.smoothing ?? 'CONT_ACCEL']]);
+  return r;
+}
+function writeModifier(w: BlendWriter, m: FModifier, curve: bigint): Rec {
+  const type = isKnown(m.type) ? m.type : 'CYCLES';
+  const data = w.one(MODIFIERS[type]);
+  setProps([data], rnaPlaces(type), m.settings);
+  const c = m.settings.get('coefficients');
+  if (Array.isArray(c)) data.set({ coefficients: w.raw(Float32Array.from(c, Number)), arraysize: c.length });
+  if (m.points) data.set({ data: w.data('FCM_EnvelopeData', m.points.map((p) => ({ min: p.min, max: p.max, time: p.frame }))), totvert: m.points.length });
+  const r = w.one('FModifier', { name: m.name, curve, data: w.data([data]), blendin: m.blendIn, blendout: m.blendOut });
+  setProps([r], rnaPlaces('FModifier'), [['type', type], ['mute', m.mute], ['use_restricted_range', m.ranged], ['frame_start', m.start], ['frame_end', m.end], ['use_influence', m.partly], ['influence', m.influence]]);
+  return r;
 }
 
 /** What something runs: an action by one of its slots, over its NLA tracks. of: an object, the shape keys of a mesh, or a curve */
@@ -57,14 +66,18 @@ export function writeAnimation(w: BlendWriter, a: Animation | null, of: keyof ty
   if (!a) return 0n;
   const named = (action: Action | null, slot: number) => action?.slots.find((s) => s.handle === slot);
   const strip = (s: NlaStrip): Rec => {
-    const r = w.one('NlaStrip', { act: w.of(s.action), action_slot_handle: s.slot, name: s.name, start: s.start, end: stripEnd(s), actstart: s.from, actend: s.to, flag: STRIP_OF_ACTION });
+    const r = w.one('NlaStrip', { act: w.of(s.action), action_slot_handle: s.slot, name: s.name, start: s.start, end: stripEnd(s), actstart: s.from, actend: s.to, flag: STRIP_OF_ACTION | (s.influence?.used ? OWN_INFLUENCE : 0) | (s.time?.used ? OWN_TIME : 0),
+      influence: s.influence?.value ?? 0, strip_time: s.time?.value ?? 0, blendin: s.blendIn ?? 0, blendout: s.blendOut ?? 0 });
+    const keyed = [s.influence?.curve, s.time?.curve].filter((c) => c !== undefined);
+    const at = keyed.map(() => w.address());
+    r.set({ fcurves: w.list(keyed.map((c, i) => writeCurve(w, c, at[i] ?? 0n)), at) });
     const slot = named(s.action, s.slot);
     if (slot) r.set({ action_slot_name: slotName(slot) });
-    setProps([r], rnaPlaces('NlaStrip'), [['extrapolation', s.extrapolation], ['mute', s.mute], ['repeat', s.repeat], ['scale', s.scale]]);
+    setProps([r], rnaPlaces('NlaStrip'), [['extrapolation', s.extrapolation], ['mute', s.mute], ['repeat', s.repeat], ['scale', s.scale], ['blend_type', s.blend ?? 'REPLACE'], ['use_auto_blend', s.autoBlend === true], ['use_reverse', s.reverse === true]]);
     return r;
   };
   const slot = named(a.action, a.slot);
-  return w.data('AnimData', {
+  const r = w.one('AnimData', {
     action: w.of(a.action), slot_handle: a.slot, slot_name: slot ? slotName(slot) : a.last && FOR[of] + a.last,
     nla_tracks: w.list((a.tracks ?? []).map((t, index) => {
       const r = w.one('NlaTrack', { name: t.name, index, strips: w.list(t.strips.map(strip)) });
@@ -72,6 +85,8 @@ export function writeAnimation(w: BlendWriter, a: Animation | null, of: keyof ty
       return r;
     }))
   });
+  setProps([r], rnaPlaces('AnimData'), [['use_nla', a.aside !== true], ['action_blend_type', a.over?.blend ?? 'REPLACE'], ['action_influence', a.over?.influence ?? 1], ['action_extrapolation', a.over?.extrapolation ?? 'HOLD']]);
+  return w.data([r]);
 }
 
 // Reading ----------------------------------------------------------------------------------------------------------
@@ -88,17 +103,41 @@ export function readAction(r: Rec, a: Action): void {
   });
 }
 function readCurve(r: Rec): FCurve {
-  const keys = r.many('bezt').map((k): Key => {
-    const p = getProps([k], rnaPlaces('Keyframe'));
-    const interpolation: Interpolation = p.get('interpolation') === 'CONSTANT' ? 'CONSTANT' : p.get('interpolation') === 'LINEAR' ? 'LINEAR' : 'BEZIER';
-    return { frame: k.num('vec', 3), value: k.num('vec', 4), interpolation, ...(p.get('handle_left_type') === 'AUTO' && { free: true }) };
-  });
-  const cycles = r.list('modifiers').map((m) => m.to('data')).find((d) => d?.struct.name === 'FMod_Cycles');
-  const c = cycles && getProps([cycles], rnaPlaces('Cycles'));
-  const mode = (k: string) => CYCLE_MODES.find((x) => x === c?.get(k)) ?? 'NONE';
-  return { path: r.line('rna_path'), index: r.num('array_index'), keys, ...(c && { cycles: { before: mode('mode_before'), after: mode('mode_after'), timesBefore: Number(c.get('cycles_before')), timesAfter: Number(c.get('cycles_after')) } }) };
+  const modifiers = r.list('modifiers').flatMap((m) => readModifier(m) ?? []);
+  const p = getProps([r], rnaPlaces('FCurve'));
+  return {
+    path: r.line('rna_path'), index: r.num('array_index'), keys: r.many('bezt').map(readKey), ...(modifiers.length && { modifiers }),
+    ...(p.get('extrapolation') === 'LINEAR' && { extrapolation: 'LINEAR' }), ...(p.get('mute') === true && { mute: true }), ...(p.get('auto_smoothing') === 'NONE' && { smoothing: 'NONE' })
+  };
+}
+function readKey(k: Rec): Key {
+  const p = getProps([k], rnaPlaces('Keyframe'));
+  const [lx = 0, ly = 0, , frame = 0, value = 0, , rx = 0, ry = 0] = k.nums('vec');
+  const interpolation = INTERPOLATIONS.find((x) => x === p.get('interpolation')) ?? 'BEZIER';
+  const [left, right] = ['handle_left_type', 'handle_right_type'].map((h) => KEY_HANDLES.find((x) => x === p.get(h)));
+  const easing = EASINGS.find((x) => x === p.get('easing'));
+  const own = { back: BACK, amplitude: AMPLITUDE, period: PERIOD };
+  const set = Object.fromEntries((['back', 'amplitude', 'period'] as const).flatMap((f) => (p.has(f) && p.get(f) !== Math.fround(own[f]) ? [[f, Number(p.get(f))]] : [])));
+  return {
+    frame, value, interpolation, ...(left && left !== 'AUTO_CLAMPED' && { left }), ...(right && right !== 'AUTO_CLAMPED' && { right }), ...(easing && easing !== 'AUTO' && { easing }), ...set,
+    at: { left: [lx - frame, ly - value], right: [rx - frame, ry - value] }
+  };
+}
+function readModifier(m: Rec): FModifier | undefined {
+  const p = getProps([m], rnaPlaces('FModifier'));
+  const type = String(p.get('type'));
+  const data = m.to('data');
+  if (!isKnown(type) || !data) return undefined;
+  const settings = new Map([...defaultSettings(FMODIFIER_RNA[type]), ...getProps([data], rnaPlaces(type))]);
+  if (type === 'GENERATOR') settings.set('coefficients', [...new Float32Array(data.raw('coefficients').slice().buffer)]);
+  return {
+    type, name: m.text('name'), mute: p.get('mute') === true, ranged: p.get('use_restricted_range') === true, start: m.num('sfra'), end: m.num('efra'), blendIn: m.num('blendin'), blendOut: m.num('blendout'),
+    partly: p.get('use_influence') === true, influence: m.num('influence'), settings, ...(type === 'ENVELOPE' && { points: data.many('data').map((x) => ({ frame: x.num('time'), min: x.num('min'), max: x.num('max') })) })
+  };
 }
 
+const blendOf = (v: unknown) => NLA_BLENDS.find((x) => x === v) ?? 'REPLACE';
+const extrapolationOf = (v: unknown): NlaStrip['extrapolation'] => (['NOTHING', 'HOLD_FORWARD'] as const).find((x) => x === v) ?? 'HOLD';
 export function readAnimation(r: Rec | undefined, idOf: (r: Rec | undefined) => ID | null): Animation | null {
   if (!r) return null;
   const actionOf = (field: string, x: Rec) => {
@@ -111,13 +150,26 @@ export function readAnimation(r: Rec | undefined, idOf: (r: Rec | undefined) => 
       name: t.text('name'), mute: p.get('mute') === true, solo: p.get('is_solo') === true, lock: p.get('lock') === true,
       strips: t.list('strips').map((s): NlaStrip => {
         const q = getProps([s], rnaPlaces('NlaStrip'));
+        const curves = s.list('fcurves').map(readCurve);
+        const blend = blendOf(q.get('blend_type'));
+        const [blendIn, blendOut] = [s.num('blendin'), s.num('blendout')];
+        const keyed = (path: string, flag: number): Keyed | undefined => {
+          const curve = curves.find((c) => c.path === path);
+          const now = { value: s.num(path), used: (s.num('flag') & flag) !== 0, ...(curve && { curve }) };
+          return now.value || now.used || curve ? now : undefined;
+        };
+        const [influence, time] = [keyed('influence', OWN_INFLUENCE), keyed('strip_time', OWN_TIME)];
         return {
           name: s.text('name'), action: actionOf('act', s), slot: s.num('action_slot_handle'), start: s.num('start'), from: s.num('actstart'), to: s.num('actend'), repeat: s.num('repeat'), scale: s.num('scale'),
-          extrapolation: (['NOTHING', 'HOLD_FORWARD'] as const).find((x) => x === q.get('extrapolation')) ?? 'HOLD', mute: q.get('mute') === true
+          extrapolation: extrapolationOf(q.get('extrapolation')), mute: q.get('mute') === true, ...(blend !== 'REPLACE' && { blend }), ...(blendIn && { blendIn }), ...(blendOut && { blendOut }),
+          ...(q.get('use_auto_blend') === true && { autoBlend: true }), ...(q.get('use_reverse') === true && { reverse: true }), ...(influence && { influence }), ...(time && { time })
         };
       })
     };
   });
   const last = r.text('slot_name').slice(2);
-  return { action: actionOf('action', r), slot: r.num('slot_handle'), ...(last && { last }), ...(tracks.length && { tracks }) };
+  const p = getProps([r], rnaPlaces('AnimData'));
+  const over = { blend: blendOf(p.get('action_blend_type')), influence: r.num('act_influence'), extrapolation: extrapolationOf(p.get('action_extrapolation')) };
+  const usual = over.blend === 'REPLACE' && over.influence === 1 && over.extrapolation === 'HOLD';
+  return { action: actionOf('action', r), slot: r.num('slot_handle'), ...(last && { last }), ...(tracks.length && { tracks }), ...(!usual && { over }), ...(p.get('use_nla') === false && { aside: true }) };
 }

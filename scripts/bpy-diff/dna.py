@@ -200,8 +200,10 @@ ob.keyframe_insert("location", frame=1)
 action = ob.animation_data.action
 fcurve = action.layers[0].strips[0].channelbags[0].fcurves[0]
 cycles = fcurve.modifiers.new("CYCLES")
+curve_modifiers = {t: fcurve.modifiers.new(t) for t in ("NOISE", "GENERATOR", "FNGENERATOR", "LIMITS", "STEPPED", "ENVELOPE", "SMOOTH")}
 driver = other.driver_add("scale", 0).driver
 variable = driver.variables.new()
+variable.type = "TRANSFORMS"
 track = ob.animation_data.nla_tracks.new()
 strip = track.strips.new("N", 1, action)
 
@@ -519,14 +521,27 @@ rna = {
     "Spline": mapped("Spline", spline, "resolution_u use_cyclic_u use_smooth material_index".split(), Memory(spline.as_pointer(), "Nurb")),
     "Nurbs": mapped("Nurbs", poly, "order_u use_endpoint_u use_bezier_u".split(), Memory(poly.as_pointer(), "Nurb")),
     "BezierSplinePoint": mapped("BezierSplinePoint", spline.bezier_points[0], "handle_left_type handle_right_type radius tilt".split(), Memory(spline.bezier_points[0].as_pointer(), "BezTriple")),
-    "Keyframe": mapped("Keyframe", fcurve.keyframe_points[0], "interpolation handle_left_type handle_right_type".split(), Memory(fcurve.keyframe_points[0].as_pointer(), "BezTriple")),
+    "Keyframe": mapped("Keyframe", fcurve.keyframe_points[0], "interpolation handle_left_type handle_right_type easing back amplitude period".split(), Memory(fcurve.keyframe_points[0].as_pointer(), "BezTriple")),
     "Armature": mapped("Armature", armature, "pose_position display_type".split(), Memory(armature.as_pointer(), "bArmature")),
     "Bone": mapped("Bone", armature.bones[0], "use_deform head_radius tail_radius envelope_distance envelope_weight".split(), Memory(armature.bones[0].as_pointer(), "Bone")),
     "PoseBone": mapped("PoseBone", pose_bone, "rotation_mode location rotation_euler rotation_quaternion scale lock_ik_x lock_ik_y lock_ik_z use_ik_limit_x use_ik_limit_y use_ik_limit_z ik_min_x ik_min_y ik_min_z ik_max_x ik_max_y ik_max_z ik_stiffness_x ik_stiffness_y ik_stiffness_z".split(), Memory(pose_bone.as_pointer(), "bPoseChannel")),
     "ShapeKey": mapped("ShapeKey", ob.data.shape_keys.key_blocks[0], "value slider_min slider_max mute lock_shape vertex_group".split(), Memory(ob.data.shape_keys.key_blocks[0].as_pointer(), "KeyBlock")),
-    "Cycles": mapped("Cycles", cycles, "mode_before mode_after cycles_before cycles_after".split(), Memory(pointer_in(cycles.as_pointer(), "FModifier", "data"), "FMod_Cycles")),
+    "FCurve": mapped("FCurve", fcurve, "extrapolation mute auto_smoothing".split(), Memory(fcurve.as_pointer(), "FCurve")),
+    "FModifier": mapped("FModifier", curve_modifiers["NOISE"], "mute use_restricted_range frame_start frame_end blend_in blend_out use_influence influence".split(), Memory(curve_modifiers["NOISE"].as_pointer(), "FModifier")),
+    **{t: mapped(t, curve_modifiers[t], names.split(), Memory(pointer_in(curve_modifiers[t].as_pointer(), "FModifier", "data"), f"FMod_{struct}")) for t, struct, names in (
+        ("NOISE", "Noise", "blend_type scale strength phase offset depth lacunarity roughness use_legacy_noise"),
+        ("GENERATOR", "Generator", "mode poly_order use_additive"),
+        ("FNGENERATOR", "FunctionGenerator", "function_type amplitude phase_multiplier phase_offset value_offset use_additive"),
+        ("LIMITS", "Limits", "use_min_x use_max_x use_min_y use_max_y min_x max_x min_y max_y"),
+        ("STEPPED", "Stepped", "frame_step frame_offset use_frame_start frame_start use_frame_end frame_end"),
+        ("ENVELOPE", "Envelope", "reference_value default_min default_max"),
+        ("SMOOTH", "Smooth", "sigma filter_width"),
+    )},
+    "DriverTarget": mapped("DriverTarget", variable.targets[0], "transform_type transform_space rotation_mode data_path bone_target use_fallback_value fallback_value".split(), Memory(variable.targets[0].as_pointer(), "DriverTarget")),
+    "AnimData": mapped("AnimData", ob.animation_data, "use_nla action_blend_type action_extrapolation action_influence".split(), Memory(ob.animation_data.as_pointer(), "AnimData")),
+    "CYCLES": mapped("CYCLES", cycles, "mode_before mode_after cycles_before cycles_after".split(), Memory(pointer_in(cycles.as_pointer(), "FModifier", "data"), "FMod_Cycles")),
     "NlaTrack": mapped("NlaTrack", track, "mute is_solo lock".split(), Memory(track.as_pointer(), "NlaTrack")),
-    "NlaStrip": mapped("NlaStrip", strip, "extrapolation mute repeat scale".split(), Memory(strip.as_pointer(), "NlaStrip")),
+    "NlaStrip": mapped("NlaStrip", strip, "extrapolation mute repeat scale blend_type influence blend_in blend_out use_auto_blend use_reverse use_animated_time_cyclic use_sync_length".split(), Memory(strip.as_pointer(), "NlaStrip")),
     "Scene": mapped("Scene", scene, "frame_start frame_end frame_step".split(), Memory(scene.as_pointer(), "Scene")),
     "RenderSettings": mapped("RenderSettings", scene.render, "resolution_x resolution_y resolution_percentage pixel_aspect_x pixel_aspect_y fps fps_base".split(), Memory(scene.as_pointer(), "Scene")),
     "BakeSettings": mapped("BakeSettings", scene.render.bake, RENDER["BakeSettings"], Memory(scene.as_pointer(), "Scene")),
@@ -535,6 +550,7 @@ rna = {
     "Panel": mapped("Panel", face_panel, ["default_closed"], Memory(face_panel.as_pointer(), "bNodeTreeInterfacePanel")),
     "Image": mapped("Image", image, "alpha_mode filepath_raw".split(), Memory(image.as_pointer(), "Image")),
 }
+rna["FModifier"]["type"] = ["type", "enum", {m.type: Memory(m.as_pointer(), "FModifier").now()["type"][0] for m in (cycles, *curve_modifiers.values())}]
 
 # The flags of an object hold others besides how it shows copies
 instancer_table = rna.pop("Instancer")

@@ -523,6 +523,12 @@ class NlaTrack(bpy_struct):
     _colls = ("strips",)
 
 
+class NlaStrip(bpy_struct):
+    __slots__ = ()
+    _colls = ("fcurves",)
+    _methods = ("keyframe_insert",)
+
+
 class Action(ID):
     __slots__ = ()
     _colls = ("slots", "layers")
@@ -543,6 +549,11 @@ class ActionKeyframeStrip(bpy_struct):
 class ActionChannelbag(bpy_struct):
     __slots__ = ()
     _colls = ("fcurves",)
+
+
+class FModifierEnvelope(bpy_struct):
+    __slots__ = ()
+    _colls = ("control_points",)
 
 
 class FCurve(bpy_struct):
@@ -971,6 +982,8 @@ TYPES = {
     "AnimData": AnimData,
     "NlaTrack": NlaTrack,
     "FCurve": FCurve,
+    "FModifierEnvelope": FModifierEnvelope,
+    "NlaStrip": NlaStrip,
     "Image": Image,
     "Attribute": Attribute,
     "ColorAttribute": ColorAttribute,

@@ -775,6 +775,69 @@ result.append([[i.name for i in g.interface.items_tree], len(g.links), len(D.mat
     ], true, true, [['Tint', 'Scale'], 2, 1, 0]]);
   });
 
+  test("a node's items, zones and menus fail in Blender's words, and a saved file keeps the zone", () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+g = bpy.data.node_groups.new("G", "GeometryNodeTree")
+g.use_fake_user = True
+start, other, end, closing, capture, pick, menu, bundle, text, value, chosen = [g.nodes.new(t) for t in ("GeometryNodeRepeatInput", "GeometryNodeRepeatInput", "GeometryNodeRepeatOutput", "NodeClosureOutput", "GeometryNodeCaptureAttribute", "GeometryNodeIndexSwitch", "GeometryNodeMenuSwitch", "NodeCombineBundle", "FunctionNodeFormatString", "ShaderNodeValue", "FunctionNodeInputMenu")]
+def error(f):
+    try:
+        return f()
+    except Exception as e:
+        return f"{type(e).__name__}: {e}"
+def put(o, k, v):
+    return error(lambda: setattr(o, k, v))
+paired = [start.paired_output, start.pair_with_output(output_node=end), start.paired_output == end]
+pick.data_type = "MENU"
+said = [
+    error(lambda: other.pair_with_output(end)), error(lambda: other.pair_with_output(closing)), error(lambda: other.pair_with_output(None)), error(lambda: capture.repeat_items),
+    error(lambda: end.repeat_items.new("SHADER", "a")), error(lambda: end.repeat_items.remove(capture.capture_items.new("INT", "kept"))),
+    put(menu.inputs["Menu"], "default_value", "C"), put(pick.inputs[1], "default_value", "A"), put(chosen, "value", "A"),
+]
+end.repeat_items.new(name="Height", socket_type="FLOAT")
+start.inputs["Height"].default_value = 3
+made = g.links.new(value.outputs[0], bundle.inputs[-1], handle_dynamic_sockets=True)
+made = [made.to_socket.name, made.is_valid, g.links.new(menu.outputs[0], text.inputs[-1], handle_dynamic_sockets=True), g.links.new(value.outputs[0], text.inputs[-1]).is_valid]
+made += [g.links.new(value.outputs[0], text.inputs[-1], handle_dynamic_sockets=True).to_socket.name for _ in range(2)]
+g.links.new(pick.outputs[0], menu.inputs["Menu"])
+g.links.new(chosen.outputs[0], pick.inputs[1])
+menus = [chosen.value, pick.inputs[2].default_value]
+menu.inputs["Menu"].default_value = "B"
+menu.enum_items["B"].name = "Second"
+menus += [menu.inputs["Menu"].default_value, menu.enum_items.remove(menu.enum_items[1]), menu.inputs["Menu"].default_value]
+turn = g.nodes.new("FunctionNodeInputRotation")
+turn.rotation_euler = (0, 0, 1)
+known = [turn.rotation_euler[:], isinstance(turn, bpy.types.FunctionNodeInputRotation), isinstance(menu, bpy.types.FunctionNodeInputRotation), [i.identifier for i in bpy.types.ShaderNodeMix.bl_rna.properties["factor_mode"].enum_items], turn.id_data == g, start.inputs[0].id_data == g]
+end.name = "End"
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/zone.blend")
+bpy.ops.wm.open_mainfile(filepath="/tmp/zone.blend")
+g = bpy.data.node_groups["G"]
+start, end, chosen_again = g.nodes["Repeat Input"], g.nodes["End"], g.nodes["Menu"]
+again = [chosen_again.value, start.paired_output == end, [(i.name, i.socket_type) for i in end.repeat_items], start.inputs["Item_1"].default_value]
+g.nodes.remove(end)
+again += [start.paired_output, [s.name for s in start.inputs]]
+result = [paired, said, made, menus, known, again]`);
+    expect(r).toEqual([
+      [null, true, true],
+      [
+        'RuntimeError: Error: The output node Repeat Output is already paired with Repeat Input',
+        'RuntimeError: Error: Cannot pair zone input node Repeat Input.001 with Closure Output because it does not have the same zone type',
+        'TypeError: GeometryNodeRepeatInput.pair_with_output(): error with argument 1, "output_node" -  Function.output_node expected a NodeInternal type, not NoneType',
+        "AttributeError: 'GeometryNodeCaptureAttribute' object has no attribute 'repeat_items'",
+        'RuntimeError: Error: Unable to create item with this socket type',
+        'RuntimeError: Error: Unable to locate item in node',
+        `TypeError: bpy_struct: item.attr = val: enum "C" not found in ('A', 'B')`,
+        'TypeError: bpy_struct: item.attr = val: enum "A" not found in ()',
+        'TypeError: bpy_struct: item.attr = val: enum "A" not found in ()'
+      ],
+      ['Value', true, null, false, 'v', 'w'],
+      ['A', 'A', 'Second', null, ''],
+      [[0, 0, 1], true, false, ['UNIFORM', 'NON_UNIFORM'], true, true],
+      ['A', true, [['Geometry', 'GEOMETRY'], ['Height', 'FLOAT']], 3, null, ['Iterations', '']]
+    ]);
+  });
+
   test('holes_fill closes each hole of up to so many sides, as the faces beside it run and look', () => {
     const r = run(`import bpy, bmesh
 bm = bmesh.new()

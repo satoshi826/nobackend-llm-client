@@ -1,7 +1,7 @@
 // The items a node holds of its own (capture_items, enum_items, repeat_items), and the nodes that begin a zone with the one that ends it
 import { missing } from '../rna';
-import { BpyError, ShaderNode, type NodeTree } from '../scene';
-import { ITEM_KINDS, ITEM_LISTS, itemKind, itemName, newItem, typesOf, type ItemKind, type NodeItem, type NodeItems } from '../node-items';
+import { BpyError, ShaderNode, type NodeTree, type SocketType } from '../scene';
+import { ITEM_KINDS, ITEM_LISTS, itemKind, itemName, linkedName, listFor, newItem, typesOf, type ItemKind, type NodeItem, type NodeItems } from '../node-items';
 import { ASSIGN, bool, enumOf, int, pyType, refOf, str } from '../values';
 import { itemOf, places, type Method, type Place, type Prop, type Props, type Struct } from './struct';
 
@@ -83,23 +83,34 @@ export const NodeItemStruct = {
   }
 } satisfies Struct<ShaderNode>;
 
+const activate = (o: ShaderNode, kind: ItemKind, i: number): void => {
+  if (kind.active) o.props.set(kind.active, i);
+};
+/** Adds an item at the end of a list of a node */
+function addItem(p: Place, o: ShaderNode, kind: ItemKind, list: NodeItems, type: string, wanted: string): void {
+  const item = newItem(kind, list.count.next, itemName(kind, list, wanted, undefined, type), type);
+  change(p, o, () => {
+    list.count.next++;
+    list.all.push(item);
+  });
+  activate(o, kind, list.all.length - 1);
+}
+/** The socket a link to the empty one of a node with items makes. Nothing: the node takes none of that type */
+export function linkedItem(p: Place, node: ShaderNode, side: 'inputs' | 'outputs', empty: SocketType, like: SocketType): string | undefined {
+  const owner = node.items ? node : node.pair;
+  const to = owner && listFor(owner.idname, owner !== node, side, empty.id, like.t);
+  const [kind, list] = to ? [itemKind(owner.idname, to.list), owner.items?.get(to.list)] : [];
+  if (!to || !kind || !list) return undefined;
+  const had = new Set(node.kind[side].map((s) => s.id));
+  addItem(p, owner, kind, list, to.type, linkedName(kind, list, like.n));
+  return node.kind[side].find((s) => !had.has(s.id))?.id;
+}
+
 /** The lists of items, each of the nodes that have it */
 export const itemLists: NonNullable<Struct<ShaderNode>['lists']> = Object.fromEntries(ITEM_LISTS.map((name, j) => [name, (o, p) => {
   const [kind, list] = [itemKind(o.idname, name), o.items?.get(name)];
   if (!kind || !list) return undefined;
   const fn = (op: string) => `${kind.of}.${op}()`;
-  const active = (i: number) => {
-    if (kind.active) o.props.set(kind.active, i);
-  };
-  const add = (type: string, wanted: string) => {
-    const item = newItem(kind, list.count.next, itemName(kind, list, wanted, undefined, type), type);
-    change(p, o, () => {
-      list.count.next++;
-      list.all.push(item);
-    });
-    active(list.all.length - 1);
-    return p.s.ref(o, 'NodeItem', list.all.length - 1, j);
-  };
   return places(p, list.all.length, o, 'NodeItem', {
     item: (i) => p.s.ref(o, 'NodeItem', i, j),
     ...(kind.apart !== undefined && { key: (i) => list.all[i]?.name ?? '' }),
@@ -116,7 +127,8 @@ export const itemLists: NonNullable<Struct<ShaderNode>['lists']> = Object.fromEn
         const n = args.length - 1;
         const name = n < 0 ? '' : a[n];
         if (typeof name !== 'string') throw new BpyError('TypeError', `${what(n)} Function.name expected a string type, not ${pyType(name)}`);
-        return add(type, name);
+        addItem(p, o, kind, list, type, name);
+        return p.s.ref(o, 'NodeItem', list.all.length - 1, j);
       },
       remove: (_a, raw) => {
         const i = itemOf(raw[0], 'NodeItem');
@@ -125,11 +137,13 @@ export const itemLists: NonNullable<Struct<ShaderNode>['lists']> = Object.fromEn
         if (!item) throw new BpyError('RuntimeError', 'Error: Unable to locate item in node');
         change(p, o, () => void list.all.splice(i, 1));
         const now = kind.active ? o.props.get(kind.active) : undefined;
-        if (typeof now === 'number' && i <= now) active(Math.max(0, now - 1));
+        if (typeof now === 'number') activate(o, kind, Math.max(0, Math.min(now, list.all.length - 1)));
+        // A menu whose choice is gone has none
+        if (o.idname === 'GeometryNodeMenuSwitch' && o.inputs.get('Menu') === item.name) o.inputs.set('Menu', '');
       },
       clear: () => {
         change(p, o, () => (list.all = []));
-        active(0);
+        activate(o, kind, 0);
       },
       move: (a) => {
         const [from, to] = [int(a[0], `${fn('move')}: from_index`), int(a[1], `${fn('move')}: to_index`)];
@@ -152,11 +166,12 @@ export const zones = {
     }
   } satisfies Props<ShaderNode>,
   methods: {
-    pair_with_output: (o, [v], _kw, p) => {
+    pair_with_output: (o, [given], kw, p) => {
       if (!o.end) throw missing(o.idname, 'pair_with_output');
       const fn = `${o.idname}.pair_with_output()`;
+      const v = given === undefined ? kw.output_node : given;
       if (v === undefined) throw new BpyError('TypeError', `${fn}: required parameter "output_node" not specified`);
-      if (!(v instanceof ShaderNode)) throw new BpyError('TypeError', `${fn}: error with argument 1, "output_node" -  Function.output_node expected a GeometryNode type, not ${pyType(v)}`);
+      if (!(v instanceof ShaderNode)) throw new BpyError('TypeError', `${fn}: error with argument 1, "output_node" -  Function.output_node expected a NodeInternal type, not ${pyType(v)}`);
       const tree = p.s.blend.trees().find((t) => t.nodes.includes(o));
       if (v.idname !== o.end || !tree?.nodes.includes(v)) throw new BpyError('RuntimeError', `Error: Cannot pair zone input node ${o.name} with ${v.name} because it does not have the same zone type`);
       const other = tree.nodes.find((n) => n !== o && n.pair === v);

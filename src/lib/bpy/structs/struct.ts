@@ -211,7 +211,8 @@ const idProps: Props<ID> = {
   name: { get: (o) => o.name, set: (o, v, p) => p.s.blend.rename(o, str(v, p.what)) },
   users: { get: (o, p) => p.s.blend.users(o) },
   use_fake_user: flag('useFakeUser'),
-  name_full: { get: (o) => o.name }
+  name_full: { get: (o) => o.name },
+  id_data: { get: (o, p) => p.s.id(o) }
 };
 const customProps: Record<string, Method<ID>> = {
   prop_get: (o, a) => {

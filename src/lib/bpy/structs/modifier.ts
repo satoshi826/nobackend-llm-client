@@ -2,7 +2,7 @@
 import { f32 } from '../math';
 import { hookMatrix, hookVertices, resetHook } from '../mod-hook';
 import { attributesOf, inputsOf, type SocketAttribute } from '../mod-nodes';
-import { menuOf } from '../menus';
+import { firstOr, menuOf } from '../menus';
 import { isSmoothByAngle, MODIFIER_RNA, MODIFIERS, NODES } from '../modifiers';
 import { missing, titled } from '../rna';
 import { BpyError, Collection, Curve, ID, Mesh, NodeGroup, numbered, Obj, Texture, unsupported, type GroupSocket, type Modifier } from '../scene';
@@ -21,6 +21,7 @@ export function modifierProps(type: string): Props<Modifier> {
   const props: Props<Modifier> = {
     name: { get: (o) => o.name, set: (o, v, p) => (o.name = numbered(str(v, p.what), (n) => p.s.blend.objects.some(({ modifiers }) => modifiers.includes(o) && modifiers.some((m) => m !== o && m.name === n)))) },
     type: { get: (o) => o.type },
+    id_data: { get: (o, p) => p.s.id(p.s.blend.objects.find(({ modifiers }) => modifiers.includes(o)) ?? null) },
     show_viewport: flag('showViewport'),
     show_render: flag('showRender'),
     use_apply_on_spline: flag('onSpline'),
@@ -207,7 +208,8 @@ export const nodesModifierStructs: Record<string, Struct<Modifier>> = {
           const s = socketAt(o, p.i);
           const v = inputsOf(o.settings).get(s.id) ?? s.d;
           if (v === undefined) throw missing(s.id, 'value');
-          return shownValue(s, v, p, menuAt(o, s));
+          const menu = menuAt(o, s);
+          return shownValue(s, s.t === 'MENU' ? firstOr(menu, v) : v, p, menu);
         },
         set: (o, v, p) => {
           const s = socketAt(o, p.i);

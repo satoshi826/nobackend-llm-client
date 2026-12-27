@@ -4,10 +4,10 @@ import { at, f32, f32v } from '../math';
 import { missing, titled } from '../rna';
 import { writeExr } from '../pictures/write-exr';
 import { BpyError, Collection, COLORSPACES, copyInto, ID, Image, leadsTo, linkedInput, Material, NODE_TYPES, NodeGroup, nodesOf, numbered, Obj, outputIn, ShaderNode, socketClass, unsupported, type GroupPanel, type GroupSocket, type NodeLink, type NodeTree, type RampStop, type SocketType, type SocketValue, toByte, type Surfaced, type Texture, type World } from '../scene';
-import { menuAt, menuOf, type Menu } from '../menus';
+import { firstOr, menuAt, menuOf, onward, startMenus, type Menu } from '../menus';
 import { textureAt } from '../texture';
-import { itemLists, NodeItemStruct, refit, zones } from './node-items';
-import { argument, ASSIGN, bool, decimal, enumOf, floats, fromBase64, int, mathValue, num, pointer, pyType, refOf, str, toBase64, vec3, type Ref } from '../values';
+import { itemLists, linkedItem, NodeItemStruct, refit, zones } from './node-items';
+import { argument, ASSIGN, bool, decimal, enumOf, floats, fromBase64, int, mathValue, num, pointer, pyType, refOf, sequence, str, toBase64, vec3, type Ref } from '../values';
 import { always, animationData, choice, color, datablock, fixed, flag, float, ids, integer, itemOf, nothing, objects, ofKind, onlyAs, places, text, movable, type List, type Place, type Prop, type Props, type Struct } from './struct';
 
 const TEXTURES = ['NONE', 'BLEND', 'CLOUDS', 'DISTORTED_NOISE', 'IMAGE', 'MAGIC', 'MARBLE', 'MUSGRAVE', 'NOISE', 'STUCCI', 'VORONOI', 'WOOD'];
@@ -40,6 +40,13 @@ const BY_NAME = new Set(['ShaderNodeMix', 'ShaderNodeMapRange']);
 const sockets = (p: Place, o: ShaderNode, list: SocketType[], j: number): List => ({ size: list.length, item: (i) => p.s.ref(o, 'NodeSocket', i, j), key: (i) => list[i]?.n ?? '', alias: (i) => (BY_NAME.has(o.idname) ? undefined : list[i]?.id), on: (i) => !!list[i] && o.isOn(list[i]) });
 /** What has the tree a node is in */
 const treeOf = (p: Place, n: ShaderNode): Material | World | NodeGroup | undefined => p.s.blend.trees().find((m) => m.nodes.includes(n));
+/** The tree a node is in, as Python has it: a group, or the one of a material or world */
+const treeData: Prop<ShaderNode> = {
+  get: (o, p) => {
+    const t = treeOf(p, o);
+    return t instanceof NodeGroup ? p.s.id(t) : t ? p.s.ref(t, 'NodeTree') : null;
+  }
+};
 const isLinked = (p: Place, n: ShaderNode, id: string, output: boolean): boolean => {
   const t = treeOf(p, n);
   return !!t && (output ? t.links.some((l) => l.from === n && l.fromSocket === id) : linkedInput(t, n, id));
@@ -68,6 +75,20 @@ export const shownValue = (k: SocketType, v: SocketValue, p: Place, menu?: Menu)
 /** A number kept between the least and the most a setting takes */
 const within = ({ min = -Infinity, max = Infinity }: { min?: number; max?: number }, v: number): number => Math.min(max, Math.max(min, v));
 
+/** A setting of a node with several numbers, or several of its choices */
+const several = (p: { t: string; items?: string[] }, n: number, v: unknown, what: string): unknown[] => {
+  if (p.t === 'enum') {
+    if (!Array.isArray(v)) throw new BpyError('TypeError', `${ASSIGN}, ${what.slice(ASSIGN.length + 1)} expected a set, not a ${pyType(v)}`);
+    const chosen = v.map((x) => enumOf(x, p.items ?? [], ASSIGN));
+    return (p.items ?? []).filter((x) => chosen.includes(x));
+  }
+  if (p.t !== 'int') return floats(v, n, ASSIGN);
+  return sequence(v, n, ASSIGN).map((x) => {
+    if (!Number.isInteger(x)) throw new BpyError('TypeError', `${ASSIGN} expected sequence items of type int, not ${pyType(x)}`);
+    return int(x, what);
+  });
+};
+
 /** The settings of every node type (shader-nodes.json): each node answers those of its own type */
 const nodeSettings: Props<ShaderNode> = Object.fromEntries(
   [...new Set(Object.values(NODE_TYPES).flatMap((k) => Object.keys(k?.props ?? {})))].map((k): [string, Prop<ShaderNode>] => [
@@ -76,14 +97,17 @@ const nodeSettings: Props<ShaderNode> = Object.fromEntries(
       get: (o, p) => {
         if (!o.props.has(k)) throw missing(o.idname, k);
         const v = o.props.get(k);
-        return v instanceof ID ? p.s.id(v) : typeof v === 'number' ? (o.kind.props[k]?.t === 'int' ? v : decimal(v)) : typeof v === 'string' || typeof v === 'boolean' ? v : null;
+        const t = o.kind.props[k]?.t;
+        if (Array.isArray(v)) return t === 'enum' ? v : p.bound(t === 'int' ? 'Array' : k === 'rotation_euler' ? 'Euler' : 'Floats', v.map(Number));
+        return v instanceof ID ? p.s.id(v) : typeof v === 'number' ? (t === 'int' ? v : decimal(v)) : typeof v === 'string' || typeof v === 'boolean' ? v : null;
       },
-      set: (o, v, { what }) => {
+      set: (o, v, place) => {
+        const { what } = place;
         const p = o.kind.props[k];
         if (!p) throw missing(o.idname, k);
         const before = o.kind.inputs;
         const kind = { image: Image, material: Material, object: Obj, collection: Collection }[p.t];
-        o.props.set(k, p.t === 'enum' ? enumOf(v, p.items ?? [], ASSIGN) : p.t === 'string' ? str(v, what) : kind ? pointer<ID>(v, kind, titled(p.t), what) : p.t === 'boolean' ? bool(v, what) : p.t === 'int' ? within(p, int(v, what)) : within(p, f32(num(v, what))));
+        o.props.set(k, Array.isArray(p.d) ? several(p, p.d.length, v, what) : p.t === 'enum' ? enumOf(v, o.idname === 'FunctionNodeInputMenu' ? [...(menuFor(place, o, { t: 'MENU', id: 'Menu' }, true)?.keys() ?? [])] : (p.items ?? []), ASSIGN) : p.t === 'string' ? str(v, what) : kind ? pointer<ID>(v, kind, titled(p.t), what) : p.t === 'boolean' ? bool(v, what) : p.t === 'int' ? within(p, int(v, what)) : within(p, f32(num(v, what))));
         // A setting that gives the node other sockets: those that are new start from their own values, as in Blender
         if (o.kind.forms) {
           for (const s of o.kind.inputs) if (!before.some((b) => b.id === s.id && b.t === s.t)) o.inputs.delete(s.id);
@@ -191,17 +215,18 @@ function takeOut(g: NodeGroup, x: GroupSocket | GroupPanel): void {
   g.panels = g.panels.filter((y) => !gone.has(y));
 }
 const NEW_SOCKET = (arg: string): string => `NodeTreeInterface.new_socket(): error with keyword argument "${arg}" - `;
-/** What every item of a group's interface has */
 /** The choices of a menu: of a node, or of what a group is given */
-const menuFor = (p: Place, n: ShaderNode, { t, id }: SocketType): Menu | undefined => {
+const menuFor = (p: Place, n: ShaderNode, { t, id }: Pick<SocketType, 't' | 'id'>, output = p.j === 1): Menu | undefined => {
   const tree = t === 'MENU' ? treeOf(p, n) : undefined;
-  return tree && menuAt(tree, n, id);
+  return tree && (output ? onward(tree, n, id) : menuAt(tree, n, id));
 };
 const menuIn = (p: Place, s: GroupSocket): Menu | undefined => {
   const group = s.t === 'MENU' ? groupOf(p, s) : undefined;
   return group && menuOf(group, s.id);
 };
+/** What every item of a group's interface has */
 const faceProps: Props<GroupSocket | GroupPanel> = {
+  id_data: { get: (x, p) => p.s.id(groupOf(p, x) ?? null) },
   index: { get: (x, p) => groupOf(p, x)?.items().indexOf(x) ?? -1 },
   position: { get: (x, p) => groupOf(p, x)?.itemsIn(x.panel).indexOf(x) ?? -1 },
   parent: { get: (x, p) => { const parent = groupOf(p, x)?.panels.find((y) => y.id === x.panel); return parent ? faceRef(p, parent) : null; } }
@@ -326,9 +351,13 @@ const treeLists: NonNullable<Struct<Material | World | NodeGroup>['lists']> = {
         const [source, target] = [from.node.kind.outputs[from.i], to.node.kind.inputs[to.i]];
         if (!source || !target) throw new BpyError('RuntimeError', 'Error: Same input/output direction of sockets');
         const link: NodeLink = { from: from.node, fromSocket: source.id, to: to.node, toSocket: target.id };
-        if (args[3] === true && o instanceof NodeGroup) {
-          if (source.t === 'CUSTOM' && target.t !== 'CUSTOM') link.fromSocket = extended(p, o, target, false, to.node.inputs.get(target.id));
-          else if (target.t === 'CUSTOM' && source.t !== 'CUSTOM') link.toSocket = extended(p, o, source, true);
+        if (args[3] === true && (source.t === 'CUSTOM') !== (target.t === 'CUSTOM')) {
+          const [node, side, empty, like] = source.t === 'CUSTOM' ? [from.node, 'outputs' as const, source, target] : [to.node, 'inputs' as const, target, source];
+          let id: string | undefined = empty.id;
+          if (node.items || node.pair) id = linkedItem(p, node, side, empty, like);
+          else if (o instanceof NodeGroup && node.idname.startsWith('NodeGroup')) id = extended(p, o, like, side === 'inputs', side === 'outputs' ? to.node.inputs.get(target.id) : undefined);
+          if (id === undefined) return null;
+          link[side === 'outputs' ? 'fromSocket' : 'toSocket'] = id;
         }
         // An input takes one link, unless it is one for many: a new one replaces it
         o.links = [...o.links.filter((l) => !(l.to === link.to && l.toSocket === link.toSocket && (!target.many || (l.from === link.from && l.fromSocket === link.fromSocket)))), link];
@@ -337,6 +366,7 @@ const treeLists: NonNullable<Struct<Material | World | NodeGroup>['lists']> = {
           // One with nothing before it is what comes after it
           else if (link.from.idname === 'NodeReroute' && target.t !== 'CUSTOM' && !o.links.some((l) => l.to === link.from)) link.from.carry(target);
         }
+        if (source.t === 'MENU' || target.t === 'MENU') startMenus(o);
         return ref(link);
       },
       remove: (a) => {
@@ -392,6 +422,7 @@ export const materialStructs = {
   }),
 
   NodeTreeInterface: {
+    props: { id_data: { get: (o, p) => p.s.id(o) } },
     methods: {
       new_socket: (o, a, kw, p) => {
         const asked = a[0] ?? kw.name;
@@ -607,6 +638,7 @@ export const materialStructs = {
           else o.fit();
         }
       },
+      id_data: treeData,
       ...zones.props,
       ...nodeSettings,
       // Of a tree's outputs of a type one is in use: the first, until another is made active
@@ -652,13 +684,15 @@ export const materialStructs = {
       is_linked: { get: (o, p) => isLinked(p, o, socket(o, p)?.id ?? '', p.j === 1) },
       type: { get: (o, p) => socket(o, p)?.t ?? '' },
       node: { get: (o, p) => p.s.ref(o, 'ShaderNode') },
+      id_data: treeData,
       default_value: {
         get: (o, p) => {
           const k = socket(o, p);
           if (k?.d === undefined) throw missing(socketType(k), p.name);
           const v = p.j === 1 ? o.outputValue(k.id) : o.inputs.get(k.id);
           if (v === undefined) throw missing(socketType(k), p.name);
-          return shownValue(k, v, p, menuFor(p, o, k));
+          const menu = menuFor(p, o, k);
+          return shownValue(k, p.j === 1 && k.t === 'MENU' ? firstOr(menu, v) : v, p, menu);
         },
         set: (o, v, p) => {
           const k = socket(o, p);
@@ -673,11 +707,12 @@ export const materialStructs = {
 
   NodeLink: {
     props: {
+      id_data: { get: (o, p) => treeData.get(o.to, p) },
       from_node: { get: (o, p) => p.s.ref(o.from, 'ShaderNode') },
       to_node: { get: (o, p) => p.s.ref(o.to, 'ShaderNode') },
       from_socket: { get: (o, p) => p.s.ref(o.from, 'NodeSocket', o.from.kind.outputs.findIndex((x) => x.id === o.fromSocket), 1) },
       to_socket: { get: (o, p) => p.s.ref(o.to, 'NodeSocket', o.to.kind.inputs.findIndex((x) => x.id === o.toSocket), 0) },
-      is_valid: always(true),
+      is_valid: { get: (o) => ![o.fromSocket, o.toSocket].some((id) => id.startsWith('__extend__')) },
       is_muted: { get: (o) => o.mute === true, set: (o, v, p) => (o.mute = bool(v, p.what, p.float)) }
     }
   } satisfies Struct<NodeLink>,

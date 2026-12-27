@@ -157,6 +157,12 @@ def lumps(name, make, spread, seed):
     ob.name = name
     for v in ob.data.vertices:
         v.co = [x + chance.uniform(0, spread) for x in v.co]
+    # Blender gives the faces of a sphere another order each time it runs, and which is the first is asked here
+    faces = [list(p.vertices) for p in ob.data.polygons]
+    firsts = [f.index(min(f)) for f in faces]
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([list(v.co) for v in ob.data.vertices], [], sorted(f[i:] + f[:i] for f, i in zip(faces, firsts)))
+    ob.data = me
     return ob
 
 

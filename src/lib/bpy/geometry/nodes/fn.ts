@@ -3,9 +3,9 @@ import { at, axisAngleToQuat, cross, dot, eulerToQuat, f32, identity, matToEuler
 import { unsupported } from '../../scene';
 import { constant, convert, each, Field, flag, ID, type Get } from '../field';
 import { hash2, hash3, unit } from '../hash';
-import { Thing, type NodeCall, type NodeFn, type Out, type Value } from '../node';
+import type { NodeCall, NodeFn, Out, Value } from '../node';
 import { matRotation, rounded } from '../ops';
-import { Geo } from '../set';
+import { kindOf, socketValue } from '../socket';
 import { dataKind } from './input';
 import { SHARED_NODES } from './shared';
 import { blank } from './util';
@@ -109,7 +109,8 @@ const AXES: Record<string, Vec3 | undefined> = { X: [1, 0, 0], Y: [0, 1, 0], Z: 
 
 const THINGS = ['STRING', 'MATERIAL', 'OBJECT', 'COLLECTION', 'IMAGE'];
 const isFieldType = (type: string): boolean => type !== 'GEOMETRY' && !THINGS.includes(type);
-const nothing = (type: string): Value => (type === 'GEOMETRY' ? new Geo() : THINGS.includes(type) ? new Thing(null) : constant(dataKind(type), type === 'MATRIX' ? identity() : blank(dataKind(type), 1)));
+/** What a socket of a type gives when nothing is chosen: no geometry, no object, zeros */
+export const nothing = (type: string): Value => (kindOf(type) || type === 'FLOAT' ? constant(dataKind(type), type === 'MATRIX' ? identity() : blank(dataKind(type), 1)) : socketValue(type, undefined));
 /** One of several inputs: whole when the number that picks it is one value, element by element when it is a
  * field. A number past the ends gives nothing: zeros, no geometry */
 function switched(c: NodeCall, which: Field, options: string[], type: string): Out {

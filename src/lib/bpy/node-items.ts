@@ -90,6 +90,23 @@ export function itemName(kind: ItemKind, { all }: NodeItems, wanted: string, ite
   }
 }
 
+/** The list a link to an empty socket of a node adds an item to, and the type of that item, by the type of what is linked: the first that takes it. there: the node is the one a zone begins with */
+export function listFor(idname: string, there: boolean, side: (typeof SIDES)[number], empty: string, t: string): { list: string; type: string } | undefined {
+  for (const [list, kind] of Object.entries(HOLDERS[idname]?.lists ?? {})) {
+    if (!kind || (there ? kind.there : kind)?.[side]?.before !== empty) continue;
+    const type = kind.type === undefined ? '' : [...typesOf(kind).keys()].find((k) => TYPES[k]?.is.t === t);
+    if (type !== undefined) return { list, type };
+  }
+  return undefined;
+}
+/** The name of an item a link adds: a formula calls it by a letter, the first of the name or the next one that is free */
+export function linkedName({ plain, props }: ItemKind, { all }: NodeItems, name: string): string {
+  if (!plain || props?.structure_type) return name;
+  let at = name.toLowerCase().charCodeAt(0);
+  while (all.some((x) => x.name === String.fromCharCode(at))) at++;
+  return String.fromCharCode(at);
+}
+
 /** The sockets of a node with those of its items. base: the ones of its type, where those of a new node's items say what the others are, if their type does not. there: it is the one a zone begins with */
 export function withItems(base: Sockets, idname: string, items: ReadonlyMap<string, NodeItems>, there: boolean): Sockets {
   const lists = Object.entries(HOLDERS[idname]?.lists ?? {}).flatMap(([name, kind]) => {

@@ -27,7 +27,7 @@ def sides(n):
 
 
 def told(s):
-    return {"n": s.name, "id": s.identifier, "t": s.type, **({"c": "NodeSocketVirtual"} if s.type == "CUSTOM" else {}), **({"d": plain(s.default_value)} if hasattr(s, "default_value") and s.type != "MENU" else {}), **({} if s.enabled else {"off": True})}
+    return {"n": s.name, "id": s.identifier, "t": s.type, **({"c": "NodeSocketVirtual"} if s.type == "CUSTOM" else {}), **({"d": plain(s.default_value)} if hasattr(s, "default_value") else {}), **({} if s.enabled else {"off": True})}
 
 
 def added(items, *args):

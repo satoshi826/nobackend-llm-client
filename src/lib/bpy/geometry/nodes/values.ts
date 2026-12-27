@@ -4,6 +4,7 @@ import { unsupported } from '../../scene';
 import { each, flag, type Field, type Get } from '../field';
 import type { NodeCall, NodeFn } from '../node';
 import type { Kind } from '../set';
+import { nothing } from './fn';
 
 const vec = (get: Get, j: number): Vec3 => [get(j, 0), get(j, 1), get(j, 2)];
 const mat = (get: Get, j: number): Mat4 => Array.from({ length: 16 }, (_, k) => get(j, k));
@@ -117,8 +118,8 @@ export const VALUE_NODES: Record<string, NodeFn> = {
   GeometryNodeMenuSwitch: (c) => {
     const items = c.node.kind.inputs.filter((s) => s.id !== 'Menu' && s.id !== '__extend__');
     const name = c.text('Menu');
-    const now = items.find((s) => s.n === name) ?? (name ? undefined : items[0]);
-    if (!now) throw unsupported(`The geometry node "${c.node.name}" with the menu "${name}", which none of its items has`, `Use one of ${items.map((s) => s.n).join(', ')}.`);
-    return { Output: () => c.raw(now.id), ...Object.fromEntries(items.map((s) => [s.id, flag(s === now)])) };
+    const now = items.find((s) => s.n === name);
+    if (!now && name) throw unsupported(`The geometry node "${c.node.name}" with the menu "${name}", which none of its items has`, `Use one of ${items.map((s) => s.n).join(', ')}.`);
+    return { Output: () => (now ? c.raw(now.id) : nothing(c.prop('data_type'))), ...Object.fromEntries(items.map((s) => [s.id, flag(s === now)])) };
   }
 };

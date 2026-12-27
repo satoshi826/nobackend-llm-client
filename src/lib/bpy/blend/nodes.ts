@@ -1,6 +1,6 @@
 // The trees of nodes that materials, worlds and lights have, and the groups of shader and geometry nodes
 import { writeAnimation } from './action';
-import { menuAt, menuOf, nameIn, holderOf, ID, Image, itemKind, Material, newItem, NODE_TYPES, NodeGroup, nodesOf, ShaderNode, socketClass, World, type GroupSocket, type NodeItems, type NodeLink, type NodeTree, type Sockets, type SocketType, type SocketValue, typesOf } from './core';
+import { menuAt, menuOf, nameIn, onward, holderOf, ID, Image, itemKind, Material, newItem, NODE_TYPES, NodeGroup, nodesOf, ShaderNode, socketClass, World, type GroupSocket, type NodeItems, type NodeLink, type NodeTree, type Sockets, type SocketType, type SocketValue, typesOf } from './core';
 import { isFields, type Fields, type Rec } from './rec';
 import { getProps, nodeKind, rnaPlaces, setProps, socketKind, socketType } from './tables';
 import type { BlendWriter } from './writer';
@@ -12,6 +12,8 @@ const NODE = { selected: 1, hidden: 8, active: 16, muted: 512, activeTexture: 16
 const EXTEND = '__extend__';
 /** A menu that has chosen nothing, or gives what is chosen elsewhere */
 const NO_CHOICE = -1;
+/** The node whose setting is the choice of a menu elsewhere */
+const INPUT_MENU = 'FunctionNodeInputMenu';
 /** The largest number a float holds */
 const WIDEST = (2 - 2 ** -23) * 2 ** 127;
 /** An ID in another, as a material's tree is */
@@ -128,6 +130,7 @@ function treeOf(w: BlendWriter, tree: NodeTree, where: string, left: Set<string>
       parent: n.parent && number.has(n.parent) ? w.of(n.parent) : 0n, id: id instanceof ID ? w.of(id) : 0n
     });
     if (kind) setProps(storage ? [rec, storage] : [rec], kind.places, n.props, w.of, (s) => w.raw(s));
+    if (n.idname === INPUT_MENU) storage?.set({ value: onward(tree, n)?.get(String(n.props.get('value'))) ?? NO_CHOICE });
     if (n.ramp && storage) {
       storage.set({ tot: n.ramp.stops.length, data: n.ramp.stops.map(({ position, color: [r, g, b, a] }) => ({ r, g, b, a, pos: position })) });
       setProps([storage], rnaPlaces('ColorRamp'), [['interpolation', n.ramp.interpolation], ['color_mode', n.ramp.colorMode]]);
@@ -238,6 +241,7 @@ export function readTree(tree: Rec, { idOf, left, unknown }: Reading, group?: No
     const kind = nodeKind(idname);
     const storage = r.to('storage');
     if (kind) for (const [k, v] of getProps(storage ? [r, storage] : [r], kind.places, (x, field) => idOf(x.id(field)))) if (n.props.has(k) && v !== undefined) n.props.set(k, v);
+    if (idname === INPUT_MENU && storage) n.props.set('value', storage.num('value'));
     if (id instanceof Image) n.props.set('image', id);
     if (id instanceof NodeGroup) n.props.set('node_tree', id);
     if (n.ramp && storage) {
@@ -302,9 +306,12 @@ const sameSockets = (a: Sockets, b: Sockets): boolean => {
 
 /** Gives the menus in a tree the names of their choices, once all trees are read: a menu of a group leads into it */
 export function nameMenus(tree: NodeTree): void {
-  for (const n of tree.nodes) for (const s of n.kind.inputs) {
-    const name = s.t === 'MENU' ? nameIn(menuAt(tree, n, s.id), n.inputs.get(s.id)) : undefined;
-    if (name !== undefined) n.inputs.set(s.id, name);
+  for (const n of tree.nodes) {
+    for (const s of n.kind.inputs) {
+      const name = s.t === 'MENU' ? nameIn(menuAt(tree, n, s.id), n.inputs.get(s.id)) : undefined;
+      if (name !== undefined) n.inputs.set(s.id, name);
+    }
+    if (n.idname === INPUT_MENU) n.props.set('value', nameIn(onward(tree, n), n.props.get('value')) ?? '');
   }
   if (tree instanceof NodeGroup) for (const s of tree.inputs) {
     const name = s.t === 'MENU' ? nameIn(menuOf(tree, s.id), s.d) : undefined;

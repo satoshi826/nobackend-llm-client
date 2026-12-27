@@ -33,9 +33,7 @@ def plain(v):
 def socket(s):
     out = {"n": s.name, "id": s.identifier, "t": s.type}
     if hasattr(s, "default_value"):
-        d = plain(s.default_value)
-        if d is not None:
-            out["d"] = d
+        out["d"] = plain(s.default_value)
     if not s.enabled:
         out["off"] = True
     if getattr(s, "is_multi_input", False):

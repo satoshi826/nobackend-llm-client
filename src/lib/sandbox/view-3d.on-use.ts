@@ -57,6 +57,7 @@ export function parseViewSaid(raw: unknown): ViewSaid | undefined {
 }
 
 const VIEW_FILE = 'view-3d.js';
+const JOINED_FILE = 'joined.js';
 const OVER_FILE = 'view-3d-over';
 const ENGINE_FILE = 'gltf-transform.js';
 const TRACER_FILE = 'pathtracer.js';
@@ -72,8 +73,8 @@ const siteFiles = (model: ModelFiles, own: Record<string, string>) => ({ ...mode
 
 /** The user's view of a model, to turn, which `tell` tells how to show it: the page and its files, for SandboxFrame */
 export async function orbitPage(model: ModelFiles, look: OrbitLook, sunInFile: boolean, on: Required<Pick<SandboxPage, 'tell' | 'hear'>>): Promise<{ html: string; page: SandboxPage }> {
-  const view = await view3dSource();
-  return { html: pageHtml({ mode: 'orbit', model: model.path, ...look, sunInFile }), page: { path: 'index.html', files: siteFiles(model, { [VIEW_FILE]: view }), ...on } };
+  const [view, { default: joined }] = await Promise.all([view3dSource(), import('../../../sandbox/joined.js?raw')]);
+  return { html: pageHtml({ mode: 'orbit', model: model.path, ...look, sunInFile }), page: { path: 'index.html', files: siteFiles(model, { [VIEW_FILE]: view, [JOINED_FILE]: joined }), ...on } };
 }
 
 /**

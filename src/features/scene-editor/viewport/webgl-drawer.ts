@@ -1,6 +1,7 @@
 // The preview drawn by three.js's WebGLRenderer: image-based light from the environment, the sun as a directional
 // light with a shadow, tone mapping and exposure as the final picture has them. Light enough for a software GPU.
-import { ACESFilmicToneMapping, AgXToneMapping, Box3, Color, DirectionalLight, Mesh, NeutralToneMapping, PCFShadowMap, Scene, Vector3, type WebGLRenderer } from 'three';
+import { ACESFilmicToneMapping, AgXToneMapping, Box3, Color, DirectionalLight, InstancedMesh, Mesh, NeutralToneMapping, PCFShadowMap, Scene, Vector3, type WebGLRenderer } from 'three';
+import { JOINED } from '../../../../sandbox/joined.js';
 import type { ToneMapping } from '../../../lib/scene/model';
 import { previewLook, type PreviewLook } from '../../../lib/scene/preview-look';
 import type { PreviewDrawer, PreviewFrame } from './drawer';
@@ -14,6 +15,8 @@ export class WebglDrawer implements PreviewDrawer {
   private readonly scene = new Scene();
   private readonly sun = new DirectionalLight();
   private readonly shadowBox = new Box3();
+  /** The version of the objects the shadow's box is of */
+  private fitted = -1;
 
   constructor() {
     this.renderer = takeRenderer('picture');
@@ -32,7 +35,7 @@ export class WebglDrawer implements PreviewDrawer {
     this.renderer.setSize(width, height, false);
   }
 
-  draw({ models, state, look, camera }: PreviewFrame): void {
+  draw({ models, version, state, look, camera }: PreviewFrame): void {
     if (models.parent !== this.scene) this.scene.add(models);
     const { renderer, scene, sun } = this;
     const p = previewLook(state);
@@ -48,21 +51,30 @@ export class WebglDrawer implements PreviewDrawer {
       scene.backgroundRotation.set(0, p.environmentRotation, 0);
     }
     sun.visible = p.sun !== null;
-    if (p.sun) this.placeSun(models, p.sun);
+    if (p.sun) {
+      if (version !== this.fitted) this.fitShadow(models);
+      this.fitted = version;
+      this.placeSun(p.sun);
+    }
     renderer.render(scene, camera);
   }
 
-  /** The sun's light, its shadow's box fitted to the objects (drawn only when something changed, so fitted each time) */
-  private placeSun(models: PreviewFrame['models'], light: NonNullable<PreviewLook['sun']>): void {
-    const { sun } = this;
-    sun.color.setRGB(...light.color);
-    sun.intensity = light.intensity;
+  /** The shadow's box fitted to the objects: once for each version of them, as measuring thousands takes long */
+  private fitShadow(models: PreviewFrame['models']): void {
     this.shadowBox.makeEmpty();
     models.traverseVisible((o) => {
       if (!(o instanceof Mesh)) return;
       o.castShadow = o.receiveShadow = true;
-      this.shadowBox.expandByObject(o);
+      // What draws many at once is looser about them than they are themselves
+      if (!(o instanceof InstancedMesh && o.layers.isEnabled(JOINED))) this.shadowBox.expandByObject(o);
     });
+  }
+
+  /** The sun's light, its shadow over the objects */
+  private placeSun(light: NonNullable<PreviewLook['sun']>): void {
+    const { sun } = this;
+    sun.color.setRGB(...light.color);
+    sun.intensity = light.intensity;
     const centre = this.shadowBox.isEmpty() ? new Vector3() : this.shadowBox.getCenter(new Vector3());
     const radius = this.shadowBox.isEmpty() ? 1 : Math.max(this.shadowBox.getSize(new Vector3()).length() / 2, 0.01);
     const d = light.direction;

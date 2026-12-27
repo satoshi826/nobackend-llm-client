@@ -6,7 +6,7 @@ import { settleMesh } from '../edit';
 import { add, at, f32, f32v, invert, mul, normalize, scale, transformPoint, type Vec3 } from '../math';
 import { MeshData, type VertexGroup } from '../mesh';
 import { metaMesh } from '../metaball';
-import { evaluatedMesh, newModifier, removeModifiers } from '../modifiers';
+import { evaluatedCurve, evaluatedMesh, newModifier, removeModifiers } from '../modifiers';
 import { Armature, BpyError, Collection, copyInto, Curve, cut, dataType, EMPTY_TYPES, ID_TYPES, INSTANCE_TYPES, isObjectData, isSurfaced, Material, Mesh, MetaBall, numbered, Obj, typeWith, unsupported, type Blend, type Modifier, type Surfaced } from '../scene';
 import { addShape, removeShape } from '../shapes';
 import { parentPlace, posedAt } from '../stands';
@@ -25,13 +25,16 @@ export const checkDepsgraph = (s: Session, v: unknown): void => {
 };
 /** The object as the depsgraph evaluates it: a copy, outside bpy.data, whose mesh has the modifiers applied */
 const evaluated = (o: Obj): Obj => {
-  if (originals.has(o) || !(o.data instanceof Mesh || o.data instanceof MetaBall)) return o;
-  const copy = (data: Mesh | MetaBall): Obj => {
+  // A curve or text with geometry nodes too: the mesh made of the copy has them worked out
+  const noded = o.data instanceof Curve && o.modifiers.length > 0;
+  if (originals.has(o) || !(o.data instanceof Mesh || o.data instanceof MetaBall || noded)) return o;
+  const copy = (data: Mesh | MetaBall | Curve): Obj => {
     const e = Object.assign(copyInto(o, new Obj(null)), { name: o.name, data, modifiers: [] });
     originals.set(e, o);
     return e;
   };
-  if (o.data instanceof MetaBall) return copy(o.data);
+  if (o.data instanceof MetaBall || o.data instanceof Curve) return copy(o.data);
+  if (!(o.data instanceof Mesh)) return o;
   const me = new Mesh();
   me.name = o.data.name;
   me.data = evaluatedMesh(o, o.data);
@@ -42,7 +45,7 @@ const evaluated = (o: Obj): Obj => {
 /** Gives a mesh another's geometry and materials: what a mesh made from an object has of it. Only an evaluated metaball has a surface */
 export function fillMesh(b: Blend, o: Obj, to: Mesh): Mesh {
   const from = surfaceOf(o);
-  to.data = from instanceof Mesh ? from.data.copy() : from instanceof Curve ? curveToMesh(from) : originals.has(o) ? metaMesh(originals.get(o) ?? o, b) : new MeshData();
+  to.data = from instanceof Mesh ? from.data.copy() : from instanceof Curve ? (originals.has(o) ? evaluatedCurve(originals.get(o) ?? o, from) : curveToMesh(from)) : originals.has(o) ? metaMesh(originals.get(o) ?? o, b) : new MeshData();
   to.materials = [...from.materials];
   return to;
 }
@@ -59,7 +62,7 @@ function setSlot(o: Obj, data: Surfaced, i: number, m: Material | null): void {
 }
 
 /** The mesh an object shows, when it shows one: with its modifiers, or of its curve or metaballs */
-export const shownMesh = (b: Blend, o: Obj): MeshData | undefined => (o.data instanceof Mesh ? evaluatedMesh(o, o.data) : o.data instanceof Curve ? curveToMesh(o.data) : o.data instanceof MetaBall ? metaMesh(originals.get(o) ?? o, b) : undefined);
+export const shownMesh = (b: Blend, o: Obj): MeshData | undefined => (o.data instanceof Mesh ? evaluatedMesh(o, o.data) : o.data instanceof Curve ? evaluatedCurve(o, o.data) : o.data instanceof MetaBall ? metaMesh(originals.get(o) ?? o, b) : undefined);
 
 /** The object's least and greatest corner in its own axes, before scale */
 function bounds(b: Blend, o: Obj): [Vec3, Vec3] {
@@ -328,7 +331,8 @@ export const objectStructs = {
         const ref = (m: Modifier) => p.s.ref(m, modifierClass(m.type));
         return objects(o.modifiers, ref, (m) => m.name, {
           new: (a) => {
-            if (!(o.data instanceof Mesh)) throw unsupported(`Modifiers on a ${o.type} object`, isSurfaced(o.data) ? "Convert it to a mesh first: bpy.ops.object.convert(target='MESH')." : 'Add modifiers to mesh objects.');
+            // A curve or a text takes geometry nodes, and no other modifier
+            if (!(o.data instanceof Mesh) && !(o.data instanceof Curve && a[1] === 'NODES')) throw unsupported(`Modifiers on a ${o.type} object`, isSurfaced(o.data) ? "Convert it to a mesh first: bpy.ops.object.convert(target='MESH'). A curve or a text takes a 'NODES' modifier as it is." : 'Add modifiers to mesh objects.');
             return ref(newModifier(o, str(a[0], 'name'), str(a[1], 'type')));
           },
           remove: (a) => {

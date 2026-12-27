@@ -2,14 +2,13 @@
 import type { Session } from '../api';
 import { hang, skinTo } from '../armature';
 import { moveBone, newBone } from '../bones';
-import { curveToMesh } from '../curve-mesh';
 import { at, det3, f32, f32v, identity, invert, mul, scaling, translation, type Mat4, type Vec3 } from '../math';
 import { shownBy } from '../instances';
 import { MeshData } from '../mesh';
 import { transformLattice } from '../lattice';
 import { transformMeta } from '../metaball';
 import { switchMode } from '../mode';
-import { addModifier, applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, newModifier, removeModifiers, NODES, isSmoothByAngle } from '../modifiers';
+import { addModifier, applyModifier, evalContext, evaluatedCurve, evaluatedMesh, MODIFIER_NAMES, newModifier, removeModifiers, NODES, isSmoothByAngle } from '../modifiers';
 import { rotationOf } from '../placed';
 import { titled } from '../rna';
 import { Armature, BpyError, Camera, copyInto, Curve, dataType, EMPTY_TYPES, Lattice, Light, Mesh, MetaBall, Obj, ShaderNode, TextCurve, unsupported } from '../scene';
@@ -212,7 +211,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
   'node.new_geometry_nodes_modifier': (s, a) => {
     a.done();
     const o = s.blend.viewLayer.active;
-    if (!o || !(o.data instanceof Mesh)) throw pollFailed('node.new_geometry_nodes_modifier');
+    if (!o || !(o.data instanceof Mesh || o.data instanceof Curve)) throw pollFailed('node.new_geometry_nodes_modifier');
     // A group that passes the geometry on, as Blender's window starts one
     const g = Object.assign(s.blend.newNodeGroup('Geometry Nodes'), { idname: 'GeometryNodeTree', isModifier: true, next: 2 });
     g.sockets = [{ n: 'Geometry', id: 'Socket_1', t: 'GEOMETRY', out: true, props: new Map() }, { n: 'Geometry', id: 'Socket_0', t: 'GEOMETRY', out: false, props: new Map() }];
@@ -303,7 +302,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
       if (!(o.data instanceof Curve)) continue;
       // The curve's mesh becomes the object's data, under the curve's name; the curve stays in bpy.data
       const me = s.blend.newMesh(o.data.name);
-      me.data = curveToMesh(o.data);
+      me.data = evaluatedCurve(o, o.data);
       me.data.deselect();
       me.materials = [...o.data.materials];
       o.data = me;

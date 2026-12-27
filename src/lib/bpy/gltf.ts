@@ -15,7 +15,7 @@ import { spots, spotted } from './instances';
 import type { MeshData } from './mesh';
 import { metaMesh } from './metaball';
 import { instancedBeside, type Instanced } from './mod-nodes';
-import { evaluatedMesh, materialSlots } from './modifiers';
+import { evaluatedCurve, evaluatedMesh, materialSlots } from './modifiers';
 import { triangulate } from './polyfill';
 import { Rows } from './rows';
 import { Armature, BpyError, Camera, copyInto, Curve, ID, Light, Material, Mesh, MetaBall, Obj, type Blend, type Image } from './scene';
@@ -358,8 +358,11 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     if (o.data instanceof Curve || (o.data instanceof MetaBall && opt.metaballs)) {
       const { data } = o;
       const mi = once(o, () => {
-        const slots = Array.from({ length: Math.max(o.slotCount, 0) }, (_, i) => o.slotMaterialAt(i));
-        const prims = primitives(data instanceof Curve ? curveToMesh(data) : metaMesh(o, blend), slots, opt, w, material);
+        // The geometry nodes of a curve or text object come with its modifiers, as a mesh's do
+        const made = data instanceof Curve ? (opt.applyModifiers ? evaluatedCurve(o, data) : curveToMesh(data)) : metaMesh(o, blend);
+        const beside = instancedBeside(made);
+        if (beside) instanced.set(o, beside);
+        const prims = primitives(made, materialSlots(o, made), opt, w, material);
         return prims.length ? meshes.push({ name: data.name, primitives: prims }) - 1 : -1;
       });
       if (mi >= 0) node.mesh = mi;

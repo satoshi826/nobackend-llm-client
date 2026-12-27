@@ -7,7 +7,6 @@ import { Thing, type NodeCall, type Out, type Value } from './node';
 import { constant, convert, Field } from './field';
 import { NODES } from './nodes/index';
 import { changed, store } from './nodes/util';
-import { realized } from './ops';
 import { domainsOf, Geo, WIDTH, type InstanceRef, type Kind } from './set';
 import { shownBy } from './shown';
 import type { Env } from './tree';
@@ -139,9 +138,15 @@ const groupNode = (c: Call): Record<string, Out> => {
 class Call implements NodeCall {
   readonly run: Run;
   readonly node: ShaderNode;
-  constructor(run: Run, node: ShaderNode) {
+  /** Geometry inputs given in place of what is linked: one of the things its instances show */
+  private readonly held: Map<string, Geo>;
+  constructor(run: Run, node: ShaderNode, held = new Map<string, Geo>()) {
     this.run = run;
     this.node = node;
+    this.held = held;
+  }
+  given(id: string, g: Geo): NodeCall {
+    return new Call(this.run, this.node, new Map([...this.held, [id, g]]));
   }
   get env(): Env {
     return this.run.root.env;
@@ -172,7 +177,7 @@ class Call implements NodeCall {
     return this.run.input(this.node, this.socket(id));
   }
   geo(id: string): Geo {
-    const v = this.raw(id);
+    const v = this.held.get(id) ?? this.raw(id);
     return v instanceof Geo ? v : new Geo();
   }
   /** Every geometry linked to an input that takes several, the first linked last, as Blender joins them */
@@ -245,5 +250,3 @@ export function evaluateTree(tree: NodeGroup, geometry: Geo, values: Map<string,
   });
 }
 
-/** A geometry with everything made real: what an export without instances takes */
-export const realizedIn = (g: Geo, env: Env): Geo => realized(g, (ref) => shownBy(env, ref));

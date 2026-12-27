@@ -4,6 +4,7 @@
 // the three.js graph (no drawing needed), so it works over any drawer.
 import { Box3, Box3Helper, BufferGeometry, Color, GridHelper, Group, LineBasicMaterial, LineDashedMaterial, LineSegments, Material, Mesh, MeshBasicMaterial, MOUSE, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, type Object3D, type WebGLRenderer } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { JOINED } from '../../../../sandbox/joined.js';
 import type { CameraState, Vec3 } from '../../../lib/scene/model';
 import type { ToolDrag, ToolView, ViewPointer } from '../core/editor';
 import { Bones, type Bone } from './bones';
@@ -41,6 +42,8 @@ export class Overlay {
   private readonly orbit: OrbitControls;
   private readonly boxes: Box3Helper[] = [];
   private held: readonly Object3D[] = [];
+  /** Whether the boxes are of the held objects as they are now: one of thousands of parts takes long to measure */
+  private measured = false;
   private grid: GridHelper | null = null;
   private gridCell = 0;
   private models: Scene | null = null;
@@ -174,9 +177,10 @@ export class Overlay {
     this.applying = false;
   }
 
-  /** The objects to pick from; the grid fitted to their size */
+  /** The objects to pick from, given again when they change; the grid fitted to their size */
   setModels(models: Scene, radius: number): void {
     this.models = models;
+    this.measured = false;
     // Cells of a power of ten, about a twentieth of the scene, so a ring and a room both get a grid to read
     const cell = 10 ** Math.floor(Math.log10(Math.max(radius, 1e-3) / 5));
     if (cell === this.gridCell) return;
@@ -200,6 +204,8 @@ export class Overlay {
 
   /** The selected objects, each drawn with its box */
   showSelection(objects: readonly Object3D[]): void {
+    // Told again as the view turns too
+    if (objects.length !== this.held.length || objects.some((o, i) => o !== this.held[i])) this.measured = false;
     this.held = objects;
     while (this.boxes.length < objects.length) {
       const box = new Box3Helper(new Box3(), token('--accent', '#cbd5e1'));
@@ -247,7 +253,7 @@ export class Overlay {
     this.shot.geometry.setFromPoints(lines);
   }
 
-  draw(): void {
+  private measure(): void {
     this.boxes.forEach((b, i) => {
       const o = this.held[i];
       // A mesh's own box is of every morph target at once: one that has them is measured as it is shaped now
@@ -255,6 +261,11 @@ export class Overlay {
       // What has no size (a lamp, a camera) has no box
       b.visible = !!o && !b.box.isEmpty();
     });
+    this.measured = true;
+  }
+
+  draw(): void {
+    if (!this.measured) this.measure();
     this.bones.update();
     this.tool?.update?.();
     // (set each time: a context the browser gave back clears to black)
@@ -277,6 +288,7 @@ export class Overlay {
       return;
     }
     const ray = new Raycaster();
+    ray.layers.enable(JOINED);
     ray.setFromCamera(new Vector2(p.ndc.x, p.ndc.y), this.camera);
     const hit = ray.intersectObject(this.models, true).find((h) => shown(h.object));
     this.events.picked(hit?.object ?? null, hit ? hit.point.toArray() : null, { deep, extend: p.extend });

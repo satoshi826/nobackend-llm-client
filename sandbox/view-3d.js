@@ -494,22 +494,29 @@ function twinOf(mesh, geometry, material) {
   const twin = new mesh.constructor(geometry, material);
   if (mesh.isSkinnedMesh) twin.bind(mesh.skeleton, mesh.bindMatrix);
   twin.morphTargetInfluences = mesh.morphTargetInfluences;
-  return Object.assign(twin, { matrixWorld: mesh.matrixWorld, matrixAutoUpdate: false, matrixWorldAutoUpdate: false, frustumCulled: false });
+  return Object.assign(twin, { matrix: mesh.matrixWorld, matrixWorld: mesh.matrixWorld, matrixAutoUpdate: false, matrixWorldAutoUpdate: false, frustumCulled: false });
 }
 
 /**
  * How a model is drawn: 'shaded', as it is; 'wireframe', the edges of its faces on a plain shape; 'through', so that
- * what is inside and behind shows. whole: the model with what is drawn beside it for that
+ * what is inside and behind shows. whole: the model with what is drawn beside it for that; joinerOf: joined.js's;
+ * moved(): the model's parts are elsewhere
  */
-function drawing(model) {
+function drawing(model, joinerOf) {
   const edges = new THREE.Group();
   const whole = new THREE.Group().add(model, edges);
+  const joined = joinerOf(whole);
+  const moved = () => {
+    whole.updateMatrixWorld(true);
+    joined.update();
+  };
   const meshes = [];
   model.traverse((x) => x.isMesh && meshes.push({ mesh: x, material: x.material }));
   const seeThrough = (m) => Object.assign(m.clone(), { transparent: true, opacity: m.opacity * 0.3, depthWrite: false, transmission: 0 });
   let made = [];
   return {
-    whole,
+    whole: new THREE.Group().add(whole, joined.group),
+    moved,
     as(style = 'shaded') {
       edges.clear();
       for (const m of made) m.dispose();
@@ -524,6 +531,7 @@ function drawing(model) {
         } else if (style === 'through') made.push((mesh.material = seeThrough(material)));
       }
       made.push(plain, line);
+      moved();
     }
   };
 }
@@ -567,9 +575,12 @@ function nodesOf(gltf) {
 const LINE = 2;
 const LINE_SHADE = 4;
 
-/** A line around parts of the model, seen through what is before them, laid over the finished picture */
-function outline(renderer) {
+/** A line around parts of the model, seen through what is before them, laid over the finished picture (joinerOf: joined.js's) */
+function outline(renderer, joinerOf) {
   const mask = new THREE.Scene();
+  const parts = new THREE.Group();
+  const joined = joinerOf(parts);
+  mask.add(parts, joined.group);
   mask.background = new THREE.Color(0);
   const white = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, toneMapped: false });
   const target = new THREE.WebGLRenderTarget(1, 1, { samples: 4 });
@@ -597,12 +608,15 @@ function outline(renderer) {
   return {
     /** shapes: nodesOf's */
     around(shapes) {
-      mask.clear();
-      if (shapes.length) mask.add(...shapes);
+      parts.clear();
+      if (shapes.length) parts.add(...shapes);
+      joined.update();
     },
+    /** The parts are elsewhere */
+    moved: () => joined.update(),
     white,
     draw(camera) {
-      if (!mask.children.length) return;
+      if (!parts.children.length) return;
       renderer.getDrawingBufferSize(size);
       target.setSize(size.x, size.y);
       renderer.setRenderTarget(target);
@@ -679,6 +693,7 @@ async function orbit(o) {
   document.body.style.cssText = 'height:100%;margin:0;overflow:hidden;font:13px system-ui,sans-serif';
   let renderer;
   let gltf;
+  const { joinerOf, JOINED } = await import('./joined.js');
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     // The browser gives a page only so many contexts, a closed view's among them until it is collected
@@ -743,10 +758,10 @@ async function orbit(o) {
   const mixer = clips.length ? new THREE.AnimationMixer(model) : null;
   let told = {};
   const surface = surfaceOf(model);
-  const drawn = drawing(model);
+  const drawn = drawing(model, joinerOf);
   scene.add(drawn.whole);
   const nodes = nodesOf(gltf);
-  const line = outline(renderer);
+  const line = outline(renderer, joinerOf);
   /** Points of the model as it is framed, from its middle: of the pose it stands in, and those its clips take it to */
   let points = [];
   /**
@@ -904,6 +919,8 @@ async function orbit(o) {
     // One that ends before the others stands at its end until all start again
     for (const action of actions) action.time = Math.min(time, action.getClip().duration);
     mixer.update(0);
+    drawn.moved();
+    line.moved();
     renderer.shadowMap.needsUpdate = true;
   };
   const timeOf = ({ playing, time, since }) => (playing && length ? (time + (Date.now() - since) / 1000) % length : time);
@@ -1041,6 +1058,7 @@ async function orbit(o) {
   canvas.addEventListener('pointerup', (e) => {
     if (!pressed || !told.point?.picks || Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > 6) return;
     const ray = new THREE.Raycaster();
+    ray.layers.enable(JOINED);
     ray.setFromCamera(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2), camera);
     // A skinned mesh is looked for where it stood when it was last measured
     model.traverse((x) => x.isSkinnedMesh && x.computeBoundingSphere());

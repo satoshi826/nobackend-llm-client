@@ -48,7 +48,8 @@ export function nodesModifier(me: MeshData, s: Settings, ctx: EvalContext): Mesh
     if (from?.on && kind) values.set(socket.id, attributeField(from.name, kind));
     else if (v !== undefined) values.set(socket.id, socketValue(socket.t, v));
   }
-  const out = evaluateTree(group, (ctx.beside ?? new Geo()).with({ mesh: meshIn(me, ctx.slotsOf(me)) }), values, ctx.env, attributes);
+  // What a curve or text object gives is beside, with no mesh
+  const out = evaluateTree(group, (ctx.beside ?? new Geo()).with(me.vertCount || !ctx.beside ? { mesh: meshIn(me, ctx.slotsOf(me)) } : {}), values, ctx.env, attributes);
   ctx.beside = out.points || out.curves || out.instances ? out.with({ mesh: undefined }) : undefined;
   return out.mesh ? meshOut(out.mesh) : new MeshData();
 }

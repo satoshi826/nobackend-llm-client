@@ -12,7 +12,15 @@ export class Thing {
     this.v = v;
   }
 }
-export type Value = Geo | Field | Thing | Bundle;
+/** A part of a tree given on as a value: Evaluate Closure works it out with inputs of its own, by their names */
+export class Closure {
+  /** Without it, a closure nothing was linked for: Evaluate Closure passes its inputs on to the outputs of their names */
+  readonly call?: (given: (name: string) => Value | undefined) => (name: string) => Value | undefined;
+  constructor(call?: Closure['call']) {
+    this.call = call;
+  }
+}
+export type Value = Geo | Field | Thing | Bundle | Closure;
 /** What a node gives for an output: the value, or a function that works it out when a link asks for it */
 export type Out = Value | (() => Value);
 export type NodeFn = (c: NodeCall) => Record<string, Out>;

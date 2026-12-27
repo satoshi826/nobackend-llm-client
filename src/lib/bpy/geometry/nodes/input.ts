@@ -52,8 +52,13 @@ export const INPUT_NODES: Record<string, NodeFn> = {
   GeometryNodeInputIndex: () => ({ Index: INDEX }),
   GeometryNodeInputID: () => ({ ID }),
   GeometryNodeInputNormal: (c) => {
-    if (c.on('legacy_corner_normals')) throw unsupported('The geometry node Normal with legacy_corner_normals', 'Leave it off.');
-    return { Normal: normals(true), 'True Normal': normals(false) };
+    if (!c.on('legacy_corner_normals')) return { Normal: normals(true), 'True Normal': normals(false) };
+    // The setting changes only what the corners of a mesh get
+    const old = new Field('VECTOR', (ctx) => {
+      if (ctx.comp?.k === 'MESH' && ctx.domain === 'CORNER') throw unsupported('The geometry node Normal with legacy_corner_normals, on the corners of a mesh', 'Leave it off.');
+      return normals(true).at(ctx);
+    });
+    return { Normal: old, 'True Normal': normals(false) };
   },
   GeometryNodeInputRadius: () => ({
     Radius: new Field('VALUE', (ctx) => {

@@ -282,7 +282,7 @@ type Real<P> = P & { m?: Mat4; attrs: Attrs; n: number; above: Above };
 
 /** A geometry with its instances made real: what each shows, moved by its matrix, joined to the parts after them.
  * levels: how deep each instance is made real, where not all are to the end; what is below stays instances */
-export function realized(g: Geo, shown: (ref: InstanceRef) => Geo, levels?: ArrayLike<number>): Geo {
+export function realized(g: Geo, shown: (ref: InstanceRef) => Geo, levels?: ArrayLike<number>, toPoints = false): Geo {
   if (!g.instances) return g;
   const meshes: Real<{ mesh: GeoMesh }>[] = [];
   const clouds: Real<{ points: Cloud }>[] = [];
@@ -309,7 +309,7 @@ export function realized(g: Geo, shown: (ref: InstanceRef) => Geo, levels?: Arra
       }
     }
     // A geometry's curves come after what its instances show, as in Blender
-    if (geo.curves) curves.push({ curves: geo.curves, m, attrs: spread(curvePart(geo.curves), above.attrs, 'CURVE'), n: geo.curves.pointCount, above });
+    if (geo.curves) curves.push({ curves: geo.curves, m, attrs: spread(curvePart(geo.curves), above.attrs, toPoints ? 'POINT' : 'CURVE'), n: geo.curves.pointCount, above });
   };
   walk(g, undefined, { attrs: new Map(), id: 0 }, (i) => (levels ? at(levels, i) : Infinity), 0);
   return new Geo({

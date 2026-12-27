@@ -2,7 +2,7 @@
 import { at, eulerToQuat } from '../math';
 import { Collection, ID, Image, Material, Obj } from '../scene';
 import { constant } from './field';
-import { Thing, type Value } from './node';
+import { Closure, Thing, type Value } from './node';
 import { Bundle, Geo, WIDTH, type Kind } from './set';
 
 const KINDS: Record<string, Kind | undefined> = { VALUE: 'VALUE', INT: 'INT', BOOLEAN: 'BOOLEAN', VECTOR: 'VECTOR', RGBA: 'RGBA', ROTATION: 'ROTATION', MATRIX: 'MATRIX' };
@@ -13,6 +13,7 @@ export function socketValue(t: string, v: unknown): Value {
   const kind = kindOf(t);
   if (t === 'GEOMETRY') return new Geo();
   if (t === 'BUNDLE') return new Bundle();
+  if (t === 'CLOSURE') return new Closure();
   if (!kind) return new Thing(typeof v === 'string' || v instanceof ID ? thing(v) : null);
   const list = Array.isArray(v) ? v.map(Number) : [typeof v === 'boolean' ? Number(v) : typeof v === 'number' ? v : 0];
   if (kind === 'ROTATION') return constant(kind, list.length === 4 ? list : eulerToQuat([at(list, 0), at(list, 1), at(list, 2)]));

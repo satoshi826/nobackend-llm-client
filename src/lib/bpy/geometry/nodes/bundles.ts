@@ -2,11 +2,11 @@
 import { unsupported, type SocketType } from '../../scene';
 import { convert, Field, flag } from '../field';
 import type { NodeCall, NodeFn, Out, Value } from '../node';
-import { Thing } from '../node';
+import { Closure, Thing } from '../node';
 import { Bundle, Geo } from '../set';
 import { kindOf, socketValue } from '../socket';
 
-const isValue = (v: unknown): v is Value => v instanceof Geo || v instanceof Field || v instanceof Thing || v instanceof Bundle;
+const isValue = (v: unknown): v is Value => v instanceof Geo || v instanceof Field || v instanceof Thing || v instanceof Bundle || v instanceof Closure;
 const own = (sockets: SocketType[]): SocketType[] => sockets.filter((s) => s.id !== '__extend__' && s.id !== 'Bundle');
 const bundle = (c: NodeCall, id = 'Bundle'): Bundle => {
   const v = c.raw(id);
@@ -19,7 +19,8 @@ function fitted(t: string, v: unknown): Value | undefined {
   if (v instanceof Field) return kind ? convert(v, kind) : undefined;
   if (v instanceof Geo) return t === 'GEOMETRY' ? v : undefined;
   if (v instanceof Bundle) return t === 'BUNDLE' ? v : undefined;
-  return isValue(v) && !kind && t !== 'GEOMETRY' && t !== 'BUNDLE' ? v : undefined;
+  if (v instanceof Closure) return t === 'CLOSURE' ? v : undefined;
+  return isValue(v) && !kind && !['GEOMETRY', 'BUNDLE', 'CLOSURE'].includes(t) ? v : undefined;
 }
 
 /** An item by its path, names apart by "/": each but the last is a bundle in the one before */
@@ -42,7 +43,7 @@ function withItem(b: Bundle, path: string[], item: unknown): Bundle {
 }
 const pathOf = (c: NodeCall): string[] => c.text('Path').split('/');
 
-const TYPES: Record<string, string> = { FLOAT: 'VALUE', INT: 'INT', BOOLEAN: 'BOOLEAN', VECTOR: 'VECTOR', RGBA: 'RGBA', ROTATION: 'ROTATION', MATRIX: 'MATRIX', STRING: 'STRING', MENU: 'MENU', OBJECT: 'OBJECT', IMAGE: 'IMAGE', GEOMETRY: 'GEOMETRY', COLLECTION: 'COLLECTION', MATERIAL: 'MATERIAL', BUNDLE: 'BUNDLE' };
+const TYPES: Record<string, string> = { FLOAT: 'VALUE', INT: 'INT', BOOLEAN: 'BOOLEAN', VECTOR: 'VECTOR', RGBA: 'RGBA', ROTATION: 'ROTATION', MATRIX: 'MATRIX', STRING: 'STRING', MENU: 'MENU', OBJECT: 'OBJECT', IMAGE: 'IMAGE', GEOMETRY: 'GEOMETRY', COLLECTION: 'COLLECTION', MATERIAL: 'MATERIAL', BUNDLE: 'BUNDLE', CLOSURE: 'CLOSURE' };
 function typeOf(c: NodeCall): string {
   const t = TYPES[c.prop('socket_type')];
   if (!t) throw unsupported(`The geometry node "${c.node.name}" with socket_type = '${c.prop('socket_type')}'`, `Use one of ${Object.keys(TYPES).join(', ')}.`);
@@ -98,6 +99,20 @@ export const BUNDLE_NODES: Record<string, NodeFn> = {
       Exists: () => flag(has())
     };
   },
+  NodeEvaluateClosure: (c) => {
+    let asked: ((name: string) => Value | undefined) | undefined;
+    const result = (): ((name: string) => Value | undefined) => {
+      const closure = c.raw('Closure');
+      const inputs = own(c.node.kind.inputs).filter((s) => s.id !== 'Closure');
+      const given = (name: string): Value | undefined => inputs.flatMap((s) => (s.n === name ? [c.raw(s.id)] : []))[0];
+      return (asked ??= closure instanceof Closure && closure.call ? closure.call(given) : given);
+    };
+    return Object.fromEntries(own(c.node.kind.outputs).map((s): [string, Out] => [s.id, () => fitted(s.t, result()(s.n)) ?? socketValue(s.t, s.d)]));
+  },
+  // Gizmos are handles in Blender's window: here they are no geometry
+  GeometryNodeGizmoLinear: () => ({ Transform: new Geo() }),
+  GeometryNodeGizmoDial: () => ({ Transform: new Geo() }),
+  GeometryNodeGizmoTransform: () => ({ Transform: new Geo() }),
   // The value goes on; the switch only says whether the group shows the output
   NodeEnableOutput: (c) => ({ Value: () => c.raw('Value') })
 };

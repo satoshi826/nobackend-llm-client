@@ -3,7 +3,7 @@
 import { doing } from '../doing';
 import { at } from '../math';
 import { BpyError, NodeGroup, unsupported, type GroupSocket, type NodeLink, type ShaderNode, type SocketType } from '../scene';
-import { Thing, type NodeCall, type Out, type Value } from './node';
+import { Closure, Thing, type NodeCall, type Out, type Value } from './node';
 import { attributeField, constant, convert, Field, ID as OWN_ID, INDEX, POSITION } from './field';
 import { OWN_TRANSFORM } from './nodes/change';
 import { NODES } from './nodes/index';
@@ -15,7 +15,7 @@ import { kindOf, socketValue } from './socket';
 import type { Env } from './tree';
 
 /** Whether nodes of a type can be worked out in a geometry node tree */
-export const isWorkedOut = (idname: string): boolean => NODES[idname] !== undefined || ['GeometryNodeGroup', 'NodeReroute', 'NodeGroupInput', 'NodeGroupOutput', 'NodeFrame', 'GeometryNodeRepeatInput', 'GeometryNodeRepeatOutput'].includes(idname);
+export const isWorkedOut = (idname: string): boolean => NODES[idname] !== undefined || ['GeometryNodeGroup', 'NodeReroute', 'NodeGroupInput', 'NodeGroupOutput', 'NodeFrame', 'GeometryNodeRepeatInput', 'GeometryNodeRepeatOutput', 'NodeClosureInput', 'NodeClosureOutput'].includes(idname);
 
 export { kindOf, socketValue } from './socket';
 
@@ -118,6 +118,7 @@ export class Run {
     const fn = NODES[node.idname];
     if (node.idname === 'GeometryNodeGroup') return this.keep(node, groupNode(new Call(this, node)));
     if (node.idname === 'GeometryNodeRepeatOutput') return this.keep(node, this.repeated(node));
+    if (node.idname === 'NodeClosureOutput') return this.keep(node, { Closure: this.closure(node) });
     if (!fn) throw unsupported(`The geometry node "${node.name}" (${node.idname})`, `Use other nodes in its place, or build the shape with bmesh. Supported: ${Object.keys(NODES).sort().join(', ')}.`);
     if (this.busy.has(node)) throw new BpyError('RuntimeError', `Error: The nodes of the group "${this.tree.name}" run in a circle through "${node.name}"`);
     this.busy.add(node);
@@ -130,16 +131,37 @@ export class Run {
     return out;
   }
 
-  /** A Repeat zone: what its output node gives after the rounds, each starting from what the one before left */
-  private repeated(end: ShaderNode): Record<string, Out> {
-    const start = this.tree.nodes.find((n) => n.idname === 'GeometryNodeRepeatInput' && n.props.get('paired_output') === end.name);
-    if (!start) throw unsupported(`The geometry node "${end.name}" (Repeat Output) without its Repeat Input`, 'Pair them with pair_with_output().');
-    const items = end.kind.inputs.filter((s) => s.id !== '__extend__');
+  /** The nodes a zone's input reaches: those worked out anew each round */
+  private after(start: ShaderNode): Set<ShaderNode> {
     const within = new Set<ShaderNode>([start]);
     for (let grew = true; grew; ) {
       grew = false;
       for (const l of this.tree.links) if (within.has(l.from) && !within.has(l.to)) grew = !!within.add(l.to);
     }
+    return within;
+  }
+
+  /** A Closure zone as a value: each call works out the nodes after its input with the values given by name */
+  private closure(end: ShaderNode): Closure {
+    const start = this.tree.nodes.find((n) => n.idname === 'NodeClosureInput' && n.props.get('paired_output') === end.name);
+    if (!start) throw unsupported(`The geometry node "${end.name}" (Closure Output) without its Closure Input`, 'Pair them with pair_with_output().');
+    const within = this.after(start);
+    return new Closure((given) => {
+      const round = new Run(this.tree, this.given, this.root, this.depth + 1, { around: this, within });
+      round.made.set(start, Object.fromEntries(start.kind.outputs.filter((s) => s.id !== '__extend__').map((s): [string, Out] => [s.id, () => given(s.n) ?? socketValue(s.t, s.d)])));
+      return (name) => {
+        const s = end.kind.inputs.find((x) => x.n === name && x.id !== '__extend__');
+        return s && round.input(end, s);
+      };
+    });
+  }
+
+  /** A Repeat zone: what its output node gives after the rounds, each starting from what the one before left */
+  private repeated(end: ShaderNode): Record<string, Out> {
+    const start = this.tree.nodes.find((n) => n.idname === 'GeometryNodeRepeatInput' && n.props.get('paired_output') === end.name);
+    if (!start) throw unsupported(`The geometry node "${end.name}" (Repeat Output) without its Repeat Input`, 'Pair them with pair_with_output().');
+    const items = end.kind.inputs.filter((s) => s.id !== '__extend__');
+    const within = this.after(start);
     let all: Map<string, Value> | undefined;
     const rounds = (): Map<string, Value> => {
       if (all) return all;

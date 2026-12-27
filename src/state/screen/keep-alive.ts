@@ -20,13 +20,13 @@ export const keepAliveOffered = platform.pausedInBackground && typeof matchMedia
 
 /**
  * What the media session shows while the audio plays: the title of the conversation answered (the open one when it
- * runs). Null while nothing needs the app kept alive: no
- * run, or every run waiting for the user's approval or answer (one at a time each), which sends nothing meanwhile; and no task
+ * runs), a temporary chat's left out. Null while nothing needs the app kept alive: no run, or every run waiting for the
+ * user's approval or answer (one at a time each), which sends nothing meanwhile; and no task
  */
 const playing = computed((): { what: string; title: string } | null => {
   if (!keepAliveOffered || !settings.value.keepAnswering) return null;
   const running = [...runs.value.keys()];
-  const titleOf = (id: string | undefined) => conversations.value.find((c) => c.id === id)?.title ?? '';
+  const titleOf = (id: string | undefined) => conversations.value.find((c) => c.id === id && !c.temporary)?.title ?? '';
   if (running.length <= Object.keys(pendingApprovals.value).length + Object.keys(pendingQuestions.value).length) {
     const task = activeTasks.value.find((x) => x.startedAt !== undefined);
     return task ? { what: t('keepAlive.task'), title: titleOf(task.conversationId) } : null;

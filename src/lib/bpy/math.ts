@@ -9,6 +9,11 @@ export type Mat4 = number[];
 
 /** The number at an index the caller knows is inside the array */
 export const at = (a: ArrayLike<number>, i: number): number => a[i] ?? 0;
+export function zeros(n: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) out.push(0);
+  return out;
+}
 /** Blender keeps its floats in 32 bits: what is written reads back rounded */
 export const f32 = Math.fround;
 export const f32v = <T extends number[]>(v: T): T => {

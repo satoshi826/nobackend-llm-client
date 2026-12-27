@@ -78,7 +78,9 @@ export class Column<T extends Row> {
   add(values: ArrayLike<number>): void {
     const n = this.size;
     this.fit(n + values.length);
-    this.room.set(values, n);
+    // One by one: `set` costs more than the few numbers of an element
+    const { room } = this;
+    for (let i = 0; i < values.length; i++) room[n + i] = values[i] ?? 0;
   }
   /** At least so many numbers: 0 for the new ones */
   fit(n: number): void {

@@ -428,7 +428,8 @@ export function parseWireChange(v: unknown): WireChange | undefined {
 
 /**
  * Worker → sandbox page → app at the end of a run (blocked: added by the page, the sites its code asked for that it may
- * not reach). reachesWeb: a command of the line reaches the web (curl): a 'dry' line runs again for real, a run got an answer from there. starts and stops:
+ * not reach). reachesWeb: a command of the line reaches the web: a 'dry' line (curl's) runs again for real, a run got an answer from there
+ * (curl; for python3 and node the page says so, and which files hold an answer: webAnswers in sandbox/net.js). starts and stops:
  * the videos the line starts, and the numbers of the tasks it stops, once its changes are made
  */
 export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array; cut: { stdout?: Gap; stderr?: Gap }; changes: WireChange[]; scripts: CodeScript[]; reachesWeb?: true; starts: VideoJob[]; stops: number[] } | { error: string };

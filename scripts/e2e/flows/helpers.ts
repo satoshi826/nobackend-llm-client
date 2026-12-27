@@ -103,10 +103,15 @@ export const sentMessages = (r: Request) =>
 
 export const vault = (page: Page, title: string) => page.frameLocator(`iframe[title="${title}"]`);
 
-/** Opens a connection in Settings → Connections and keys, where all are folded at first: its key, and its own settings */
+/**
+ * Opens a connection in Settings → Connections and keys, where all are folded at first: its key, and its own settings.
+ * Waits until it has unfolded: Playwright takes a button in the key vault's frame for at rest while the frame moves, and
+ * a press whose button moves away before it is let go is no click
+ */
 export async function openConnection(page: Page, name: string) {
   await openSettings(page, 'Connections and keys');
   await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: new RegExp(`^${name}`), expanded: false }).click();
+  await moved(page);
 }
 
 /** First run: choose Venice and save the mock key in the key vault; a11y, when given, checks each step */

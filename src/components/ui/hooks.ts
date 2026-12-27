@@ -86,11 +86,11 @@ export function useInPlace<T extends HTMLElement>() {
  * Stepping through a set (images) with a finger. What is shown (the area's first child) follows a sideways drag; let
  * go past a quarter of the width, or flicked, it slides out that way and the next one slides in from the other side,
  * else it slides back. A tap near the left or right edge steps too. Spread the result on the area that shows the item.
- * Only touch counts (a mouse has buttons and keys), and not on a video (its controls take swipes and taps). The area
- * lets the browser keep vertical scrolling and zoom: a drag that starts vertical is left to it
+ * Only the first finger counts (a mouse has buttons and keys), and not on a video (its controls take swipes and taps).
+ * The area lets the browser keep vertical scrolling and zoom: a drag that starts vertical is left to it
  */
 export function useSwipeStep(step: ((d: 1 | -1) => void) | undefined) {
-  const drag = useRef<{ x: number; y: number; at: number; area: HTMLElement; sideways: boolean | null } | null>(null);
+  const drag = useRef<{ id: number; x: number; y: number; at: number; area: HTMLElement; sideways: boolean | null } | null>(null);
   const handled = useRef(false);
   if (!step) return {};
   const slideMs = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180;
@@ -104,28 +104,30 @@ export function useSwipeStep(step: ((d: 1 | -1) => void) | undefined) {
     class: 'touch-pan-y touch-pinch-zoom overflow-hidden',
     onPointerDown: (e: PointerEvent) => {
       handled.current = false;
+      if (e.pointerType !== 'touch' || !e.isPrimary) return;
       const area = e.currentTarget;
-      const touch = area instanceof HTMLElement && e.pointerType === 'touch' && !(e.target instanceof Element && e.target.closest('video'));
-      drag.current = touch ? { x: e.clientX, y: e.clientY, at: e.timeStamp, area, sideways: null } : null;
+      const swipes = area instanceof HTMLElement && !(e.target instanceof Element && e.target.closest('video'));
+      drag.current = swipes ? { id: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp, area, sideways: null } : null;
     },
     onPointerMove: (e: PointerEvent) => {
       const d = drag.current;
-      if (!d) return;
+      if (d?.id !== e.pointerId) return;
       const dx = e.clientX - d.x;
       const dy = e.clientY - d.y;
       // Which way the drag goes is decided once it has gone 10 px
       if (d.sideways === null && Math.hypot(dx, dy) > 10) d.sideways = Math.abs(dx) > Math.abs(dy);
       if (d.sideways) place(shown(d.area), dx);
     },
-    onPointerCancel: () => {
+    onPointerCancel: (e: PointerEvent) => {
       const d = drag.current;
+      if (d?.id !== e.pointerId) return;
       drag.current = null;
-      if (d) place(shown(d.area), 0, slideMs);
+      place(shown(d.area), 0, slideMs);
     },
     onPointerUp: (e: PointerEvent) => {
       const d = drag.current;
+      if (d?.id !== e.pointerId) return;
       drag.current = null;
-      if (!d) return;
       const dx = e.clientX - d.x;
       const dy = e.clientY - d.y;
       const ms = Math.max(1, e.timeStamp - d.at);
@@ -166,5 +168,54 @@ export function useSwipeStep(step: ((d: 1 | -1) => void) | undefined) {
       e.stopPropagation();
       e.preventDefault();
     }
+  };
+}
+
+// ---- Dragging ----
+// A drag that a press starts, followed over the whole page. Only the pointer that pressed counts until it is let go: a
+// mouse resting on the page sends events of its own whenever something moves under it, and a second finger may come
+// down beside the first
+
+interface Drag {
+  move(e: PointerEvent): void;
+  /** The pointer was let go (pointerup), or taken away by the browser, for scrolling say (pointercancel) */
+  end(e: PointerEvent): void;
+}
+
+/** What stops following the drag under way on an element */
+const under = new WeakMap<HTMLElement, () => void>();
+
+/**
+ * An element's onPointerDown: start gives the drag that the press on it begins, or null for none. `stop` leaves the
+ * pointer before it is let go (a drag taken back with Esc): nothing more is told of it
+ */
+export function pointerDrag(start: (down: PointerEvent, el: HTMLElement, stop: () => void) => Drag | null) {
+  return (down: PointerEvent) => {
+    const el = down.currentTarget;
+    if (!(el instanceof HTMLElement)) return;
+    const stopLast = under.get(el);
+    if (stopLast && !down.isPrimary) return;
+    // Another first press: the last was let go where the page did not hear of it (over a frame)
+    stopLast?.();
+    const move = (e: PointerEvent) => {
+      if (e.pointerId === down.pointerId) drag?.move(e);
+    };
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== down.pointerId) return;
+      stop();
+      drag?.end(e);
+    };
+    const stop = () => {
+      under.delete(el);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+    };
+    const drag = start(down, el, stop);
+    if (!drag) return;
+    under.set(el, stop);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
   };
 }

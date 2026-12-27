@@ -159,28 +159,47 @@ export function reposeMesh(prepared: PreparedMesh, positions: Float32Array, norm
   const triangles = prepared.triangles.slice();
   const attributes = prepared.attributes.slice();
   const boxes = new Float64Array(count * 6);
-  const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  const p = new Float64Array(9);
+  const box = new Float64Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+  const [corner0, corner1, corner2] = TRIANGLE.corners;
+  const [normal0, normal1, normal2] = ATTRIBUTE.normals;
+  if (corner0 === undefined || corner1 === undefined || corner2 === undefined || normal0 === undefined || normal1 === undefined || normal2 === undefined) throw new Error('unreachable');
+  // (plain numbers and no array made for a triangle: this runs for every frame of a figure that moves)
+  const flat = new Float64Array(3);
   for (let i = 0; i < count; i++) {
-    for (let k = 0; k < 3; k++) for (let axis = 0; axis < 3; axis++) p[k * 3 + axis] = positions[at(vertices, i * 3 + k) * 3 + axis] ?? 0;
-    const [ux, uy, uz, vx, vy, vz] = [at(p, 3) - at(p, 0), at(p, 4) - at(p, 1), at(p, 5) - at(p, 2), at(p, 6) - at(p, 0), at(p, 7) - at(p, 1), at(p, 8) - at(p, 2)];
-    const flat = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+    const [a, b, c] = [(vertices[i * 3] ?? 0) * 3, (vertices[i * 3 + 1] ?? 0) * 3, (vertices[i * 3 + 2] ?? 0) * 3];
+    const [triangle, attribute] = [i * TRIANGLE_WORDS, i * ATTRIBUTE_WORDS];
+    if (!normals) {
+      const ux = (positions[b] ?? 0) - (positions[a] ?? 0);
+      const uy = (positions[b + 1] ?? 0) - (positions[a + 1] ?? 0);
+      const uz = (positions[b + 2] ?? 0) - (positions[a + 2] ?? 0);
+      const vx = (positions[c] ?? 0) - (positions[a] ?? 0);
+      const vy = (positions[c + 1] ?? 0) - (positions[a + 1] ?? 0);
+      const vz = (positions[c + 2] ?? 0) - (positions[a + 2] ?? 0);
+      flat[0] = uy * vz - uz * vy;
+      flat[1] = uz * vx - ux * vz;
+      flat[2] = ux * vy - uy * vx;
+    }
     for (let axis = 0; axis < 3; axis++) {
-      const [a, b, c] = [at(p, axis), at(p, 3 + axis), at(p, 6 + axis)];
-      const [lo, hi] = [Math.min(a, b, c), Math.max(a, b, c)];
+      const pa = positions[a + axis] ?? 0;
+      const pb = positions[b + axis] ?? 0;
+      const pc = positions[c + axis] ?? 0;
+      const lo = pa < pb ? (pa < pc ? pa : pc) : pb < pc ? pb : pc;
+      const hi = pa > pb ? (pa > pc ? pa : pc) : pb > pc ? pb : pc;
       boxes[i * 6 + axis] = lo;
       boxes[i * 6 + 3 + axis] = hi;
-      box[axis] = Math.min(at(box, axis), lo);
-      box[3 + axis] = Math.max(at(box, 3 + axis), hi);
-      for (let k = 0; k < 3; k++) {
-        triangles[i * TRIANGLE_WORDS + at(TRIANGLE.corners, k) + axis] = at(p, k * 3 + axis);
-        attributes[i * ATTRIBUTE_WORDS + at(ATTRIBUTE.normals, k) + axis] = normals ? (normals[at(vertices, i * 3 + k) * 3 + axis] ?? 0) : at(flat, axis);
-      }
+      if (lo < (box[axis] ?? 0)) box[axis] = lo;
+      if (hi > (box[3 + axis] ?? 0)) box[3 + axis] = hi;
+      triangles[triangle + corner0 + axis] = pa;
+      triangles[triangle + corner1 + axis] = pb;
+      triangles[triangle + corner2 + axis] = pc;
+      attributes[attribute + normal0 + axis] = normals ? (normals[a + axis] ?? 0) : (flat[axis] ?? 0);
+      attributes[attribute + normal1 + axis] = normals ? (normals[b + axis] ?? 0) : (flat[axis] ?? 0);
+      attributes[attribute + normal2 + axis] = normals ? (normals[c + axis] ?? 0) : (flat[axis] ?? 0);
     }
   }
   const nodes = prepared.nodes.slice();
   refitBvh(nodes, boxes);
-  return { ...prepared, box, nodes, triangles, attributes };
+  return { ...prepared, box: Array.from(box), nodes, triangles, attributes };
 }
 
 /** For the tree's builder: the box of the part of a triangle (nine numbers each in `corners`) between two planes */

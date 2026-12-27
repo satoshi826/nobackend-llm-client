@@ -1,3 +1,5 @@
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial, PerspectiveCamera, PointLight, Scene as ThreeScene } from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { describe, expect, it, vi } from 'vitest';
 import { layerF0 } from './cpu/bsdf.ts';
 import { leafItems, NODE, NODE_WORDS } from './bvh.ts';
@@ -404,6 +406,33 @@ describe('taking a scene from three.js', () => {
     expect(mean(merged)).toBeCloseTo(mean(apart), 5);
   });
 
+  it('takes the scene and the camera where three.js\'s renderer would, their world matrices not yet up to date, unless they are kept by hand', () => {
+    const group = new Group();
+    group.position.set(1, 2, 3);
+    const lamp = new PointLight();
+    lamp.position.set(0, 1, 0);
+    group.add(lamp, new Mesh(new BoxGeometry(), new MeshStandardMaterial()));
+    const scene = new ThreeScene().add(group);
+    const taken = extractScene(scene, [1, 1, 1], { instances: true });
+    expect(taken.lights).toMatchObject([{ position: [1, 3, 3] }]);
+    expect(Array.from(taken.instances[0]?.transform ?? [])).toEqual([1, 0, 0, 1, 0, 1, 0, 2, 0, 0, 1, 3]);
+    const camera = new PerspectiveCamera();
+    camera.position.set(4, 5, 6);
+    expect(extractCamera(camera).position).toEqual([4, 5, 6]);
+    // One that is in the scene is where the scene's update put it
+    group.add(camera);
+    expect(extractCamera(camera).position).toEqual([4, 5, 6]);
+    extractScene(scene, [1, 1, 1]);
+    expect(extractCamera(camera).position).toEqual([5, 7, 9]);
+    // World matrices set by hand stay as they are
+    const own = new PerspectiveCamera();
+    for (const object of [scene, own]) object.matrixWorldAutoUpdate = false;
+    own.matrixWorld.setPosition(7, 8, 9);
+    group.position.set(0, 0, 0);
+    expect(extractCamera(own).position).toEqual([7, 8, 9]);
+    expect(extractScene(scene, [1, 1, 1]).lights).toMatchObject([{ position: [1, 3, 3] }]);
+  });
+
   it('reads a scene again with the meshes and textures it had, and makes it ready without them where only a thing has moved', () => {
     const counted = (values: number[], itemSize: number): ReturnType<typeof attribute> & { version: number } => ({ ...attribute(values, itemSize), version: 0 });
     const shape = { attributes: { position: counted([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], 3) }, index: counted([0, 1, 2, 0, 2, 3], 1) };
@@ -765,8 +794,18 @@ describe('taking a scene from three.js', () => {
       expect(told({ environment: sky, background: sky, fog: { isFogExp2: true, density: 0.2, color: { r: 1, g: 1, b: 1 } } })).toEqual([]);
     });
 
+    it('takes a picture with the mapping three.js\'s loaders leave as the sky, and leaves one out as a background alone, which three.js shows flat', () => {
+      const loaded = { ...sky, mapping: 300 };
+      const told: LeftOut[] = [];
+      const lit = withRoot({ environment: loaded, background: loaded }, (left) => told.push(left));
+      expect(lit.environmentMap).toEqual(withRoot({ environment: sky }).environmentMap);
+      expect([lit.background, told]).toEqual([undefined, []]);
+      const flat = withRoot({ background: loaded }, (left) => told.push(left));
+      expect([flat.background, flat.backgroundMap, told]).toEqual([undefined, undefined, [{ kind: 'background' }]]);
+    });
+
     it('leaves out what it does not read, and refuses nothing', () => {
-      const unread = [{ ...sky, isCubeTexture: true }, { ...sky, isRenderTargetTexture: true }, { ...sky, mapping: 300 }, texture(new Float32Array(8)), { isTexture: true, mapping: 303, image: {} }];
+      const unread = [{ ...sky, isCubeTexture: true }, { ...sky, isRenderTargetTexture: true }, { ...sky, mapping: 306 }, texture(new Float32Array(8)), { isTexture: true, mapping: 303, image: {} }];
       for (const odd of unread) {
         const scene = withRoot({ environment: odd, background: odd, environmentIntensity: 3 });
         expect([scene.environment, scene.environmentMap, scene.background, scene.backgroundMap]).toEqual([[0.5, 0.5, 0.5], undefined, undefined, undefined]);
@@ -790,6 +829,23 @@ describe('taking a scene from three.js', () => {
 });
 
 describe('plugins for three.js\'s glTF loader', () => {
+  it('are taken by the loader as three.js types it, and by its parser', async () => {
+    const loader = new GLTFLoader().register(nodeVisibility).register(specularGlossiness).register(diffuseTransmission).register(scatter);
+    const json = {
+      asset: { version: '2.0' },
+      scenes: [{ nodes: [0, 1] }],
+      nodes: [{ mesh: 0, translation: [5, 6, 7] }, { mesh: 0, extensions: { KHR_node_visibility: { visible: false } } }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
+      // (without a buffer: every vertex at 0, 0, 0)
+      accessors: [{ componentType: 5126, count: 3, type: 'VEC3' }],
+      materials: [{ extensions: { KHR_materials_diffuse_transmission: { diffuseTransmissionFactor: 0.5 }, KHR_materials_scatter: { multiscatterColorFactor: [0.8, 0.7, 0.6] } } }]
+    };
+    const { scene } = await loader.parseAsync(JSON.stringify(json), '');
+    const taken = extractScene(scene, [1, 1, 1]);
+    expect(taken.materials).toMatchObject([{ diffuseTransmission: 0.5, scatterColor: [0.8, 0.7, 0.6] }]);
+    expect(Array.from(taken.meshes[0]?.positions ?? [])).toEqual([5, 6, 7, 5, 6, 7, 5, 6, 7]);
+  });
+
   it('hides the objects of nodes that are not visible', () => {
     const [hidden, shown, unsaid, material] = [{ visible: true }, { visible: true }, { visible: true }, {}];
     const parser: ParserLike = {

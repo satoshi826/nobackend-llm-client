@@ -2,6 +2,9 @@
 // The app opens it in a frame with the address to fetch; the page asks the user, fetches, and posts the result.
 import { isOneOf, isRecord } from '../parse';
 
+/** What the fetch page keeps in its origin's localStorage (fetch/main.ts): the sites not asked about again, and the Jina Reader key */
+export const FETCH_KEEPS = { allowed: 'nbl-fetch-allowed-hosts', jina: 'nbl-fetch-jina-key' };
+
 /** Largest file the fetch page passes on */
 export const MAX_FETCH_BYTES = 20 * 1024 * 1024;
 

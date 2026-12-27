@@ -21,7 +21,7 @@ export const directionText = ({ azimuth, elevation }: Direction) => t('light.dir
  * turns, a press puts the light there, the arrow keys move it
  */
 export function LightDial({ value: { azimuth, elevation }, disabled, onChange }: { value: Direction; disabled: boolean; onChange(d: Direction): void }) {
-  const from = useRef<{ x: number; y: number; at: [number, number]; moved: boolean } | null>(null);
+  const from = useRef<{ id: number; x: number; y: number; at: [number, number]; moved: boolean } | null>(null);
   const out = 1 - Math.min(90, Math.max(0, elevation)) / 90;
   const turn = (azimuth * Math.PI) / 180;
   const at: [number, number] = [out * Math.sin(turn), out * Math.cos(turn)];
@@ -48,13 +48,13 @@ export function LightDial({ value: { azimuth, elevation }, disabled, onChange }:
       aria-valuetext={directionText({ azimuth, elevation })}
       class={cx('relative size-21 shrink-0 touch-none rounded-full border border-line-strong bg-sunken transition-colors duration-200 select-none', disabled ? 'cursor-not-allowed opacity-40' : 'cursor-grab hover:border-ink/50 active:cursor-grabbing')}
       onPointerDown={(e) => {
-        if (disabled) return;
+        if (disabled || (from.current && !e.isPrimary)) return;
         e.currentTarget.setPointerCapture(e.pointerId);
-        from.current = { x: e.clientX, y: e.clientY, at, moved: false };
+        from.current = { id: e.pointerId, x: e.clientX, y: e.clientY, at, moved: false };
       }}
       onPointerMove={(e) => {
         const f = from.current;
-        if (!f) return;
+        if (f?.id !== e.pointerId) return;
         const [dx, dy] = [e.clientX - f.x, e.clientY - f.y];
         if (!f.moved && Math.hypot(dx, dy) < 3) return;
         f.moved = true;
@@ -62,12 +62,15 @@ export function LightDial({ value: { azimuth, elevation }, disabled, onChange }:
       }}
       onPointerUp={(e) => {
         const f = from.current;
+        if (f?.id !== e.pointerId) return;
         from.current = null;
-        if (!f || f.moved) return;
+        if (f.moved) return;
         const box = e.currentTarget.getBoundingClientRect();
         put((e.clientX - box.left - box.width / 2) / TRAVEL, (e.clientY - box.top - box.height / 2) / TRAVEL);
       }}
-      onPointerCancel={() => (from.current = null)}
+      onPointerCancel={(e) => {
+        if (from.current?.id === e.pointerId) from.current = null;
+      }}
       onKeyDown={(e) => {
         const next = keys[e.key];
         if (!next || disabled) return;

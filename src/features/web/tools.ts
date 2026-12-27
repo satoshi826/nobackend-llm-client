@@ -74,6 +74,7 @@ export const webSearchTool: Tool<SearchInput> = {
   description: SEARCH_DESC,
   parameters: SEARCH_ARGS.schema,
   risk: 'network',
+  usesWeb: true,
   parallel: true,
   summarize: (i) => i.query,
   prepare(raw) {
@@ -131,6 +132,7 @@ export function makeFetchUrlTool(read: PageReader, scale = 1): Tool<FetchInput> 
     description: FETCH_DESC,
     parameters: FETCH_ARGS.schema,
     risk: 'network',
+    usesWeb: true,
     // The fetch page asks the user before each fetch (or remembers a site they allowed), out of the app's reach
     confirmsItself: true,
     summarize: (i) => i.url,

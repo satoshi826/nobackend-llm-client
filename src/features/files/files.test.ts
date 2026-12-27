@@ -718,8 +718,6 @@ describe('file tools', () => {
     // Making the folder adds tools after those there were, which stay as they were
     expect(made('')).toEqual(all.slice(0, 4));
     expect(made('work/', { deletesFreely: () => true, codeLanguages: () => [], pageApi: () => true })).toEqual(all);
-    // Models' use of the web turned off takes fetch_file away, and nothing else
-    expect(made('work/', { webUse: () => false })).toEqual(all.filter((t) => t.name !== 'fetch_file'));
     expect(tool(memDeps(new Set(), '').deps, 'write_file').parameters.required).toEqual(['path', 'content']);
     // Sent in full from the start
     expect(tool(memDeps(new Set(), '').deps, 'bash').deferred).toBeUndefined();

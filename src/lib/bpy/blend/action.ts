@@ -35,9 +35,10 @@ const loops = (c: Cycles | undefined): boolean => !!c && !c.timesBefore && !c.ti
 function writeCurve(w: BlendWriter, c: FCurve, curve: bigint): Rec {
   const loop = loops(c.cycles);
   const slope = slopes(c.keys, loop);
-  // From each key to the next: a handle takes up a third of that, at an end as much as on the other side, or as at the other end of a loop
+  // From each key to the next: a handle takes up a third of that, at an end as much as on the other side, or as at the other end of a loop; those of a key alone are
+  // a frame long
   const gaps = c.keys.slice(1).map((k, i) => k.frame - (c.keys[i]?.frame ?? 0));
-  const gap = (i: number, other: number) => (gaps[i] ?? (loop ? gaps.at(i < 0 ? -1 : 0) : gaps[other]) ?? 1) / 3;
+  const gap = (i: number, other: number) => (gaps[i] ?? (loop ? gaps.at(i < 0 ? -1 : 0) : gaps[other]) ?? 3) / 3;
   const keys = w.make('BezTriple', c.keys.map(({ frame, value }, i): Fields => {
     const [before, after, s] = [gap(i - 1, i), gap(i, i - 1), at(slope, i)];
     return { vec: [frame - before, value - before * s, 0, frame, value, 0, frame + after, value + after * s, 0], back: 1.70158, amplitude: 0.8, period: 4.1, auto_handle_type: 1 };

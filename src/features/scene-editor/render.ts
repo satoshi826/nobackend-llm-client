@@ -23,6 +23,8 @@ export interface RenderInput {
   height: number;
   samples: number;
   bounces: number;
+  /** How many times the picture's light counts where it is shown first (the scene's exposure when the render starts) */
+  exposure: number;
 }
 
 export interface RenderProgress {

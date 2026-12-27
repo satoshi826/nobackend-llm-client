@@ -3,7 +3,8 @@
 // and how far along the ray it is. A ray decides nothing by chance and goes through the middle of its pixel, so
 // the guides have no noise of their own and the same surface is found again from the next frame's camera.
 // For a picture that stands, rays through other points of the pixel are added to the first (uWithin, uBefore), so
-// that an edge's pixels are guided by both of its sides, as their light is of both.
+// that an edge's pixels are guided by both of its sides, as their light is of both; with a lens they leave other
+// points of it (uLensAt), so that what is out of focus is guided by all it is spread over.
 import { HEADER, MATERIAL } from '../../layout.ts';
 import { FEATURE_BACKGROUND, FEATURE_BLEND, FEATURE_ENVIRONMENT, FEATURE_TRANSMISSION } from '../../prepare.ts';
 import { BSDF } from './bsdf.ts';
@@ -63,6 +64,8 @@ layout(location = 1) out vec4 oNormal;
 // Where in its pixel the ray goes through (the middle: 0.5, 0.5), and whether what the rays before found is added
 uniform vec2 uWithin;
 uniform bool uBefore;
+// The point of the lens the ray leaves, in the unit disc (the middle: 0, 0)
+uniform vec2 uLensAt;
 uniform sampler2D uAlbedo;
 uniform sampler2D uNormal;
 
@@ -81,7 +84,14 @@ void main() {
   passedDepth = vec3(0.0);
   hitFront = false;
   vec3 origin = params.camPos;
-  vec3 direction = normalize(params.camForward + params.camRight * (2.0 * film.x - 1.0) + params.camUp * (1.0 - 2.0 * film.y));
+  vec3 direction = params.camForward + params.camRight * (2.0 * film.x - 1.0) + params.camUp * (1.0 - 2.0 * film.y);
+  if (params.lens > 0.0) {
+    // (as a path's ray: glsl/camera.ts)
+    vec3 offset = params.lens * (normalize(params.camRight) * uLensAt.x + normalize(params.camUp) * uLensAt.y);
+    origin += offset;
+    direction = direction * params.focus - offset;
+  }
+  direction = normalize(direction);
   vec3 albedo = vec3(0.0);
   vec3 normal = vec3(0.0);
   float lamp = 0.0;

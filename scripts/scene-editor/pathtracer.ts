@@ -50,7 +50,7 @@ async function simpler(input: RenderInput, progress: Parameters<FinalRenderer['r
   }
   try {
     const shown = (shot: { samples: number; pixels: Float32Array }) => progress({ samples: shot.samples, pixels: shot.pixels, simpler: true });
-    shown(await renderShot(renderer, sceneOf(input, extractScene), cameraOf(input.camera), pictureOf(input), { shown, signal }));
+    shown(await renderShot(renderer, sceneOf(input, extractScene), cameraOf(input.camera), pictureOf(input), { shown, signal, exposure: input.exposure }));
   } finally {
     renderer.close();
   }

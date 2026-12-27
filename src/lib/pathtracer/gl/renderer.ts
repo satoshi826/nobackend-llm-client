@@ -474,6 +474,9 @@ export class GlRenderer {
     const { gl } = this;
     // (points that fill the pixel evenly, however many are taken)
     gl.uniform2f(look('uWithin'), (0.5 + ray * 0.7548776662) % 1, (0.5 + ray * 0.569840291) % 1);
+    // (and the lens: the first through its middle)
+    const [far, round] = [Math.sqrt((ray * 0.6180339887) % 1), 2 * Math.PI * ((ray * 0.3247179572) % 1)];
+    gl.uniform2f(look('uLensAt'), far * Math.cos(round), far * Math.sin(round));
     gl.uniform1i(look('uBefore'), ray > 0 ? 1 : 0);
     gl.uniform1i(look('uAlbedo'), this.bind(6, before.albedo));
     gl.uniform1i(look('uNormal'), this.bind(7, before.normal));
@@ -569,7 +572,9 @@ export class GlRenderer {
     const to = this.held.sums?.[1 - this.current];
     if (!on || !from || !to) return;
     // (a picture that is added to again stands)
-    if (!this.whole && this.drawn > 0 && this.found < FOUND) this.find();
+    // (with a lens twice as many, two at a time: what is out of focus is spread over many pixels)
+    const lens = (camera.lensRadius ?? 0) > 0 ? 2 : 1;
+    for (let k = 0; k < lens && !this.whole && this.drawn > 0 && this.found < FOUND * lens; k++) this.find();
     const uniform = this.use(...this.sampling(of.scene, camera, options));
     this.looking(uniform, on, of.scene, camera, options);
     if (!this.whole) {
@@ -685,6 +690,10 @@ export class GlRenderer {
     if (counts) gl.uniform1i(uniform('uCounts'), this.bind(13, counts));
     gl.uniform1i(uniform('uCounted'), this.whole ? 0 : 1);
     gl.uniform2i(uniform('uSize'), width, height);
+    const camera = this.of?.camera;
+    const lens = camera?.lensRadius ?? 0;
+    const focus = camera ? (camera.focusDistance ?? Math.hypot(...camera.target.map((v, k) => v - (camera.position[k] ?? 0)))) : 1;
+    gl.uniform2f(uniform('uLens'), camera && lens > 0 ? (lens * height) / (2 * focus * Math.tan((camera.fovY * Math.PI) / 360)) : 0, focus);
   }
 
   /**

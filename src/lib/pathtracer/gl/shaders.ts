@@ -24,9 +24,15 @@ uniform float uSamples;
 uniform float uCount;
 // The part of the targets that is drawn
 uniform ivec2 uSize;
+// The lens: x, the radius in pixels of the disc a point far away is spread to; y, the distance kept sharp (x 0: none)
+uniform vec2 uLens;
 
 // The first surface's colour, as what the light is divided by: never nothing
 vec3 colourAt(ivec2 p) { return max(texelFetch(uAlbedo, p, 0).rgb / uSamples, vec3(0.02)); }
+
+// How far out of focus what is seen at a distance is: 0 sharp, 1 spread over some pixels by the lens. There each
+// sample meets another surface, the guides are means of several, and a pixel's light belongs to its neighbours too
+float blurredAt(float reach) { return smoothstep(1.0, 3.0, uLens.x * abs(reach - uLens.y) / max(reach, 1e-6)); }
 `;
 
 /**
@@ -239,6 +245,7 @@ void main() {
   vec4 normal = texelFetch(uNormal, here, 0) / uSamples;
   float lamp = texelFetch(uAlbedo, here, 0).a / uSamples;
   float bright = luminance(centre.rgb);
+  float blurred = blurredAt(normal.a);
   // How much the reach changes from pixel to pixel on this surface
   // (from the pixels beside: the derivative the device offers is one for each block of 2 × 2 pixels, which shows as stripes)
   float slope = max(
@@ -256,8 +263,10 @@ void main() {
       vec4 other = texelFetch(uFrom, p, 0);
       vec4 otherNormal = texelFetch(uNormal, p, 0) / uSamples;
       float otherLamp = texelFetch(uAlbedo, p, 0).a / uSamples;
-      float byNormal = pow(max(dot(normalize(normal.xyz + 1e-6), normalize(otherNormal.xyz + 1e-6)), 0.0), 64.0);
-      float byDistance = exp(-abs(normal.a - otherNormal.a) / (slope * length(vec2(x, y)) * float(uStep) + 1e-3 * normal.a));
+      // Two pixels both out of focus are not held apart by their surfaces: the lens mixes those
+      float soft = min(blurred, blurredAt(otherNormal.a));
+      float byNormal = mix(pow(max(dot(normalize(normal.xyz + 1e-6), normalize(otherNormal.xyz + 1e-6)), 0.0), 64.0), 1.0, soft);
+      float byDistance = mix(exp(-abs(normal.a - otherNormal.a) / (slope * length(vec2(x, y)) * float(uStep) + 1e-3 * normal.a)), 1.0, soft);
       // By how far both may be from the truth: against this pixel's own doubt alone, a pixel no bright sample has
       // reached yet shuts out its neighbours that one has, and the picture loses that light. The other's doubt counts
       // up to three times this one's: a speck, far less sure than all around it, stays out

@@ -7,7 +7,8 @@ import { Thing, type NodeCall, type Out, type Value } from './node';
 import { constant, convert, Field } from './field';
 import { NODES } from './nodes/index';
 import { realized } from './ops';
-import { Geo, WIDTH, type InstanceRef, type Kind } from './set';
+import { changed, store } from './nodes/util';
+import { domainsOf, Geo, WIDTH, type Domain, type InstanceRef, type Kind } from './set';
 import { shownBy } from './shown';
 import type { Env } from './tree';
 
@@ -25,6 +26,8 @@ export function socketValue(t: string, v: unknown): Value {
   return constant(kind, Array.from({ length: WIDTH[kind] }, (_, k) => list[k] ?? (kind === 'RGBA' && k === 3 ? 1 : 0)));
 }
 const thing = (v: string | ID): string | Material | Obj | Collection | Image | null => (typeof v === 'string' || v instanceof Material || v instanceof Obj || v instanceof Collection || v instanceof Image ? v : null);
+
+const DOMAINS: Domain[] = ['POINT', 'EDGE', 'FACE', 'CORNER', 'CURVE', 'INSTANCE'];
 
 /** What all the trees of one evaluation share */
 export interface Root {
@@ -219,14 +222,21 @@ class Call implements NodeCall {
 }
 
 /** The geometry a modifier's group makes of an object's geometry: its first geometry output, given the first geometry input */
-export function evaluateTree(tree: NodeGroup, geometry: Geo, values: Map<string, Value>, env: Env): Geo {
+/** kept: the names of the attributes its other outputs are kept as, by the outputs' identifiers */
+export function evaluateTree(tree: NodeGroup, geometry: Geo, values: Map<string, Value>, env: Env, kept = new Map<string, string>()): Geo {
   const first = tree.inputs.find((s) => s.t === 'GEOMETRY');
   const out = tree.outputs.find((s) => s.t === 'GEOMETRY');
   if (!out) return geometry;
   const root: Root = { env, anonymous: 0 };
   const run = new Run(tree, (id) => (id === first?.id ? geometry : values.get(id)), root);
   const made = run.result(out.id);
-  return made instanceof Geo ? made : new Geo();
+  let geo = made instanceof Geo ? made : new Geo();
+  for (const s of tree.outputs) {
+    const [name, kind, value] = [kept.get(s.id), kindOf(s.t), s === out ? undefined : run.result(s.id)];
+    const domain = DOMAINS.find((d) => d === s.props.get('attribute_domain')) ?? 'POINT';
+    if (name && kind && value instanceof Field) geo = changed(geo, (comp) => (domainsOf(comp).includes(domain) ? store(comp, name, kind, domain, value) : undefined));
+  }
+  return geo;
 }
 
 /** A geometry with everything made real: what an export without instances takes */

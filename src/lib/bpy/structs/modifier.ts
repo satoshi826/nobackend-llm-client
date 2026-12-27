@@ -1,6 +1,6 @@
 // Modifiers: the switches all have, and the settings of each type (modifier-rna.json)
 import { f32 } from '../math';
-import { inputsOf } from '../mod-nodes';
+import { attributesOf, inputsOf, type ByAttribute } from '../mod-nodes';
 import { isSmoothByAngle, MODIFIER_RNA, MODIFIERS, NODES } from '../modifiers';
 import { missing, titled } from '../rna';
 import { BpyError, Collection, ID, Mesh, NodeGroup, numbered, Obj, Texture, unsupported, type GroupSocket, type Modifier } from '../scene';
@@ -130,13 +130,15 @@ const socketAt = (o: Modifier, i: number): GroupSocket => {
   if (!s) throw new BpyError('ReferenceError', 'StructRNA of type GeometryNodesModifierInterface has been removed');
   return s;
 };
-/** One that takes its value from an attribute, which is not done here */
+/** The name of the attribute a socket goes by */
 const attributeName: Prop<Modifier> = {
-  get: () => '',
-  set: (_o, v, p) => {
-    if (str(v, p.what) !== '') throw unsupported(`${p.what.replace(ASSIGN, '').trim()} = ${JSON.stringify(v)}`, 'Read the attribute with a Named Attribute node in the group, or write it with a Store Named Attribute node.');
-  }
+  get: (o, p) => attributesOf(o.settings).get(socketAt(o, p.i).id)?.name ?? '',
+  set: (o, v, p) => byAttribute(o, p.i, { name: str(v, p.what) })
 };
+function byAttribute(o: Modifier, i: number, change: Partial<ByAttribute>): void {
+  const [all, { id }] = [attributesOf(o.settings), socketAt(o, i)];
+  o.settings.set('attributes', all.set(id, { name: '', on: false, ...all.get(id), ...change }));
+}
 export const nodesModifierStructs: Record<string, Struct<Modifier>> = {
   GeometryNodesModifierInterface: {
     props: { inputs: { get: (o, p) => p.s.ref(o, 'GeometryNodesInterfaceInputs') }, outputs: { get: (o, p) => p.s.ref(o, 'GeometryNodesInterfaceOutputs') } }
@@ -148,10 +150,8 @@ export const nodesModifierStructs: Record<string, Struct<Modifier>> = {
     props: {
       name: { get: (o, p) => socketAt(o, p.i).n },
       type: {
-        get: (o, p) => (socketAt(o, p.i).t === 'GEOMETRY' ? 'FALLBACK' : 'VALUE'),
-        set: (o, v, p) => {
-          if (v !== 'VALUE') throw unsupported(`${socketAt(o, p.i).id}.type = ${JSON.stringify(v)}`, 'Read the attribute with a Named Attribute node in the group.');
-        }
+        get: (o, p) => (socketAt(o, p.i).t === 'GEOMETRY' ? 'FALLBACK' : attributesOf(o.settings).get(socketAt(o, p.i).id)?.on ? 'ATTRIBUTE' : 'VALUE'),
+        set: (o, v, p) => byAttribute(o, p.i, { on: enumOf(v, ['VALUE', 'ATTRIBUTE'], ASSIGN) === 'ATTRIBUTE' })
       },
       value: {
         get: (o, p) => {

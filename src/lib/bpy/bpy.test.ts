@@ -946,6 +946,26 @@ result.append(shown())
 size.inputs["Max"].default_value = (2, 2, 2)
 size.data_type = "FLOAT"
 result.append(size.inputs["Max"].default_value)
+# An input read from an attribute lifts each corner by its own height, and an output is kept as an attribute of the faces
+lift = bpy.data.node_groups.new("Lift", "GeometryNodeTree")
+for name, io, kind in (("Geometry", "INPUT", "Geometry"), ("Geometry", "OUTPUT", "Geometry"), ("Height", "INPUT", "Float"), ("Moved", "OUTPUT", "Vector")):
+    lift.interface.new_socket(name, in_out=io, socket_type="NodeSocket" + kind)
+lift.interface.items_tree["Moved"].attribute_domain = "FACE"
+lin, lout, move, up = [lift.nodes.new(t) for t in ("NodeGroupInput", "NodeGroupOutput", "GeometryNodeSetPosition", "ShaderNodeCombineXYZ")]
+for a, b in ((lin.outputs["Geometry"], move.inputs["Geometry"]), (lin.outputs["Height"], up.inputs["Z"]), (up.outputs[0], move.inputs["Offset"]), (move.outputs[0], lout.inputs["Geometry"]), (up.outputs[0], lout.inputs["Moved"])):
+    lift.links.new(a, b)
+bpy.ops.mesh.primitive_plane_add()
+hill = bpy.context.object
+for i, x in enumerate(hill.data.attributes.new("h", "FLOAT", "POINT").data):
+    x.value = i + 1
+lifted = hill.modifiers.new("Lift", "NODES")
+lifted.node_group = lift
+lifted.properties.inputs.Socket_2.type = "ATTRIBUTE"
+lifted.properties.inputs.Socket_2.attribute_name = "h"
+lifted.properties.outputs.Socket_3.attribute_name = "moved"
+me = hill.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+result.append([[v.co.z for v in me.vertices], [list(x.vector) for x in me.attributes["moved"].data], lifted.properties.inputs.Socket_2.type])
+bpy.context.view_layer.objects.active = ob
 bpy.ops.node.new_geometry_nodes_modifier()
 new = ob.modifiers[-1]
 result.append([new.name, new.node_group.name, new.node_group.is_modifier, [n.name for n in new.node_group.nodes], [s.identifier for s in new.node_group.interface.items_tree], len(ob.modifiers)])`);
@@ -959,6 +979,7 @@ result.append([new.name, new.node_group.name, new.node_group.is_modifier, [n.nam
       ['TypeError', 'bpy_struct: item.attr = val: Socket_2.value expected a float type, not str'],
       [1, 1, 0, [0]],
       1,
+      [[1, 2, 3, 4], [[0, 0, 2.5]], 'ATTRIBUTE'],
       ['GeometryNodes', 'Geometry Nodes', true, ['Group Input', 'Group Output'], ['Socket_1', 'Socket_0'], 2]
     ]);
   });

@@ -4,6 +4,7 @@
 import type { BMesh, SelectMode } from './bmesh';
 import { toSrgb } from './colors';
 import { Column } from './columns';
+import { startMapping, type CurveMapping } from './curve-mapping';
 import type { Bone, PoseBone } from './bones';
 import type { Constraint } from './constraints';
 import { f32, f32v, identity, invert, mul, type Mat4, type Quat, type Vec3 } from './math';
@@ -418,6 +419,8 @@ export class ShaderNode {
   outputs = new Map<string, SocketValue>();
   /** A Color Ramp node's stops, with its interpolation */
   ramp: { stops: RampStop[]; interpolation: string; colorMode: string } | undefined;
+  /** The curves of a Float Curve, RGB Curves or Vector Curves node */
+  mapping: CurveMapping | undefined;
   location: [number, number] = [0, 0];
   label = '';
   select = true;
@@ -456,6 +459,7 @@ export class ShaderNode {
     this.fillInputs();
     for (const [k, p] of Object.entries(kind.props)) this.props.set(k, typeof p.d === 'number' && p.t === 'float' ? f32(p.d) : p.d);
     if (idname === 'ShaderNodeValToRGB') this.ramp = { stops: [{ position: 0, color: [0, 0, 0, 1] }, { position: 1, color: [1, 1, 1, 1] }], interpolation: 'LINEAR', colorMode: 'RGB' };
+    this.mapping = startMapping(idname);
   }
   /** Whether bpy has its type */
   get isKnown(): boolean {

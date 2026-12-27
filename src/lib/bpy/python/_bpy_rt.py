@@ -746,6 +746,22 @@ class ColorRamp(bpy_struct):
     _colls = ("elements",)
 
 
+class CurveMapping(bpy_struct):
+    __slots__ = ()
+    _colls = ("curves",)
+    _methods = ("update", "initialize", "reset_view")
+
+    def evaluate(self, *args, **kw):
+        if "curve" in kw:
+            args = (kw.pop("curve"), *args)
+        return call("call", self._r, "evaluate", list(args), kw)
+
+
+class CurveMap(bpy_struct):
+    __slots__ = ()
+    _colls = ("points",)
+
+
 class MeshUVLoopLayer(bpy_struct):
     __slots__ = ()
     _colls = ("data", "uv")
@@ -788,11 +804,12 @@ _ARGS = {
         "nla_tracks": ("prev",),
         "constraints": ("type",),
         "links": ("input", "output", "verify_limits", "handle_dynamic_sockets"),
+        "CurveMap.points": ("position", "value"),
     },
     "insert": ("frame", "value", "options", "keyframe_type"),
     "ensure": ("data_path", "index", "group_name"),
     "add": ("count",),
-    "remove": {"": ("object", "do_unlink", "do_id_user", "do_ui_user"), "edit_bones": ("bone",), "vertex_groups": ("group",), "nla_tracks": ("track",), "strips": ("strip",), "MetaBall.elements": ("element",), "constraints": ("constraint",)},
+    "remove": {"": ("object", "do_unlink", "do_id_user", "do_ui_user"), "edit_bones": ("bone",), "vertex_groups": ("group",), "nla_tracks": ("track",), "strips": ("strip",), "MetaBall.elements": ("element",), "constraints": ("constraint",), "CurveMap.points": ("point",)},
     "new_from_object": ("object", "preserve_all_data_layers", "depsgraph"),
     "move": ("from_index", "to_index"),
     "link": ("object",),
@@ -1043,6 +1060,8 @@ TYPES = {
     "ShaderNode": ShaderNode,
     "NodeSocket": NodeSocket,
     "ColorRamp": ColorRamp,
+    "CurveMapping": CurveMapping,
+    "CurveMap": CurveMap,
     "MeshUVLoopLayer": MeshUVLoopLayer,
     "MeshSkinVertexLayer": MeshSkinVertexLayer,
 }

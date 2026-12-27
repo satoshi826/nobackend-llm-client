@@ -2,25 +2,37 @@
 // it reads them, so a Switch works out one side only
 import { doing } from '../doing';
 import { at } from '../math';
+import { endOf } from '../node-items';
 import { BpyError, NodeGroup, outputIn, unsupported, type GroupSocket, type NodeLink, type ShaderNode, type SocketType } from '../scene';
-import { Closure, Thing, type NodeCall, type Out, type Value } from './node';
-import { attributeField, constant, convert, Field, ID as OWN_ID, INDEX, POSITION, finished } from './field';
+import { Closure, List, Thing, type NodeCall, type NodeFn, type Out, type Value } from './node';
+import { attributeField, constant, convert, Field, ID as OWN_ID, INDEX, pick, POSITION, valuesOn, type Vals } from './field';
+import { elementsOf, together, withValues } from './for-each';
 import { OWN_TRANSFORM } from './nodes/change';
 import { NODES } from './nodes/index';
 import { normals } from './nodes/input';
-import { changed, store } from './nodes/util';
-import { domainsOf, Geo, type Bundle, type InstanceRef, type Kind } from './set';
+import { itemsField, noItem, onPlaces } from './nodes/lists';
+import { blank, changed, domainOf, store } from './nodes/util';
+import { domainsOf, Geo, WIDTH, type Bundle, type InstanceRef, type Kind } from './set';
 import { shownBy } from './shown';
 import { kindOf, socketValue } from './socket';
 import type { Env } from './tree';
 
+/** The nodes that end the zones that are worked out */
+const ZONES = ['GeometryNodeRepeatOutput', 'NodeClosureOutput', 'GeometryNodeForeachGeometryElementOutput'];
 /** Whether nodes of a type can be worked out in a geometry node tree */
-export const isWorkedOut = (idname: string): boolean => NODES[idname] !== undefined || ['GeometryNodeGroup', 'NodeReroute', 'NodeGroupInput', 'NodeGroupOutput', 'NodeFrame', 'GeometryNodeRepeatInput', 'GeometryNodeRepeatOutput', 'NodeClosureInput', 'NodeClosureOutput'].includes(idname);
+export const isWorkedOut = (idname: string): boolean => NODES[idname] !== undefined || ['GeometryNodeGroup', 'NodeReroute', 'NodeGroupInput', 'NodeGroupOutput', 'NodeFrame', ...ZONES].includes(idname) || ZONES.includes(endOf(idname) ?? '');
 
 export { kindOf, socketValue } from './socket';
 
 /** The nodes whose geometry does not take the bundle of the one they were given */
 const UNLADEN = new Set(['GeometryNodeGetGeometryBundle', 'GeometryNodeSetGeometryBundle', 'GeometryNodeGeometryToInstance']);
+/** A function that does its work the first time it is called */
+const once = <T>(work: () => T): (() => T) => {
+  let made: { v: T } | undefined;
+  return () => (made ??= { v: work() }).v;
+};
+/** The value of a field at one element, as a value that is the same everywhere */
+const single = (all: Vals, i: number): Field => constant(all.t, Array.from({ length: WIDTH[all.t] }, (_, k) => pick(all, i, k)));
 const asField = (v: Value): Field => (v instanceof Field ? v : constant('INT', [0]));
 
 /** What all the trees of one evaluation share */
@@ -28,7 +40,14 @@ export interface Root {
   env: Env;
   /** The number of the next attribute a node keeps for its own outputs */
   anonymous: number;
+  zones: Map<ShaderNode, Zone>;
 }
+/** The node a zone begins with, and those it reaches: the ones worked out anew each round */
+interface Zone {
+  start: ShaderNode;
+  within: ReadonlySet<ShaderNode>;
+}
+const own = (sockets: SocketType[]): SocketType[] => sockets.filter((s) => !s.id.startsWith('__extend__'));
 
 /** The field an input of a group reads where nothing is linked or given to it, when it is not its value */
 export function fieldDefault(s: GroupSocket): Field | undefined {
@@ -107,7 +126,6 @@ export class Run {
     const given = all[fromSocket];
     if (given === undefined) throw unsupported(`The output "${from.kind.outputs.find((o) => o.id === fromSocket)?.n ?? fromSocket}" of the geometry node "${from.name}" (${from.idname})`, 'Use another node in its place.');
     const made = typeof given === 'function' ? given() : given;
-    if (made instanceof Geo) finished(made.comps);
     // The bundle of the geometry a node was given goes on with what it makes of it
     const bundle = made instanceof Geo && !made.bundle && !UNLADEN.has(from.idname) ? this.carried.get(from) : undefined;
     const v = bundle && made instanceof Geo ? made.with({ bundle }) : made;
@@ -119,39 +137,74 @@ export class Run {
     const fn = NODES[node.idname];
     if (node.idname === 'GeometryNodeGroup') return this.keep(node, groupNode(new Call(this, node)));
     if (node.idname === 'GeometryNodeRepeatOutput') return this.keep(node, this.repeated(node));
+    if (node.idname === 'GeometryNodeForeachGeometryElementOutput') return this.keep(node, this.forEach(node));
     if (node.idname === 'NodeClosureOutput') return this.keep(node, { Closure: this.closure(node) });
     if (!fn) throw unsupported(`The geometry node "${node.name}" (${node.idname})`, `Use other nodes in its place, or build the shape with bmesh. Supported: ${Object.keys(NODES).sort().join(', ')}.`);
     if (this.busy.has(node)) throw new BpyError('RuntimeError', `Error: The nodes of the group "${this.tree.name}" run in a circle through "${node.name}"`);
     this.busy.add(node);
-    const out = doing(`the geometry node "${node.name}" of "${this.tree.name}"`, () => fn(new Call(this, node)));
+    const out = doing(`the geometry node "${node.name}" of "${this.tree.name}"`, () => this.itemByItem(node, fn) ?? fn(new Call(this, node)));
     this.busy.delete(node);
     return this.keep(node, out);
+  }
+  /** What a node that works out numbers or texts gives for lists: a list, worked out at each place. A shorter list starts
+   * anew, a field is worked out by the number of the place */
+  private itemByItem(node: ShaderNode, fn: NodeFn): Record<string, Out> | undefined {
+    if (!/^(Function|Shader)Node/.test(node.idname) || node.idname === 'FunctionNodeSplitString' || !this.into.has(node)) return undefined;
+    const { inputs, outputs } = node.kind;
+    const given = inputs.flatMap((s) => (this.links(node, s.id).length && node.isOn(s) ? [{ s, v: this.input(node, s) }] : []));
+    const lengths = given.flatMap(({ v }) => (v instanceof List ? [v.items.length] : []));
+    if (!lengths.length) return undefined;
+    const n = Math.max(...lengths);
+    const places = onPlaces(n);
+    const work = (of: (v: List | Field, t: string) => Value): Record<string, Out> =>
+      fn(new Call(this, node, new Map(given.map(({ s, v }) => [s.id, v instanceof List || (v instanceof Field && !v.single) ? of(v, s.t) : v]))));
+    // Texts are worked out one after another, numbers all at once
+    const texts = outputs.some((o) => !kindOf(o.t)) || given.some(({ s, v }) => v instanceof List && !kindOf(s.t));
+    const rounds = once(() => (texts
+      ? Array.from({ length: n }, (_, i) => work((v, t) => (v instanceof List ? (v.items[i % v.items.length] ?? noItem(t)) : single(valuesOn(v, ...places), i))))
+      : [work((v, t) => (v instanceof List ? itemsField(v, t) : v))]));
+    const made = (o: SocketType, i: number): Value => {
+      const v = rounds()[i]?.[o.id];
+      return (typeof v === 'function' ? v() : v) ?? noItem(o.t);
+    };
+    return Object.fromEntries(outputs.map((o) => [o.id, () => {
+      const all = texts ? undefined : made(o, 0);
+      return new List(Array.from({ length: n }, (_, i) => (all instanceof Field ? single(valuesOn(all, ...places), i) : made(o, i))));
+    }]));
   }
   private keep(node: ShaderNode, out: Record<string, Out>): Record<string, Out> {
     this.made.set(node, out);
     return out;
   }
 
-  /** The nodes a zone's input reaches: those worked out anew each round */
-  private after(start: ShaderNode): Set<ShaderNode> {
+  private zone(end: ShaderNode): Zone {
+    const have = this.root.zones.get(end);
+    if (have) return have;
+    const start = this.tree.nodes.find((n) => n.pair === end);
+    if (!start) throw unsupported(`The geometry node "${end.name}" (${end.idname}) without the node its zone begins with`, 'Pair them with pair_with_output().');
     const within = new Set<ShaderNode>([start]);
     for (let grew = true; grew; ) {
       grew = false;
       for (const l of this.tree.links) if (within.has(l.from) && !within.has(l.to)) grew = !!within.add(l.to);
     }
-    return within;
+    const zone = { start, within };
+    this.root.zones.set(end, zone);
+    return zone;
+  }
+  /** One round of a zone, with what its first node gives there */
+  private roundOf({ start, within }: Zone, given: Record<string, Out>, depth = this.depth): Run {
+    const round = new Run(this.tree, this.given, this.root, depth, { around: this, within });
+    round.made.set(start, given);
+    return round;
   }
 
   /** A Closure zone as a value: each call works out the nodes after its input with the values given by name */
   private closure(end: ShaderNode): Closure {
-    const start = this.tree.nodes.find((n) => n.idname === 'NodeClosureInput' && n.pair === end);
-    if (!start) throw unsupported(`The geometry node "${end.name}" (Closure Output) without its Closure Input`, 'Pair them with pair_with_output().');
-    const within = this.after(start);
+    const zone = this.zone(end);
     return new Closure((given) => {
-      const round = new Run(this.tree, this.given, this.root, this.depth + 1, { around: this, within });
-      round.made.set(start, Object.fromEntries(start.kind.outputs.filter((s) => s.id !== '__extend__').map((s): [string, Out] => [s.id, () => given(s.n) ?? socketValue(s.t, s.d)])));
+      const round = this.roundOf(zone, Object.fromEntries(own(zone.start.kind.outputs).map((s): [string, Out] => [s.id, () => given(s.n) ?? socketValue(s.t, s.d)])), this.depth + 1);
       return (name) => {
-        const s = end.kind.inputs.find((x) => x.n === name && x.id !== '__extend__');
+        const s = own(end.kind.inputs).find((x) => x.n === name);
         return s && round.input(end, s);
       };
     });
@@ -159,24 +212,64 @@ export class Run {
 
   /** A Repeat zone: what its output node gives after the rounds, each starting from what the one before left */
   private repeated(end: ShaderNode): Record<string, Out> {
-    const start = this.tree.nodes.find((n) => n.idname === 'GeometryNodeRepeatInput' && n.pair === end);
-    if (!start) throw unsupported(`The geometry node "${end.name}" (Repeat Output) without its Repeat Input`, 'Pair them with pair_with_output().');
-    const items = end.kind.inputs.filter((s) => s.id !== '__extend__');
-    const within = this.after(start);
-    let all: Map<string, Value> | undefined;
-    const rounds = (): Map<string, Value> => {
-      if (all) return all;
+    const zone = this.zone(end);
+    const { start } = zone;
+    const items = own(end.kind.inputs);
+    const rounds = once((): Map<string, Value> => {
       const count = start.kind.inputs.find((s) => s.id === 'Iterations');
       const times = count ? at(convert(asField(this.input(start, count)), 'INT').value, 0) : 0;
       let state = new Map(items.map((s): [string, Value] => [s.id, this.input(start, start.kind.inputs.find((x) => x.id === s.id) ?? s)]));
       for (let i = 0; i < times; i++) {
-        const round = new Run(this.tree, this.given, this.root, this.depth, { around: this, within });
-        round.made.set(start, { Iteration: constant('INT', [i]), ...Object.fromEntries(state) });
+        const round = this.roundOf(zone, { Iteration: constant('INT', [i]), ...Object.fromEntries(state) });
         state = new Map(items.map((s): [string, Value] => [s.id, round.input(end, s)]));
       }
-      return (all = state);
-    };
+      return state;
+    });
     return Object.fromEntries(items.map((s) => [s.id, () => rounds().get(s.id) ?? socketValue(s.t, s.d)]));
+  }
+
+  /** A For Each zone: a round for each selected element. What it gives for a main item goes back to the element; what
+   * it makes becomes one geometry with what the others make */
+  private forEach(end: ShaderNode): Record<string, Out> {
+    const zone = this.zone(end);
+    const [from, to] = [new Call(this, zone.start), new Call(this, end)];
+    const domain = domainOf(to);
+    const elements = once(() => elementsOf(from.geo('Geometry'), domain, from.field('Selection')));
+    const rounds = once(() => new Map(elements().map((part) => {
+      const items = own(zone.start.kind.inputs).filter((s) => s.id.startsWith('Input_')).map(({ id, t }) => ({ id, all: kindOf(t) && valuesOn(from.field(id), part.comp, domain) }));
+      return [part, part.which.map((p, i) => this.roundOf(zone, {
+        Index: constant('INT', [p]),
+        Element: () => part.geometry(i),
+        ...Object.fromEntries(items.map(({ id, all }) => [id, () => (all ? single(all, p) : from.raw(id))]))
+      }))] as const;
+    })));
+    const given = (round: Run | undefined, s: SocketType): Value => round?.input(end, s) ?? socketValue(s.t, s.d);
+    const sockets = own(end.kind.inputs);
+    const fields = sockets.flatMap((s) => {
+      const t = kindOf(s.t);
+      return t ? [{ s, t, name: to.anonymous(), of: (round: Run | undefined): Field => convert(asField(given(round, s)), t) }] : [];
+    });
+    const out: Record<string, Out> = {
+      Geometry: () => {
+        // As in Blender 5.3, each part of the geometry reads the rounds from the first one on, those of the parts before it too
+        const all = [...rounds().values()].flat();
+        return withValues(from.geo('Geometry'), elements(), fields.flatMap(({ s, t, name, of }) => (s.id.startsWith('Main_') ? [{ name, t, of: (i) => of(all[i]).value }] : [])));
+      }
+    };
+    for (const { s, t, name } of fields) out[s.id] = attributeField(name, t);
+    // A field is of the geometry before it in the list
+    const domains = new Map(end.items?.get('generation_items')?.all.map((x) => [`Generation_${x.id}`, x.props.get('domain')]));
+    const made = sockets.filter((s) => s.id.startsWith('Generation_'));
+    made.forEach((s, k) => {
+      if (s.t !== 'GEOMETRY') return;
+      const next = made.findIndex((x, j) => j > k && x.t === 'GEOMETRY');
+      const its = new Set(made.slice(k + 1, next < 0 ? undefined : next));
+      out[s.id] = () => together([...rounds()].flatMap(([part, all]) => all.map((round, i) => {
+        const g = given(round, s);
+        return { part, i, made: g instanceof Geo ? g : new Geo(), fields: fields.flatMap(({ s: x, t, name, of }) => (its.has(x) ? [{ name, t, domain: domains.get(x.id), v: of(round) }] : [])) };
+      })), (ref) => to.shown(ref), from.geo('Geometry').bundle);
+    });
+    return out;
   }
 
   /** A Group node's tree, worked out with the node's inputs */
@@ -202,15 +295,15 @@ const groupNode = (c: Call): Record<string, Out> => {
 class Call implements NodeCall {
   readonly run: Run;
   readonly node: ShaderNode;
-  /** Geometry inputs given in place of what is linked: one of the things its instances show */
-  private readonly held: Map<string, Geo>;
-  constructor(run: Run, node: ShaderNode, held = new Map<string, Geo>()) {
+  /** Inputs given in place of what is linked: one of the things its instances show, an item of a list */
+  private readonly held: ReadonlyMap<string, Value>;
+  constructor(run: Run, node: ShaderNode, held: ReadonlyMap<string, Value> = new Map()) {
     this.run = run;
     this.node = node;
     this.held = held;
   }
   given(id: string, g: Geo): NodeCall {
-    return new Call(this.run, this.node, new Map([...this.held, [id, g]]));
+    return new Call(this.run, this.node, new Map([...this.held, [this.socket(id).id, g]]));
   }
   get env(): Env {
     return this.run.root.env;
@@ -238,10 +331,11 @@ class Call implements NodeCall {
     return this.node.props.get(name) === true;
   }
   raw(id: string): Value {
-    return this.run.input(this.node, this.socket(id));
+    const s = this.socket(id);
+    return this.held.get(s.id) ?? this.run.input(this.node, s);
   }
   geo(id: string): Geo {
-    const v = this.held.get(id) ?? this.raw(id);
+    const v = this.raw(id);
     return v instanceof Geo ? this.met(v, id) : new Geo();
   }
   /** Notes the bundle of a geometry read from the node's first geometry input */
@@ -263,10 +357,9 @@ class Call implements NodeCall {
   }
   /** An input as a field of its socket's kind, or of the kind asked for */
   field(id: string, as?: Kind): Field {
-    const s = this.socket(id);
-    const kind = as ?? kindOf(s.t) ?? 'VALUE';
-    const v = this.run.input(this.node, s);
-    return v instanceof Field ? convert(v, kind) : constant(kind, []);
+    const kind = as ?? kindOf(this.socket(id).t) ?? 'VALUE';
+    const v = this.raw(id);
+    return v instanceof Field ? convert(v, kind) : constant(kind, blank(kind, 1));
   }
   /** An input that takes no field: its numbers */
   values(id: string, as?: Kind): number[] {
@@ -311,7 +404,7 @@ export function evaluateTree(tree: NodeGroup, geometry: Geo, values: Map<string,
   const first = tree.inputs.find((s) => s.t === 'GEOMETRY');
   const out = tree.outputs.find((s) => s.t === 'GEOMETRY');
   if (!out) return geometry;
-  const root: Root = { env, anonymous: 0 };
+  const root: Root = { env, anonymous: 0, zones: new Map() };
   const run = new Run(tree, (id) => (id === first?.id ? geometry : values.get(id)), root);
   const made = run.result(out.id);
   if (!(made instanceof Geo)) return new Geo();

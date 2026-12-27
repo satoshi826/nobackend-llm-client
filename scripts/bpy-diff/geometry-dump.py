@@ -65,7 +65,10 @@ def node(n):
         out["ramp"] = {"interpolation": ramp.interpolation, "colorMode": ramp.color_mode, "hue": ramp.hue_interpolation, "stops": [{"position": e.position, "color": list(e.color)} for e in ramp.elements]}
     mapping = getattr(n, "mapping", None)
     if mapping:
-        out["curves"] = {"clip": [mapping.clip_min_x, mapping.clip_min_y, mapping.clip_max_x, mapping.clip_max_y] if mapping.use_clip else None, "extend": mapping.extend, "curves": [[{"x": p.location[0], "y": p.location[1], "handle": p.handle_type} for p in c.points] for c in mapping.curves]}
+        out["curves"] = {"useClip": mapping.use_clip, "clip": [mapping.clip_min_x, mapping.clip_min_y, mapping.clip_max_x, mapping.clip_max_y], "extend": mapping.extend, "curves": [[{"x": p.location[0], "y": p.location[1], "handle": p.handle_type} for p in c.points] for c in mapping.curves]}
+    # What an item says besides the type and the name of its sockets
+    if n.bl_idname == "GeometryNodeForeachGeometryElementOutput":
+        out["items"] = {"generation_items": [{"domain": x.domain} for x in n.generation_items]}
     paired = getattr(n, "paired_output", None)
     if paired:
         out["paired"] = paired.name

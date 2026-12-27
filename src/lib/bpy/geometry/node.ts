@@ -20,7 +20,14 @@ export class Closure {
     this.call = call;
   }
 }
-export type Value = Geo | Field | Thing | Bundle | Closure;
+/** Values in a row. A node that works out numbers or texts does so for each of them; any other takes a list as nothing */
+export class List {
+  readonly items: readonly Value[];
+  constructor(items: readonly Value[]) {
+    this.items = items;
+  }
+}
+export type Value = Geo | Field | Thing | Bundle | Closure | List;
 /** What a node gives for an output: the value, or a function that works it out when a link asks for it */
 export type Out = Value | (() => Value);
 export type NodeFn = (c: NodeCall) => Record<string, Out>;

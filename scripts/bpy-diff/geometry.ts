@@ -6,6 +6,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { UvLayer } from '../../src/lib/bpy/columns';
+import { readMapping } from '../../src/lib/bpy/mainfile';
 import { objectGeo } from '../../src/lib/bpy/geometry/scene';
 import { Geo, isAnonymous, WIDTH, type Attrs, type Kind } from '../../src/lib/bpy/geometry/set';
 import type { Env } from '../../src/lib/bpy/geometry/tree';
@@ -189,8 +190,14 @@ export function treesOf(dump: unknown, scene: ReturnType<typeof sceneOf>): Map<s
       for (const s of inputs) if (s.d !== undefined) node.inputs.set(s.id, s.d);
       for (const s of outputs) if (s.d !== undefined) node.outputs.set(s.id, s.d);
       node.mute = n.mute === true;
+      for (const [list, all] of Object.entries(fieldsOf(n.items))) {
+        const held = node.items?.get(list);
+        const ids = inputs.flatMap((x) => (x.id.startsWith('Generation_') ? [Number(x.id.slice(11))] : []));
+        if (held) held.all = listOf(all).map((x, i) => ({ id: ids[i] ?? 0, name: '', type: '', props: new Map(Object.entries(fieldsOf(x))) }));
+      }
       const ramp = fieldsOf(n.ramp);
       if (n.ramp) node.ramp = { interpolation: String(ramp.interpolation), colorMode: String(ramp.colorMode), stops: listOf(ramp.stops).map((s) => ({ position: numberOf(fieldsOf(s).position) ?? 0, color: numbers(fieldsOf(s).color) })) };
+      if (n.curves && node.mapping) node.mapping = readMapping(n.curves, node.mapping);
       nodes.set(node.name, node);
       tree.nodes.push(node);
     }

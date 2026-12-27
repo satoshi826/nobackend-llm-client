@@ -41,4 +41,5 @@ export const ROUND: Known[] = [
   { in: ['119'], what: /custom_normals?:/, why: 'Custom normals of a mesh without faces, which are none' },
   { in: ['174'], what: /\/modifiers\/\d+\/seed: 1, not 0/, why: 'A new Build has a seed below the least there is, which does nothing until it is random' },
   { in: ['geometry-40'], what: /^node_groups:compares\/nodes\/\d+\/operation: "", /, why: 'Set to what Blender itself has no name for' },
+  { in: ['geometry-93'], what: /^node_groups:[^/]*\/nodes\/\d+\/(paired_output\/)?outputs\/\d+\/default_value: "", not "A"$/, why: 'What a menu that a node gives holds in itself, which nothing reads: we write that nothing is chosen' },
 ];

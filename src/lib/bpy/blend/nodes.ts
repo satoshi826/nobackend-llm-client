@@ -1,6 +1,6 @@
 // The trees of nodes that materials, worlds and lights have, and the groups of shader and geometry nodes
 import { writeAnimation } from './action';
-import { menuAt, menuOf, nameIn, onward, holderOf, ID, Image, itemKind, Material, newItem, NODE_TYPES, NodeGroup, nodesOf, ShaderNode, socketClass, World, type GroupSocket, type NodeItems, type NodeLink, type NodeTree, type Sockets, type SocketType, type SocketValue, typesOf } from './core';
+import { type CurveMapping, menuAt, menuOf, nameIn, onward, holderOf, ID, Image, itemKind, Material, newItem, NODE_TYPES, NodeGroup, nodesOf, ShaderNode, socketClass, World, type GroupSocket, type NodeItems, type NodeLink, type NodeTree, type Sockets, type SocketType, type SocketValue, typesOf } from './core';
 import { isFields, type Fields, type Rec } from './rec';
 import { getProps, nodeKind, rnaPlaces, setProps, socketKind, socketType } from './tables';
 import type { BlendWriter } from './writer';
@@ -8,6 +8,8 @@ import type { BlendWriter } from './writer';
 const SOCKET = { plain: 64, unavailable: 8, many: 2048, input: 1, output: 2, manyLinks: 4095 };
 const LINK = { valid: 2, muted: 16 };
 const NODE = { selected: 1, hidden: 8, active: 16, muted: 512, activeTexture: 16384, colored: 32768 };
+const MAPPING = { clipped: 1, extended: 16, filmlike: 2 };
+const CURVE_POINT = { selected: 1, vector: 2, clamped: 4 };
 /** The socket that takes a link to make a new one of */
 const EXTEND = '__extend__';
 /** A menu that has chosen nothing, or gives what is chosen elsewhere */
@@ -71,6 +73,24 @@ function readItems(storage: Rec, n: ShaderNode): void {
   }
 }
 
+/** What the storage of a node with curves holds. Blender works the curves out as it opens the file */
+const mappingFields = ({ curves, useClip, clip: [xmin, ymin, xmax, ymax], extend, tone, black, white }: CurveMapping): Fields => ({
+  flag: (useClip ? MAPPING.clipped : 0) | (extend === 'EXTRAPOLATED' ? MAPPING.extended : 0), clipr: { xmin, ymin, xmax, ymax }, tone: tone === 'FILMLIKE' ? MAPPING.filmlike : 0, black, white,
+  cm: curves.map((ps): Fields => ({ totpoint: ps.length, curve: { $: 'CurveMapPoint', of: ps.map(({ x, y, handle, select }) => ({ x, y, flag: (select ? CURVE_POINT.selected : 0) | (handle === 'VECTOR' ? CURVE_POINT.vector : handle === 'AUTO_CLAMPED' ? CURVE_POINT.clamped : 0) })) } }))
+});
+function readMapping(r: Rec, { curves }: CurveMapping): CurveMapping {
+  const flag = r.num('flag');
+  const clip = r.inner('clipr');
+  return {
+    curves: curves.map((_, i) => r.inner('cm', i).many('curve').map((p) => {
+      const has = (bit: number): boolean => (p.num('flag') & bit) !== 0;
+      return { x: p.num('x'), y: p.num('y'), handle: has(CURVE_POINT.vector) ? 'VECTOR' : has(CURVE_POINT.clamped) ? 'AUTO_CLAMPED' : 'AUTO', select: has(CURVE_POINT.selected) };
+    })),
+    useClip: (flag & MAPPING.clipped) !== 0, clip: [clip.num('xmin'), clip.num('ymin'), clip.num('xmax'), clip.num('ymax')], extend: flag & MAPPING.extended ? 'EXTRAPOLATED' : 'HORIZONTAL',
+    tone: r.num('tone') === MAPPING.filmlike ? 'FILMLIKE' : 'STANDARD', black: r.nums('black'), white: r.nums('white')
+  };
+}
+
 /** left: takes the nodes that cannot be written, of which bpy has only what a file said */
 function treeOf(w: BlendWriter, tree: NodeTree, where: string, left: Set<string>): Fields {
   const { activeNode, activeTexture } = tree;
@@ -122,7 +142,7 @@ function treeOf(w: BlendWriter, tree: NodeTree, where: string, left: Set<string>
     };
     const kind = nodeKind(n.idname);
     const id = n.props.get('image') ?? n.props.get('node_tree');
-    const storage = kind?.struct ? w.fill(w.one(kind.struct), n.items ? withoutItems(kind.data) : kind.data) : undefined;
+    const storage = kind?.struct ? w.fill(w.one(kind.struct), n.items ? withoutItems(kind.data) : { ...kind.data, ...(n.mapping && mappingFields(n.mapping)) }) : undefined;
     const rec = w.fill(w.one('bNode', { inputs: sockets('in', type.inputs), outputs: sockets('out', type.outputs) }), kind?.own ?? {});
     const flags: [number, boolean][] = [[NODE.selected, n.select], [NODE.hidden, n.hide], [NODE.active, n === activeNode], [NODE.muted, n.mute], [NODE.activeTexture, n === activeTexture], [NODE.colored, n.hasColor]];
     rec.set({
@@ -252,6 +272,7 @@ export function readTree(tree: Rec, { idOf, left, unknown }: Reading, group?: No
         colorMode: String(props.get('color_mode'))
       };
     }
+    if (n.mapping && storage) n.mapping = readMapping(storage, n.mapping);
     if (storage) readItems(storage, n);
     nodes.push(n);
     return { r, n, inputs, outputs, own, known, end: n.end ? storage?.num('output_node_id') : undefined };

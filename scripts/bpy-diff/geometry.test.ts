@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { beforeAll, expect, test } from 'vitest';
 import { setManifold } from '../../src/lib/bpy/mod-boolean';
 import type { Blend } from '../../src/lib/bpy/scene';
+import { setFont } from '../../src/lib/bpy/text';
 import { fieldsOf } from '../../src/lib/parse';
 import { blenderDump, dumpScene, evaluateScene, geometryApart } from './geometry';
 import { loadManifold, runOurs } from './run';
@@ -44,7 +45,10 @@ async function compared(report: string, build: (script: string, dump: unknown) =
 }
 
 // Mesh Boolean cuts with Manifold, which the app hands bpy
-beforeAll(async () => setManifold(await loadManifold()));
+beforeAll(async () => {
+  setManifold(await loadManifold());
+  setFont(readFileSync('src/lib/sandbox/bpy-letters.json', 'utf8'));
+});
 
 test("the evaluator with Blender's node groups", () => compared('geometry-report', (_, dump) => dumpScene(dump)));
 

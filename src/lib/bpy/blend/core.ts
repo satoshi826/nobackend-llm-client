@@ -6,6 +6,7 @@ export { boneLength, childrenOf, newBone, parentOf, posedMatrix, restMatrix, typ
 export { keptColor, toLinear, toSrgb } from '../colors';
 export { UvLayer } from '../columns';
 export { CONSTRAINT_RNA, type Constraint } from '../constraints';
+export { type CurveMapping } from '../curve-mapping';
 export { AMPLITUDE, BACK, PERIOD } from '../easing';
 export { handlesOf, handleType } from '../fcurve';
 export { FMODIFIER_RNA } from '../fmodifiers';

@@ -44,54 +44,58 @@ function amounts(c: NodeCall, comp: Comp, domain: Domain): { of: number[]; nth: 
   return { of, nth, ids };
 }
 
-/** A mesh of copies of its vertices, edges or faces, each with vertices of its own */
-function meshCopies(c: NodeCall, mesh: GeoMesh, domain: Domain, name: string): GeoMesh {
+/** A mesh of some of its vertices, edges or faces in the order given, each with vertices of its own. attrs: its attributes, where what is left has no place for some */
+export function meshPieces(mesh: GeoMesh, domain: Domain, of: number[], attrs = mesh.attrs): GeoMesh {
   const { me } = mesh;
-  const { of, nth, ids } = amounts(c, { k: 'MESH', mesh }, domain);
-  const points: number[] = [];
   if (domain === 'POINT' || domain === 'EDGE') {
-    // Without faces, or without edges, what they had goes to what is left
     const bare = new MeshData();
     Object.assign(bare, { co: me.co, edges: domain === 'EDGE' ? me.edges : [], sharpEdge: domain === 'EDGE' ? me.sharpEdge : [], slots: me.slots });
-    const out = new Remade(new GeoMesh(bare, broughtTo(me, mesh.attrs, domain, domain === 'EDGE' ? ['FACE', 'CORNER'] : ['EDGE', 'FACE', 'CORNER'])));
-    of.forEach((x, i) => {
+    const out = new Remade(new GeoMesh(bare, attrs));
+    for (const x of of) {
       if (domain === 'POINT') out.vert([x, 1]);
       else out.edge(out.vert([at(me.edges, x * 2), 1]), out.vert([at(me.edges, x * 2 + 1), 1]), [x, 1]);
-      for (let k = 0; k < (domain === 'EDGE' ? 2 : 1); k++) points.push(at(nth, i));
-    });
-    const made = out.done();
-    return new GeoMesh(made.me, copied(domain === 'POINT' ? withIds(made.attrs, mesh.attrs, ids) : made.attrs, new Map([['POINT', points], [domain, nth]]), name, domain));
+    }
+    return out.done();
   }
   const edges = new Map(Array.from({ length: me.edges.length / 2 }, (_, e): [number, number] => [edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), e]));
-  const out = new Remade(mesh);
-  of.forEach((f, i) => {
+  const out = new Remade(new GeoMesh(me, attrs));
+  for (const f of of) {
     const own = cornersOf(me, f);
     const old = own.map((l) => at(me.loopVert, l));
     const verts = old.map((v) => out.vert([v, 1]));
     verts.forEach((v, k) => out.edge(v, at(verts, (k + 1) % verts.length), [edges.get(edgeKey(at(old, k), at(old, (k + 1) % old.length))) ?? 0, 1]));
     out.face(verts, own, f);
-    points.push(...verts.map(() => at(nth, i)));
-  });
-  const made = out.done();
-  return new GeoMesh(made.me, copied(made.attrs, new Map([['POINT', points], ['FACE', nth]]), name, 'FACE'));
+  }
+  return out.done();
+}
+/** Without faces, or without edges, what they had goes to what is left */
+function meshCopies(c: NodeCall, mesh: GeoMesh, domain: Domain, name: string): GeoMesh {
+  const { me } = mesh;
+  const { of, nth, ids } = amounts(c, { k: 'MESH', mesh }, domain);
+  const made = meshPieces(mesh, domain, of, domain === 'FACE' ? mesh.attrs : broughtTo(me, mesh.attrs, domain, domain === 'EDGE' ? ['FACE', 'CORNER'] : ['EDGE', 'FACE', 'CORNER']));
+  const points = nth.flatMap((n, i) => Array.from({ length: domain === 'POINT' ? 1 : domain === 'EDGE' ? 2 : at(me.loopTotal, at(of, i)) }, () => n));
+  return new GeoMesh(made.me, copied(domain === 'POINT' ? withIds(made.attrs, mesh.attrs, ids) : made.attrs, new Map([['POINT', points], [domain, nth]]), name, domain));
 }
 
-/** Curves made of copies of whole curves, or of curves of one point each */
+/** Curves made of some whole curves in the order given, or of curves of one point each */
+export function curvePieces(curves: Curves, domain: 'POINT' | 'CURVE', of: number[]): Curves {
+  const { offsets } = curves;
+  const which: number[] = [];
+  const ends = [0];
+  for (const x of of) {
+    for (let p = domain === 'POINT' ? x : at(offsets, x); p < (domain === 'POINT' ? x + 1 : at(offsets, x + 1)); p++) which.push(p);
+    ends.push(which.length);
+  }
+  const curveOf = Array.from({ length: curves.curveCount }, (_, i) => Array.from({ length: at(offsets, i + 1) - at(offsets, i) }, () => i)).flat();
+  return new Curves(Int32Array.from(ends), new Map([...taken(curves.attrs, 'POINT', which), ...taken(curves.attrs, 'CURVE', domain === 'POINT' ? of.map((p) => at(curveOf, p)) : of)]));
+}
 function curveCopies(c: NodeCall, curves: Curves, domain: 'POINT' | 'CURVE', name: string): Curves {
   const { of, nth, ids } = amounts(c, { k: 'CURVE', curves }, domain);
-  const which: number[] = [];
-  const points: number[] = [];
-  const offsets = [0];
-  of.forEach((x, i) => {
-    for (let p = domain === 'POINT' ? x : at(curves.offsets, x); p < (domain === 'POINT' ? x + 1 : at(curves.offsets, x + 1)); p++) {
-      which.push(p);
-      points.push(at(nth, i));
-    }
-    offsets.push(which.length);
-  });
-  const curveOf = Array.from({ length: curves.curveCount }, (_, i) => Array.from({ length: at(curves.offsets, i + 1) - at(curves.offsets, i) }, () => i)).flat();
-  const attrs: Attrs = new Map([...taken(curves.attrs, 'POINT', which), ...taken(curves.attrs, 'CURVE', domain === 'POINT' ? of.map((p) => at(curveOf, p)) : of)]);
-  return new Curves(Int32Array.from(offsets), copied(domain === 'POINT' ? withIds(attrs, curves.attrs, ids) : attrs, new Map([['POINT', points], [domain, nth]]), name, domain));
+  const made = curvePieces(curves, domain, of);
+  const { offsets, attrs } = made;
+  const points = nth.flatMap((n, i) => Array.from({ length: at(offsets, i + 1) - at(offsets, i) }, () => n));
+  made.attrs = copied(domain === 'POINT' ? withIds(attrs, curves.attrs, ids) : attrs, new Map([['POINT', points], [domain, nth]]), name, domain);
+  return made;
 }
 
 function duplicated(c: NodeCall): Record<string, Out> {

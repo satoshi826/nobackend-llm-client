@@ -620,6 +620,12 @@ export const materialStructs = {
           return p.s.ref(o, 'ColorRamp');
         }
       },
+      mapping: {
+        get: (o, p) => {
+          if (!o.mapping) throw missing(o.idname, 'mapping');
+          return p.s.ref(o, 'CurveMapping');
+        }
+      },
       node_tree: {
         get: (o, p) => {
           const group = o.props.get('node_tree');

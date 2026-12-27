@@ -44,15 +44,17 @@ export function onward(tree: NodeTree, from: ShaderNode, socket?: string, seen =
   return undefined;
 }
 
-/** What a menu has chosen, or the first of its choices where nobody chose */
-export const firstOr = (menu: Menu | undefined, v: unknown): string => (typeof v === 'string' && v ? v : ([...(menu?.keys() ?? [])][0] ?? ''));
+/** What a menu has chosen, or number 0 where nobody chose: nothing if no choice has it */
+const zeroOr = (menu: Menu | undefined, v: unknown): string => (typeof v === 'string' && v ? v : (nameIn(menu, 0) ?? ''));
+/** The same for a modifier, which starts with the first of its choices if none is number 0 */
+export const firstOr = (menu: Menu | undefined, v: unknown): string => zeroOr(menu, v) || ([...(menu?.keys() ?? [])][0] ?? '');
 /** Whether an input has choices of its own, or its group has: not those of what it leads to */
 const hasOwn = (n: ShaderNode, id: string): boolean => showsGroup(n.idname) || (n.idname === 'GeometryNodeMenuSwitch' && id === 'Menu') || OF_NODES[n.idname]?.[id] !== undefined;
-/** Gives the menus a new link leads to choices, and that have chosen none, the first one, as Blender does. Those of a group's node stay without */
+/** Gives the menus a new link leads to choices, and that have chosen none, number 0, as Blender does. Those of a group's node stay without */
 export function startMenus(tree: NodeTree): void {
   for (const n of tree.nodes) {
-    for (const s of n.kind.inputs) if (s.t === 'MENU' && n.idname !== 'NodeReroute' && !hasOwn(n, s.id)) n.inputs.set(s.id, firstOr(menuAt(tree, n, s.id), n.inputs.get(s.id)));
-    if (n.idname === 'FunctionNodeInputMenu') n.props.set('value', firstOr(onward(tree, n), n.props.get('value')));
+    for (const s of n.kind.inputs) if (s.t === 'MENU' && n.idname !== 'NodeReroute' && !hasOwn(n, s.id)) n.inputs.set(s.id, zeroOr(menuAt(tree, n, s.id), n.inputs.get(s.id)));
+    if (n.idname === 'FunctionNodeInputMenu') n.props.set('value', zeroOr(onward(tree, n), n.props.get('value')));
   }
 }
 

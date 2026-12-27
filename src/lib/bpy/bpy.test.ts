@@ -3062,4 +3062,63 @@ bpy.ops.import_scene.gltf(filepath="/tmp/shows.glb")
 result = [refused, *kept, len([o for o in bpy.data.objects if o.type == "MESH"]), len(bpy.data.meshes)]`);
     expect(r).toEqual([true, ['Brick', 'Shows0', 'Shows1', 'Shows2'], [[0, 0, 0], [2, 0, 0], [4, 0, 0]], [0, 0, 1], true, false, 4, 4, 1]);
   });
+
+  test('the curves of a node say what is wrong as Blender does', () => {
+    expect(run(`import bpy
+t = bpy.data.materials.new("Curves").node_tree
+m = t.nodes.new("ShaderNodeFloatCurve").mapping
+other = t.nodes.new("ShaderNodeVectorCurve").mapping
+curve = m.curves[0]
+out = []
+def fails(f):
+    try:
+        f()
+        out.append("no error")
+    except Exception as e:
+        out.append(f"{type(e).__name__}: {str(e).strip()}")
+fails(lambda: curve.points.new("a", 1))
+fails(lambda: curve.points.new(0.5))
+fails(lambda: curve.points.remove(curve.points[0]))
+fails(lambda: curve.points.remove(None))
+fails(lambda: curve.points.remove(1))
+fails(lambda: setattr(curve.points[0], "handle_type", "FREE"))
+fails(lambda: setattr(curve.points[0], "location", (0, 0, 0)))
+fails(lambda: setattr(m, "extend", "LINEAR"))
+fails(lambda: setattr(m, "use_clip", 0.5))
+fails(lambda: setattr(m, "clip_min_x", "a"))
+fails(lambda: setattr(m, "curves", []))
+fails(lambda: m.evaluate(0.3))
+fails(lambda: m.evaluate(curve))
+fails(lambda: m.evaluate(position=0.3))
+fails(lambda: m.evaluate(None, 0.3))
+fails(lambda: m.evaluate(other.curves[0], 0.3))
+fails(lambda: curve.evaluate(0.3))
+fails(lambda: m.curves[1])
+fails(lambda: curve.points.clear())
+fails(lambda: setattr(t.nodes["Float Curve"], "mapping", m))
+fails(lambda: t.nodes.new("ShaderNodeTexNoise").mapping)
+result = out`)).toEqual([
+      'TypeError: CurveMapPoints.new(): error with argument 1, "position" -  Function.position expected a float type, not str',
+      'TypeError: CurveMapPoints.new(): required parameter "value" not specified',
+      'RuntimeError: Error: Unable to remove curve point',
+      'TypeError: CurveMapPoints.remove(): error with argument 1, "point" -  Function.point does not support a \'None\' assignment CurveMapPoint type',
+      'TypeError: CurveMapPoints.remove(): error with argument 1, "point" -  Function.point expected a CurveMapPoint type, not int',
+      'TypeError: bpy_struct: item.attr = val: enum "FREE" not found in (\'AUTO\', \'AUTO_CLAMPED\', \'VECTOR\')',
+      'ValueError: bpy_struct: item.attr = val: sequences of dimension 0 should contain 2 items, not 3',
+      'TypeError: bpy_struct: item.attr = val: enum "LINEAR" not found in (\'HORIZONTAL\', \'EXTRAPOLATED\')',
+      'TypeError: bpy_struct: item.attr = val: CurveMapping.use_clip expected True/False or 0/1, not float',
+      'TypeError: bpy_struct: item.attr = val: CurveMapping.clip_min_x expected a float type, not str',
+      'AttributeError: bpy_struct: attribute "curves" from "CurveMapping" is read-only',
+      'TypeError: CurveMapping.evaluate(): error with argument 1, "curve" -  Function.curve expected a CurveMap type, not float',
+      'TypeError: CurveMapping.evaluate(): required parameter "position" not specified',
+      'TypeError: CurveMapping.evaluate(): required parameter "curve" not specified',
+      'TypeError: CurveMapping.evaluate(): error with argument 1, "curve" -  Function.curve does not support a \'None\' assignment CurveMap type',
+      'RuntimeError: Error: CurveMapping does not own CurveMap',
+      'AttributeError: \'CurveMap\' object has no attribute \'evaluate\'',
+      'IndexError: bpy_prop_collection[index]: index 1 out of range, size 1',
+      'AttributeError: bpy_prop_collection: attribute "clear" not found',
+      'AttributeError: bpy_struct: attribute "mapping" from "ShaderNodeFloatCurve" is read-only',
+      'AttributeError: \'ShaderNodeTexNoise\' object has no attribute \'mapping\''
+    ]);
+  });
 });

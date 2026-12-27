@@ -118,7 +118,8 @@ export const VALUE_NODES: Record<string, NodeFn> = {
   GeometryNodeMenuSwitch: (c) => {
     const items = c.node.kind.inputs.filter((s) => s.id !== 'Menu' && s.id !== '__extend__');
     const name = c.text('Menu');
-    const now = items.find((s) => s.n === name);
+    // A menu nobody set is Blender's number 0: the item a new node begins with, wherever it has been moved, if it is still there
+    const now = items.find((s) => (name ? s.n === name : s.id === 'Item_0'));
     if (!now && name) throw unsupported(`The geometry node "${c.node.name}" with the menu "${name}", which none of its items has`, `Use one of ${items.map((s) => s.n).join(', ')}.`);
     return { Output: () => (now ? c.raw(now.id) : nothing(c.prop('data_type'))), ...Object.fromEntries(items.map((s) => [s.id, flag(s === now)])) };
   }

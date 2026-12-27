@@ -4,6 +4,7 @@
 // changed since (a node's transform, a mesh, a material), and imports nodes it added
 import { isDomain, isType } from './attributes';
 import { UvLayer } from './columns';
+import { EXTENDS, POINT_HANDLES, TONES, type CurveMapping } from './curve-mapping';
 import { arr, fingerprint, numOr, obj, readGltf, type GltfFile, type Json } from './gltfread';
 import { COPY } from './gltf';
 import { TO_GLTF, toBlender } from './gltf-skin';
@@ -149,7 +150,7 @@ function encode(blend: Blend, v: unknown): unknown {
   if (v instanceof Uint8Array) return { $bytes: toBase64(deflate(v)) };
   if (v instanceof Float32Array) return { $floats: toBase64(deflate(new Uint8Array(v.buffer, v.byteOffset, v.byteLength))) };
   if (v instanceof MeshData) return { $mesh: encodeMesh(v) };
-  if (v instanceof ShaderNode) return { $node: { name: v.name, idname: v.idname, location: v.location, label: v.label, ...(!v.select && { select: false }), ...(v.mute && { mute: true }), ...(v.hide && { hide: true }), width: v.width, color: v.color, ...(v.hasColor && { hasColor: true }), sockets: encode(blend, v.isKnown ? v.sockets : { inputs: v.kind.inputs, outputs: v.kind.outputs }), inputs: [...v.inputs].map(([k, x]) => [k, encode(blend, x)]), props: [...v.props].map(([k, x]) => [k, encode(blend, x)]), ...(v.items && { items: [...v.items].map(([list, { all, count }]) => [list, count.next, all.map(({ id, name, type, props }) => [id, name, type, Object.fromEntries(props)])]) }), ...(v.outputs.size && { outputs: [...v.outputs] }), ...(v.ramp ? { ramp: v.ramp } : {}) } };
+  if (v instanceof ShaderNode) return { $node: { name: v.name, idname: v.idname, location: v.location, label: v.label, ...(!v.select && { select: false }), ...(v.mute && { mute: true }), ...(v.hide && { hide: true }), width: v.width, color: v.color, ...(v.hasColor && { hasColor: true }), sockets: encode(blend, v.isKnown ? v.sockets : { inputs: v.kind.inputs, outputs: v.kind.outputs }), inputs: [...v.inputs].map(([k, x]) => [k, encode(blend, x)]), props: [...v.props].map(([k, x]) => [k, encode(blend, x)]), ...(v.items && { items: [...v.items].map(([list, { all, count }]) => [list, count.next, all.map(({ id, name, type, props }) => [id, name, type, Object.fromEntries(props)])]) }), ...(v.outputs.size && { outputs: [...v.outputs] }), ...(v.ramp ? { ramp: v.ramp } : {}), ...(v.mapping && { mapping: { ...v.mapping, tables: undefined } }) } };
   if (v instanceof Map) {
     const entries: [unknown, unknown][] = [...v.entries()];
     return { $map: entries.map(([k, x]) => [k, encode(blend, x)]) };
@@ -250,6 +251,25 @@ export function openMain(path: string, files: Map<string, Uint8Array>): { blend:
   return { blend, notes: [...notes, ...reconcile(blend, file, obj(bpy.written))] };
 }
 
+/** The curves of a node as they were saved; what is not said of them is as the node has it */
+export function readMapping(v: unknown, start: CurveMapping): CurveMapping {
+  const m = obj(v);
+  const row = (x: unknown, or: number[]): number[] => or.map((d, i) => numOr(arr(x)[i], d));
+  const [x0 = 0, y0 = 0, x1 = 1, y1 = 1] = row(m.clip, start.clip);
+  return {
+    curves: start.curves.map((ps, i) => {
+      const saved = arr(arr(m.curves)[i]).map(obj);
+      return saved.length ? saved.map(({ x, y, handle, select }) => ({ x: numOr(x, 0), y: numOr(y, 0), handle: POINT_HANDLES.find((h) => h === handle) ?? 'AUTO', select: select === true })) : ps;
+    }),
+    useClip: m.useClip !== false,
+    clip: [x0, y0, x1, y1],
+    extend: EXTENDS.find((e) => e === m.extend) ?? start.extend,
+    tone: TONES.find((t) => t === m.tone) ?? start.tone,
+    black: row(m.black, start.black),
+    white: row(m.white, start.white)
+  };
+}
+
 function restore(blend: Blend, data: Json): void {
   blend.scenes.length = 0;
   const lookup = (r: unknown): unknown => {
@@ -339,6 +359,7 @@ function restore(blend: Blend, data: Json): void {
           colorMode: String(r.colorMode)
         };
       }
+      if (n.mapping !== undefined && node.mapping) node.mapping = readMapping(n.mapping, node.mapping);
       return node;
     }
     if (j.$map !== undefined) return new Map(arr(j.$map).map((e) => [String(arr(e)[0]), decode(arr(e)[1])]));

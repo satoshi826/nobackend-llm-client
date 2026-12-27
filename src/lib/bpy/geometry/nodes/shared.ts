@@ -21,7 +21,7 @@ const mapRange: ShaderFn = (c) => {
 };
 const FNS: Record<string, ShaderFn | undefined> = { ...MATH_NODES, ...COLOR_NODES, ...PATTERN_NODES, ...NOISE_NODES, ShaderNodeMapRange: mapRange };
 /** Those that read nothing of a surface */
-const SHARED = ['ShaderNodeMath', 'ShaderNodeVectorMath', 'ShaderNodeMapRange', 'ShaderNodeClamp', 'ShaderNodeMix', 'ShaderNodeMixRGB', 'ShaderNodeValToRGB', 'ShaderNodeCombineXYZ', 'ShaderNodeSeparateXYZ', 'ShaderNodeValue', 'ShaderNodeGamma', 'ShaderNodeBlackbody', 'ShaderNodeTexNoise', 'ShaderNodeTexVoronoi', 'ShaderNodeTexWhiteNoise', 'ShaderNodeTexChecker', 'ShaderNodeTexGradient', 'ShaderNodeTexWave', 'ShaderNodeTexBrick', 'ShaderNodeTexMagic', 'ShaderNodeVectorRotate', 'ShaderNodeFloatCurve'];
+const SHARED = ['ShaderNodeMath', 'ShaderNodeVectorMath', 'ShaderNodeMapRange', 'ShaderNodeClamp', 'ShaderNodeMix', 'ShaderNodeMixRGB', 'ShaderNodeValToRGB', 'ShaderNodeCombineXYZ', 'ShaderNodeSeparateXYZ', 'ShaderNodeValue', 'ShaderNodeGamma', 'ShaderNodeBlackbody', 'ShaderNodeTexNoise', 'ShaderNodeTexVoronoi', 'ShaderNodeTexWhiteNoise', 'ShaderNodeTexChecker', 'ShaderNodeTexGradient', 'ShaderNodeTexWave', 'ShaderNodeTexBrick', 'ShaderNodeTexMagic', 'ShaderNodeVectorRotate'];
 
 const column = (v: Vals, n: number, k: number): Column => {
   const w = WIDTH[v.t];

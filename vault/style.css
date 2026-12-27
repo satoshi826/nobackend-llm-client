@@ -324,3 +324,14 @@ label.check > input[type='checkbox'] {
   margin: 0;
   accent-color: var(--accent);
 }
+/* On touch a field's text is 16 px, or iOS zooms the page into it as it takes focus (as in the app: src/styles.css) */
+@media (pointer: coarse) {
+  input:not([type='radio']) {
+    font-size: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn[aria-busy='true']::after {
+    animation: none;
+  }
+}

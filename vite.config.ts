@@ -454,6 +454,8 @@ export default defineConfig(({ mode, command }) => {
       testTimeout: 120_000,
       hookTimeout: 120_000,
       setupFiles: ['src/test-setup.ts'],
+      // A stylesheet read as text (src/styles.test.ts) is its text: vitest gives every other one as empty
+      css: { include: [/\.css\?raw$/] },
       globalSetup: ['scripts/python-packages.ts'],
       // npm run test:changed runs the test files whose imports reach a changed file (this config's and the setup files'
       // included), and all of them for these, which no import names; src/test-setup.ts refuses a test's read of any other file by path

@@ -29,6 +29,8 @@ export interface NodeCall {
   /** A setting that is a switch */
   on(name: string): boolean;
   raw(id: string): Value;
+  /** The same node with a geometry input given, in place of what is linked to it */
+  given(id: string, g: Geo): NodeCall;
   geo(id: string): Geo;
   /** Every geometry linked to an input that takes several */
   geos(id: string): Geo[];

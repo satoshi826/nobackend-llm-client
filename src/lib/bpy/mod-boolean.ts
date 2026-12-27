@@ -53,8 +53,6 @@ interface Source {
 }
 
 export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): MeshData {
-  const L = lib;
-  if (!L) throw unsupported('The Boolean modifier here', 'Manifold did not load: build the shape without a Boolean.');
   const operands: MeshData[] = [];
   const target = s.get('operand_type') === 'COLLECTION' ? s.get('collection') : s.get('object');
   if (s.get('operand_type') === 'COLLECTION') {
@@ -66,11 +64,26 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): M
     const m = ctx.meshOf(target);
     if (m) operands.push(m);
   }
+  return combined(me, operands, { operation: s.str('operation'), transfer: s.str('material_mode') === 'TRANSFER', simple: s.str('solver') === 'MANIFOLD', slots: ctx.slotsOf(me) }, o ? ` on ${o.name}` : '');
+}
+
+/** How meshes are combined. simple: vertices the meshes had go too where nothing bends at them. slots: the first mesh's materials */
+export interface Combination {
+  operation: string;
+  transfer: boolean;
+  simple: boolean;
+  slots: (Material | null)[];
+}
+
+/** who: what a warning says after "the Boolean" */
+export function combined(me: MeshData, operands: MeshData[], how: Combination, who = ''): MeshData {
+  const L = lib;
+  if (!L) throw unsupported('The Boolean modifier here', 'Manifold did not load: build the shape without a Boolean.');
   if (!operands.length) return me;
   const sources: Source[] = [];
   let base = 0;
   let inward = false;
-  const op = s.str('operation');
+  const op = how.operation;
   const solid = (m: MeshData, cutter: boolean): Solid[] => {
     sources.push({ me: m, base, materials: new Map() });
     const tris: number[] = [];
@@ -102,7 +115,6 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): M
   const [a] = solid(me, false);
   const others = operands.flatMap((m) => solid(m, op === 'DIFFERENCE'));
   // Not Blender's: a Boolean that leaves nothing or cuts nothing is most likely a cutter in the wrong place
-  const who = o ? ` on ${o.name}` : '';
   if (inward) evalNotes.add(`Warning: the Boolean${who} does not cut where the cutter's faces point inward. bmesh.ops.recalc_face_normals or reverse_faces turns them.`);
   const [first, ...rest] = others;
   if (!a) return me;
@@ -110,8 +122,8 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): M
   const r = !b ? a : op === 'UNION' ? a.add(b) : op === 'INTERSECT' ? a.intersect(b) : a.subtract(b);
   if (r.isEmpty()) evalNotes.add(`Warning: the Boolean${who} leaves nothing.`);
   else if (!inward && op === 'DIFFERENCE' && Math.abs(a.volume() - r.volume()) <= 1e-6 * Math.max(a.volume(), 1e-12)) evalNotes.add(`Warning: the Boolean${who} cuts nothing: the cutter does not reach the mesh.`);
-  const slots = joinSlots(sources, ctx.slotsOf(me), s.str('material_mode') === 'TRANSFER');
-  const out = fromManifold(r.getMesh(), sources, me, s.str('solver') === 'MANIFOLD');
+  const slots = joinSlots(sources, how.slots, how.transfer);
+  const out = fromManifold(r.getMesh(), sources, me, how.simple);
   out.slots = slots;
   for (const x of new Set([a, b, r, ...others])) x?.delete();
   return out;

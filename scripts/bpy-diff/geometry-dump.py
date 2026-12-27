@@ -76,7 +76,7 @@ def group(g):
     return {
         "interface": [{"n": i.name, "id": i.identifier, "io": i.in_out, "c": i.socket_type, **({"v": plain(i.default_value)} if hasattr(i, "default_value") else {})} for i in g.interface.items_tree if i.item_type == "SOCKET"],
         "nodes": [node(n) for n in g.nodes],
-        "links": [{"from": l.from_node.name, "fromSocket": l.from_socket.identifier, "to": l.to_node.name, "toSocket": l.to_socket.identifier, "order": l.multi_input_sort_id, **({"mute": True} if l.is_muted else {})} for l in g.links if l.is_valid],
+        "links": [{"from": l.from_node.name, "fromSocket": l.from_socket.identifier, "to": l.to_node.name, "toSocket": l.to_socket.identifier, "order": l.multi_input_sort_id, **({"mute": True} if l.is_muted else {})} for l in g.links if joins(l)],
     }
 
 
@@ -109,8 +109,16 @@ def curves(c):
     return {"co": flat(c.points, "position", 3), "sizes": [len(x.points) for x in c.curves], "attributes": attributes(c)}
 
 
+def joins(l):
+    """A link Blender calls invalid still says what an input reads where a field goes into an input of one value; one between a geometry and a value says nothing"""
+    return l.is_valid or (l.from_socket.type != "GEOMETRY" and l.to_socket.type != "GEOMETRY")
+
+
 def geometry(gs):
     out = {}
+    # An instance may show nothing
+    if gs is None:
+        return out
     if gs.mesh:
         out["mesh"] = mesh(gs.mesh)
     if gs.pointcloud:

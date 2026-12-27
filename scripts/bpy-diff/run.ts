@@ -19,7 +19,7 @@ import { faults } from './blend-check';
 import { BPY_PATH, installBpy, isManifoldLib, type BpyParts, type ManifoldLib } from '../../src/lib/bpy/index';
 
 /** manifold-3d's module, set up */
-async function loadManifold(): Promise<ManifoldLib> {
+export async function loadManifold(): Promise<ManifoldLib> {
   const m = await Manifold();
   m.setup();
   if (!isManifoldLib(m)) throw new Error('manifold-3d did not set up');

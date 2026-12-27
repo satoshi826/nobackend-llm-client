@@ -436,19 +436,32 @@ function placed({ grid, rules, creases, corners, from }: Surface, useLimit: bool
   return values;
 }
 
-export function subsurf(me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, given: MeshData): MeshData {
-  const levels = Math.round(s.num('levels'));
+export const subsurf = (me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, given: MeshData): MeshData =>
+  subdivided(me, { levels: Math.round(s.num('levels')), simple: s.str('subdivision_type') === 'SIMPLE', uvSmooth: s.str('uv_smooth'), boundarySmooth: s.str('boundary_smooth'), useLimit: s.bool('use_limit_surface'), quality: Math.round(s.num('quality')), useCreases: s.bool('use_creases') }, given);
+
+/** The modifier's settings, with their words */
+export interface Subdivision {
+  levels: number;
+  simple: boolean;
+  uvSmooth: string;
+  boundarySmooth: string;
+  useLimit: boolean;
+  quality: number;
+  useCreases: boolean;
+}
+
+/** given: the mesh that has the vertices' creases */
+export function subdivided(me: MeshData, s: Subdivision, given: MeshData): MeshData {
+  const { levels, simple, uvSmooth } = s;
   if (levels <= 0 || !me.faceCount) return me;
-  const simple = s.str('subdivision_type') === 'SIMPLE';
-  const uvSmooth = s.str('uv_smooth');
-  const useLimit = s.bool('use_limit_surface') && !simple;
-  const pos: Rules = { linear: simple, linearBorder: false, keepCorners: s.str('boundary_smooth') === 'PRESERVE_CORNERS' };
+  const useLimit = s.useLimit && !simple;
+  const pos: Rules = { linear: simple, linearBorder: false, keepCorners: s.boundarySmooth === 'PRESERVE_CORNERS' };
   // Colors and vertex groups are carried as UV maps are, and never smoothed
   const uvRules = me.uvLayers.map((l): Rules => ({ linear: simple || uvSmooth === 'NONE' || isCarried(l.name), linearBorder: uvSmooth === 'PRESERVE_BOUNDARIES', keepCorners: uvSmooth !== 'SMOOTH_ALL' }));
   const points: Grid = { faces: Array.from({ length: me.faceCount }, (_, f) => me.faceVerts(f)), values: Array.from({ length: me.vertCount }, (_, v) => me.vert(v)) };
   // On the limit surface a crease that is not wholly sharp counts for nothing past the quality
-  const quality = useLimit ? Math.round(s.num('quality')) : Infinity;
-  let creases = s.bool('use_creases') ? creasesOf(me, given) : NO_CREASES;
+  const quality = useLimit ? s.quality : Infinity;
+  let creases = s.useCreases ? creasesOf(me, given) : NO_CREASES;
   const uvs = me.uvLayers.map((l, i) => {
     const uv = uvGrid(me, l.uv, creases, uvSmooth);
     return surface(uv.grid, uvRules[i] ?? pos, uv.creases, useLimit);

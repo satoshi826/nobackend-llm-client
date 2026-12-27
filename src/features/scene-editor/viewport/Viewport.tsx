@@ -105,9 +105,9 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
       }
       if (version !== store.models.version) {
         version = store.models.version;
-        overlay.setModels(store.models.root, store.models.extent().radius);
+        overlay.setModels(store.models.drawn, store.models.extent().radius);
       }
-      drawer.draw({ models: store.models.root, state, look: environment.get(state, store.environmentImage.value), camera: overlay.camera });
+      drawer.draw({ models: store.models.drawn, version, state, look: environment.get(state, store.environmentImage.value), camera: overlay.camera });
       const boxes = store.marks.value.map(({ now, was }) => ({ now: now === null ? null : store.models.boundsIn(state, now), was: was === null ? null : store.models.boundsIn(store.turn.value?.without ?? state, was) }));
       overlay.showMarks(boxes, boxes.length ? store.models.extent().radius : 0);
       overlay.draw();

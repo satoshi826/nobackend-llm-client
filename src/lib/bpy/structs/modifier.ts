@@ -4,7 +4,7 @@ import { hookMatrix, hookVertices, resetHook } from '../mod-hook';
 import { attributesOf, inputsOf, type SocketAttribute } from '../mod-nodes';
 import { isSmoothByAngle, MODIFIER_RNA, MODIFIERS, NODES } from '../modifiers';
 import { missing, titled } from '../rna';
-import { BpyError, Collection, ID, Mesh, NodeGroup, numbered, Obj, Texture, unsupported, type GroupSocket, type Modifier } from '../scene';
+import { BpyError, Collection, Curve, ID, Mesh, NodeGroup, numbered, Obj, Texture, unsupported, type GroupSocket, type Modifier } from '../scene';
 import type { PropRna } from '../settings';
 import { ASSIGN, bool, decimal, enumOf, floats, int, num, pyType, sequence, str } from '../values';
 import { shownValue, socketValue } from './material';
@@ -141,7 +141,7 @@ const nodesProps: Props<Modifier> = {
       if (v !== null && !(v instanceof NodeGroup)) throw new BpyError('TypeError', `${p.what} expected a NodeTree type, not ${pyType(v)}`);
       if (v && v.idname !== 'GeometryNodeTree') throw new BpyError('TypeError', `${p.what} expected a GeometryNodeTree, not a ${v.idname}`);
       const on = p.s.blend.objects.find(({ modifiers }) => modifiers.includes(o));
-      if (v && on && !(on.data instanceof Mesh)) throw unsupported(`Geometry nodes on "${on.name}", which is no mesh`, 'Put the modifier on a mesh object and bring the other object in with an Object Info node.');
+      if (v && on && !(on.data instanceof Mesh || on.data instanceof Curve)) throw unsupported(`Geometry nodes on "${on.name}", which is no mesh, curve or text`, 'Put the modifier on a mesh object and bring the other object in with an Object Info node.');
       // Smooth by Angle given a group is that modifier no more
       o.settings.delete('angle');
       o.settings.set('node_group', v);

@@ -4,13 +4,17 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
+import { setManifold } from '../../src/lib/bpy/mod-boolean';
 import { fieldsOf } from '../../src/lib/parse';
 import { blenderDump, evaluateDump, geometryApart } from './geometry';
+import { loadManifold } from './run';
 
 const DIR = process.env.BPY_DIFF_GEOMETRY_DIR ?? join(import.meta.dirname, 'geometry');
 const ONLY = process.env.BPY_DIFF_GEOMETRY ?? '';
 
-test('geometry nodes against Blender 5.3', () => {
+test('geometry nodes against Blender 5.3', async () => {
+  // Mesh Boolean cuts with Manifold, which the app hands bpy
+  setManifold(await loadManifold());
   const report: { script: string; result: string; ms: number; details: string[] }[] = [];
   for (const name of readdirSync(DIR).filter((f) => f.endsWith('.py') && f.includes(ONLY)).sort()) {
     const file = join(DIR, name);

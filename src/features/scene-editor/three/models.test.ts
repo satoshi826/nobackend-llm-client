@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { Light, Mesh, MeshBasicMaterial, Points, PointsMaterial, SpotLight, type Object3D } from 'three';
+import { InstancedMesh, Light, Mesh, MeshBasicMaterial, Points, PointsMaterial, SpotLight, type Object3D } from 'three';
 import { everything } from '../../../../scripts/e2e/everything';
 import { extractScene } from '../../../lib/pathtracer';
 import { applyPreset, type Preset } from '../../../lib/scene/presets';
+import { toBase64 } from '../../../lib/base64';
 import { fieldsOf, listOf } from '../../../lib/parse';
 import { EditorStore } from '../store';
 
@@ -135,5 +136,35 @@ describe('Models', () => {
     store.models.sync(store.state);
     const at = named('Marker').matrixWorld.elements;
     [-0.5, 0.35, 3].forEach((v, i) => expect(at[12 + i]).toBeCloseTo(v, 4));
+  });
+
+  it('draws many alike at once, each still an object of its own, which the path tracer is given once', async () => {
+    const store = new EditorStore();
+    const corners = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    const nodes = Array.from({ length: 40 }, (_, i) => ({ name: `Leaf ${i}`, mesh: 0, translation: [i, 0, 1] }));
+    const json = {
+      asset: { version: '2.0' },
+      buffers: [{ byteLength: 36, uri: `data:application/octet-stream;base64,${toBase64(new Uint8Array(corners.buffer))}` }],
+      bufferViews: [{ buffer: 0, byteLength: 36 }],
+      accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+      nodes,
+      scenes: [{ nodes: nodes.map((_, i) => i) }]
+    };
+    await store.open([new File([JSON.stringify(json)], 'leaves.gltf')]);
+    const atOnce = () => {
+      const out: number[] = [];
+      store.models.drawn.traverse((o) => o instanceof InstancedMesh && out.push(o.count));
+      return out;
+    };
+    const triangles = () => (extractScene(store.models.root, [1, 1, 1]).meshes[0]?.positions.length ?? 0) / 9;
+    expect([atOnce(), triangles()]).toEqual([[40], 40]);
+    const [leaf = ''] = store.state.roots;
+    expect(store.models.idOf(store.models.object(leaf) ?? null)).toBe(leaf);
+    expect(store.models.boundsIn(store.state, leaf)?.max.toArray()).toEqual([1, 1, 1]);
+    store.remove([leaf]);
+    expect([atOnce(), triangles()]).toEqual([[39], 39]);
+    store.undo();
+    expect([atOnce(), triangles()]).toEqual([[40], 40]);
   });
 });

@@ -281,6 +281,17 @@ class bpy_struct:
             raise AttributeError(f'bpy_struct: attribute "{name}" from "{self._r["t"]}" is read-only')
         call("set", self._r, name, value, type(value) is float)
 
+    def _no_props(self, key, said):
+        # Blender 5.3 keeps a Geometry Nodes modifier's inputs elsewhere than 4.x did, which scripts still write
+        to = f": the inputs of a Geometry Nodes modifier are modifier.properties.inputs.{key}.value" if self._r["t"] == "NodesModifier" else ""
+        return TypeError(said + to)
+
+    def __getitem__(self, key):
+        raise self._no_props(key, "this type doesn't support IDProperties")
+
+    def __setitem__(self, key, value):
+        raise self._no_props(key, "bpy_struct[key] = val: id properties not supported for this type")
+
     def _key(self):
         r = self._r
         return (r["h"], r.get("i"), r.get("j"))

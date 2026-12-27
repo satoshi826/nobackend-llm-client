@@ -1,5 +1,5 @@
 // Objects with their modifiers and constraints
-import { Armature, CONSTRAINT_RNA, Curve, defaultSettings, isObjectData, Material, Mesh, MetaBall, MODIFIER_RNA, Obj, SMOOTH_BY_ANGLE, type Constraint, type ID, type Modifier, type ObjectType, type PropRna } from './core';
+import { Armature, CONSTRAINT_RNA, Curve, defaultSettings, isObjectData, Material, Mesh, MetaBall, MODIFIER_RNA, NODES, Obj, isSmoothByAngle, type Constraint, type ID, type Modifier, type ObjectType, type PropRna } from './core';
 import { writeAnimation, readAnimation } from './action';
 import { columns, fromColumns, readPose, three, writePose } from './armature';
 import type { Fields, Rec } from './rec';
@@ -39,7 +39,7 @@ function otherName({ type, settings }: Modifier): string | undefined {
 }
 /** uid: what Blender tells the modifiers of an object apart by; not 0 */
 function writeModifier(w: BlendWriter, m: Modifier, uid: number, left: Set<string>): Rec | undefined {
-  if (m.type === SMOOTH_BY_ANGLE) return named(writeSmooth(w, m), m, uid);
+  if (isSmoothByAngle(m)) return named(writeSmooth(w, m), m, uid);
   const kind = modifierKind(m.type);
   if (!kind) {
     left.add(`the modifier ${m.name}`);
@@ -130,7 +130,7 @@ function readModifier(m: Rec, idOf: (r: Rec | undefined) => ID | null, left: Set
   const shows = getProps([head], rnaPlaces('Modifier'));
   const common = { name: head.text('name'), showViewport: shows.get('show_viewport') === true, showRender: shows.get('show_render') === true };
   const angle = m.has('node_group') ? readSmooth(m) : undefined;
-  if (angle !== undefined) return [{ ...common, type: SMOOTH_BY_ANGLE, settings: new Map([['angle', angle]]) }];
+  if (angle !== undefined) return [{ ...common, type: NODES, settings: new Map([['angle', angle]]) }];
   const type = modifierType(head.num('type'));
   const kind = type === undefined ? undefined : modifierKind(type);
   if (!kind || type === undefined || !isKnown(type, MODIFIER_RNA)) {

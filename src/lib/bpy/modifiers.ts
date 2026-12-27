@@ -3,6 +3,9 @@
 // is a function from a mesh to a mesh; its settings are Blender's (modifier-rna.json, read from Blender 5.3), and a
 // setting it does not support fails when it is set to anything but Blender's default
 import { carry } from './carry';
+import { objectGeo } from './geometry/scene';
+import type { Geo } from './geometry/set';
+import type { Env } from './geometry/tree';
 import RNA from './modifier-rna.json';
 import { MeshData } from './mesh';
 import { doing } from './doing';
@@ -10,6 +13,7 @@ import { det3, invert, mul } from './math';
 import { BpyError, Mesh as MeshID, numbered, unsupported, type Material, type Mesh, type Modifier, type Obj } from './scene';
 import { isBlenderModifier } from './rna';
 import { mirror } from './mod-mirror';
+import { besideOf, keepBeside, nodesModifier } from './mod-nodes';
 import { array } from './mod-array';
 import { solidify } from './mod-solidify';
 import { boolean } from './mod-boolean';
@@ -36,6 +40,10 @@ export interface EvalContext {
   ownMeshOf(other: Obj): MeshData | null;
   /** The materials of the object being evaluated, slot by slot, at this mesh of its stack */
   slotsOf(me: MeshData): (Material | null)[];
+  /** What geometry nodes read of the scene, and another object's geometry whole, in its own space */
+  env: Env;
+  /** What the geometry nodes above left beside the mesh: instances, points, curves */
+  beside?: Geo;
 }
 
 export interface ModifierType {
@@ -81,8 +89,9 @@ export class Settings {
   }
 }
 
-/** Blender's type of the modifier bpy.ops.object.shade_auto_smooth adds: here it is the only one of geometry nodes */
-export const SMOOTH_BY_ANGLE = 'NODES';
+/** Blender's type of a modifier of geometry nodes. The one bpy.ops.object.shade_auto_smooth adds is of it: Smooth by Angle, which has an angle in place of a group */
+export const NODES = 'NODES';
+export const isSmoothByAngle = (m: Modifier): boolean => m.type === NODES && m.settings.has('angle');
 
 export const MODIFIERS = new Map<string, ModifierType>([
   ['MIRROR', { fixed: { use_bisect_axis: 'Cut the mesh with bmesh.ops.bisect_plane first.', use_bisect_flip_axis: 'Cut the mesh with bmesh.ops.bisect_plane first.', mirror_object: 'Mirror about the object\'s own origin: place the object there.', use_mirror_u: 'Leave UVs as they are.', use_mirror_v: 'Leave UVs as they are.', use_mirror_udim: 'Leave UVs as they are.', mirror_offset_u: 'Leave UVs as they are.', mirror_offset_v: 'Leave UVs as they are.', offset_u: 'Leave UVs as they are.', offset_v: 'Leave UVs as they are.' }, apply: mirror }],
@@ -101,13 +110,7 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['DECIMATE', { fixed: { decimate_type: 'Use COLLAPSE with ratio.', use_symmetry: 'Leave it off, and put a Mirror modifier after it on half of the mesh.' }, apply: decimate }],
   ['WEIGHTED_NORMAL', { fixed: {}, whole: true, apply: weightedNormal }],
   ['EDGE_SPLIT', { fixed: {}, apply: edgeSplit }],
-  [SMOOTH_BY_ANGLE, {
-    fixed: {},
-    apply(me, s) {
-      me.smoothByAngle(s.num('angle'));
-      return me;
-    }
-  }],
+  [NODES, { fixed: {}, whole: true, apply: nodesModifier }],
   ['SKIN', { fixed: { branch_smoothing: 'Leave it 0; a Subdivision Surface modifier after the skin rounds the branches.' }, groups: 'none', apply: skin }],
   ['ARMATURE', { fixed: { use_bone_envelopes: 'Give the vertices to groups named after the bones.', use_deform_preserve_volume: 'Leave it off: glTF has no such skinning.', use_multi_modifier: 'Use one Armature modifier.' }, whole: true, apply: deform }],
   ['SCREW', { fixed: { object: 'Turn about the object\'s own axis.', use_object_screw_offset: 'Leave it off.', use_stretch_u: 'Leave it off.', use_stretch_v: 'Leave it off.' }, colors: 'none', groups: 'none', apply: screw }]
@@ -121,7 +124,7 @@ export const MODIFIER_NAMES: Record<string, string> = {
 };
 
 export function newModifier(o: Obj, name: string, type: string): Modifier {
-  const types = [...MODIFIERS.keys()].filter((k) => k !== SMOOTH_BY_ANGLE);
+  const types = [...MODIFIERS.keys()];
   if (!types.includes(type)) {
     if (!isBlenderModifier(type)) throw new BpyError('TypeError', `ObjectModifiers.new(): error with argument 2, "type" -  enum "${type}" not found in (${types.map((k) => `'${k}'`).join(', ')}, and others not supported here)`);
     throw unsupported(`Modifier '${type}'`, `Supported: ${types.join(', ')}; otherwise build the shape with bmesh.`);
@@ -134,7 +137,7 @@ export function addModifier(o: Obj, name: string, type: string): Modifier {
   const n = numbered(name, (x) => o.modifiers.some((m) => m.name === x));
   const mod: Modifier = { name: n, type, showViewport: true, showRender: true, settings: defaultSettings(MODIFIER_RNA[type]) };
   if (type === 'SKIN' && o.data instanceof MeshID) o.data.data.skin ??= Array.from({ length: o.data.data.vertCount }, (_, v) => ({ radius: [0.25, 0.25], root: v === 0 }));
-  o.modifiers.splice(o.modifiers.at(-1)?.type === SMOOTH_BY_ANGLE ? -1 : o.modifiers.length, 0, mod);
+  o.modifiers.splice(((last) => last !== undefined && isSmoothByAngle(last))(o.modifiers.at(-1)) ? -1 : o.modifiers.length, 0, mod);
   return mod;
 }
 
@@ -168,7 +171,18 @@ function modified(data: MeshData, mod: Modifier, o: Obj, ctx: EvalContext): Mesh
 
 /** Evaluating for an object: other objects' meshes come evaluated, moved into its space */
 export function evalContext(self: Obj, busy = new Set<Obj>()): EvalContext {
-  return {
+  const ctx: EvalContext = {
+    env: {
+      self,
+      geometryOf(other) {
+        let whole: MeshData | undefined;
+        const geo = objectGeo(other, (x) => (whole = ctx.ownMeshOf(x) ?? new MeshData()), materialSlots);
+        const beside = whole && besideOf(whole);
+        return beside ? beside.with({ mesh: geo.mesh }) : geo;
+      },
+      matrixOf: (other) => other.matrixWorld,
+      objectsOf: (c) => c.allObjects()
+    },
     slotsOf: (me) => materialSlots(self, me),
     ownMeshOf(other) {
       if (!(other.data instanceof MeshID)) return null;
@@ -185,6 +199,7 @@ export function evalContext(self: Obj, busy = new Set<Obj>()): EvalContext {
       return m;
     }
   };
+  return ctx;
 }
 
 /** The object's mesh with its stack applied (the viewport's modifiers, as the exporter evaluates them), posed by its armature or not */
@@ -209,5 +224,6 @@ export function evaluatedShapes(o: Obj, me: Mesh, posed = true): MeshData | unde
 export function evaluated(o: Obj, data: MeshData, posed: boolean, busy = new Set<Obj>()): MeshData {
   const ctx = evalContext(o, busy);
   for (const mod of o.modifiers) if (mod.showViewport && (posed || mod.type !== 'ARMATURE')) data = applyModifier(data, mod, o, ctx);
+  if (ctx.beside) keepBeside(data, ctx.beside, ctx.env);
   return data;
 }

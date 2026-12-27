@@ -10,7 +10,7 @@ export { CONSTRAINT_RNA, type Constraint } from '../constraints';
 export { readImage } from '../image-file';
 export { at, f32v, invert, mul, transformPoint, type Mat4, type Vec3 } from '../math';
 export { edgeKey, MeshData, type VertexGroup } from '../mesh';
-export { MODIFIER_RNA, SMOOTH_BY_ANGLE } from '../modifiers';
+export { isSmoothByAngle, MODIFIER_RNA, NODES } from '../modifiers';
 export { stripEnd } from '../nla';
 export { fromShares, toShares } from '../normals';
 export { pack, png, unpack } from '../png';

@@ -45,8 +45,6 @@ const INSTEAD: Record<string, string | undefined> = {
   keyframe_insert: 'glTF holds only the movement of objects, bones and shape keys: key their location, rotation and scale, and the value of a shape key.',
   'Mesh.vertex_colors': 'Use mesh.color_attributes.',
   'Context.temp_override': 'Set what the operator reads instead: view_layer.objects.active and select_set.',
-  'NodesModifier.properties': 'Set the angle with bpy.ops.object.shade_auto_smooth(angle=…): called again, it changes the modifier that is there.',
-  'NodesModifier.node_group': 'Geometry nodes are not evaluated here: build the shape with bmesh.',
   'AnimData.drivers': 'Work out the values in the script and key them.',
   driver_add: 'Work out the values in the script and key them.',
   'PoseBone.color': "Leave it out: it only shows in Blender's window.",

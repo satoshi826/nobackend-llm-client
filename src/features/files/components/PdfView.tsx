@@ -80,7 +80,7 @@ export function PdfBody({ f }: { f: FileEntry }) {
           onChange={setView}
         />
       </BodyStrip>
-      <div class="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 sm:px-3">
+      <div tabIndex={0} class="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 focus-visible:-outline-offset-2 sm:px-3">
         <div class="glass rise mx-auto mb-3 w-full max-w-3xl space-y-3 rounded-[22px] px-3 py-4 sm:mb-4 sm:px-5">
           <PdfContent doc={doc} text={view === 'text' ? text : undefined} error={error} />
         </div>
@@ -91,7 +91,7 @@ export function PdfBody({ f }: { f: FileEntry }) {
 
 /** Its pages, or its text when one is given (null while it is taken out) */
 function PdfContent({ doc, text, error }: { doc: PdfDoc | null; text: string | null | undefined; error: string }) {
-  if (error) return <p class="text-sm text-danger">{error}</p>;
+  if (error) return <p role="alert" class="text-sm text-danger">{error}</p>;
   if (text !== undefined)
     return (
       <>

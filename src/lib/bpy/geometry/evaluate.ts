@@ -2,10 +2,12 @@
 // it reads them, so a Switch works out one side only
 import { doing } from '../doing';
 import { at, eulerToQuat } from '../math';
-import { BpyError, Collection, ID, Image, Material, NodeGroup, Obj, unsupported, type NodeLink, type ShaderNode, type SocketType } from '../scene';
+import { BpyError, Collection, ID, Image, Material, NodeGroup, Obj, unsupported, type GroupSocket, type NodeLink, type ShaderNode, type SocketType } from '../scene';
 import { Thing, type NodeCall, type Out, type Value } from './node';
-import { constant, convert, Field } from './field';
+import { attributeField, constant, convert, Field, ID as OWN_ID, INDEX, POSITION } from './field';
+import { OWN_TRANSFORM } from './nodes/change';
 import { NODES } from './nodes/index';
+import { normals } from './nodes/input';
 import { changed, store } from './nodes/util';
 import { domainsOf, Geo, WIDTH, type InstanceRef, type Kind } from './set';
 import { shownBy } from './shown';
@@ -34,6 +36,12 @@ export interface Root {
   env: Env;
   /** The number of the next attribute a node keeps for its own outputs */
   anonymous: number;
+}
+
+/** The field an input of a group reads where nothing is linked or given to it, when it is not its value */
+export function fieldDefault(s: GroupSocket): Field | undefined {
+  const from = s.props.get('default_input');
+  return from === 'INDEX' ? INDEX : from === 'ID_OR_INDEX' ? OWN_ID : from === 'POSITION' ? POSITION : from === 'NORMAL' ? normals(false) : from === 'INSTANCE_TRANSFORM' ? OWN_TRANSFORM : from === 'HANDLE_LEFT' ? attributeField('handle_left', 'VECTOR') : from === 'HANDLE_RIGHT' ? attributeField('handle_right', 'VECTOR') : undefined;
 }
 
 /** One tree being worked out, with the values its inputs are given */
@@ -86,7 +94,7 @@ export class Run {
     }
     if (from.idname === 'NodeGroupInput') {
       const s = this.tree.inputs.find((x) => x.id === fromSocket);
-      return this.given(fromSocket) ?? socketValue(s?.t ?? 'GEOMETRY', s?.d);
+      return this.given(fromSocket) ?? (s && fieldDefault(s)) ?? socketValue(s?.t ?? 'GEOMETRY', s?.d);
     }
     if (from.mute) {
       // A muted node passes on its first input of the output's type
@@ -129,6 +137,8 @@ const groupNode = (c: Call): Record<string, Out> => {
   if (!(tree instanceof NodeGroup)) return Object.fromEntries(outputs.map((o) => [o.id, socketValue(o.t, o.d)]));
   const run = c.run.inner(tree, (id) => {
     const socket = inputs.find((s) => s.id === id);
+    const inner = tree.inputs.find((s) => s.id === id);
+    if (inner && fieldDefault(inner) && socket && !c.run.links(c.node, socket.id).length) return undefined;
     return socket && c.run.input(c.node, socket);
   });
   return Object.fromEntries(outputs.map((o) => [o.id, () => run.result(o.id)]));
@@ -184,6 +194,10 @@ class Call implements NodeCall {
   geos(id: string): Geo[] {
     const s = this.socket(id);
     return this.run.links(this.node, s.id).map((l) => this.run.output(l)).flatMap((v) => (v instanceof Geo ? [v] : []));
+  }
+  texts(id: string): string[] {
+    const s = this.socket(id);
+    return this.run.links(this.node, s.id).map((l) => this.run.output(l)).flatMap((v) => (v instanceof Thing && typeof v.v === 'string' ? [v.v] : []));
   }
   /** An input as a field of its socket's kind, or of the kind asked for */
   field(id: string, as?: Kind): Field {

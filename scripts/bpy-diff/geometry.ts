@@ -6,7 +6,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { UvLayer } from '../../src/lib/bpy/columns';
-import { socketValue, evaluateTree } from '../../src/lib/bpy/geometry/evaluate';
+import { socketValue, evaluateTree, fieldDefault } from '../../src/lib/bpy/geometry/evaluate';
 import type { Value } from '../../src/lib/bpy/geometry/node';
 import { objectGeo } from '../../src/lib/bpy/geometry/scene';
 import { Geo, isAnonymous, WIDTH, type Attrs, type Kind } from '../../src/lib/bpy/geometry/set';
@@ -139,7 +139,7 @@ export function treesOf(dump: unknown, scene: ReturnType<typeof sceneOf>): Map<s
     const d = value(f.v);
     return { id: String(f.id), n: String(f.n), t: String(f.t), ...(d !== undefined && { d }), ...(f.off === true && { off: true }), ...(f.many === true && { many: true }) };
   };
-  const same = (a: SocketType[], b: SocketType[]): boolean => a.length === b.length && a.every((x, i) => x.id === b[i]?.id && x.t === b[i]?.t);
+  const same = (a: SocketType[], b: SocketType[]): boolean => a.length === b.length && a.every((x, i) => x.id === b[i]?.id && x.t === b[i]?.t && x.n === b[i]?.n);
   const groups = fieldsOf(fieldsOf(dump).groups);
   for (const name of Object.keys(groups)) {
     const g = new NodeGroup();
@@ -157,7 +157,7 @@ export function treesOf(dump: unknown, scene: ReturnType<typeof sceneOf>): Map<s
       const i = fieldsOf(s);
       const kind = /^NodeSocket([A-Z][a-z]+)/.exec(String(i.c))?.[1] ?? '';
       const d = value(i.v);
-      return { id: String(i.id), n: String(i.n), t: KIND[kind] ?? 'VALUE', out: i.io === 'OUTPUT', props: new Map(), ...(d !== undefined && { d }) };
+      return { id: String(i.id), n: String(i.n), t: KIND[kind] ?? 'VALUE', out: i.io === 'OUTPUT', props: new Map(typeof i.from === 'string' ? [['default_input', i.from]] : []), ...(d !== undefined && { d }) };
     });
     tree.arrange();
   }
@@ -215,7 +215,7 @@ export function evaluateDump(dump: unknown): Map<string, Geo> {
         const raw = fieldsOf(given).v;
         const { ref, name: refName } = fieldsOf(raw);
         const thing = ref === 'object' ? scene.objects.get(String(refName)) : ref === 'collection' ? scene.collections.get(String(refName)) : ref === 'material' ? scene.blend.materials.find((x) => x.name === refName) : raw;
-        if (s) values.set(id, socketValue(s.t, thing ?? null));
+        if (s && !fieldDefault(s)) values.set(id, socketValue(s.t, thing ?? null));
       }
       g = evaluateTree(tree, g, values, env);
     }

@@ -366,7 +366,8 @@ export function adaptedCurve({ offsets, curveCount, pointCount }: Pick<Curves, '
       for (let k = 0; k < w; k++) {
         let sum = 0;
         for (let p = from; p < end; p++) sum += at(a.a, p * w + k);
-        out[i * w + k] = end > from ? sum / (end - from) : 0;
+        // A whole number is rounded, not cut off
+        out[i * w + k] = end > from ? (a.t === 'INT' ? rounded(sum / (end - from)) : sum / (end - from)) : 0;
       }
   }
   return out;

@@ -140,6 +140,9 @@ const mixedAlpha = (c: NodeCall, factor: string, a: string, b: string, clamp: bo
     put(0, get(1, 3) * (1 - t) + get(2, 3) * t);
   });
 
+/** A hash as a number from min to max, each step in 32 bits as Blender takes it: Hash Value reads the bits */
+const ranged = (h: number, min: number, max: number): number => Math.fround(Math.fround(Math.fround(Math.fround(h) / 2 ** 32) * Math.fround(max - min)) + min);
+
 export const FUNCTION_NODES: Record<string, NodeFn> = {
   ShaderNodeValToRGB: (c) => withAlpha(c, 'Color', (out) => out.Alpha),
   ShaderNodeMixRGB: (c) => withAlpha(c, 'Color', () => mixedAlpha(c, 'Fac', 'Color1', 'Color2', true)),
@@ -152,8 +155,8 @@ export const FUNCTION_NODES: Record<string, NodeFn> = {
     const type = c.prop('data_type');
     const id = c.linked('ID') ? c.field('ID') : ID;
     const seed = c.field('Seed');
-    if (type === 'FLOAT') return { Value: each('VALUE', [c.field('Min'), c.field('Max'), id, seed], (get, put) => put(0, get(0) + unit(hash2(get(3), get(2))) * (get(1) - get(0)))) };
-    if (type === 'FLOAT_VECTOR') return { Value: each('VECTOR', [c.field('Min'), c.field('Max'), id, seed], (get, put) => { for (let k = 0; k < 3; k++) put(k, get(0, k) + unit(hash3(get(3), get(2), k)) * (get(1, k) - get(0, k))); }) };
+    if (type === 'FLOAT') return { Value: each('VALUE', [c.field('Min'), c.field('Max'), id, seed], (get, put) => put(0, ranged(hash2(get(3), get(2)), get(0), get(1)))) };
+    if (type === 'FLOAT_VECTOR') return { Value: each('VECTOR', [c.field('Min'), c.field('Max'), id, seed], (get, put) => { for (let k = 0; k < 3; k++) put(k, ranged(hash3(get(3), get(2), k), get(0, k), get(1, k))); }) };
     if (type === 'INT') return { Value: each('INT', [c.field('Min'), c.field('Max'), id, seed], (get, put) => put(0, Math.min(get(0), get(1)) + (hash2(get(2), get(3)) % (Math.abs(get(1) - get(0)) + 1)))) };
     if (type === 'BOOLEAN') return { Value: each('BOOLEAN', [c.field('Probability'), id, seed], (get, put) => put(0, Number(unit(hash2(get(1), get(2))) < get(0)))) };
     throw unknown(c, 'data_type');

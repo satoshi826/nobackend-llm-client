@@ -34,6 +34,8 @@ export interface NodeCall {
   geo(id: string): Geo;
   /** Every geometry linked to an input that takes several */
   geos(id: string): Geo[];
+  /** Every text linked to an input that takes several, in the same order */
+  texts(id: string): string[];
   /** An input as a field of its socket's kind, or of the kind asked for */
   field(id: string, as?: Kind): Field;
   /** An input that takes no field: its numbers */

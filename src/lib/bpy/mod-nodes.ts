@@ -1,6 +1,6 @@
 // The Geometry Nodes modifier: its group worked out on the object's mesh. The mesh it leaves goes on down the stack;
 // the instances, points and curves it leaves stay beside the mesh, as in Blender, and the glTF file shows the instances
-import { evaluateTree, kindOf, socketValue } from './geometry/evaluate';
+import { evaluateTree, fieldDefault, kindOf, socketValue } from './geometry/evaluate';
 import { attributeField } from './geometry/field';
 import type { Value } from './geometry/node';
 import { Geo, meshIn, meshOut, type InstanceRef, type Instances } from './geometry/set';
@@ -46,7 +46,7 @@ export function nodesModifier(me: MeshData, s: Settings, ctx: EvalContext): Mesh
   for (const socket of group.inputs) {
     const [v, from, kind] = [given.get(socket.id), attributes.get(socket.id), kindOf(socket.t)];
     if (from?.on && kind) values.set(socket.id, attributeField(from.name, kind));
-    else if (v !== undefined) values.set(socket.id, socketValue(socket.t, v));
+    else if (v !== undefined && !fieldDefault(socket)) values.set(socket.id, socketValue(socket.t, v));
   }
   // What a curve or text object gives is beside, with no mesh
   const out = evaluateTree(group, (ctx.beside ?? new Geo()).with(me.vertCount || !ctx.beside ? { mesh: meshIn(me, ctx.slotsOf(me)) } : {}), values, ctx.env, attributes);

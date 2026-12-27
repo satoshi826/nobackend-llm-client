@@ -74,7 +74,7 @@ def node(n):
 
 def group(g):
     return {
-        "interface": [{"n": i.name, "id": i.identifier, "io": i.in_out, "c": i.socket_type, **({"v": plain(i.default_value)} if hasattr(i, "default_value") else {})} for i in g.interface.items_tree if i.item_type == "SOCKET"],
+        "interface": [{"n": i.name, "id": i.identifier, "io": i.in_out, "c": i.socket_type, **({"v": plain(i.default_value)} if hasattr(i, "default_value") else {}), **({"from": i.default_input} if getattr(i, "default_input", "VALUE") != "VALUE" else {})} for i in g.interface.items_tree if i.item_type == "SOCKET"],
         "nodes": [node(n) for n in g.nodes],
         "links": [{"from": l.from_node.name, "fromSocket": l.from_socket.identifier, "to": l.to_node.name, "toSocket": l.to_socket.identifier, "order": l.multi_input_sort_id, **({"mute": True} if l.is_muted else {})} for l in g.links if joins(l)],
     }

@@ -21,6 +21,8 @@ import { TRAVERSE } from './traverse.ts';
 const LOOKING = /* glsl */ `
 // Smoother than this, a metal or a glass is looked through: what it shows is what the filter must keep
 const float GUIDE_ROUGHNESS = 0.1;
+// The share of a glass boundary's light that must be reflected for the ray to go that way (the first ray: a half)
+uniform float uShare;
 
 // The share of the rays a surface is there for (FEATURE_BLEND)
 float shareThere(SurfacePoint sp) {
@@ -47,10 +49,12 @@ Beyond beyond(SurfacePoint sp, vec3 direction) {
   vec3 off = reflect(direction, ns);
   if (mirror) { return Beyond(true, off, sp.base, false); }
   float eta = (sp.front || thin) ? ior : 1.0 / ior;
-  // Let through unless the boundary reflects the larger share (a thin wall: slab, without its colour)
+  // Let through unless the boundary reflects the larger share (a thin wall: slab, without its colour). Of a
+  // picture that stands, the rays after the first go each way in the boundary's own shares (uShare), the same in
+  // every pixel: water over a dark bed shows what it reflects, and is guided by that too
   float reflected = dielectric(dot(-direction, ns), eta);
   if (thin) { reflected = 2.0 * reflected / (1.0 + reflected); }
-  if (reflected > 0.5) { return Beyond(true, off, vec3(1.0), false); }
+  if (reflected > uShare) { return Beyond(true, off, vec3(1.0), false); }
   vec3 bent = refract(direction, ns, 1.0 / eta);
   if (thin) { return Beyond(true, direction, sp.base, true); }
   return Beyond(true, dot(bent, bent) > 0.0 ? bent : off, sp.base, true);
@@ -87,7 +91,11 @@ void main() {
   vec3 direction = params.camForward + params.camRight * (2.0 * film.x - 1.0) + params.camUp * (1.0 - 2.0 * film.y);
   if (params.lens > 0.0) {
     // (as a path's ray: glsl/camera.ts)
-    vec3 offset = params.lens * (normalize(params.camRight) * uLensAt.x + normalize(params.camUp) * uLensAt.y);
+    // Turned about the lens' middle by another angle in each pixel (interleaved gradient noise, Jimenez 2014):
+    // with the same points in every pixel, what is out of focus shows as so many copies of itself
+    float turn = 2.0 * PI * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec2 at = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * uLensAt;
+    vec3 offset = params.lens * (normalize(params.camRight) * at.x + normalize(params.camUp) * at.y);
     origin += offset;
     direction = direction * params.focus - offset;
   }

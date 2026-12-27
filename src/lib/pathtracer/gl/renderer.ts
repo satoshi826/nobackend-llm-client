@@ -477,6 +477,7 @@ export class GlRenderer {
     // (and the lens: the first through its middle)
     const [far, round] = [Math.sqrt((ray * 0.6180339887) % 1), 2 * Math.PI * ((ray * 0.3247179572) % 1)];
     gl.uniform2f(look('uLensAt'), far * Math.cos(round), far * Math.sin(round));
+    gl.uniform1f(look('uShare'), (0.5 + ray * 0.4142135624) % 1);
     gl.uniform1i(look('uBefore'), ray > 0 ? 1 : 0);
     gl.uniform1i(look('uAlbedo'), this.bind(6, before.albedo));
     gl.uniform1i(look('uNormal'), this.bind(7, before.normal));

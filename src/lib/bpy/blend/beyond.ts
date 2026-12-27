@@ -19,7 +19,6 @@ const SOURCES: Record<number, string | undefined> = { 2: 'the sequence of pictur
 /** How Blender shows a new scene */
 const LOOK = [['view_transform', 'AgX'], ['look', 'None']] as const;
 const LIGHTNESS = [['exposure', 0], ['gamma', 1]] as const;
-const BUILT_IN = '<builtin>';
 
 /** code: the two letters the ID's kind goes by */
 export function beyond(r: Rec, code: string): string[] {
@@ -33,13 +32,7 @@ export function beyond(r: Rec, code: string): string[] {
         ...say(!!r.to('light_linking'), 'which objects are lit by')
       ];
     }
-    case 'CU': {
-      const font = r.id('vfont');
-      return [
-        ...say(r.num('bevel_mode') === PROFILE, 'the bevel profile of'),
-        ...say((font?.text('name') ?? BUILT_IN) !== BUILT_IN, `the font ${font ? nameOf(font) : ''} of the text`)
-      ];
-    }
+    case 'CU': return say(r.num('bevel_mode') === PROFILE, 'the bevel profile of');
     case 'AR': return say(bones(r).some((b) => b.num('segments') > 1), 'the bending bones of');
     case 'LA': {
       const nodes = r.to('nodetree')?.list('nodes') ?? [];

@@ -6,13 +6,16 @@ import { beveled, drawAlong, profilesOf, radiiAt, thickness, type AddFace } from
 import { add, scale, slerp } from './math';
 import { MeshData } from './mesh';
 import { outlineMesh } from './outline';
-import { TextCurve, type Curve, type Spline } from './scene';
+import { TextCurve, type Curve, type Obj, type Spline } from './scene';
 import { distinct, frames, rotate, samples, tangents } from './spline';
 import { letters } from './text';
 
 export { frames, rotate, tangents };
 
-export const shapesOf = (c: Curve): Spline[][] => (c instanceof TextCurve ? letters(c) : [c.splines]);
+/** A letter is drawn as its font has it: handles nearly in line are only turned in line once the text is made a curve */
+const asInFont = (s: Spline): Spline => ({ ...s, bezierPoints: s.bezierPoints.map((p) => (p.handleLeftType === 'ALIGNED' ? { ...p, handleLeftType: 'FREE', handleRightType: 'FREE' } : p)) });
+/** o: the object it is seen in */
+export const shapesOf = (c: Curve, o?: Obj): Spline[][] => (c instanceof TextCurve ? letters(c, o).map((shape) => shape.map(asInFont)) : [c.splines]);
 
 /** shapes: the splines filled together where it is flat, of a text each letter on its own */
 export function curveToMesh(c: Curve, shapes = shapesOf(c)): MeshData {

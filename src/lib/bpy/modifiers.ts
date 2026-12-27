@@ -275,11 +275,11 @@ export function evalContext(self: Obj, busy = new Set<Obj>()): EvalContext {
 /** The mesh a curve or text object shows: what the curve makes, its points moved by what works on them, then the other modifiers. Geometry nodes are given the mesh where the curve makes a surface, as in Blender, and the curve itself where it makes none and nothing above asks for a mesh */
 export function evaluatedCurve(o: Obj, c: Curve, busy = new Set<Obj>()): MeshData {
   const mods = o.modifiers.filter((m) => m.showViewport && CURVE_MODIFIERS.has(m.type));
-  if (!mods.length) return curveToMesh(c);
+  if (!mods.length) return curveToMesh(c, shapesOf(c, o));
   if (busy.has(o)) throw new BpyError('RuntimeError', `Modifier dependency cycle through "${o.name}"`);
   const ctx = evalContext(o, busy);
   const first = onSpline(mods);
-  const shapes = first.length ? movedSplines(shapesOf(c), (points) => first.reduce((data, mod) => attempted(data, mod, o, ctx), points)) : shapesOf(c);
+  const shapes = first.length ? movedSplines(shapesOf(c, o), (points) => first.reduce((data, mod) => attempted(data, mod, o, ctx), points)) : shapesOf(c, o);
   const made = curveToMesh(c, shapes);
   // A line has a UV map too for what makes faces of it
   if (first.length < mods.length && !made.uvLayers.length) made.uvLayers = [new UvLayer('UVMap', [])];

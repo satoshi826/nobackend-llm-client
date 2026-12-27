@@ -2,8 +2,11 @@
 import { loadPyodide, type PyodideAPI } from 'pyodide';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { BPY_PATH, installBpy } from './index';
+import { fsOf } from '../../../sandbox/pyodide';
+import interUrl from '../../../scripts/bpy-diff/inter.otf?url&inline';
 import { loadParts } from '../../../scripts/bpy-diff/run';
 
+const interFont = new Uint8Array(Buffer.from(interUrl.slice(interUrl.indexOf(',') + 1), 'base64'));
 let py: PyodideAPI;
 
 beforeAll(async () => {
@@ -1135,8 +1138,8 @@ result.append([new.name, new.node_group.name, new.node_group.is_modifier, [n.nam
     ]);
   });
 
-  test('text is a mesh of its letters, laid out by its settings; a character without an outline is refused, naming it', () => {
-    const r = run(`import bpy
+  test('text is a mesh of its letters, laid out by its settings; a character its font lacks is told, and left out', () => {
+    const r = run(`import bpy, contextlib, io
 bpy.ops.wm.read_factory_settings(use_empty=True)
 def text(body, **settings):
     cu = bpy.data.curves.new("Text", "FONT")
@@ -1151,8 +1154,14 @@ def size(ob):
 def error(f):
     try:
         f()
-    except (AttributeError, NotImplementedError, TypeError) as e:
+    except (AttributeError, NotImplementedError, RuntimeError, TypeError) as e:
         return str(e)
+def told(f):
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+        f()
+        bpy.ops.export_scene.gltf(filepath="/tmp/told.glb")
+    return said.getvalue()
 plain = text("HI")
 deep = text("HI", size=2, extrude=0.1, bevel_depth=0.01, bevel_resolution=2)
 right = text("A\\nBC", align_x="RIGHT", align_y="CENTER")
@@ -1167,7 +1176,7 @@ cut.object = deep
 deep.location.z = 2
 result.append(len(bpy.context.object.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices) > 30)
 line = bpy.data.curves.new("Line", "CURVE")
-result += [error(lambda: setattr(plain.data, "body", "\u65e5\u672c")), plain.data.body, error(lambda: line.body), error(lambda: bpy.data.fonts.load("/x.ttf")), error(lambda: setattr(line, "body", "x"))]
+result += [told(lambda: setattr(plain.data, "body", "I\u65e5\u672cI")), size(plain), plain.data.body, error(lambda: line.body), error(lambda: bpy.data.fonts.load("/x.ttf")), error(lambda: setattr(line, "body", "x"))]
 bpy.ops.wm.save_as_mainfile(filepath="/tmp/text.glb")
 bpy.ops.wm.open_mainfile(filepath="/tmp/text.glb")
 right = bpy.data.objects["Text.002"]
@@ -1177,8 +1186,59 @@ bpy.ops.wm.read_factory_settings()`);
     expect(r).toEqual([
       'FONT', true, [0.784, 0.682, 0], [1.587, 1.384, 0.22], [1.192, 1.691, 0],
       'MESH', 136, true,
-      expect.stringMatching(/'日', '本'.*Latin/), 'HI', expect.stringMatching(/'Curve' object has no attribute 'body'/), expect.stringMatching(/Inter/), expect.stringMatching(/'Curve' object has no attribute 'body'/),
+      expect.stringMatching(/Text\b.*without them: 日 本\..*bpy\.data\.fonts\.load/), [0.339, 0.682, 0], 'I日本I', expect.stringMatching(/'Curve' object has no attribute 'body'/), "Error: Cannot read '/x.ttf': No such file or directory", expect.stringMatching(/'Curve' object has no attribute 'body'/),
       ['FONT', 'RIGHT', [1.868, 1.691, 0]]
+    ]);
+  });
+
+  test('a text has its own fonts, looks per character, boxes and a curve it follows, laid out as in Blender', () => {
+    fsOf(py).writeFile('/tmp/inter.otf', interFont);
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+inter = bpy.data.fonts.load("/tmp/inter.otf")
+def text(body, **settings):
+    cu = bpy.data.curves.new("Text", "FONT")
+    cu.font = inter
+    cu.body = body
+    for k, v in settings.items():
+        setattr(cu, k, v)
+    ob = bpy.data.objects.new("Text", cu)
+    bpy.context.collection.objects.link(ob)
+    return ob
+def box(ob):
+    bpy.context.view_layer.update()
+    return [round(c, 3) + 0.0 for corner in (ob.bound_box[0], ob.bound_box[6]) for c in corner[:2]]
+again = bpy.data.fonts.load(inter.filepath, check_existing=True)
+result = [again == inter, inter.name, bpy.data.curves.new("T", "FONT").font.filepath]
+wrapped = text("one two three")
+wrapped.data.text_boxes[0].width = 2.5
+marked = text("ab")
+marked.data.body_format[0].use_underline = True
+marked.data.body_format[1].material_index = 1
+result += [box(wrapped), box(marked), [f.use_underline for f in marked.data.body_format]]
+marked.data.body = "abc"
+result.append([f.use_underline for f in marked.data.body_format])
+way = bpy.data.curves.new("Way", "CURVE")
+way.dimensions = "3D"
+s = way.splines.new("POLY")
+s.points.add(1)
+s.points[1].co = (0, 4, 0, 1)
+w = bpy.data.objects.new("Way", way)
+bpy.context.collection.objects.link(w)
+result.append(box(text("up", follow_curve=w)))
+tight = text("far too long", overflow="SCALE")
+tight.data.text_boxes[0].width = 2
+tight.data.text_boxes[0].height = 1
+result.append(box(tight))
+bpy.ops.object.select_all(action="DESELECT")
+marked.select_set(True)
+bpy.context.view_layer.objects.active = marked
+bpy.ops.object.convert(target="CURVE")
+result.append([marked.type, len(marked.data.splines), marked.data.splines[0].bezier_points[0].handle_left_type])
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual([
+      true, 'Inter outlines Regular', '<builtin>', [0.009, -2.011, 2.261, 0.518], [0, -0.1, 1.053, 0.682], [true, false], [false, false, false],
+      [-0.518, 0.072, 0.191, 1.081], [0.005, -0.601, 1.436, 0.357], ['CURVE', 5, 'FREE']
     ]);
   });
 

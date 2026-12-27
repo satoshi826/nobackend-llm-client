@@ -1,5 +1,6 @@
 // The scene and what lights and frames it, collections, and bpy.data itself
 import type { Session } from '../api';
+import { readFont } from '../font';
 import { readImage } from '../image-file';
 import { SELECT_MODES } from '../bmesh';
 import { f32 } from '../math';
@@ -32,6 +33,8 @@ const newData = (b: Blend, kind: IdKind, a: unknown[]): ID => {
       if (type === 'SURFACE') throw unsupported("bpy.data.curves.new(type='SURFACE')", "Use type='CURVE', or build the surface as a mesh.");
       return b.newCurve(name, type);
     }
+    case 'fonts':
+      throw new BpyError('AttributeError', 'bpy_prop_collection: attribute "new" not found');
     case 'metaballs':
       return b.newMetaBall(name);
     case 'lattices':
@@ -97,6 +100,16 @@ const blendData = (p: Place, kind: IdKind): List => {
         const read = readImage(fromBase64(bytes));
         if (!read) throw unsupported(`Reading ${path}, which is no picture this bpy reads,`, "Convert it with Pillow first: from PIL import Image; Image.open(path).save('picture.png').");
         return p.s.id(Object.assign(p.s.blend.newImage(path.replace(/^.*\//, '')), read, { path }));
+      }
+    }),
+    ...(kind === 'fonts' && {
+      load: (a: unknown[]) => {
+        const [path, bytes] = [str(a[0], 'filepath'), fromBase64(str(a[1], 'bytes'))];
+        const have = a[2] === true ? p.s.blend.fonts.find((f) => f.path === path) : undefined;
+        if (have) return p.s.id(have);
+        const face = readFont(bytes);
+        if (!face) throw String.fromCharCode(...bytes.subarray(0, 4)) === 'wOF2' ? unsupported(`Reading ${path}, a WOFF2 font,`, 'Load the .ttf or .otf file of the same font.') : new BpyError('RuntimeError', `Error: Cannot read '${path}': unsupported font format`);
+        return p.s.id(Object.assign(p.s.blend.newFont(face.name || path.replace(/^.*\//, '')), { path, bytes }));
       }
     }),
     remove: (a) => {

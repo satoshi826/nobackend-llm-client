@@ -1,9 +1,9 @@
-// The operators that add a curve
+// The operators that add a curve, and those for the boxes of a text
 import type { Session } from '../api';
 import { f32, type Vec3 } from '../math';
-import { newBezierPoint, newSpline, newSplinePoint, type Spline } from '../scene';
+import { newBezierPoint, newSpline, newSplinePoint, TextCurve, type Spline } from '../scene';
 import type { OpArgs } from './args';
-import { addObject, type OpFn } from './operator';
+import { addObject, FINISHED, pollFailed, type OpFn } from './operator';
 
 /** Adds a curve object of one spline, which `shape` makes of the operator's radius */
 const primitive =
@@ -31,8 +31,26 @@ const nurbs = (points: [number, number, number][], own: Partial<Spline>) => (r: 
   ...own
 });
 
+const activeText = (s: Session, op: string): TextCurve => {
+  const text = s.blend.viewLayer.active?.data;
+  if (!(text instanceof TextCurve)) throw pollFailed(op);
+  return text;
+};
+
 const DIAGONAL = f32(Math.SQRT1_2);
 export const CURVE_OPS: Record<string, OpFn> = {
+  'font.textbox_add': (s, a) => {
+    const text = activeText(s, a.op);
+    const box = text.boxes[Math.max(0, text.activeBox - 1)];
+    if (box) text.boxes.splice(text.activeBox++, 0, { ...box });
+    return FINISHED;
+  },
+  'font.textbox_remove': (s, a) => {
+    const text = activeText(s, a.op);
+    const i = a.int('index', 0);
+    if (text.boxes.length > 1 && text.boxes.splice(i, 1).length) text.activeBox = Math.max(0, i - 1);
+    return FINISHED;
+  },
   'curve.primitive_bezier_curve_add': primitive('BézierCurve', bezier([[-1, 0, 0.5, 0.5], [1, 0, 1, 0]], {}, 'ALIGNED')),
   'curve.primitive_bezier_circle_add': primitive('BézierCircle', bezier([[-1, 0, 0, 0], [0, 1, 0, 0], [1, 0, 0, 0], [0, -1, 0, 0]], { useCyclicU: true }, 'AUTO')),
   'curve.primitive_nurbs_curve_add': primitive('NurbsCurve', nurbs([[-1.5, 0, 1], [-1, 1, 1], [1, 1, 1], [1.5, 0, 1]], {})),

@@ -54,6 +54,7 @@ export function scripts(dir = DIR, prefix = ''): { name: string; file: string; a
   });
 }
 
+const INTER = resolve('scripts/bpy-diff/inter.otf');
 let py: PyodideAPI | undefined;
 let parts: BpyParts | undefined;
 
@@ -93,6 +94,10 @@ def _glb_files():
 for f in _glb_files():
     os.remove(f)
 `);
+  if (script.includes('FONT_FILE')) p.runPython(`import base64, os
+os.makedirs('/fonts', exist_ok=True)
+open('/fonts/inter.otf', 'wb').write(base64.b64decode('${readFileSync(INTER, 'base64')}'))
+os.environ['FONT_FILE'] = '/fonts/inter.otf'`);
   if (/^\s*(import|from) numpy/m.test(script)) await p.loadPackage('numpy', { messageCallback: () => undefined });
   // Scripts write where they were written to write: under the real paths, kept in Pyodide's memory
   const files = new Map<string, Uint8Array>();
@@ -126,15 +131,14 @@ export function written(script: string): string[] {
 /** What a survey's script may do in Blender: no network, and files written only to the temporary folders */
 const SANDBOX = '(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/dev"))';
 
-/** Runs a Python file in real Blender, headless, with nothing rendered */
+/** Runs a Python file in real Blender, headless, with nothing rendered. FONT_FILE names a font that a script can load, as in runOurs */
 export function startBlender(file: string, args: string[] = [], env: Record<string, string> = {}) {
   const all = ['-b', '--factory-startup', '--python-exit-code', '1', '--python', file, ...(args.length ? ['--', ...args] : [])];
   const [cmd, given] = process.platform === 'darwin' ? ['/usr/bin/sandbox-exec', ['-p', SANDBOX, BLENDER, ...all]] : [BLENDER, all];
-  return spawnSync(cmd, given, { encoding: 'utf8', timeout: 600_000, maxBuffer: 2 ** 28, env: { ...process.env, ...env } });
+  return spawnSync(cmd, given, { encoding: 'utf8', timeout: 600_000, maxBuffer: 2 ** 28, env: { ...process.env, FONT_FILE: INTER, ...env } });
 }
 
 const CACHE = 'tmp/bpy-diff/blender';
-const INTER = resolve('scripts/bpy-diff/inter.otf');
 
 /**
  * Runs a script in real Blender; looks for the files at paths. Blender's side does not change between runs, so what it
@@ -143,7 +147,7 @@ const INTER = resolve('scripts/bpy-diff/inter.otf');
  */
 export function runBlender(paths: string[], file: string): Run {
   const script = readFileSync(file, 'utf8');
-  const key = createHash('sha256').update(JSON.stringify([BLENDER, paths, script, ...(script.includes('INTER') ? [readFileSync(INTER, 'base64')] : [])])).digest('hex').slice(0, 24);
+  const key = createHash('sha256').update(JSON.stringify([BLENDER, paths, script, ...(/INTER|FONT_FILE/.test(script) ? [readFileSync(INTER, 'base64')] : [])])).digest('hex').slice(0, 24);
   const kept = join(CACHE, `${key}.json`);
   if (!process.env.BPY_DIFF_FRESH && existsSync(kept)) {
     const run: unknown = JSON.parse(readFileSync(kept, 'utf8'));

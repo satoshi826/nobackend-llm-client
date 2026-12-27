@@ -28,12 +28,12 @@ export class BpyError extends Error {
 /** What is not supported: it fails at once, naming what and what to use instead */
 export const unsupported = (what: string, instead: string): BpyError => new BpyError('NotImplementedError', `${what} is not supported by this bpy (Blender 5.3 compatible). ${instead}`);
 
-export type IdKind = 'objects' | 'actions' | 'images' | 'meshes' | 'curves' | 'metaballs' | 'lattices' | 'armatures' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'textures' | 'node_groups' | 'collections' | 'scenes';
+export type IdKind = 'objects' | 'actions' | 'images' | 'meshes' | 'curves' | 'metaballs' | 'lattices' | 'armatures' | 'fonts' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'textures' | 'node_groups' | 'collections' | 'scenes';
 
 /** Blender's name for each kind */
-export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', actions: 'Action', images: 'Image', meshes: 'Mesh', curves: 'Curve', metaballs: 'MetaBall', lattices: 'Lattice', armatures: 'Armature', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', textures: 'Texture', node_groups: 'NodeGroup', collections: 'Collection', scenes: 'Scene' };
+export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', actions: 'Action', images: 'Image', meshes: 'Mesh', curves: 'Curve', metaballs: 'MetaBall', lattices: 'Lattice', armatures: 'Armature', fonts: 'VectorFont', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', textures: 'Texture', node_groups: 'NodeGroup', collections: 'Collection', scenes: 'Scene' };
 /** The two letters Blender knows each by */
-export const ID_LETTERS: Record<IdKind, string> = { objects: 'OB', actions: 'AC', images: 'IM', meshes: 'ME', curves: 'CU', metaballs: 'MB', lattices: 'LT', armatures: 'AR', materials: 'MA', cameras: 'CA', lights: 'LA', worlds: 'WO', textures: 'TE', node_groups: 'NT', collections: 'GR', scenes: 'SC' };
+export const ID_LETTERS: Record<IdKind, string> = { objects: 'OB', actions: 'AC', images: 'IM', meshes: 'ME', curves: 'CU', metaballs: 'MB', lattices: 'LT', armatures: 'AR', fonts: 'VF', materials: 'MA', cameras: 'CA', lights: 'LA', worlds: 'WO', textures: 'TE', node_groups: 'NT', collections: 'GR', scenes: 'SC' };
 /** Its names for the kinds that actions move, by these letters: KE is the shape keys of a mesh. And for those a driver may look at too */
 export const MOVED_KINDS: Record<string, string> = { OBJECT: 'OB', KEY: 'KE', CURVE: 'CU', META: 'MB', LATTICE: 'LT', ARMATURE: 'AR', MATERIAL: 'MA', CAMERA: 'CA', LIGHT: 'LA', WORLD: 'WO', TEXTURE: 'TE', NODETREE: 'NT', SCENE: 'SC' };
 export const ID_KINDS: Record<string, string> = { ...MOVED_KINDS, MESH: 'ME', COLLECTION: 'GR', IMAGE: 'IM', ACTION: 'AC' };
@@ -245,13 +245,61 @@ export class Lattice extends Movable {
 export const ALIGN_X = ['LEFT', 'CENTER', 'RIGHT', 'JUSTIFY', 'FLUSH'] as const;
 export const ALIGN_Y = ['TOP', 'TOP_BASELINE', 'CENTER', 'BOTTOM_BASELINE', 'BOTTOM'] as const;
 
-/** Text (bpy.data.curves of type 'FONT'): its letters are outlines from the font (text.ts) */
+/** The path of the font Blender comes with, which no file holds */
+export const BUILT_IN = '<builtin>';
+/** Fonts (bpy.data.fonts): the file of one, which text.ts reads */
+export class VectorFont extends ID {
+  readonly kind = 'fonts';
+  path = BUILT_IN;
+  /** Its file; none for the built-in one, and for one that was not where the path says */
+  bytes?: Uint8Array;
+  /** Whether its file is in the scene, not beside it */
+  held = false;
+}
+/** How a character of a text differs from the rest */
+export interface CharFormat {
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  smallCaps: boolean;
+  materialIndex: number;
+  /** How much further the next one is, in fortieths of this one's width */
+  kerning: number;
+}
+export const newFormat = (): CharFormat => ({ bold: false, italic: false, underline: false, smallCaps: false, materialIndex: 0, kerning: 0 });
+/** A box a text runs into, from its upper left; without a width or a height as wide or as high as the text */
+export interface TextBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+export const FONTS_OF_TEXT = ['font', 'fontBold', 'fontItalic', 'fontBoldItalic'] as const;
+export const OVERFLOWS = ['NONE', 'SCALE', 'TRUNCATE'] as const;
+
+/** Text (bpy.data.curves of type 'FONT'): its letters are outlines from its fonts (text.ts) */
 export class TextCurve extends Curve {
   override fillFront = true;
   override fillBack = true;
   override fillSolver: Curve['fillSolver'] = 'CDT';
   override fillRule: Curve['fillRule'] = 'NONZERO';
   body = 'Text';
+  /** Of its characters, those that differ, by where they are; a new body has none */
+  formats = new Map<number, CharFormat>();
+  /** Without one, the built-in font */
+  font: VectorFont | null = null;
+  fontBold: VectorFont | null = null;
+  fontItalic: VectorFont | null = null;
+  fontBoldItalic: VectorFont | null = null;
+  boxes: TextBox[] = [{ x: 0, y: 0, width: 0, height: 0 }];
+  /** From 1 */
+  activeBox = 1;
+  overflow: (typeof OVERFLOWS)[number] = 'NONE';
+  /** The curve its lines run along */
+  followCurve: Obj | null = null;
+  smallCaps = 0.75;
+  underlinePosition = 0;
+  underlineHeight = f32(0.05);
   size = 1;
   alignX: (typeof ALIGN_X)[number] = 'LEFT';
   alignY: (typeof ALIGN_Y)[number] = 'TOP_BASELINE';
@@ -1171,6 +1219,7 @@ export class Blend {
   metaballs: MetaBall[] = [];
   lattices: Lattice[] = [];
   armatures: Armature[] = [];
+  fonts: VectorFont[] = [];
   images: Image[] = [];
   actions: Action[] = [];
   materials: Material[] = [];
@@ -1271,7 +1320,15 @@ export class Blend {
     return this.add(new Mesh(), name);
   }
   newCurve(name: string, type: 'CURVE' | 'FONT' = 'CURVE'): Curve {
-    return this.add(type === 'FONT' ? new TextCurve() : new Curve(), name);
+    return this.add(type === 'FONT' ? this.plainText() : new Curve(), name);
+  }
+  /** A text in the built-in font, which is there from the first text on */
+  plainText(): TextCurve {
+    const own = this.fonts.find((f) => f.path === BUILT_IN) ?? this.newFont('Bfont Regular');
+    return Object.assign(new TextCurve(), Object.fromEntries(FONTS_OF_TEXT.map((k) => [k, own])));
+  }
+  newFont(name: string): VectorFont {
+    return this.add(new VectorFont(), name);
   }
   newLattice(name: string): Lattice {
     return this.add(new Lattice(), name);
@@ -1439,7 +1496,12 @@ export class Blend {
     for (const m of this.surfaced) m.materials = m.materials.map((x) => swap(Material, x));
     // The shape keys of a mesh, and the nodes of a material, are no part of another's
     for (const { animation } of this.animated) for (const t of targetsOf(animation)) if (t.id === id && (!to || (t.kind !== 'KEY' && t.kind !== 'NODETREE'))) t.id = to;
-    for (const c of this.curves) [c.bevelObject, c.taperObject] = [swap(Obj, c.bevelObject), swap(Obj, c.taperObject)];
+    for (const c of this.curves) {
+      [c.bevelObject, c.taperObject] = [swap(Obj, c.bevelObject), swap(Obj, c.taperObject)];
+      if (!(c instanceof TextCurve)) continue;
+      c.followCurve = swap(Obj, c.followCurve);
+      for (const k of FONTS_OF_TEXT) c[k] = swap(VectorFont, c[k]);
+    }
     [this.scene.camera, this.scene.bakeCage, this.scene.world] = [swap(Obj, this.scene.camera), swap(Obj, this.scene.bakeCage), swap(World, this.scene.world)];
   }
 
@@ -1486,6 +1548,7 @@ export class Blend {
     if (id instanceof Image) return this.shaderNodes().filter((n) => n.props.get('image') === id).length + this.given(id) + (id.useFakeUser ? 1 : 0);
     if (id instanceof NodeGroup) return this.shaderNodes().filter((n) => n.props.get('node_tree') === id).length + this.objects.flatMap((o) => o.modifiers).filter((m) => m.settings.get('node_group') === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof Action) return this.animated.flatMap(({ animation }) => (animation ? [animation, ...stripsOf(animation)] : [])).filter((x) => x.action === id).length + (id.useFakeUser ? 1 : 0);
+    if (id instanceof VectorFont) return this.curves.flatMap((c) => (c instanceof TextCurve ? FONTS_OF_TEXT.filter((k) => c[k] === id) : [])).length + this.given(id) + (id.useFakeUser ? 1 : 0);
     if (id instanceof World) return this.scene.world === id ? 1 : 0;
     if (id instanceof Texture) return this.objects.flatMap((o) => o.modifiers).filter((m) => m.settings.get('texture') === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof Collection) return this.everyCollection().filter((c) => c.children.includes(id)).length + this.objects.filter((o) => o.instanceCollection === id).length + this.given(id);

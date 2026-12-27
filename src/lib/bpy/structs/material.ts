@@ -3,7 +3,7 @@ import { channelsOf, encodePicture, floatsOf, jpegQuality, readImage } from '../
 import { at, f32, f32v } from '../math';
 import { missing, titled } from '../rna';
 import { writeExr } from '../pictures/write-exr';
-import { BpyError, Collection, COLORSPACES, copyInto, ID, Image, leadsTo, linkedInput, Material, NODE_TYPES, NodeGroup, nodesOf, numbered, Obj, outputIn, ShaderNode, socketClass, unsupported, type GroupPanel, type GroupSocket, type NodeLink, type NodeTree, type RampStop, type SocketType, type SocketValue, toByte, type Surfaced, type Texture, type World } from '../scene';
+import { BpyError, Collection, COLORSPACES, copyInto, ID, Image, leadsTo, linkedInput, Material, NODE_TYPES, NodeGroup, nodesOf, numbered, Obj, outputIn, ShaderNode, socketClass, unsupported, VectorFont, type GroupPanel, type GroupSocket, type NodeLink, type NodeTree, type RampStop, type SocketType, type SocketValue, toByte, type Surfaced, type Texture, type World } from '../scene';
 import { menuAt, menuOf, type Menu } from '../menus';
 import { textureAt } from '../texture';
 import { itemLists, NodeItemStruct, refit, zones } from './node-items';
@@ -849,7 +849,7 @@ export const materialStructs = {
     }
   } satisfies Struct<Image>,
 
-  PackedFile: { props: { size: { get: (o) => (o.held ? o.file?.bytes : o.packed)?.length ?? 0 } } } satisfies Struct<Image>,
+  PackedFile: { props: { size: { get: (o) => (o instanceof VectorFont ? o.bytes : o.held ? o.file?.bytes : o.packed)?.length ?? 0 } } } satisfies Struct<Image | VectorFont>,
 
   Texture: movable<Texture>((b, name) => b.newTexture(name), {
     type: textureClass,

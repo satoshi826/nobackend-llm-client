@@ -1,12 +1,11 @@
 // Curves and text: splines and their points
 import { f32 } from '../math';
 import { missing } from '../rna';
-import { ALIGN_X, ALIGN_Y, BpyError, Curve, FACTOR_MAPPINGS, newBezierPoint, newSpline, newSplinePoint, Obj, TextCurve, unsupported, type BezierPoint, type HandleType, type Spline, type SplinePoint } from '../scene';
+import { ALIGN_X, ALIGN_Y, BpyError, Curve, FACTOR_MAPPINGS, newBezierPoint, newSpline, newSplinePoint, newFormat, Obj, OVERFLOWS, TextCurve, unsupported, VectorFont, type BezierPoint, type CharFormat, type HandleType, type Spline, type SplinePoint, type TextBox } from '../scene';
 import { calcHandles } from '../spline';
-import { checkText } from '../text';
 import { ASSIGN, bool, enumOf, int, num, pointer, str, vec4 } from '../values';
 import { materials } from './material';
-import { choice, fixed, flag, float, integer, itemOf, ofItem, onlyAs, places, vector, movable, type List, type Place, type Prop, type Struct } from './struct';
+import { choice, datablock, fixed, flag, float, integer, itemOf, ofItem, places, vector, movable, type List, type Place, type Prop, type Struct } from './struct';
 
 /** The last frame Blender counts to */
 const MAXFRAME = 1048574;
@@ -17,13 +16,25 @@ const bezierPoint = (o: Curve, p: Place): BezierPoint | undefined => o.splines[p
 const splinePoint = (o: Curve, p: Place): SplinePoint | undefined => o.splines[p.i]?.points[p.j];
 
 /** A property only text has, not other curves */
-const ofText = (prop: Prop<TextCurve>): Prop<Curve> => {
-  const text = (o: Curve, name: string): TextCurve => {
-    if (o instanceof TextCurve) return o;
-    throw missing('Curve', name);
-  };
-  return { get: (o, p) => prop.get(text(o, p.name), p), set: (o, v, p) => prop.set?.(text(o, p.name), v, p) };
-};
+const ofText = (prop: Prop<TextCurve>): Prop<Curve> => ({ get: (o, p) => prop.get(textOf(o, p.name), p), set: (o, v, p) => prop.set?.(textOf(o, p.name), v, p) });
+function textOf(o: Curve, name: string): TextCurve {
+  if (o instanceof TextCurve) return o;
+  throw missing('Curve', name);
+}
+const font = (key: 'font' | 'fontBold' | 'fontItalic' | 'fontBoldItalic'): Prop<TextCurve> => ({
+  get: (o, p) => p.s.id(o[key]),
+  set: (o, v, p) => (o[key] = pointer(v, VectorFont, 'VectorFont', p.what))
+});
+const box = (key: keyof TextBox, min?: number): Prop<TextCurve> => ofItem((o: TextCurve, p) => o.boxes[p.i], float(key, min));
+/** Of a character: one that is as the rest has no format of its own until it is set */
+const ofCharacter = (prop: Prop<CharFormat>): Prop<TextCurve> => ({
+  get: (o, p) => prop.get(o.formats.get(p.i) ?? newFormat(), p),
+  set: (o, v, p) => {
+    const format = o.formats.get(p.i) ?? newFormat();
+    prop.set?.(format, v, p);
+    o.formats.set(p.i, format);
+  }
+});
 const selected = (part: 0 | 1 | 2): Prop<Curve> => ({
   get: (o, p) => bezierPoint(o, p)?.selected?.[part] ?? false,
   set: (o, v, p) => {
@@ -143,9 +154,8 @@ export const curveStructs = {
       body: ofText({
         get: (o) => o.body,
         set: (o, v, p) => {
-          const body = str(v, p.what);
-          checkText(body);
-          o.body = body;
+          o.body = str(v, p.what);
+          o.formats = new Map();
         }
       }),
       use_stretch: { get: (o) => o.useStretch, set: (o, v, p) => (o.useStretch = bool(v, p.what)) },
@@ -159,11 +169,30 @@ export const curveStructs = {
       offset_x: ofText(float('offsetX')),
       offset_y: ofText(float('offsetY')),
       shear: ofText(float('shear', -1, 1)),
-      follow_curve: ofText(onlyAs('follow_curve', null, 'Make an object for each letter and place them along the curve.')),
-      overflow: ofText(onlyAs('overflow', 'NONE', 'Break the lines with \\n and choose the size.'))
+      follow_curve: ofText({
+        get: (o, p) => p.s.id(o.followCurve),
+        set: (o, v, p) => (o.followCurve = pointer(v, Obj, 'Object', p.what))
+      }),
+      overflow: ofText(choice('overflow', OVERFLOWS)),
+      font: ofText(font('font')),
+      font_bold: ofText(font('fontBold')),
+      font_italic: ofText(font('fontItalic')),
+      font_bold_italic: ofText(font('fontBoldItalic')),
+      small_caps_scale: ofText(float('smallCaps')),
+      underline_position: ofText(float('underlinePosition', -0.2, 0.8)),
+      underline_height: ofText(float('underlineHeight', 0, 0.8)),
+      active_textbox: {
+        get: (o, p) => textOf(o, p.name).activeBox,
+        set: (o, v, p) => {
+          const text = textOf(o, p.name);
+          text.activeBox = Math.max(0, Math.min(text.boxes.length, int(v, p.what, p.float)));
+        }
+      }
     },
     lists: {
       materials: (o, p) => materials(p, o),
+      text_boxes: (o, p) => places(p, textOf(o, 'text_boxes').boxes.length, o, 'TextBox', {}),
+      body_format: (o, p) => places(p, Array.from(textOf(o, 'body_format').body).length, o, 'TextCharacterFormat', {}),
       splines: (o, p) =>
         places(p, o.splines.length, o, 'Spline', {
           ops: {
@@ -184,6 +213,32 @@ export const curveStructs = {
         })
     }
   }),
+
+  VectorFont: datablock<VectorFont>((b, name) => b.newFont(name), {
+    props: {
+      filepath: {
+        get: (o) => o.path,
+        set: (o, v, p) => {
+          if (str(v, p.what) !== o.path) throw unsupported('Another filepath for a font', 'Load that file: curve.font = bpy.data.fonts.load(path).');
+        }
+      },
+      packed_file: { get: (o, p) => (o.held ? p.s.ref(o, 'PackedFile') : null) }
+    },
+    methods: { pack: (o) => void (o.held = o.bytes !== undefined) }
+  }),
+
+  TextBox: { props: { x: box('x'), y: box('y'), width: box('width', 0), height: box('height', 0) } } satisfies Struct<TextCurve>,
+
+  TextCharacterFormat: {
+    props: {
+      use_bold: ofCharacter(flag('bold')),
+      use_italic: ofCharacter(flag('italic')),
+      use_underline: ofCharacter(flag('underline')),
+      use_small_caps: ofCharacter(flag('smallCaps')),
+      material_index: ofCharacter(integer('materialIndex')),
+      kerning: ofCharacter(float('kerning'))
+    }
+  } satisfies Struct<TextCurve>,
 
   Spline: {
     props: {

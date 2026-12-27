@@ -18,7 +18,7 @@ import { newModifier } from './fmodifiers';
 import { placeAt } from './placed';
 import { crc32, deflate, inflate } from './png';
 import { fromBase64, isRecord, toBase64 } from './values';
-import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, hasNodes, ID, Image, isObjectData, Lattice, Light, Material, Mesh, MetaBall, NodeGroup, Obj, Scene, ShaderNode, TextCurve, Texture, World, type FCurve, type IdKind, type SocketType, type SocketValue } from './scene';
+import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, hasNodes, ID, Image, isObjectData, Lattice, Light, Material, Mesh, MetaBall, NodeGroup, Obj, Scene, ShaderNode, TextCurve, Texture, VectorFont, World, type FCurve, type IdKind, type SocketType, type SocketValue } from './scene';
 
 /** An F-curve could only run on in cycles once, and a key be automatic without clamping */
 function curveOfOld(c: FCurve): void {
@@ -34,7 +34,7 @@ function curveOfOld(c: FCurve): void {
 }
 
 export const MAINFILE_VERSION = 1;
-const KINDS: IdKind[] = ['images', 'meshes', 'curves', 'metaballs', 'lattices', 'armatures', 'materials', 'cameras', 'lights', 'worlds', 'textures', 'node_groups', 'actions', 'collections', 'objects', 'scenes'];
+const KINDS: IdKind[] = ['images', 'meshes', 'fonts', 'curves', 'metaballs', 'lattices', 'armatures', 'materials', 'cameras', 'lights', 'worlds', 'textures', 'node_groups', 'actions', 'collections', 'objects', 'scenes'];
 
 // Writing -------------------------------------------------------------------------------------------------------
 
@@ -266,7 +266,8 @@ function restore(blend: Blend, data: Json): void {
       let id: ID;
       if (kind === 'images') id = new Image();
       else if (kind === 'meshes') id = new Mesh();
-      else if (kind === 'curves') id = j.body === undefined ? new Curve() : new TextCurve();
+      else if (kind === 'curves') id = j.body === undefined ? new Curve() : j.font === undefined ? blend.plainText() : new TextCurve();
+      else if (kind === 'fonts') id = new VectorFont();
       else if (kind === 'metaballs') id = new MetaBall();
       else if (kind === 'lattices') id = new Lattice();
       else if (kind === 'armatures') id = new Armature();

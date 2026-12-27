@@ -1,6 +1,7 @@
 // .blend files for a session: opening one, and saving over it or anew. This part is loaded only when a run has to do with one
-import { BpyError, pack, unpack, type Blend, type ID, type ImageFile } from './core';
+import { BpyError, pack, unpack, VectorFont, type Blend, type ID, type ImageFile } from './core';
 import { BrokenFile } from './bytes';
+import { setFace } from './curve';
 import { writeBlend } from './file';
 import { setPicture } from './image';
 import { saveOver } from './keep';
@@ -18,9 +19,9 @@ export interface Opened {
   origin: Origin;
   /** What bpy did not take of the file */
   left: string[];
-  /** The files beside it that its images name, as they name them (`//textures/wood.png`) */
+  /** The files beside it that its images and fonts name, as they name them (`//textures/wood.png`) */
   beside: string[];
-  /** Gives the images those that were there; tells which pictures are still missing */
+  /** Gives them those that were there; tells which are still missing */
   give(files: Map<string, Uint8Array>): string[];
 }
 
@@ -38,12 +39,17 @@ function unpacked(bytes: Uint8Array): Uint8Array {
 export function openBlend(path: string, packed: Uint8Array): Opened {
   try {
     const bytes = isRaw(packed) ? packed : unpacked(packed);
-    const { blend, known, left, pictures } = readBlendFile(bytes);
-    const beside = new Map<ID, ImageFile>();
+    const { blend, known, left, files } = readBlendFile(bytes);
+    const beside = new Map<ID, ImageFile | Uint8Array>();
     return {
-      blend, left, origin: { bytes, known: { ...known, beside } }, beside: [...new Set(pictures.map((i) => i.path).filter(Boolean))],
-      give: (files) => pictures.flatMap((i) => {
-        if (!setPicture(i, files.get(i.path), false) || !i.file) return [`the picture of the image ${i.name}${i.path && ` (${i.path})`}`];
+      blend, left, origin: { bytes, known: { ...known, beside } }, beside: [...new Set(files.map((i) => i.path).filter(Boolean))],
+      give: (found) => files.flatMap((i) => {
+        if (i instanceof VectorFont) {
+          if (!setFace(i, found.get(i.path), false) || !i.bytes) return [`the font ${i.name} (${i.path}), whose texts are drawn in the built-in one`];
+          beside.set(i, i.bytes);
+          return [];
+        }
+        if (!setPicture(i, found.get(i.path), false) || !i.file) return [`the picture of the image ${i.name}${i.path && ` (${i.path})`}`];
         beside.set(i, i.file);
         return [];
       })

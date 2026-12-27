@@ -9,7 +9,7 @@ from _bpy_rt import call as _call
 
 from . import ops  # noqa: F401
 
-_BLEND_DATA = ("objects", "meshes", "curves", "metaballs", "lattices", "armatures", "images", "actions", "materials", "cameras", "lights", "worlds", "textures", "node_groups", "collections", "scenes", "shape_keys")
+_BLEND_DATA = ("objects", "meshes", "curves", "metaballs", "lattices", "armatures", "fonts", "images", "actions", "materials", "cameras", "lights", "worlds", "textures", "node_groups", "collections", "scenes", "shape_keys")
 
 
 _CONTEXT = ("active_object", "object", "selected_objects", "scene", "collection", "view_layer", "mode", "visible_objects", "preferences", "edit_object", "objects_in_mode", "pose_object", "active_bone", "active_pose_bone", "tool_settings")

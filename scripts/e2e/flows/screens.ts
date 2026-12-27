@@ -97,8 +97,15 @@ export const keyboardChatFiles: Flow = {
     // More files than a screen holds
     await page.getByRole('tab', { name: 'Files' }).click();
     const main = page.getByRole('main');
+    // The chat leaves as this shows, and has a place for files of its own
+    await main.getByPlaceholder('Search files').waitFor();
+    // The notice of the import lies over the cards for a few seconds, and may be gone before the last card shows
+    const notice = page.getByText('Imported 24 files');
+    const said = notice.waitFor();
     await main.locator('input[type="file"]').setInputFiles(Array.from({ length: 24 }, (_, i) => ({ name: `note-${i}.md`, mimeType: 'text/markdown', buffer: Buffer.from(`# Note ${i}\n\nSome text.`) })));
     await main.getByText('note-23.md').waitFor();
+    await said;
+    await notice.waitFor({ state: 'detached' });
     await focus('files: cards');
     await page.getByRole('tab', { name: 'Show as list' }).click();
     await focus('files: list');

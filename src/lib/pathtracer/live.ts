@@ -10,7 +10,7 @@ import { aliveOn } from './gpu-lost.ts';
 import { History } from './gpu/history.ts';
 import { CAUSTIC_PATHS } from './gpu/light.ts';
 import type { Renderer } from './gpu/renderer.ts';
-import type { Camera, RenderOptions, Scene } from './scene.ts';
+import { sameScene, type Camera, type RenderOptions, type Scene } from './scene.ts';
 import { RR_START, SEED, type Picture } from './shot.ts';
 
 /**
@@ -28,9 +28,10 @@ export interface Look {
 
 export interface Live {
   /**
-   * Draws the scene through the camera and shows it. With the scene and camera of the frame before, the frame's
-   * samples are added to those there are: what it gives is how many the picture shown has at its own size (none
-   * where it was drawn smaller, or is still that of the frame before).
+   * Draws the scene through the camera and shows it. With the scene and camera of the frame before, or others that
+   * hold the same (so a scene is not to be changed in place: it would not be seen), the frame's samples are added to
+   * those there are: what it gives is how many the picture shown has at its own size (none where it was drawn
+   * smaller, or is still that of the frame before).
    */
   frame(scene: Scene, camera: Camera): Promise<number>;
   /** Lets go of what it holds on the device */
@@ -171,7 +172,9 @@ export function liveWith<B, S>(renderer: Drawing<B, S>, picture: Picture, denois
   };
 
   return {
-    async frame(scene, camera) {
+    async frame(given, camera) {
+      // One that holds the same as the frame before's is that one, to the renderer too: it tells a scene by its object
+      const scene = of && sameScene(of.scene, given) ? of.scene : given;
       const through = JSON.stringify(camera);
       const moved = of?.scene !== scene || of.camera !== through;
       // (another scene: its light may be another at the same points)

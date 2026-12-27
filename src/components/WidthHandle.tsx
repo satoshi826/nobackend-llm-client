@@ -1,6 +1,6 @@
 // The edge of a panel on wide screens (the sidebar's right one, the pane's left one): dragged (or moved with the arrow
 // keys) it sets the panel's width, saved when let go; a double click puts the default back
-import { cx } from './ui';
+import { cx, pointerDrag } from './ui';
 
 export interface WidthBounds {
   min: number;
@@ -22,24 +22,16 @@ export function WidthHandle({ width, bounds, label, edge, onWidth, onSave }: { w
       aria-valuemax={bounds.max}
       tabIndex={0}
       class={cx('group/edge absolute inset-y-4 z-10 hidden w-2 cursor-col-resize touch-none justify-center outline-none md:flex', edge === 'right' ? '-right-2.5' : '-left-2.5')}
-      onPointerDown={(e) => {
-        if (e.button !== 0) return;
-        e.preventDefault();
-        const el = e.currentTarget;
-        el.setPointerCapture(e.pointerId);
-        const from = e.clientX;
+      onPointerDown={pointerDrag((down, el) => {
+        if (down.button !== 0) return null;
+        down.preventDefault();
+        el.setPointerCapture(down.pointerId);
         let w = width;
-        const move = (m: PointerEvent) => onWidth((w = fit(width + out * (m.clientX - from))));
-        const up = () => {
-          el.removeEventListener('pointermove', move);
-          el.removeEventListener('pointerup', up);
-          el.removeEventListener('pointercancel', up);
-          onSave(w);
+        return {
+          move: (e) => onWidth((w = fit(width + out * (e.clientX - down.clientX)))),
+          end: () => onSave(w)
         };
-        el.addEventListener('pointermove', move);
-        el.addEventListener('pointerup', up);
-        el.addEventListener('pointercancel', up);
-      }}
+      })}
       onDblClick={() => {
         onWidth(bounds.default);
         onSave(bounds.default);

@@ -574,10 +574,25 @@ export async function isStored(name: string): Promise<boolean> {
   return false;
 }
 
-/** Removes what the database holds from every place (the bucket's first: a copy cut off must not be found beside an old one just emptied, which would say that it is whole). One that cannot be read is deleted */
-export const clearDatabase = (name: string) =>
+/** Deletes a database; false when the browser refuses, or another connection holds it back for too long */
+const deleted = (idb: Factory, name: string): Promise<boolean> =>
+  answered(
+    new Promise<boolean>((resolve) => {
+      const req = idb.deleteDatabase(name);
+      req.onsuccess = () => resolve(true);
+      req.onerror = () => resolve(false);
+    })
+  ).catch(() => false);
+
+/**
+ * Removes what the database holds from every place (the bucket's first: a copy cut off must not be found beside an old one just emptied, which would say that it is whole). One that cannot be read is deleted
+ * @returns whether nothing is left: a place that cannot be emptied does not keep the others
+ */
+export const clearDatabase = (name: string): Promise<boolean> =>
   inTurn(name, async () => {
-    for (const idb of await placesOf(name)) {
+    const places = await placesOf(name).catch(() => null);
+    let gone = !!places;
+    for (const idb of places ?? [indexedDB]) {
       const clear = async () => {
         const db = await openThere(idb, name);
         const stores = db ? storesOf(db) : [];
@@ -590,15 +605,14 @@ export const clearDatabase = (name: string) =>
               : undefined
           );
       };
-      await answered(clear()).catch(
-        () =>
-          new Promise<void>((resolve) => {
-            const req = idb.deleteDatabase(name);
-            req.onsuccess = req.onerror = req.onblocked = () => resolve();
-          })
+      const emptied = await answered(clear()).then(
+        () => true,
+        () => deleted(idb, name)
       );
+      gone &&= emptied;
     }
     for (const what of [TRIES, UNTOLD]) remember(name, what, null);
+    return gone;
   });
 
 /** Where a database is, for the diagnostics: names, versions and states only */

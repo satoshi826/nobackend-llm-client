@@ -1054,9 +1054,9 @@ async function orbit(o) {
 
   // A press that turns nothing tells which part is under it
   let pressed = null;
-  canvas.addEventListener('pointerdown', (e) => (pressed = e.isPrimary ? { x: e.clientX, y: e.clientY } : null));
+  canvas.addEventListener('pointerdown', (e) => (pressed = e.isPrimary ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null));
   canvas.addEventListener('pointerup', (e) => {
-    if (!pressed || !told.point?.picks || Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > 6) return;
+    if (e.pointerId !== pressed?.id || !told.point?.picks || Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > 6) return;
     const ray = new THREE.Raycaster();
     ray.layers.enable(JOINED);
     ray.setFromCamera(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2), camera);

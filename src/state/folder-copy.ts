@@ -8,7 +8,7 @@ import { messageOf } from '../lib/parse';
 import { signal } from '@preact/signals';
 import { onTableWrite } from '../lib/db/changes';
 import { folderChoice } from '../lib/db/files';
-import { groupOf, readCopy, readCopyInfo, removeCopy, restoreCopy, writeCopy } from '../lib/db/folder-copy';
+import { COPY_DIR, groupOf, readCopy, readCopyInfo, removeCopy, restoreCopy, writeCopy } from '../lib/db/folder-copy';
 import { writeStored } from '../lib/db/mirror';
 import { askLeave, folderLeaveForgotten } from '../lib/db/picked-folder';
 import { placeDatabase } from '../lib/db/place';
@@ -110,12 +110,19 @@ export function stopFolderCopy() {
   clearTimeout(timer);
 }
 
-/** All data is being deleted: so is the copy (the folder keeps the user's files) */
-export async function forgetFolderCopy() {
+/**
+ * All data is being deleted: so is the copy (the folder keeps the user's files)
+ * @returns where a copy may be left (the picked folder's name, and the copy's in it): the app may not use the folder now, or could not delete it
+ */
+export async function forgetFolderCopy(): Promise<{ folder: string; name: string } | null> {
   stopFolderCopy();
+  // One being written would put back what is removed here
+  await writing;
   pending.clear();
   const root = folderChoice?.picked();
-  if (root && folderChoice?.access() === 'allowed') await removeCopy(root).catch(() => {});
+  if (!root) return null;
+  const gone = folderChoice?.access() === 'allowed' && (await removeCopy(root).then(() => true, () => false));
+  return gone ? null : { folder: root.name, name: COPY_DIR };
 }
 
 // ---- Bringing it back ----

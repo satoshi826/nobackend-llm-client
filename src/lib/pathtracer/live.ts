@@ -140,6 +140,32 @@ export async function live(renderer: Renderer, picture: Picture, denoise: Denois
   return { frame: (scene, camera) => alive(made.frame(scene, camera)), close: () => made.close() };
 }
 
+/**
+ * What draws, called one at a time: a call made while another draws waits for it, and of those that wait only the
+ * last one's is drawn, for all of them (a page that asks for a frame at every turn of its screen, without waiting
+ * for the one before, gets the newest view and none of the old ones in a row behind it)
+ */
+export function inTurn<A extends unknown[], R>(draw: (...given: A) => Promise<R>): (...given: A) => Promise<R> {
+  let before: Promise<unknown> = Promise.resolve();
+  let waiting: { given: A; drawn: Promise<R> } | undefined;
+  return (...given) => {
+    if (waiting) {
+      waiting.given = given;
+      return waiting.drawn;
+    }
+    const mine: { given: A; drawn: Promise<R> } = {
+      given,
+      drawn: before.then(() => {
+        waiting = undefined;
+        return draw(...mine.given);
+      })
+    };
+    waiting = mine;
+    before = mine.drawn.catch(() => undefined);
+    return mine.drawn;
+  };
+}
+
 /** The live picture, with what draws its frames and what joins them given; drop lets a buffer go */
 export function liveWith<B, S>(renderer: Drawing<B, S>, picture: Picture, denoise: DenoiseOn<B>, look: Look, history: Carrying<B, S>, drop: (buffer: B) => void, cache: RenderOptions['cache'] = 'live', coarse?: Coarse<B, S>, caustics = true): Live {
   const { width, height } = picture;
@@ -172,7 +198,7 @@ export function liveWith<B, S>(renderer: Drawing<B, S>, picture: Picture, denois
   };
 
   return {
-    async frame(given, camera) {
+    frame: inTurn(async (given: Scene, camera: Camera): Promise<number> => {
       // One that holds the same as the frame before's is that one, to the renderer too: it tells a scene by its object
       const scene = of && sameScene(of.scene, given) ? of.scene : given;
       const through = JSON.stringify(camera);
@@ -274,7 +300,7 @@ export function liveWith<B, S>(renderer: Drawing<B, S>, picture: Picture, denois
       const joined = history.join(renderer.light(width, height), of.albedo, samples, seen, most, moved ? 1 : carried(samples));
       renderer.show(await denoise({ width, height, light: joined, albedo: of.albedo, normal: of.normal }), width, height, look);
       return samples;
-    },
+    }),
     close() {
       partly?.drop();
       letGo();

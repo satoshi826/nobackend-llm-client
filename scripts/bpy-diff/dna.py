@@ -405,7 +405,7 @@ def probe(owner, prop, memories):
             return None
         for i, f in changed(sa, sb):
             x = sa[i][f]
-            if len(x) >= n and all(abs(p - q) <= 1e-5 * max(1, abs(q)) for p, q in zip(x, a)) and all(abs(p - q) <= 1e-5 * max(1, abs(q)) for p, q in zip(sb[i][f], b)):
+            if (len(x) == n or n > 1 and len(x) > n) and all(abs(p - q) <= 1e-5 * max(1, abs(q)) for p, q in zip(x, a)) and all(abs(p - q) <= 1e-5 * max(1, abs(q)) for p, q in zip(sb[i][f], b)):
                 return [i, f]
             if n == 1 and len(x) > 1:
                 at = [k for k in range(len(x)) if x[k] != sb[i][f][k]]

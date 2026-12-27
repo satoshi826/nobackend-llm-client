@@ -60,13 +60,15 @@ export function FileChange({ c }: { c: PlannedChange }) {
       </div>
     );
   const s = c.skill;
+  // A content that is not text has no lines to compare
+  const unchanged = c.before === c.after && c.bytes === undefined;
   return (
     <div class="space-y-2">
       <Files>
-        <FileRow path={c.path} bytes={textBytes(c.after)} status={c.before === null ? 'added' : c.before === c.after ? 'same' : 'changed'} />
+        <FileRow path={c.path} bytes={c.bytes ?? textBytes(c.after)} status={c.before === null ? 'added' : unchanged ? 'same' : 'changed'} />
       </Files>
       {s && <SkillFields before={s.before} after={s.after} />}
-      <Diff before={s ? (s.before?.body ?? '') : (c.before ?? '')} after={s ? s.after.body : c.after} />
+      {(c.before !== c.after || unchanged) && <Diff before={s ? (s.before?.body ?? '') : (c.before ?? '')} after={s ? s.after.body : c.after} />}
     </div>
   );
 }

@@ -964,6 +964,8 @@ describe("bash on skills' files and images", () => {
     expect(atPath('trip/hero.png')).toMatchObject({ id: 'hero', mime: 'image/jpeg', kind: 'image' });
     expect(atPath('trip/data.csv')).toMatchObject({ id: 'blob', mime: 'text/csv', kind: 'text' });
     expect(await text('trip/data.csv')).toBe('a,b\n');
+    // The card says the size of a content that is not text
+    expect((await bash(c, 'cp logo.png hero.png')).plan.changes).toMatchObject([{ kind: 'text', path: '/user/trip/hero.png', before: `[${jpeg.length} bytes]`, after: '[6 bytes]', bytes: 6 }]);
     // PNG bytes copied over the JPEG make it a PNG, its id kept and its thumbnail made again (here, where none can be
     // drawn, the image itself)
     await userFs.commit([{ op: 'put', node: tree.get('hero')!, contents: { thumb: new Blob(['old']) } }]);

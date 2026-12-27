@@ -145,7 +145,8 @@ export interface FileToolDeps {
  * Files tab); or a file moved or copied (replacing one there)
  */
 export type PlannedChange =
-  | { kind: 'text'; path: string; before: string | null; after: string; skill?: { before: SkillDraft | null; after: SkillDraft } }
+  /** bytes: the new content is not text; after only says its size, which this is */
+  | { kind: 'text'; path: string; before: string | null; after: string; bytes?: number; skill?: { before: SkillDraft | null; after: SkillDraft } }
   | { kind: 'delete'; path: string; bytes: number; text?: () => Promise<string>; uses?: FileUses }
   | { kind: 'move' | 'copy'; from: string; to: string; bytes: number; text?: () => Promise<string>; replaces: boolean };
 

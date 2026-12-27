@@ -159,7 +159,7 @@ async function plansOf(changes: ShellChange[], entry: (id: string) => ShellEntry
       const after = asText(c.data);
       const was = c.op === 'write' ? await before(c.id) : null;
       const old = was && (asText(was) ?? `[${was.length} bytes]`);
-      out.push(planText(c.path, old, after ?? `[${c.data.length} bytes]`));
+      out.push(after === undefined ? { kind: 'text', path: c.path, before: old, after: `[${c.data.length} bytes]`, bytes: c.data.length } : planText(c.path, old, after));
     } else if (c.op === 'copy') {
       const of = entry(c.of);
       out.push({ kind: 'copy', from: of.path, to: c.path, bytes: of.size, replaces: false, ...(isText(of.path) ? { text: textOf(c.of) } : {}) });

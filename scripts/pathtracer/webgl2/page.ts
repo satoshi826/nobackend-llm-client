@@ -465,7 +465,67 @@ async function picture(name: string, width: number, height: number, standing: nu
   drawn.shown();
 }
 
-const api = { load, against, beside, speed, reference, settle, lose, picture };
+/**
+ * A still as the app takes a scene's shot (sandbox/view-3d.js), left on the canvas finished by three.js as there:
+ * by the WebGL2 path tracer in so many ms at most (0: until it has its samples), by the WebGPU one with the app's
+ * denoiser, or by three.js. Gives the time it took from its start, the scene's making ready and the shaders in it,
+ * and the samples it has, or why it has none
+ */
+async function still(name: string, width: number, height: number, by: 'gl' | 'gpu' | 'three', samples: number, ms = 0): Promise<{ ms: number; samples?: number; leftOut?: string[]; why?: string }> {
+  const { scene, camera, look, three } = sceneOf(name);
+  const picture = { width, height, samples, bounces: BOUNCES };
+  const shown = new THREE.WebGLRenderer({ canvas: canvasOf(width, height), antialias: true, preserveDrawingBuffer: true });
+  shown.setSize(width, height, false);
+  shown.toneMapping = THREE.NeutralToneMapping;
+  shown.toneMappingExposure = look.exposure;
+  const began = performance.now();
+  const show = (pixels: Float32Array): void => {
+    const data = new THREE.DataTexture(pixels, width, height, THREE.RGBAFormat, THREE.FloatType);
+    data.colorSpace = THREE.LinearSRGBColorSpace;
+    data.needsUpdate = true;
+    const flipped = new THREE.OrthographicCamera(-1, 1, -1, 1, 0, 2);
+    flipped.position.z = 1;
+    shown.render(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ map: data, side: THREE.DoubleSide })), flipped);
+  };
+  try {
+    if (by === 'gl') {
+      const { GlRenderer: Gl, renderShot } = await import('../../../src/lib/pathtracer/webgl2.ts');
+      const renderer = Gl.create(document.createElement('canvas'));
+      try {
+        const time = ms > 0 ? { clock: { now: () => performance.now(), after: (wait: number, fn: () => void) => setTimeout(fn, wait) }, until: began + ms, shots: 1 } : undefined;
+        const shot = await renderShot(renderer, scene, camera, picture, time ? { time } : {});
+        show(shot.pixels);
+        return { ms: performance.now() - began, samples: shot.samples, leftOut: shot.leftOut };
+      } finally {
+        renderer.close();
+      }
+    }
+    if (by === 'gpu') {
+      const { Renderer, renderShot } = await import('../../../src/lib/pathtracer/index.ts');
+      const renderer = await Renderer.create();
+      try {
+        const { device } = renderer;
+        const shot = await renderShot(renderer, scene, camera, picture, { denoise: async (noisy) => (await import('../../../sandbox/denoiser.ts')).denoiserOn(device)(noisy) });
+        show(shot.pixels);
+        return { ms: performance.now() - began, samples: shot.samples };
+      } finally {
+        renderer.destroy();
+      }
+    }
+    if (!three) return { ms: 0, why: 'a test scene has no three.js scene' };
+    const through = new THREE.PerspectiveCamera(camera.fovY, width / height, 0.01, 1000);
+    through.position.set(...camera.position);
+    through.up.set(...camera.up);
+    through.lookAt(...camera.target);
+    shown.render(three, through);
+    shown.getContext().finish();
+    return { ms: performance.now() - began };
+  } catch (error) {
+    return { ms: performance.now() - began, why: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+const api = { load, against, beside, speed, reference, settle, lose, picture, still };
 declare global {
   interface Window {
     webgl2: typeof api;

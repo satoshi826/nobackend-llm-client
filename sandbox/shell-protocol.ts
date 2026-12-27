@@ -229,11 +229,15 @@ export function parseVideoJob(v: unknown): VideoJob | undefined {
 /** The edges of a picture */
 export const SIDES = ['left', 'right', 'top', 'bottom'] as const;
 export type Side = (typeof SIDES)[number];
+/** What the WebGL2 path tracer leaves out of a scene that has it */
+export const LEFT_OUT = ['caustics', 'dispersion'] as const;
 /**
  * How a shot was drawn: by the path tracer, with `samples` samples for each pixel `of` those the scene's render
- * settings ask for (fewer where the line's time allowed no more); or by three.js, and why ('' when it is not known)
+ * settings ask for (fewer where the line's time allowed no more), `webgl2` where the WebGL2 one drew it, for want of
+ * WebGPU: its noise is left in, and what it names of the scene is left out; or by three.js, and why ('' when it is not
+ * known)
  */
-export type DrawnBy = { samples: number; of: number } | { rasterized: string };
+export type DrawnBy = { samples: number; of: number; webgl2?: (typeof LEFT_OUT)[number][] } | { rasterized: string };
 /**
  * A shot drawn: its picture, a PNG, how it was drawn, and where the scene's objects fall outside it: the edges they go
  * past, or 'all' when none of them is in the picture (none: all are in it)
@@ -244,10 +248,10 @@ export type RenderAnswer = { n: number; drawn: Drawn[] } | { n: number; error: s
 
 /** A shot drawn, as it arrives with its picture: a reason is kept to its first 200 characters */
 export function parseDrawn(png: Blob, v: Record<string, unknown>): Drawn {
-  const { samples, of, rasterized } = v;
+  const { samples, of, rasterized, webgl2 } = v;
   const count = (n: unknown) => (typeof n === 'number' && n >= 1 ? Math.floor(n) : undefined);
   const traced = count(samples);
-  const by: DrawnBy = traced === undefined ? { rasterized: typeof rasterized === 'string' ? rasterized.slice(0, 200) : '' } : { samples: traced, of: Math.max(traced, count(of) ?? 0) };
+  const by: DrawnBy = traced === undefined ? { rasterized: typeof rasterized === 'string' ? rasterized.slice(0, 200) : '' } : { samples: traced, of: Math.max(traced, count(of) ?? 0), ...(Array.isArray(webgl2) ? { webgl2: LEFT_OUT.filter((x) => webgl2.includes(x)) } : {}) };
   const past = parsePast(v.past);
   return { png, ...by, ...(past ? { past } : {}) };
 }

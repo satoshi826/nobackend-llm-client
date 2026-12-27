@@ -30,6 +30,8 @@ export interface RenderProgress {
   samples: number;
   /** r, g, b, a for each pixel, linear light, rows from the top */
   pixels: Float32Array;
+  /** Drawn the simpler way, where the browser allows no other: noise stays in it, and it has no caustics and no dispersion */
+  simpler?: boolean;
 }
 
 export interface FinalRenderer {
@@ -40,7 +42,7 @@ export interface FinalRenderer {
   render(input: RenderInput, progress: (p: RenderProgress) => void, signal: AbortSignal): Promise<void>;
 }
 
-/** The renderer cannot run in this browser (no WebGPU) */
+/** The renderer cannot run in this browser (no WebGPU, and no WebGL2 that could stand in) */
 export class NoRenderer extends Error {}
 
 /** The sun as a renderer takes it: the preview's light (preview-look.ts), with the size of its disc */

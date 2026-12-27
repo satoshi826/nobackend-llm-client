@@ -35,9 +35,13 @@ shows it chooses a renderer and nothing else. Its
 shader is the WebGPU one's modules in GLSL, function for function (`gl/glsl/`, beside `gpu/wgsl/`): a change to one is
 made to the other, and `check.ts beside` holds the two pictures together. It leaves out the paths from the lights
 (what mirrors and glass throw is found by the eye's paths alone), the colours glass bends apart, and the cache of
-light; a scene that asks for those is drawn without them. In their place a live picture lets the light of a sun, a
+light; a scene that asks for those is drawn without them. In their place a live picture and a still let the light of a sun, a
 point or a spot light go straight on through clear things to the surfaces behind (`GlOptions.clear`): a lighter shadow
 in their colour, not the pattern they throw, and nothing for what a mirror or water reflects.
+
+The app takes its stills of a scene with it where the browser has no WebGPU (`webgl2.ts`, a carried file of its own
+beside the WebGPU one's; `gl/shot.ts`): no denoiser follows, so a picture whose time allows fewer than `LEAST` samples
+is left to three.js (`TooSlow`), as one the device cannot hold is (`TooLarge`).
 
 A draw takes every pixel's path one segment further, and a pixel whose path has ended starts its next sample in the
 same draw: a pixel with short paths has more samples than one with long paths, unless the picture is given a count of

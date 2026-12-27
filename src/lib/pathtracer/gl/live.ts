@@ -7,19 +7,16 @@
 // scene too large for the device (TooLarge: draw it another way), and a lost context, which comes back by itself.
 import { GpuLost } from '../gpu-lost.ts';
 import type { Live } from '../live.ts';
-import { FEATURE_AIMS, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_DISPERSION, type PreparedScene } from '../prepare.ts';
+import type { PreparedScene } from '../prepare.ts';
 import { makeReady } from '../preparing.ts';
 import type { Scene } from '../scene.ts';
 import { RR_START, SEED, type Picture } from '../shot.ts';
 import type { GlLook, GlRenderer } from './renderer.ts';
-import { missing } from './scene.ts';
+import { leftOut, type LeftOut } from './scene.ts';
 
 export interface GlLive extends Live {
-  /**
-   * What of the scene drawn last this renderer leaves out: 'caustics', the light that mirrors and clear things throw
-   * (a lighter shadow stands in for what clear things let through); 'dispersion', the colours glass bends apart
-   */
-  leftOut(): ('caustics' | 'dispersion')[];
+  /** What of the scene drawn last this renderer leaves out */
+  leftOut(): LeftOut[];
   /** What the last frames were drawn as: the pixels of the picture one pixel of a moving frame stands for, and the samples a frame takes */
   state(): { step: number; each: number };
 }
@@ -121,10 +118,7 @@ export function live(renderer: GlRenderer, picture: Picture, look: GlLook, movin
       return renderer.samples;
     },
     close: () => renderer.close(),
-    leftOut() {
-      const lacks = held ? missing(held.prepared) : 0;
-      return [...(lacks & (FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS | FEATURE_AIMS) ? (['caustics'] as const) : []), ...(lacks & FEATURE_DISPERSION ? (['dispersion'] as const) : [])];
-    },
+    leftOut: () => (held ? leftOut(held.prepared) : []),
     state: () => ({ step: moving.steps[at] ?? 1, each: each.moving })
   };
 }

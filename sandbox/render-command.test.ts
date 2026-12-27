@@ -45,6 +45,11 @@ describe('render', () => {
     const said = async (by: DrawnBy) => (await render('render scene.glb --size 64x48', files, { by })).out;
     expect(await said({ samples: 1, of: 1 })).toBe('wrote /w/scene.png (64×48 px, path traced with 1 sample)\n');
     expect(await said({ samples: 48, of: 256 })).toBe("wrote /w/scene.png (64×48 px, path traced with 48 of its 256 samples: the line's timeout allowed no more)\n");
+    // By the WebGL2 path tracer: what its picture lacks is not the scene's fault
+    expect(await said({ samples: 64, of: 64, webgl2: [] })).toBe('wrote /w/scene.png (64×48 px, path traced with 64 samples; by WebGL2, as this browser has no WebGPU: its noise is left in)\n');
+    expect(await said({ samples: 40, of: 64, webgl2: ['caustics', 'dispersion'] })).toBe(
+      "wrote /w/scene.png (64×48 px, path traced with 40 of its 64 samples: the line's timeout allowed no more; by WebGL2, as this browser has no WebGPU: its noise is left in, and the scene's caustics and dispersion left out)\n"
+    );
     expect(await said({ rasterized: 'this browser has no WebGPU' })).toBe('wrote /w/scene.png (64×48 px, rasterized, without shadows or refraction: this browser has no WebGPU)\n');
     expect(await said({ rasterized: '' })).toBe('wrote /w/scene.png (64×48 px, rasterized, without shadows or refraction)\n');
   });

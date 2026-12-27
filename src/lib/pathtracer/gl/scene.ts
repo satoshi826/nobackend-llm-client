@@ -1,11 +1,21 @@
 // A prepared scene (prepare.ts) in a WebGL2 context: each of its buffers as a texture of 32-bit integers, four words
 // a texel (glsl/storage.ts reads them), and its textures' pixels as an array texture. The buffers are the WebGPU
 // renderer's own, as they are; the textures' pixels may be fewer, for a device that has not the memory for all.
-import type { PreparedScene } from '../prepare.ts';
+import { FEATURE_AIMS, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_DISPERSION, type PreparedScene } from '../prepare.ts';
 import { DATA_WIDTH, LEFT_OUT } from './glsl/storage.ts';
 
 /** The FEATURE_ bits a scene uses that this renderer leaves out: the scene is drawn without them */
 export const missing = (scene: PreparedScene): number => (scene.features & LEFT_OUT) >>> 0;
+
+/**
+ * What of a scene this renderer leaves out: 'caustics', the light that mirrors and clear things throw (a lighter
+ * shadow stands in for what clear things let through); 'dispersion', the colours glass bends apart
+ */
+export type LeftOut = 'caustics' | 'dispersion';
+export function leftOut(scene: PreparedScene): LeftOut[] {
+  const lacks = missing(scene);
+  return [...(lacks & (FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS | FEATURE_AIMS) ? (['caustics'] as const) : []), ...(lacks & FEATURE_DISPERSION ? (['dispersion'] as const) : [])];
+}
 
 /** A scene or a picture this device cannot hold: the caller draws it another way */
 export class TooLarge extends Error {}

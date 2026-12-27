@@ -48,7 +48,7 @@ export function bevelModifier(me: MeshData, s: Settings, ctx: EvalContext, _o: O
     const picked = Array.from({ length: me.vertCount }, (_, v) => v).filter((v) => share(v) >= 0.5);
     if (kind !== 'OFFSET' && kind !== 'PERCENT') throw unsupported(`BevelModifier.offset_type '${kind}' with affect 'VERTICES'`, 'Use OFFSET or PERCENT.');
     if (s.bool('harden_normals')) throw unsupported("BevelModifier.harden_normals with affect 'VERTICES'", 'Leave it off.');
-    return width <= 0 ? me : bevelVertices(me, picked, width, segments, { percent: kind === 'PERCENT', profile, clamp, material });
+    return width <= 0 ? me : bevelVertices(me, picked, width, segments, { percent: kind === 'PERCENT', profile, clamp, material }).mesh;
   }
   for (let e = 0; e < me.edges.length / 2; e++) {
     const [v, w] = [at(me.edges, e * 2), at(me.edges, e * 2 + 1)];
@@ -231,6 +231,7 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
       w = c.prev;
       if (w === first) break;
     }
+    if (faces.length < here.length || here.length < (facesOf.get(v) ?? []).length) throw unsupported('Bevel at a vertex where three faces or more share an edge, or where surfaces only touch', 'Remove the faces inside first, or join the parts with a Boolean modifier.');
     // Blender walks from v's first beveled edge to the neighbor that comes first in edge order; walking this way round, it
     // starts with the edge before, if that is beveled too
     const last = at(ring, ring.length - 1);

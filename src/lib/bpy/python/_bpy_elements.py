@@ -580,6 +580,18 @@ class _Elements(_All):
         return e
 
 
+class _Polygons(_Elements):
+    __slots__ = ()
+
+    @property
+    def active(self):
+        return self._op("active")
+
+    @active.setter
+    def active(self, i):
+        self._op("set", "active", i)
+
+
 _NOT_READ = "couldn't access the py sequence"
 
 
@@ -633,5 +645,5 @@ _ITEMS = {
     ("ShapeKey", "points"): "ShapeKeyPoint",
 }
 TYPES.update({c.__name__: c for c in (MeshVertex, MeshEdge, MeshPolygon, MeshLoop, MeshLoopTriangle, MeshUVLoop, Float2AttributeValue, ColorAttributeValue, ShapeKeyPoint, VertexGroupElement)})
-COLLS.update(dict.fromkeys(_ITEMS, _Elements))
+COLLS.update({**dict.fromkeys(_ITEMS, _Elements), ("Mesh", "polygons"): _Polygons})
 COLLS.update(dict.fromkeys([("Mesh", n) for n in ("vertex_normals", "corner_normals", "polygon_normals")], _All))

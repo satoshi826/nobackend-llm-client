@@ -253,6 +253,55 @@ result = [ends, [p.material_index for p in cube.data.polygons]]`);
     expect(r).toEqual([[[0, -0.1, 1], [0, 0, 0.9], [0, 0.1, 1], [2, -0.1, 1], [2, 0, 0.9], [2, 0.1, 1]], [0, 0, 0, 0, 2, 2, 1, 1, 0, 0, 0, 1, 1, 1, 2, 4, 5, 3, 3, 3, 4, 0, 3, 5, 1, 2]]);
   });
 
+  test('a bevel of vertices cuts the corners of a path, and one where solids only touch is refused', () => {
+    const r = run(`import bpy, bmesh
+bm = bmesh.new()
+vs = [bm.verts.new(c) for c in ((0, 0, 0), (1, 0, 0), (1, 1, 0))]
+for a, b in zip(vs, vs[1:]): bm.edges.new((a, b))
+bmesh.ops.bevel(bm, geom=[vs[1]], offset=0.25, segments=1, affect='VERTICES')
+result = [sorted([round(c, 3) for c in v.co] for v in bm.verts), len(bm.edges)]
+bm = bmesh.new()
+for x in (0, 1): bmesh.ops.create_cube(bm, size=1, matrix=__import__('mathutils').Matrix.Translation((x, x, 0)))
+bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.001)
+try: bmesh.ops.bevel(bm, geom=bm.edges[:], offset=0.1, affect='EDGES')
+except NotImplementedError as e: result.append('three faces or more' in str(e))`);
+    expect(r).toEqual([[[0, 0, 0], [0.75, 0, 0], [1, 0.25, 0], [1, 1, 0]], 3, true]);
+  });
+
+  test('the active face is one from the mesh to edit mode and back', () => {
+    const r = run(`import bpy, bmesh
+bpy.ops.mesh.primitive_cube_add()
+me = bpy.context.object.data
+me.polygons.active = 4
+bpy.ops.object.mode_set(mode='EDIT')
+bm = bmesh.from_edit_mesh(me)
+result = [bm.faces.active.index]
+bm.faces.ensure_lookup_table()
+bm.faces.active = bm.faces[2]
+bpy.ops.object.mode_set(mode='OBJECT')
+result.append(me.polygons.active)`);
+    expect(r).toEqual([4, 2]);
+  });
+
+  test('objects that share a mesh get their own, or take the materials of the active one', () => {
+    const r = run(`import bpy
+O = bpy.ops.object
+O.select_all(action='DESELECT')
+bpy.ops.mesh.primitive_plane_add()
+a = bpy.context.object
+b = a.copy()
+bpy.context.scene.collection.objects.link(b)
+b.select_set(True)
+O.make_single_user(obdata=True)
+red, blue = bpy.data.materials.new('Red'), bpy.data.materials.new('Blue')
+a.data.materials.append(red)
+O.make_links_data(type='MATERIAL')
+result = [a.data == b.data, a.data.users, b.active_material.name]
+red.user_remap(blue)
+result += [a.active_material.name, red.users, blue.users]`);
+    expect(r).toEqual([false, 1, 'Red', 'Blue', 0, 2]);
+  });
+
   test('edit mode operators that dissolve, join, fill and cut what is selected, and number what they leave', () => {
     const r = run(`import bpy, bmesh
 M = bpy.ops.mesh

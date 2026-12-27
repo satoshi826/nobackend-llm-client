@@ -35,8 +35,10 @@ class _Context:
             return _call("context", name)
         if name in ("selected_editable_objects",):
             return _call("context", "selected_objects")
-        if name in ("window", "screen", "area", "region", "space_data", "region_data", "window_manager", "workspace"):
+        if name in ("window", "screen", "area", "region", "space_data", "region_data", "workspace"):
             return None
+        if name == "window_manager":
+            return _import("bpy.types").WindowManager()
         if name == "evaluated_depsgraph_get":
             return lambda: _call("context", "depsgraph")
         if name.startswith("__"):

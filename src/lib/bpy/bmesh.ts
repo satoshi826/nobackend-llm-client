@@ -182,6 +182,8 @@ export class BMesh {
   freed = false;
   /** Whether it is what edit mode edits */
   wrapped = false;
+  /** The active face; one that is gone is no longer */
+  active: BMFace | undefined;
   /** What is selected on its own: vertices, edges or faces */
   selectMode: SelectMode[] = ['VERT'];
 
@@ -424,6 +426,7 @@ export class BMesh {
     for (const v of vs) m.addVert(...v.co);
     if (this.skinned) m.skin = vs.map((v) => (v.skin ? copySkin(v.skin) : { radius: [0, 0], root: false }));
     m.select = { vert: vs.map((v) => v.select), edge: this.edges.all.map((e) => e.select), face: this.faces.all.map((f) => f.select) };
+    m.activeFace = this.active?.alive ? this.active.index : -1;
     for (const e of this.edges.all) m.addEdge(e.v1.index, e.v2.index, !e.smooth, e.crease);
     m.uvLayers = this.cornerLayers.map((name) => new UvLayer(name));
     for (const f of this.faces.all) {
@@ -490,6 +493,7 @@ export class BMesh {
       face.smooth = !m.sharpFace[f];
       face.select = m.select?.face[f] ?? true;
       face.materialIndex = at(m.materialIndex, f);
+      if (f === m.activeFace) this.active = face;
       const s = at(m.loopStart, f);
       face.loopStart = s;
       face.custom = custom?.slice(s, s + face.verts.length);

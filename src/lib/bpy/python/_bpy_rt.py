@@ -352,7 +352,7 @@ def _custom(v):
 
 class ID(bpy_struct):
     __slots__ = ()
-    _methods = ("copy",)
+    _methods = ("copy", "user_remap")
 
     def __getitem__(self, key):
         v = call("call", self._r, "prop_get", [key], {})
@@ -417,7 +417,7 @@ class Object(ID):
 class Mesh(ID):
     __slots__ = ()
     _colls = ("vertices", "edges", "polygons", "loops", "materials", "uv_layers", "attributes", "color_attributes", "skin_vertices", "loop_triangles", "vertex_normals", "polygon_normals", "corner_normals")
-    _methods = ("update", "validate", "transform", "shade_smooth", "shade_flat", "set_sharp_from_angle", "clear_geometry", "copy", "calc_loop_triangles", "flip_normals", "normals_split_custom_set", "normals_split_custom_set_from_vertices", "edge_creases_ensure", "edge_creases_remove", "vertex_creases_ensure", "vertex_creases_remove")
+    _methods = ("update", "validate", "transform", "shade_smooth", "shade_flat", "set_sharp_from_angle", "clear_geometry", "copy", "user_remap", "calc_loop_triangles", "flip_normals", "normals_split_custom_set", "normals_split_custom_set_from_vertices", "edge_creases_ensure", "edge_creases_remove", "vertex_creases_ensure", "vertex_creases_remove")
 
     def from_pydata(self, vertices, edges, faces, shade_flat=True):
         call("call", self._r, "from_pydata", [vertices, edges, faces, shade_flat], {})
@@ -484,7 +484,7 @@ def _float_bytes(values):
 
 class Image(ID):
     __slots__ = ()
-    _methods = ("copy", "pack", "update", "save_render", "reload", "scale")
+    _methods = ("copy", "user_remap", "pack", "update", "save_render", "reload", "scale")
 
     def __getattr__(self, name):
         if name == "pixels":
@@ -557,19 +557,19 @@ class FCurve(bpy_struct):
 class Curve(ID):
     __slots__ = ()
     _colls = ("splines", "materials")
-    _methods = ("copy", "animation_data_create", "animation_data_clear", "keyframe_insert", "keyframe_delete")
+    _methods = ("copy", "user_remap", "animation_data_create", "animation_data_clear", "keyframe_insert", "keyframe_delete")
 
 
 class MetaBall(ID):
     __slots__ = ()
     _colls = ("elements", "materials")
-    _methods = ("copy", "transform")
+    _methods = ("copy", "user_remap", "transform")
 
 
 class Lattice(ID):
     __slots__ = ()
     _colls = ("points",)
-    _methods = ("copy", "transform")
+    _methods = ("copy", "user_remap", "transform")
 
 
 class Spline(bpy_struct):
@@ -580,7 +580,7 @@ class Spline(bpy_struct):
 class Armature(ID):
     __slots__ = ()
     _colls = ("bones", "edit_bones")
-    _methods = ("copy", "transform")
+    _methods = ("copy", "user_remap", "transform")
 
 
 class Bone(bpy_struct):
@@ -650,7 +650,7 @@ class World(ID):
 
 class Texture(ID):
     __slots__ = ()
-    _methods = ("evaluate", "copy")
+    _methods = ("evaluate", "copy", "user_remap")
 
 
 class Collection(ID):

@@ -318,7 +318,12 @@ export const meshStructs = {
             for (let i = int(a[0], 'count'); i > 0; i--) o.data.addEdge(0, 0);
           }
         }),
-      polygons: (o, p) => elements(p, o, 'polygons', o.data.faceCount, 'MeshPolygon'),
+      polygons: (o, p) => elements(p, o, 'polygons', o.data.faceCount, 'MeshPolygon', {
+          active: () => o.data.activeFace,
+          set: (a) => {
+            o.data.activeFace = int(a[1], 'MeshPolygons.active');
+          }
+        }),
       loops: (o, p) => elements(p, o, 'loops', o.data.loopCount, 'MeshLoop'),
       loop_triangles: (o, p) => elements(p, o, 'loop_triangles', p.s.workedOut(o.data, 'triangles').length, 'MeshLoopTriangle'),
       vertex_normals: (o, p) => elements(p, o, 'vertex_normals', o.data.vertCount, 'MeshVertexNormal'),

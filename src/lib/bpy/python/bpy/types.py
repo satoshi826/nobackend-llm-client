@@ -8,6 +8,22 @@ ShaderNodeTree = GeometryNodeTree = NodeTree
 Node = ShaderNode
 
 
+class WindowManager:
+    """What scripts look for windows and areas in: there are none here"""
+
+    name = "WinMan"
+    windows = ()
+
+    def progress_begin(self, min, max):
+        pass
+
+    def progress_update(self, value):
+        pass
+
+    def progress_end(self):
+        pass
+
+
 def __getattr__(name):
     if name in ("Operator", "Panel", "Menu", "PropertyGroup", "Header", "UIList", "AddonPreferences", "Gizmo", "GizmoGroup", "Macro", "KeyingSetInfo", "RenderEngine"):
         raise _unsupported(f"bpy.types.{name}", "Scripts here run once: write the steps directly instead of registering classes.")

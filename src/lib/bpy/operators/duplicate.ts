@@ -1,10 +1,10 @@
 // bpy.ops.object.duplicate
-import { Armature, Camera, copyInto, Curve, Light, Mesh, Obj, TextCurve, type Action, type Blend, type ObjectData } from '../scene';
+import { Armature, Camera, copyInto, Curve, Lattice, Light, Mesh, Obj, TextCurve, type Action, type Blend, type ObjectData } from '../scene';
 import { CANCELLED, FINISHED, pollFailed, type OpFn } from './operator';
 import { withMove } from './transform';
 
 /** A new ID of the same kind, with all another has */
-function copied(b: Blend, data: NonNullable<ObjectData>): NonNullable<ObjectData> {
+export function copied(b: Blend, data: NonNullable<ObjectData>): NonNullable<ObjectData> {
   if (data instanceof Mesh) {
     const me = copyInto(data, b.newMesh(data.name));
     b.nameKeys(me);
@@ -12,6 +12,7 @@ function copied(b: Blend, data: NonNullable<ObjectData>): NonNullable<ObjectData
   }
   if (data instanceof Curve) return copyInto(data, b.newCurve(data.name, data instanceof TextCurve ? 'FONT' : 'CURVE'));
   if (data instanceof Armature) return copyInto(data, b.newArmature(data.name));
+  if (data instanceof Lattice) return copyInto(data, b.newLattice(data.name));
   if (data instanceof Light) return copyInto(data, b.newLight(data.name, data.type));
   return data instanceof Camera ? copyInto(data, b.newCamera(data.name)) : copyInto(data, b.newMetaBall(data.name));
 }

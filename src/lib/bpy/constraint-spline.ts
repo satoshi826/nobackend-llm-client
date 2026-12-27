@@ -3,7 +3,6 @@
 import { boneLength, type Bone } from './bones';
 import { pathOf } from './constraint-path';
 import { between, moved, placed, shortest, type Constraint } from './constraints';
-import { evalNotes } from './eval-notes';
 import { add, at, invert, length, mul, normalize, scale, sizes, sub, transformPoint, turnOf, type Mat4, type Vec3 } from './math';
 import type { Obj } from './scene';
 
@@ -23,11 +22,12 @@ export interface SplineChain {
 /** Where the bones of the chain stand, in the armature's space; nothing when there is no curve to go along */
 export function alongCurve({ c, bones, posed, place, curve, curveWorld }: SplineChain): Mat4[] | undefined {
   const data = curve.data;
-  const path = data && 'splines' in data && data.usePath ? pathOf(curve) : undefined;
+  const yMode = String(c.settings.get('y_scale_mode'));
+  const path = data && 'splines' in data && data.usePath ? pathOf(curve, yMode !== 'FIT_CURVE') : undefined;
   if (!path?.length) return undefined;
   const on = (name: string): boolean => c.settings.get(name) === true;
   const num = (name: string): number => Number(c.settings.get(name));
-  const [yMode, xzMode] = [String(c.settings.get('y_scale_mode')), String(c.settings.get('xz_scale_mode'))];
+  const xzMode = String(c.settings.get('xz_scale_mode'));
   // With the chain offset the curve's points are taken as they are, from where the chain starts
   const start = transformPoint(place, origin(posed[0] ?? place));
   const first = path.at(0).co;
@@ -43,7 +43,6 @@ export function alongCurve({ c, bones, posed, place, curve, curveWorld }: Spline
     // Stretched to fit, each has its share of the curve; else its own length, from where the last one ended
     gone += long;
     const to = yMode !== 'FIT_CURVE' ? path.beyond(t, long * (yMode === 'BONE_ORIGINAL' ? size[1] : 1)) : on('use_even_divisions') ? (i + 1) / bones.length : gone / whole;
-    if (to > 1 + 1e-6 && !path.cyclic) evalNotes.add(`Warning: a Spline IK chain of "${curve.name}" is longer than the curve: past its end Blender may put the bones elsewhere. Make the curve longer or set y_scale_mode to FIT_CURVE.`);
     const [head, tail] = [point(t), point(to)];
     // As the bones before it have been turned and moved
     const [last, was] = [got[i - 1], posed[i - 1]];
@@ -59,8 +58,10 @@ export function alongCurve({ c, bones, posed, place, curve, curveWorld }: Spline
       return on('use_curve_radius') ? (by * (path.at(t).radius + path.at(to).radius)) / 2 : by;
     };
     const full = placed(mul(way, turned), [thick(0), stretch, thick(2)], head);
+    // A bone that the curve ends under is as much on it as of its way is, those after it follow as they are posed
+    const share = c.influence * (to <= 1 ? 1 : Math.max(0, 1 - t) / (to - t));
     // Short of full influence only the first bone moves towards the curve: the others follow it
-    const part = c.influence < 1 ? moved(between(placed(turned, size, from), full, c.influence), i ? from : add(from, scale(sub(head, from), c.influence))) : full;
+    const part = share < 1 ? moved(between(placed(turned, size, from), full, share), i ? from : add(from, scale(sub(head, from), c.influence))) : full;
     got.push(part);
     t = to;
   });

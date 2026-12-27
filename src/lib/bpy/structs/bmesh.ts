@@ -1,10 +1,11 @@
 // The bmesh module's mesh, for editing
 import { BMEdge, BMesh, BMFace, BMVert, cornerSides, cornerTurn, edgeWeightedCenter, faceArea, faceCenter, SELECT_MODES, shellFactor, type BMElem, type BMLoop, type SelectMode } from '../bmesh';
 import { freeBMesh, settledGroups } from '../edit';
-import { add, angle, at, cross, dot, f32, length, length32, normalize, sub, sub32, type Vec3 } from '../math';
+import { angle, at, cross, dot, f32, length, length32, normalize, sub, sub32, type Vec3 } from '../math';
 import { evaluatedMesh } from '../modifiers';
 import { cutFace } from '../polyfill';
 import { BpyError, Mesh, Obj, unsupported } from '../scene';
+import { bend, faceAngle, isManifold } from '../meeting';
 import { flushMode, flushSelect, setSelect } from '../select';
 import { openedAt, settleShapes } from '../shapes';
 import { ASSIGN, bool, decimal, int, mathValue, matrix, str, vec3 } from '../values';
@@ -29,43 +30,12 @@ const elemMethods = {
 } satisfies Record<string, Method<BMElem>>;
 
 
-/** Whether the faces around a vertex make one fan, closed or open, and no edge there is without one */
-function isManifold(v: BMVert): boolean {
-  const { bm } = v;
-  if (!v.edges.length || v.edges.some((e) => ![1, 2].includes(bm.facesOfEdge(e).length))) return false;
-  const reached = new Set(v.faces.slice(0, 1));
-  for (const f of reached) for (const e of v.edges) {
-    const beside = bm.facesOfEdge(e);
-    if (beside.includes(f)) for (const g of beside) reached.add(g);
-  }
-  return reached.size === v.faces.length;
-}
-
-/** The angle between two normals as Blender works it out, whatever their lengths */
-function between(a: Vec3, b: Vec3): number {
-  const half = (v: Vec3) => 2 * Math.asin(Math.min(1, length(v) / 2));
-  return dot(a, b) >= 0 ? half(sub(a, b)) : Math.PI - half(add(a, b));
-}
-/** Which way the two faces of an edge meet: more than 0 outward, less than 0 inward; none of an edge without two faces */
-function bend(e: BMEdge): number | undefined {
-  const [a, b, ...more] = e.bm.loopsOfEdge(e);
-  const [from, to] = [a?.face.verts[a.i], a?.face.verts[(a.i + 1) % a.face.verts.length]];
-  if (!a || !b || more.length || !from || !to) return undefined;
-  return dot(cross(a.face.normal, b.face.normal), sub(to.co, from.co));
-}
 /** What a function gives that a fallback may stand in for: without one, it fails */
 function orFallback(value: number | undefined, a: unknown[], error: string): unknown {
   if (value !== undefined) return decimal(f32(value));
   if (!a.length) throw new BpyError('ValueError', error);
   return a[0];
 }
-const faceAngle = (e: BMEdge, signed: boolean): number | undefined => {
-  const way = bend(e);
-  const [a, b] = e.bm.loopsOfEdge(e);
-  if (way === undefined || !a || !b) return undefined;
-  const angle = between(a.face.normal, b.face.normal);
-  return signed && way < 0 ? -angle : angle;
-};
 /** The corner of a loop: its point and those before and after it */
 function cornerOf(f: BMFace, i: number): [Vec3, Vec3, Vec3] {
   const co = (k: number): Vec3 => f.verts[(k + f.verts.length) % f.verts.length]?.co ?? [0, 0, 0];

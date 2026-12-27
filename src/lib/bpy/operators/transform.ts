@@ -9,6 +9,7 @@ import { bool, sequence, vec3 } from '../values';
 import type { OpArgs } from './args';
 import { moveObject } from './move';
 import { CANCELLED, editedMeshes, FINISHED, pollFailed, type OpFn } from './operator';
+import { randoms } from './random';
 
 const AXES: Vec3[] = [[1, 0, 0], [0, 1, 0], UP];
 const ORIENTATIONS = ['GLOBAL', 'LOCAL', 'NORMAL', 'GIMBAL', 'VIEW', 'CURSOR', 'PARENT'] as const;
@@ -261,16 +262,6 @@ export const TRANSFORM_OPS: Record<string, OpFn> = {
     };
   })
 };
-
-/** Numbers from 0 up to 1 that look random, the same each time for one seed */
-function* randoms(seed: number): Generator<number, never> {
-  for (let state = seed; ; ) {
-    state = (state + 0x6d2b79f5) | 0;
-    let x = Math.imul(state ^ (state >>> 15), 1 | state);
-    x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
-    yield ((x ^ (x >>> 14)) >>> 0) / 2 ** 32;
-  }
-}
 
 /** An operator made of one that makes copies and one that moves them, each with its arguments in a dictionary of its own */
 export const withMove =

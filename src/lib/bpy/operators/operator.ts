@@ -11,7 +11,7 @@ export const FINISHED = ['FINISHED'];
 export const CANCELLED = ['CANCELLED'];
 export const PASS_THROUGH = ['PASS_THROUGH'];
 
-export const pollFailed = (op: string): BpyError => new BpyError('RuntimeError', `Operator bpy.ops.${op}.poll() failed, context is incorrect`);
+export const pollFailed = (op: string, why = 'failed, context is incorrect'): BpyError => new BpyError('RuntimeError', `Operator bpy.ops.${op}.poll() ${why}`);
 
 /** A mesh in edit mode, and the object by which it is */
 export interface Edited {

@@ -23,7 +23,7 @@ export function selectOnly(bm: BMesh, elems: Iterable<BMElem>): void {
 /** The elements one selects on their own */
 export const ofMode = (bm: BMesh): readonly BMElem[] => ({ VERT: bm.verts, EDGE: bm.edges, FACE: bm.faces })[finest(bm)].all;
 
-const finest = (bm: BMesh) => (['VERT', 'EDGE'] as const).find((m) => bm.selectMode.includes(m)) ?? 'FACE';
+export const finest = (bm: BMesh) => (['VERT', 'EDGE'] as const).find((m) => bm.selectMode.includes(m)) ?? 'FACE';
 
 /** Goes over to selecting other parts on their own: what is left are the selected ones of those, and what they make */
 export function changeMode(bm: BMesh, to: SelectMode[]): void {

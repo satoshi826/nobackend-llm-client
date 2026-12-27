@@ -1174,6 +1174,48 @@ result.append(len(me.polygons))`);
     expect(r).toEqual([14, [3, 3, 3, 3], expect.stringMatching(/^TypeError: .*"values"/), 14]);
   });
 
+  test('what edit mode selects goes by the mode, and fails where the two sides of a loop are alike', () => {
+    const r = run(`import bpy, bmesh
+bpy.ops.wm.read_factory_settings(use_empty=True)
+M = bpy.ops.mesh
+out = []
+def count():
+    bm = bmesh.from_edit_mesh(bpy.context.object.data)
+    return [sum(x.select for x in s) for s in (bm.verts, bm.edges, bm.faces)]
+def error(f):
+    try:
+        f()
+    except (RuntimeError, NotImplementedError) as e:
+        return str(e)
+M.primitive_cube_add()
+bpy.ops.object.mode_set(mode="EDIT")
+M.select_mode(type="FACE")
+M.select_all(action="DESELECT")
+bm = bmesh.from_edit_mesh(bpy.context.object.data)
+for f in bm.faces:
+    f.select_set(f.normal.z > 0.5)
+out.append(error(M.select_non_manifold))
+M.delete(type="FACE")
+M.select_mode(type="VERT")
+M.select_non_manifold()
+out.append(count())
+M.select_more()
+out.append(count())
+M.select_random(ratio=0.5)
+M.select_all(action="DESELECT")
+M.select_random(ratio=0.5, seed=3)
+out.append(count()[0])
+M.primitive_grid_add(x_subdivisions=2, y_subdivisions=2)
+M.select_mode(type="EDGE")
+M.select_all(action="DESELECT")
+bm = bmesh.from_edit_mesh(bpy.context.object.data)
+for e in bm.edges:
+    e.select_set(len(e.link_faces) == 2 and abs(e.verts[0].co.x) < 0.01 and abs(e.verts[1].co.x) < 0.01 and e.verts[0].co.z == 0)
+out.append(error(M.loop_to_region))
+result = out`);
+    expect(r).toEqual([expect.stringMatching(/vertex or edge selection mode is required/), [4, 4, 0], [8, 12, 5], 4, expect.stringMatching(/two sides of as many faces/)]);
+  });
+
   test('edit mode works on what is selected, and objects are copied, taken apart, joined and given an origin, as in Blender', () => {
     const r = run(`import bpy, bmesh, math
 bpy.ops.wm.read_factory_settings(use_empty=True)

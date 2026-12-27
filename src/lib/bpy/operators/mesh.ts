@@ -9,6 +9,7 @@ import { bevelEdges } from '../edit-bevel';
 import { duplicate, extrudeDiscrete, extrudeEdges, extrudeFaceRegion } from '../extrude';
 import { insetIndividual, insetRegion } from '../inset';
 import { at, dot, f32, invert, normalize, normalMatrix, transformDir, transformPoint, type Vec3 } from '../math';
+import { faceAngle } from '../meeting';
 import { BpyError, unsupported, type Obj } from '../scene';
 import { selectOnly, setSelect } from '../select';
 import { spin } from '../spin';
@@ -228,6 +229,32 @@ export const MESH_OPS: Record<string, OpFn> = {
   }),
   'mesh.faces_shade_flat': edit((bm) => {
     for (const f of chosen(bm.faces)) f.smooth = false;
+  }),
+  'mesh.mark_seam': edit((bm, a) => {
+    const on = !a.bool('clear', false);
+    for (const e of chosen(bm.edges)) e.seam = on;
+  }, 'edges'),
+  'mesh.mark_sharp': edit((bm, a) => {
+    const smooth = a.bool('clear', false);
+    for (const e of a.bool('use_verts', false) ? bm.edges.all.filter((x) => x.v1.select || x.v2.select) : chosen(bm.edges)) e.smooth = smooth;
+  }),
+  'mesh.set_sharpness_by_angle': edit((bm, a) => {
+    const most = a.num('angle', Math.PI / 6);
+    const extend = a.bool('extend', false);
+    for (const e of chosen(bm.edges)) {
+      const angle = faceAngle(e);
+      if (angle === undefined) continue;
+      const smooth = angle <= most;
+      e.smooth = extend ? e.smooth && smooth : smooth;
+    }
+  }),
+  'mesh.delete_loose': edit((bm, a) => {
+    const [verts, edges, faces] = [a.bool('use_verts', true), a.bool('use_edges', true), a.bool('use_faces', false)];
+    const all = new Set(selection(bm));
+    if (faces) deleteGeom(bm, bm.faces.all.filter((f) => all.has(f) && bm.faceEdges(f).every((e) => bm.facesOfEdge(e).length === 1)), 'FACES');
+    if (edges) deleteGeom(bm, bm.edges.all.filter((e) => all.has(e) && !bm.facesOfEdge(e).length), 'EDGES');
+    if (verts) deleteGeom(bm, bm.verts.all.filter((v) => all.has(v) && !v.edges.length), 'VERTS');
+    selectOnly(bm, []);
   }),
   'mesh.flip_normals': edit((bm, a) => {
     a.onlyDefault('only_clnors', false, 'Leave it out.');

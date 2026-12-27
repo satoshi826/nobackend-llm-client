@@ -8,7 +8,7 @@ import { BpyError, Mesh, Obj, unsupported } from '../scene';
 import { bend, faceAngle, isManifold } from '../meeting';
 import { flushMode, flushSelect, setSelect } from '../select';
 import { openedAt, settleShapes } from '../shapes';
-import { ASSIGN, bool, decimal, int, mathValue, matrix, str, vec3 } from '../values';
+import { ASSIGN, bool, decimal, int, mathValue, matrix, pyType, str, vec3 } from '../values';
 import { deformMethods, edgeValueMethods, layerMethods, skinMethods, valueMethods } from './bmesh-layers';
 import { checkDepsgraph } from './object';
 import { flag, integer, uv, vector, type Place, type Method, type Prop, type Props, type Struct } from './struct';
@@ -143,6 +143,13 @@ export const bmeshStructs = {
         return made(o.newEdge(v, w));
       },
       seq_len: (o, a) => bmSeq(o, a).size,
+      active_face: (o, _a, _kw, p) => (o.active?.alive ? p.s.elem(o.active) : null),
+      set_active_face: (o, a) => {
+        const f = a[0];
+        if (f !== null && !(f instanceof BMFace)) throw new BpyError('TypeError', `faces.active = f: expected BMFace or None, not ${pyType(f)}`);
+        if (f && f.bm !== o) throw new BpyError('ValueError', 'faces.active = f: BMesh data of type BMFace is from another mesh');
+        o.active = f ?? undefined;
+      },
       seq_item: (o, a, _kw, p) => {
         const { all, looked } = bmSeq(o, a);
         if (!looked) throw new BpyError('IndexError', `BMElemSeq[index]: outdated internal index table, run ensure_lookup_table() first`);

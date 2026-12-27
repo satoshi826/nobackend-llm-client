@@ -1237,10 +1237,7 @@ export class Blend {
     list.splice(i, 1);
     this.nextNumber.delete(`${id.kind} ${baseOf(id.name)}`);
     id.removed = true;
-    // Sockets, modifiers and constraints that pointed at it point at nothing
-    for (const n of this.shaderNodes()) for (const [k, v] of n.inputs) if (v === id) n.inputs.set(k, null);
-    for (const g of this.node_groups) for (const s of g.sockets) if (s.d === id) s.d = null;
-    for (const o of this.objects) for (const m of [...o.modifiers, ...o.constraints]) for (const [k, v] of m.settings) if (v === id) m.settings.set(k, null);
+    this.remap(id, null);
     if (id instanceof Obj) {
       for (const c of this.everyCollection()) {
         const k = c.objects.indexOf(id);
@@ -1248,34 +1245,38 @@ export class Blend {
       }
       this.viewLayer.selected.delete(id);
       if (this.viewLayer.active === id) this.viewLayer.active = null;
-      if (this.scene.camera === id) this.scene.camera = null;
-      if (this.scene.bakeCage === id) this.scene.bakeCage = null;
       for (const o of this.objects) if (o.parent === id) o.setParent(null);
-      for (const c of this.curves) {
-        if (c.bevelObject === id) c.bevelObject = null;
-        if (c.taperObject === id) c.taperObject = null;
-      }
     } else if (isObjectData(id)) {
       for (const o of this.objects.filter((x) => x.data === id)) this.remove(o);
-    } else if (id instanceof Material) {
-      for (const m of this.surfaced) m.materials = m.materials.map((x) => (x === id ? null : x));
-      for (const o of this.objects) o.slotMaterial = o.slotMaterial.map((x) => (x === id ? null : x));
-    } else if (id instanceof Image) {
-      for (const n of this.shaderNodes()) if (n.props.get('image') === id) n.props.set('image', null);
-    } else if (id instanceof NodeGroup) {
-      for (const n of this.shaderNodes()) if (n.props.get('node_tree') === id) n.props.set('node_tree', null);
     } else if (id instanceof Action) {
       for (const { animation } of this.animated) {
         for (const x of animation ? [animation, ...stripsOf(animation)] : []) if (x.action === id) Object.assign(x, { action: null, slot: 0 });
       }
-    } else if (id instanceof World) {
-      if (this.scene.world === id) this.scene.world = null;
     } else if (id instanceof Collection) {
       for (const c of this.everyCollection()) c.children = c.children.filter((x) => x !== id);
-      for (const o of this.objects) if (o.instanceCollection === id) o.instanceCollection = null;
       for (const of of [this.viewLayer.excluded, this.viewLayer.hidden]) of.delete(id);
       if (this.activeCollection === id) this.activeCollection = this.scene.collection;
     }
+  }
+
+  /** Has all that points at an ID (sockets, modifiers, constraints, slots, objects, the scene) point at another of its kind, or at nothing */
+  remap(id: ID, to: ID | null): void {
+    const swap = <X extends ID>(kind: new (...a: never[]) => X, x: X | null): X | null => (x !== id ? x : to instanceof kind ? to : null);
+    const inMap = (m: Map<unknown, unknown>) => {
+      for (const [k, v] of m) if (v instanceof Map) inMap(v);
+      else if (v === id) m.set(k, to);
+    };
+    for (const n of this.shaderNodes()) for (const m of [n.inputs, n.props]) inMap(m);
+    for (const g of this.node_groups) for (const x of g.sockets) if (x.d === id) x.d = to;
+    for (const o of this.objects) {
+      for (const m of [...o.modifiers, ...o.constraints]) inMap(m.settings);
+      o.slotMaterial = o.slotMaterial.map((m) => swap(Material, m));
+      o.instanceCollection = swap(Collection, o.instanceCollection);
+      if (o.data === id && isObjectData(to)) o.data = to;
+    }
+    for (const m of this.surfaced) m.materials = m.materials.map((x) => swap(Material, x));
+    for (const c of this.curves) [c.bevelObject, c.taperObject] = [swap(Obj, c.bevelObject), swap(Obj, c.taperObject)];
+    [this.scene.camera, this.scene.bakeCage, this.scene.world] = [swap(Obj, this.scene.camera), swap(Obj, this.scene.bakeCage), swap(World, this.scene.world)];
   }
 
   /** What actions may move */

@@ -91,6 +91,8 @@ export class MeshData {
   slots: (Material | null)[] | undefined;
   /** What is selected, per vertex, edge and face; none: all of it, as a new primitive has it */
   select: { vert: boolean[]; edge: boolean[]; face: boolean[] } | undefined;
+  /** The index of the active face, -1 for none */
+  activeFace = -1;
 
   /** x, y, z per vertex */
   get co(): Float32Array {
@@ -232,6 +234,7 @@ export class MeshData {
     m.skin = this.skin?.map(copySkin);
     m.customNormals = [...this.customNormals];
     m.customCo = [...this.customCo];
+    m.activeFace = this.activeFace;
     if (this.select) m.select = { vert: [...this.select.vert], edge: [...this.select.edge], face: [...this.select.face] };
     return m;
   }

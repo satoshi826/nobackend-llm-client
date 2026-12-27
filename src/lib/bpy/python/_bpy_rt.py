@@ -107,7 +107,7 @@ _decode = json.scanner.c_make_scanner(json.JSONDecoder(object_hook=_object))
 
 
 # What the core is asked without a change in it, and what of a collection
-_READS = {"get", "context", "coll_has", "take_messages", "bvh_new", "bvh_drop"}
+_READS = {"get", "node_type", "context", "coll_has", "take_messages", "bvh_new", "bvh_drop"}
 _READS_OF = {"len", "all", "item", "get", "keys", "find", "contains", "active", "foreach_get"}
 
 
@@ -721,6 +721,20 @@ class NodeTreeInterfacePanel(bpy_struct):
 class ShaderNode(bpy_struct):
     __slots__ = ()
     _colls = ("inputs", "outputs")
+    _methods = ("pair_with_output",)
+
+    @property
+    def bl_rna(self):
+        import bpy
+        return getattr(bpy.types, self.bl_idname).bl_rna
+
+    def __getattr__(self, name):
+        if name.endswith("_items"):
+            items = bpy_prop_collection(self._r, name)
+            # Fails for a node that has none
+            items._op("len")
+            return items
+        return bpy_struct.__getattr__(self, name)
 
 
 class NodeSocket(bpy_struct):
@@ -767,6 +781,8 @@ _ARGS = {
         "MetaBall.elements": ("type",),
         "fcurves": ("data_path", "index", "group_name"),
         "slots": ("id_type", "name"),
+        "enum_items": ("name",),
+        "rasterize_items": ("name",),
         "strips": ("type",),
         "NlaTrack.strips": ("name", "start", "action"),
         "nla_tracks": ("prev",),
@@ -783,6 +799,9 @@ _ARGS = {
     "unlink": ("object",),
     "append": ("value",),
 }
+
+# Those of the items a node holds, where the list has no others above
+_ITEM_ARGS = {"new": ("socket_type", "name"), "remove": ("item",)}
 
 
 # The operations found on the collections so far
@@ -856,7 +875,7 @@ class bpy_prop_collection:
             _OPS.add(known)
         spec = _ARGS.get(op)
         if isinstance(spec, dict):
-            spec = spec.get(f"{self._r['t']}.{self._name}") or spec.get(self._name) or spec.get("", ("name",))
+            spec = spec.get(f"{self._r['t']}.{self._name}") or spec.get(self._name) or (self._name.endswith("_items") and _ITEM_ARGS.get(op)) or spec.get("", ("name",))
 
         def f(*args, **kw):
             if args and (self._name, op) == ("vertex_groups", "new"):

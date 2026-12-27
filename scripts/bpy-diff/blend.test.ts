@@ -144,7 +144,7 @@ const EDITS: Record<string, { edit: (b: Blend) => void; changes: string[] }> = {
       b.place(added);
       const newcomer = new Obj(added);
       newcomer.name = 'Newcomer';
-      newcomer.modifiers.push({ name: 'Smooth', type: NODES, showViewport: true, showRender: true, settings: new Map([['angle', 0.4]]) });
+      newcomer.modifiers.push({ name: 'Smooth', type: NODES, showViewport: true, showRender: true, onSpline: false, settings: new Map([['angle', 0.4]]) });
       b.place(newcomer);
       b.scene.collection.objects.push(newcomer);
     },

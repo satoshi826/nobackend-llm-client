@@ -7,6 +7,10 @@ import { fake, fakeStorage } from '../test-fakes';
 
 const vault = { vaultIsolated: false, vault: { clearAll: vi.fn(async () => {}) } };
 vi.mock('../lib/vault/client', () => vault);
+/** The fetch page's origin, and what comes of asking it there to forget what it keeps */
+const fetchPage = { origin: '', forget: vi.fn(async () => {}) };
+vi.mock('../lib/fetcher/config', () => ({ get FETCH_ORIGIN() { return fetchPage.origin; } }));
+vi.mock('../lib/fetcher/forget', () => ({ forgetOnFetchPage: () => fetchPage.forget() }));
 
 const KEYS_LEFT = 'API キーを削除できませんでした';
 const DATA_LEFT = '一部のデータを削除できませんでした';
@@ -58,6 +62,8 @@ beforeEach(async () => {
   vi.stubGlobal('localStorage', fakeStorage());
   vi.stubGlobal('sessionStorage', fakeStorage());
   vi.stubGlobal('location', { origin: 'http://localhost', reload: vi.fn() });
+  fetchPage.origin = location.origin;
+  fetchPage.forget.mockReset().mockResolvedValue(undefined);
   vault.vaultIsolated = false;
   vault.vault.clearAll.mockResolvedValue(undefined);
   vi.stubGlobal('caches', { delete: async () => true });
@@ -129,6 +135,16 @@ it("deletes what the fetch page keeps on the app's origin, its Jina Reader key t
   localStorage.setItem('nbl-fetch-allowed-hosts', '["example.com"]');
   expect(await wipe()).toBeNull();
   expect([localStorage.getItem('nbl-fetch-jina-key'), localStorage.getItem('nbl-fetch-allowed-hosts')]).toEqual([null, null]);
+  expect(fetchPage.forget).not.toHaveBeenCalled();
+});
+
+it('has a fetch page on another origin forget its own, and says so where it does not', async () => {
+  fetchPage.origin = 'https://fetch.test';
+  expect(await wipe()).toBeNull();
+  expect(fetchPage.forget).toHaveBeenCalledTimes(1);
+  vi.stubGlobal('location', { origin: 'http://localhost', reload: vi.fn() });
+  fetchPage.forget.mockRejectedValue(new Error('no answer'));
+  expect((await wipe())?.title).toBe(DATA_LEFT);
 });
 
 it.each([

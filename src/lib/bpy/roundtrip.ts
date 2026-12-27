@@ -8,6 +8,7 @@ import { atFrame } from './clock';
 import type { Constraint } from './constraints';
 import type { AnimationOptions } from './gltf-animation';
 import { DEFAULT_EXPORT, exportGltf, LIGHTING_MODES, type ExportOptions } from './gltf';
+import { flat } from './flat';
 import { lost } from './gltf-material';
 import { readGltf } from './gltfread';
 import { glb as packGlb } from './gltf-buffer';
@@ -18,7 +19,7 @@ import { at, cross, dot, transformPoint } from './math';
 import type { MeshData } from './mesh';
 import { Edges } from './rows';
 import { settleEdits, switchMode } from './mode';
-import { evaluatedMesh, evaluatedShapes, materialSlots } from './modifiers';
+import { evaluatedShapes, evaluatedSurface, materialSlots } from './modifiers';
 import { placeOf } from './placed';
 import { type Animated, Armature, Curve, type FCurve, type Image, Material, Mesh, type Modifier, Movable, nodesOf, Obj, OwnNodes, Scene, unsupported, World } from './scene';
 import { skinBones } from './skin';
@@ -165,10 +166,10 @@ export function exportOp(s: Session, a: OpArgs): string[] {
   if (ignored.length) s.messages.push(`Warning: export_scene.gltf ignored ${ignored.join(', ')}; the file is written without them.`);
   // Each object's modifiers are evaluated once, for the file and for the warnings
   const evaluated = new Map<Obj, MeshData>();
-  const evaluate = (o: Obj, me: Mesh, posed = !opt.skin.on): MeshData => {
+  const evaluate = (o: Obj, d: Mesh | Curve, posed = !opt.skin.on): MeshData => {
     // Without export_current_frame Blender evaluates the modifiers at frame 0
     // Not Blender's, whose file has the mesh once: shape keys go on moving where the modifiers leave each the same faces
-    const work = () => (opt.morph.on && me.data.shapes.length > 1 ? evaluatedShapes(o, me, posed) : undefined) ?? evaluatedMesh(o, me, posed);
+    const work = () => (opt.morph.on && d instanceof Mesh && d.data.shapes.length > 1 ? evaluatedShapes(o, d, posed) : undefined) ?? evaluatedSurface(o, d, posed);
     const data = evaluated.get(o) ?? (opt.currentFrame ? work() : atFrame(0, work));
     evaluated.set(o, data);
     return data;
@@ -283,15 +284,18 @@ function exportWarnings(s: Session, opt: ExportOptions, evaluate: (o: Obj, me: M
   return out;
 }
 
-/** The materials whose nodes draw what a glTF cannot hold */
+/** The materials whose nodes make what a glTF cannot hold */
 function drawnByNodes(objects: Obj[]): string[] {
-  const drawn = [...new Set(objects.flatMap((o) => (o.data instanceof Mesh ? materialSlots(o, o.data.data) : [])))].flatMap((m) => {
-    const nodes = m ? lost(m) : [];
-    return m && nodes.length ? [`${m.name} (${nodes.join(', ')})`] : [];
-  });
-  if (!drawn.length) return [];
-  const names = drawn.slice(0, 5).join(', ') + (drawn.length > 5 ? ` and ${drawn.length - 5} more` : '');
-  return [`Warning: what the nodes of these materials draw is not in the file, as in Blender, since glTF has images only: ${names}. Bake it: give the mesh UVs and the material an Image Texture node with a new image, make it nodes.active, bpy.ops.object.bake(type='DIFFUSE', pass_filter={'COLOR'}) with scene.render.engine = 'CYCLES' ('ROUGHNESS' and 'NORMAL' into Non-Color images), then link the images in place of the nodes.`];
+  const all = [...new Set(objects.flatMap((o) => (o.data instanceof Mesh ? materialSlots(o, o.data.data) : [])))].flatMap((m) => (m ? [{ name: m.name, ...lost(flat(m)) }] : []));
+  const told = (kind: 'drawn' | 'shaders'): string => {
+    const those = all.filter((x) => x[kind].length).map((x) => `${x.name} (${x[kind].join(', ')})`);
+    return those.slice(0, 5).join(', ') + (those.length > 5 ? ` and ${those.length - 5} more` : '');
+  };
+  const [drawn, shaders] = [told('drawn'), told('shaders')];
+  return [
+    ...(drawn ? [`Warning: what the nodes of these materials draw is not in the file, as in Blender, since glTF has images only: ${drawn}. Bake it: give the mesh UVs and the material an Image Texture node with a new image, make it nodes.active, bpy.ops.object.bake(type='DIFFUSE', pass_filter={'COLOR'}) with scene.render.engine = 'CYCLES' ('ROUGHNESS' and 'NORMAL' into Non-Color images), then link the images in place of the nodes.`] : []),
+    ...(shaders ? [`Warning: these shaders are not in the file, as in Blender, since a glTF material is one Principled BSDF or one Emission: ${shaders}. Make the surface with one Principled BSDF: Metallic 1 for a Glossy BSDF, Transmission Weight 1 for a Glass BSDF, and what mixes in a Transparent BSDF linked to its Alpha.`] : [])
+  ];
 }
 
 /** What of armatures and the meshes they move is not in the file, though it was made */
@@ -349,7 +353,7 @@ export function sceneSummary(s: Session, written: string[]): string {
   let faces = 0;
   for (const o of objects) {
     if (!(o.data instanceof Mesh)) continue;
-    const me = evaluatedMesh(o, o.data);
+    const me = evaluatedSurface(o, o.data);
     const world = o.matrixWorld;
     faces += me.faceCount;
     for (let i = 0; i < me.vertCount; i++) {
@@ -378,10 +382,10 @@ export function saveMain(s: Session, path: string): void {
   // Saving leaves the objects as the script has them
   const drawn = new Map<Image, number>();
   const restore = keepValues(s.blend.animated.filter((o) => everyCurve(o).length));
-  const out = exportGltf(s.blend, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, metaballs: true, cameras: true, lights: true, extras: true, copies: true, currentFrame: true, skin: { ...DEFAULT_EXPORT.skin, rest: false }, morph: { ...DEFAULT_EXPORT.morph, whole: true } }, `${base}.bin`, (o, me, posed) => {
-    const data = evaluatedShapes(o, me, posed);
+  const out = exportGltf(s.blend, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, metaballs: true, cameras: true, lights: true, extras: true, copies: true, currentFrame: true, skin: { ...DEFAULT_EXPORT.skin, rest: false }, morph: { ...DEFAULT_EXPORT.morph, whole: true } }, `${base}.bin`, (o, d, posed) => {
+    const data = d instanceof Mesh ? evaluatedShapes(o, d, posed) : evaluatedSurface(o, d);
     if (!data) s.messages.push(`Warning: the shape keys of ${o.name} do not move in the saved file: its modifiers make another number of faces from some of them. Apply the modifiers before adding shape keys.`);
-    return data ?? evaluatedMesh(o, me, posed);
+    return data ?? evaluatedSurface(o, d, posed);
   }, drawn);
   restore();
   s.messages.push(...drawnByNodes(s.blend.sceneObjects()));

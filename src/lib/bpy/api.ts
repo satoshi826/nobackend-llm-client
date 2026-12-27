@@ -20,7 +20,7 @@ import { Loans, type Forget, type Lending } from './loans';
 import { Quick } from './quick';
 import { isBlenderType, isFloat, missing, missingOp } from './rna';
 import { sceneSummary } from './roundtrip';
-import { Armature, BpyError, ID, ID_TYPES, isIdKind, Mesh, Obj, unsupported, type Blend } from './scene';
+import { Armature, BpyError, ID, ID_TYPES, isIdKind, Mesh, NODE_TYPES, Obj, unsupported, type Blend } from './scene';
 import { factorySettings } from './startup';
 import { makeBvh } from './structs/bvhtree';
 import { driven } from './drivers';
@@ -265,6 +265,8 @@ export class Session {
       }
       case 'missing':
         throw missing(str(a0, 'type'), str(a1, 'name'), Array.isArray(a2) ? a2.map(String) : []);
+      case 'node_type':
+        return NODE_TYPES[str(a0, 'name')]?.props;
       case 'missing_type': {
         const type = str(a0, 'name');
         throw isBlenderType(type) ? unsupported(`bpy.types.${type}`, 'Nothing here is of this type.') : new BpyError('AttributeError', `module 'bpy.types' has no attribute '${type}'`);

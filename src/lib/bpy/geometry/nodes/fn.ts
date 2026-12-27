@@ -3,9 +3,9 @@ import { at, axisAngleToQuat, cross, dot, eulerToQuat, f32, identity, matToEuler
 import { unsupported } from '../../scene';
 import { constant, convert, each, Field, flag, ID, type Get } from '../field';
 import { hash2, hash3, unit } from '../hash';
-import { Thing, type NodeCall, type NodeFn, type Out, type Value } from '../node';
+import type { NodeCall, NodeFn, Out, Value } from '../node';
 import { matRotation, rounded } from '../ops';
-import { Geo } from '../set';
+import { kindOf, socketValue } from '../socket';
 import { dataKind } from './input';
 import { SHARED_NODES } from './shared';
 import { blank } from './util';
@@ -109,7 +109,8 @@ const AXES: Record<string, Vec3 | undefined> = { X: [1, 0, 0], Y: [0, 1, 0], Z: 
 
 const THINGS = ['STRING', 'MATERIAL', 'OBJECT', 'COLLECTION', 'IMAGE'];
 const isFieldType = (type: string): boolean => type !== 'GEOMETRY' && !THINGS.includes(type);
-const nothing = (type: string): Value => (type === 'GEOMETRY' ? new Geo() : THINGS.includes(type) ? new Thing(null) : constant(dataKind(type), type === 'MATRIX' ? identity() : blank(dataKind(type), 1)));
+/** What a socket of a type gives when nothing is chosen: no geometry, no object, zeros */
+export const nothing = (type: string): Value => (kindOf(type) || type === 'FLOAT' ? constant(dataKind(type), type === 'MATRIX' ? identity() : blank(dataKind(type), 1)) : socketValue(type, undefined));
 /** One of several inputs: whole when the number that picks it is one value, element by element when it is a
  * field. A number past the ends gives nothing: zeros, no geometry */
 function switched(c: NodeCall, which: Field, options: string[], type: string): Out {
@@ -140,6 +141,9 @@ const mixedAlpha = (c: NodeCall, factor: string, a: string, b: string, clamp: bo
     put(0, get(1, 3) * (1 - t) + get(2, 3) * t);
   });
 
+/** A hash as a number from min to max, each step in 32 bits as Blender takes it: Hash Value reads the bits */
+const ranged = (h: number, min: number, max: number): number => Math.fround(Math.fround(Math.fround(Math.fround(h) / 2 ** 32) * Math.fround(max - min)) + min);
+
 export const FUNCTION_NODES: Record<string, NodeFn> = {
   ShaderNodeValToRGB: (c) => withAlpha(c, 'Color', (out) => out.Alpha),
   ShaderNodeMixRGB: (c) => withAlpha(c, 'Color', () => mixedAlpha(c, 'Fac', 'Color1', 'Color2', true)),
@@ -152,8 +156,8 @@ export const FUNCTION_NODES: Record<string, NodeFn> = {
     const type = c.prop('data_type');
     const id = c.linked('ID') ? c.field('ID') : ID;
     const seed = c.field('Seed');
-    if (type === 'FLOAT') return { Value: each('VALUE', [c.field('Min'), c.field('Max'), id, seed], (get, put) => put(0, get(0) + unit(hash2(get(3), get(2))) * (get(1) - get(0)))) };
-    if (type === 'FLOAT_VECTOR') return { Value: each('VECTOR', [c.field('Min'), c.field('Max'), id, seed], (get, put) => { for (let k = 0; k < 3; k++) put(k, get(0, k) + unit(hash3(get(3), get(2), k)) * (get(1, k) - get(0, k))); }) };
+    if (type === 'FLOAT') return { Value: each('VALUE', [c.field('Min'), c.field('Max'), id, seed], (get, put) => put(0, ranged(hash2(get(3), get(2)), get(0), get(1)))) };
+    if (type === 'FLOAT_VECTOR') return { Value: each('VECTOR', [c.field('Min'), c.field('Max'), id, seed], (get, put) => { for (let k = 0; k < 3; k++) put(k, ranged(hash3(get(3), get(2), k), get(0, k), get(1, k))); }) };
     if (type === 'INT') return { Value: each('INT', [c.field('Min'), c.field('Max'), id, seed], (get, put) => put(0, Math.min(get(0), get(1)) + (hash2(get(2), get(3)) % (Math.abs(get(1) - get(0)) + 1)))) };
     if (type === 'BOOLEAN') return { Value: each('BOOLEAN', [c.field('Probability'), id, seed], (get, put) => put(0, Number(unit(hash2(get(1), get(2))) < get(0)))) };
     throw unknown(c, 'data_type');

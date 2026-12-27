@@ -11,7 +11,7 @@ const OPS: Record<string, string | undefined> = names.ops;
 /** Whether Blender has this name on a type, there or on a type it inherits from */
 export function blenderHas(type: string, name: string): boolean {
   for (let t = type; t; ) {
-    const own = TYPES[t] ?? (t.startsWith('ShaderNode') ? ['ShaderNode', ''] : t.startsWith('NodeSocket') ? ['NodeSocket', ''] : t.endsWith('Modifier') ? ['Modifier', ''] : undefined);
+    const own = TYPES[t] ?? (t.startsWith('ShaderNode') ? ['ShaderNode', ''] : t.startsWith('NodeSocket') ? ['NodeSocket', ''] : /^(Geometry|Function)?Node/.test(t) ? ['NodeInternal', ''] : t.endsWith('Modifier') ? ['Modifier', ''] : undefined);
     if (!own) return false;
     if (list(own[1]).includes(name)) return true;
     t = own[0] ?? '';

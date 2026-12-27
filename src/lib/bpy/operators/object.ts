@@ -3,6 +3,7 @@ import type { Session } from '../api';
 import { hang, skinTo } from '../armature';
 import { isSeam } from '../attributes';
 import { moveBone, newBone } from '../bones';
+import { CURVE_MODIFIERS, movedSplines, MOVES } from '../curve-modifiers';
 import { at, det3, f32, f32v, identity, invert, mul, scaling, translation, type Mat4, type Vec3 } from '../math';
 import { shownBy } from '../instances';
 import { MeshData } from '../mesh';
@@ -13,8 +14,9 @@ import { switchMode } from '../mode';
 import { addModifier, applyModifier, evalContext, evaluatedCurve, evaluatedMesh, MODIFIER_NAMES, newModifier, removeModifiers, NODES, isSmoothByAngle } from '../modifiers';
 import { rotationOf } from '../placed';
 import { titled } from '../rna';
-import { Armature, BpyError, Camera, copyInto, Curve, dataType, EMPTY_TYPES, Lattice, Light, Mesh, MetaBall, Obj, ShaderNode, TextCurve, unsupported } from '../scene';
+import { Armature, BpyError, Camera, copyInto, Curve, dataType, EMPTY_TYPES, Lattice, Light, Mesh, MetaBall, Obj, ShaderNode, TextCurve, unsupported, type Modifier } from '../scene';
 import { addShape, removeShape } from '../shapes';
+import { calcHandles } from '../spline';
 import { parentMatrix, parentPlace } from '../stands';
 import { shownMesh } from '../structs/object';
 import { voxelRemesh } from '../voxel-remesh';
@@ -45,6 +47,21 @@ function shapedObject(s: Session, op: string): { o: Obj; me: Mesh } {
 }
 
 /** The object's mesh as one no other object uses: a copy when others do */
+/** Applies a modifier to a curve, which takes those that move its points, or have no edges there to work on */
+function applyToCurve(s: Session, o: Obj, own: Curve, m: Modifier, single: boolean): string[] {
+  if (!single && s.blend.users(own) > 1) throw new BpyError('RuntimeError', 'Error: Modifiers cannot be applied to multi-user data');
+  if (own instanceof TextCurve) throw new BpyError('RuntimeError', 'Error: Cannot apply modifier for this object type');
+  if (!MOVES.has(m.type) && m.type !== 'SMOOTH') throw new BpyError('RuntimeError', 'Error: Cannot apply constructive modifiers on curve. Convert curve to mesh in order to apply');
+  const c = s.blend.users(own) > 1 ? copyInto(own, s.blend.newCurve(own.name)) : own;
+  o.data = c;
+  if (o.modifiers[0] !== m) s.messages.push('Info: Applied modifier was not first, result may not be as expected');
+  if (MOVES.has(m.type)) c.splines = movedSplines([c.splines], (points) => applyModifier(points, m, o, evalContext(o))).flat();
+  c.splines.forEach(calcHandles);
+  s.messages.push('Info: Applied modifier only changed CV points, not tessellated/bevel vertices');
+  o.modifiers = o.modifiers.filter((x) => x !== m);
+  return FINISHED;
+}
+
 function ownMesh(s: Session, o: Obj, me: Mesh): Mesh {
   if (s.blend.users(me) <= 1) return me;
   const copy = s.blend.newMesh(me.name);
@@ -203,10 +220,10 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     return FINISHED;
   },
   'object.modifier_add': (s, a) => {
-    const type = a.enum('type', Object.keys(MODIFIER_NAMES), 'SUBSURF');
-    activeOnly(a);
     const o = s.blend.viewLayer.active;
-    if (!o || !(o.data instanceof Mesh)) throw pollFailed('object.modifier_add');
+    const type = a.enum('type', Object.keys(MODIFIER_NAMES).filter((t) => !(o?.data instanceof Curve) || CURVE_MODIFIERS.has(t)), 'SUBSURF');
+    activeOnly(a);
+    if (!o || !(o.data instanceof Mesh || o.data instanceof Curve)) throw pollFailed('object.modifier_add');
     newModifier(o, MODIFIER_NAMES[type] ?? type, type);
     return FINISHED;
   },
@@ -252,7 +269,8 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     if (s.blend.mode === 'EDIT') throw new BpyError('RuntimeError', 'Operator bpy.ops.object.modifier_apply.poll() This modifier operation is not allowed from Edit mode');
     const o = s.blend.viewLayer.active;
     const m = o?.modifiers.find((x) => x.name === name);
-    if (!o || !m || !(o.data instanceof Mesh)) return CANCELLED;
+    if (!o || !m || !(o.data instanceof Mesh || o.data instanceof Curve)) return CANCELLED;
+    if (o.data instanceof Curve) return applyToCurve(s, o, o.data, m, single);
     if (!m.showViewport) return CANCELLED;
     if (o.data.data.shapes.length) throw new BpyError('RuntimeError', 'Error: Modifier cannot be applied to a mesh with shape keys');
     if (!single && s.blend.users(o.data) > 1) throw new BpyError('RuntimeError', 'Error: Modifiers cannot be applied to multi-user data');
@@ -325,6 +343,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
       me.data.deselect();
       me.materials = [...o.data.materials];
       o.data = me;
+      o.modifiers = [];
     }
     convertMeta(s);
     return selectedMeshes(s, (o, me) => {

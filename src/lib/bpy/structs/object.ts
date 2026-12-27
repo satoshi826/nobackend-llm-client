@@ -321,8 +321,7 @@ export const objectStructs = {
         const ref = (m: Modifier) => p.s.ref(m, modifierClass(m.type));
         return objects(o.modifiers, ref, (m) => m.name, {
           new: (a) => {
-            // A curve or a text takes geometry nodes, and no other modifier
-            if (!(o.data instanceof Mesh) && !(o.data instanceof Curve && a[1] === 'NODES')) throw unsupported(`Modifiers on a ${o.type} object`, isSurfaced(o.data) ? "Convert it to a mesh first: bpy.ops.object.convert(target='MESH'). A curve or a text takes a 'NODES' modifier as it is." : 'Add modifiers to mesh objects.');
+            if (!(o.data instanceof Mesh || o.data instanceof Curve)) throw unsupported(`Modifiers on a ${o.type} object`, isSurfaced(o.data) ? "Convert it to a mesh first: bpy.ops.object.convert(target='MESH')." : 'Add modifiers to mesh, curve and text objects.');
             return ref(newModifier(o, str(a[0], 'name'), str(a[1], 'type')));
           },
           remove: (a) => {

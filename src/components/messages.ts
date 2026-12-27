@@ -82,6 +82,7 @@ export const t = defineMessages(
     'fileRow.removed': '削除',
 
     // KeyPanel
+    'keys.reading': '保存した API キーを確認しています…',
     'keys.frameKeys': 'キーの設定',
     'keys.frameClear': 'すべてのキーを削除',
     'keys.make': 'キーを作る（{host}）',
@@ -399,6 +400,7 @@ export const t = defineMessages(
       'fileRow.same': 'Unchanged',
       'fileRow.removed': 'Removed',
 
+      'keys.reading': 'Checking your saved API keys…',
       'keys.frameKeys': 'Key settings',
       'keys.frameClear': 'Delete all keys',
       'keys.make': 'Create a key ({host})',
@@ -710,6 +712,7 @@ export const t = defineMessages(
       'fileRow.same': '未更改',
       'fileRow.removed': '已删除',
 
+      'keys.reading': '正在检查已保存的 API 密钥…',
       'keys.frameKeys': '密钥设置',
       'keys.frameClear': '删除所有密钥',
       'keys.make': '创建密钥（{host}）',

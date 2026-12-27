@@ -1,4 +1,4 @@
-# Writes src/lib/bpy/blend/dna.json from Blender: the structs that .blend files are made of, what a new one of each holds, and which field each property of Blender's interface is kept in. All is measured:
+# Writes src/lib/bpy/blend/dna.json, and beside it node-menus.json with the choices of nodes' menus, from Blender: the structs that .blend files are made of, what a new one of each holds, and which field each property of Blender's interface is kept in. All is measured:
 # the description of the structs and the values are in a file Blender saves, and a property's field is the one whose
 # bytes change when it is set. Run: Blender -b --factory-startup --python scripts/bpy-diff/dna.py
 import ctypes
@@ -22,7 +22,7 @@ def table(name):
 
 NODES, MODIFIERS, CONSTRAINTS, RENDER = table("shader-nodes.json"), table("modifier-rna.json"), table("constraint-rna.json"), table("render-rna.json")
 # Those that every kind of tree has: COMMON_NODES in scene.ts
-NODES.update({"NodeGroupInput": {"props": {}}, "NodeGroupOutput": {"props": {}}, "NodeReroute": {"props": {}}, "NodeFrame": {"props": {"shrink": {}, "label_size": {}}}})
+NODES.update({"NodeGroupInput": {"props": {}}, "NodeGroupOutput": {"props": {"is_active_output": {}}}, "NodeReroute": {"props": {}}, "NodeFrame": {"props": {"shrink": {}, "label_size": {}}}})
 
 # One that shader trees have with fewer choices, the Mix, is taken from here
 GEOMETRY = {k: v for k, v in table("geometry-nodes.json").items() if k not in NODES or v["props"] != NODES[k]["props"]}
@@ -308,6 +308,7 @@ class Memory:
     def __init__(self, address, name):
         self.address, self.name = address, name
         self.fields = list(flat(name))
+        self.pointers = {f for f, kind, *_ in self.fields if kind == "*"}
 
     def now(self):
         size = max(o + c * s for *_, c, o, s in self.fields)
@@ -332,6 +333,7 @@ DYNAMIC = {
 def probe(owner, prop, memories):
     """The field a property is kept in, as [struct's place, field, ...]: how its values are written there"""
     rna = owner.bl_rna.properties[prop]
+    kind = rna.type
     before = getattr(owner, prop)
     if hasattr(before, "__len__") and not isinstance(before, (str, set)):
         before = tuple(before)
@@ -352,9 +354,9 @@ def probe(owner, prop, memories):
         return seen
 
     def changed(a, b):
-        return [(i, f) for i in range(len(memories)) for f in a[i] if a[i][f] != b[i][f]]
+        # Setting a value may move what a pointer leads to: only a pointer is kept in one
+        return [(i, f) for i, m in enumerate(memories) for f in a[i] if a[i][f] != b[i][f] and (f in m.pointers) == (kind == "POINTER")]
 
-    kind = rna.type
     if kind == "BOOLEAN":
         many = getattr(rna, "is_array", False)
         n = rna.array_length if many else 1
@@ -441,6 +443,8 @@ KNOWN = {
     "ACTION": {"action_slot_handle": ["1:action_slot_handle"]},
     # A text the storage points at, and an array of which another field says how long it is
     "FunctionNodeInputString": {"string": ["1:string", "text"]},
+    # As a Material Output has it: a tree with one output keeps it on
+    "NodeGroupOutput": {"is_active_output": ["flag", "bits", 64, 0]},
     "NodeComment": {"text": ["1:text", "text"]},
     "FunctionNodeInputVector": {"vector": ["1:vector", "some", "dimensions"]},
     **{t: {"uv_layer": ["uvlayer_name"]} for t in ("DISPLACE", "WARP", "WAVE", "UV_WARP")},
@@ -516,7 +520,7 @@ rna = {
     "Lattice": mapped("Lattice", lattice, "points_u points_v points_w interpolation_type_u interpolation_type_v interpolation_type_w use_outside vertex_group".split(), Memory(lattice.as_pointer(), "Lattice")),
     "Driver": mapped("Driver", driver, "type expression use_self".split(), Memory(driver.as_pointer(), "ChannelDriver")),
     "DriverVariable": mapped("DriverVariable", variable, "type name".split(), Memory(variable.as_pointer(), "DriverVar")),
-    "Curve": mapped("Curve", curve, "dimensions bevel_depth bevel_resolution bevel_mode bevel_object taper_object taper_radius_mode use_map_taper bevel_factor_start bevel_factor_end bevel_factor_mapping_start bevel_factor_mapping_end use_fill_caps resolution_u extrude offset fill_mode twist_mode twist_smooth use_radius use_stretch use_deform_bounds use_path use_path_follow path_duration eval_time".split(), Memory(curve.as_pointer(), "Curve")),
+    "Curve": mapped("Curve", curve, "dimensions bevel_depth bevel_resolution bevel_mode bevel_object taper_object taper_radius_mode use_map_taper bevel_factor_start bevel_factor_end bevel_factor_mapping_start bevel_factor_mapping_end use_fill_caps resolution_u extrude offset fill_mode fill_solver fill_rule twist_mode twist_smooth use_radius use_stretch use_deform_bounds use_path use_path_follow path_duration eval_time".split(), Memory(curve.as_pointer(), "Curve")),
     "TextCurve": mapped("TextCurve", text, "size align_x align_y space_character space_word space_line offset_x offset_y shear fill_mode".split(), Memory(text.as_pointer(), "Curve")),
     "Spline": mapped("Spline", spline, "resolution_u use_cyclic_u use_smooth material_index".split(), Memory(spline.as_pointer(), "Nurb")),
     "Nurbs": mapped("Nurbs", poly, "order_u use_endpoint_u use_bezier_u".split(), Memory(poly.as_pointer(), "Nurb")),
@@ -600,7 +604,7 @@ def choices(socket):
     return out
 
 
-node_table = {}
+node_table, node_menus = {}, {}
 for idname, n in nodes.items():
     block = node_blocks[idname]
     own = holds(dna, "bNode", block[4], 0)
@@ -617,7 +621,7 @@ for idname, n in nodes.items():
         row["props"] = mapped(idname, n, props, *memories)
     menus = {s.identifier: choices(s) for s in n.inputs if s.type == "MENU"}
     if menus:
-        row["menus"] = menus
+        node_menus[idname] = menus
     node_table[idname] = row
 
 ramp = nodes["ShaderNodeValToRGB"]
@@ -653,7 +657,7 @@ for t, c in constraints.items():
     # Off until it has a target
     own["flag"] &= ~(4 | 16)
     constraint_table[t] = {"struct": file.name(data), "new": own, "data": holds(dna, file.name(data), data[4], 0, follow), "props": row}
-rna["Modifier"] = mapped("Modifier", modifiers["SUBSURF"], "show_viewport show_render".split(), Memory(modifiers["SUBSURF"].as_pointer(), "ModifierData"))
+rna["Modifier"] = mapped("Modifier", modifiers["SUBSURF"], "show_viewport show_render use_apply_on_spline".split(), Memory(modifiers["SUBSURF"].as_pointer(), "ModifierData"))
 rna["Constraint"] = mapped("Constraint", constraints["COPY_LOCATION"], "mute influence owner_space target_space".split(), Memory(constraints["COPY_LOCATION"].as_pointer(), "bConstraint"))
 bone_spaces = mapped("BoneConstraint", bone_constraint, "owner_space target_space".split(), Memory(bone_constraint.as_pointer(), "bConstraint"))
 for k, v in bone_spaces.items():
@@ -740,6 +744,9 @@ new, node_table = short(new), short(node_table)
 out = {"structs": structs, "version": bpy.app.version[0] * 100 + bpy.app.version[1], "new": new, "rna": rna, "nodes": node_table, "modifiers": modifier_table, "constraints": constraint_table, "sockets": socket_table, "cycles": cycles_table, "smooth": smooth_table}
 with open(OUT, "w") as f:
     json.dump(out, f, separators=(",", ":"))
+    f.write("\n")
+with open(os.path.join(os.path.dirname(OUT), "..", "node-menus.json"), "w") as f:
+    json.dump(node_menus, f, separators=(",", ":"))
     f.write("\n")
 print("FAILED", failed)
 print("dna.json", os.path.getsize(OUT))

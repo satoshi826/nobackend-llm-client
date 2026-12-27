@@ -665,8 +665,9 @@ function readBackdrop(root: ObjectLike, scene: Scene, pixels: (image: unknown) =
 const colorOf = (color: AttributeLike, i: number): [number, number, number, number] => [color.getX(i), color.getY(i), color.getZ(i), color.itemSize === 4 && color.getW ? color.getW(i) : 1];
 
 export interface CameraLike {
-  /** Vertical field of view, in degrees */
+  /** Vertical field of view, in degrees, which its `zoom` narrows (a PerspectiveCamera's) */
   fov: number;
+  zoom?: number;
   matrixWorld: { elements: ArrayLike<number> };
   parent?: object | null;
   matrixWorldAutoUpdate?: boolean;
@@ -758,10 +759,14 @@ export function readImage(image: unknown): ImagePixels | null {
  */
 export function extractCamera(camera: CameraLike): Camera {
   if (camera.parent === null && camera.matrixWorldAutoUpdate) camera.updateMatrixWorld?.();
+  // (to a caller without types an OrthographicCamera looks like one: it would be drawn as nothing, without a word)
+  if (typeof camera.fov !== 'number') throw new Error('The camera has no field of view: only a perspective camera is drawn through');
   const e = (i: number): number => camera.matrixWorld.elements[i] ?? 0;
   const position: Vec3 = [e(12), e(13), e(14)];
+  const zoom = camera.zoom ?? 1;
+  const fovY = zoom === 1 ? camera.fov : (Math.atan(Math.tan((camera.fov * Math.PI) / 360) / zoom) * 360) / Math.PI;
   // A three.js camera looks down its own -z, with +y up
-  const made: Camera = { position, target: [position[0] - e(8), position[1] - e(9), position[2] - e(10)], up: [e(4), e(5), e(6)], fovY: camera.fov };
+  const made: Camera = { position, target: [position[0] - e(8), position[1] - e(9), position[2] - e(10)], up: [e(4), e(5), e(6)], fovY };
   // As three-gpu-pathtracer takes it: the diameter in mm as metres of the scene, halved, carried by the camera's
   // matrix (its scale too)
   const bokeh = camera.bokehSize ?? 0;

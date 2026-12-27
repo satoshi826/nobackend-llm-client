@@ -74,7 +74,7 @@ def node(n):
 
 def group(g):
     return {
-        "interface": [{"n": i.name, "id": i.identifier, "io": i.in_out, "c": i.socket_type, **({"v": plain(i.default_value)} if hasattr(i, "default_value") else {})} for i in g.interface.items_tree if i.item_type == "SOCKET"],
+        "interface": [{"n": i.name, "id": i.identifier, "io": i.in_out, "c": i.socket_type, **({"v": plain(i.default_value)} if hasattr(i, "default_value") else {}), **({"from": i.default_input} if getattr(i, "default_input", "VALUE") != "VALUE" else {})} for i in g.interface.items_tree if i.item_type == "SOCKET"],
         "nodes": [node(n) for n in g.nodes],
         "links": [{"from": l.from_node.name, "fromSocket": l.from_socket.identifier, "to": l.to_node.name, "toSocket": l.to_socket.identifier, "order": l.multi_input_sort_id, **({"mute": True} if l.is_muted else {})} for l in g.links if joins(l)],
     }
@@ -177,6 +177,7 @@ out = {
     "groups": {g.name: group(g) for g in bpy.data.node_groups if g.bl_idname == "GeometryNodeTree"},
     "objects": {o.name: thing(o) for o in bpy.data.objects},
     "collections": {c.name: {"objects": [o.name for o in c.objects], "children": [k.name for k in c.children]} for c in bpy.data.collections},
+    "images": {i.name: {"size": list(i.size), "float": i.is_float, "alpha": i.depth in (32, 128), "mode": i.alpha_mode, "space": i.colorspace_settings.name, "pixels": list(i.pixels)} for i in bpy.data.images if i.has_data},
     "frame": bpy.context.scene.frame_current,
     "fps": bpy.context.scene.render.fps,
     "results": {o.name: geometry(o.evaluated_get(dg).evaluated_geometry()) for o in bpy.data.objects if any(m.type == "NODES" and m.node_group for m in o.modifiers)},

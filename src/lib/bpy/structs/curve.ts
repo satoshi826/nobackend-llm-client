@@ -102,6 +102,8 @@ export const curveStructs = {
           o.fillBack = m === 'BACK' || m === 'BOTH' || m === 'HALF';
         }
       },
+      fill_solver: { get: (o) => o.fillSolver, set: (o, v) => (o.fillSolver = enumOf(v, ['SWEEP_LINE', 'CDT'], ASSIGN)) },
+      fill_rule: { get: (o) => o.fillRule, set: (o, v) => (o.fillRule = enumOf(v, ['EVEN_ODD', 'NONZERO'], ASSIGN)) },
       use_path: { get: (o) => o.usePath, set: (o, v, p) => (o.usePath = bool(v, p.what)) },
       use_path_follow: { get: (o) => o.usePathFollow, set: (o, v, p) => (o.usePathFollow = bool(v, p.what)) },
       path_duration: { get: (o) => o.pathDuration, set: (o, v, p) => (o.pathDuration = Math.max(1, Math.min(MAXFRAME, int(v, p.what, p.float)))) },

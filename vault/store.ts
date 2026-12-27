@@ -236,9 +236,11 @@ async function place(): Promise<KeysPlace | undefined> {
   }
 }
 
-/** The status the app is told: each key's, when the keys were last restored from the copy, and where they are */
+/** The status the app is told: each key's, when the keys were last restored from the copy, and where they are; or that they cannot be read */
 export async function statusMessage(): Promise<FromVault> {
-  const providers = await allStatus();
+  // What was thrown is not told or logged: only that it failed
+  const providers = await allStatus().catch(() => null);
+  if (!providers) return { type: 'unreadable' };
   const restored = readRestores().at(-1);
   const where = await place();
   return { type: 'status', providers, ...(restored ? { restored } : {}), ...(where ? { place: where } : {}) };

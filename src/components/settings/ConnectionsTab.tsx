@@ -1,10 +1,11 @@
 // Settings → 接続とキー: the connections the user added (on or off), and deleting all keys (last)
 import { useState } from 'preact/hooks';
 import { connections, enabledProviders, hostOfProvider, providers, setProviderEnabled } from '../../state/models';
+import { vaultStatusKnown } from '../../state/keys';
 import { providerSettingsOf, setProviderSetting } from '../../state/settings';
 import { getPreset } from '../../lib/providers/registry';
 import { accountById } from '../../lib/keys/accounts';
-import { ClearKeysPanel, KeyPanel } from '../KeyPanel';
+import { ClearKeysPanel, KeyPanel, KeysNotRead } from '../KeyPanel';
 import { Badge, Button, Icon, useInPlace } from '../ui';
 import { Group, Row, Switch, ToggleRow } from './settings-ui';
 import { AccountRow } from './AccountRow';
@@ -48,6 +49,7 @@ export function ConnectionsTab() {
   const enabled = new Set(enabledProviders.value.map((p) => p.id));
   return (
     <div class="space-y-8">
+      <KeysNotRead />
       <Group title={t('conn.providers')}>
         {list.map((p) => {
           const on = enabled.has(p.id);
@@ -67,7 +69,7 @@ export function ConnectionsTab() {
             </AccountRow>
           );
         })}
-        {list.length === 0 && !add.open && <Row hint={t('conn.none')} />}
+        {list.length === 0 && !add.open && vaultStatusKnown.value && <Row hint={t('conn.none')} />}
         {add.open ? (
           <Row
             below={

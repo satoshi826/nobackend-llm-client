@@ -9,6 +9,7 @@ import type { Constraint } from './constraints';
 import { f32, f32v, identity, invert, mul, type Mat4, type Quat, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import { placeAt, placeOf, withDelta, withoutDelta, type Placed } from './placed';
+import { endOf, holderOf, startItems, withItems, type NodeItems } from './node-items';
 import GEOMETRY from './geometry-nodes.json';
 import NODES from './shader-nodes.json';
 import { parentMatrix, parentPlace, worldOf } from './stands';
@@ -138,6 +139,9 @@ export class Curve extends Movable {
   /** Which sides are filled (2D), or bevelled without the half behind them (3D) */
   fillFront = false;
   fillBack = false;
+  /** What fills a flat curve, and what counts as inside where outlines cross or lie in each other: Sweep Line takes no notice of the rule */
+  fillSolver: 'SWEEP_LINE' | 'CDT' = 'SWEEP_LINE';
+  fillRule: 'EVEN_ODD' | 'NONZERO' = 'EVEN_ODD';
   splines: Spline[] = [];
   materials: (Material | null)[] = [];
   /** How a 3D spline is turned along its length, and how much that is smoothed */
@@ -245,6 +249,8 @@ export const ALIGN_Y = ['TOP', 'TOP_BASELINE', 'CENTER', 'BOTTOM_BASELINE', 'BOT
 export class TextCurve extends Curve {
   override fillFront = true;
   override fillBack = true;
+  override fillSolver: Curve['fillSolver'] = 'CDT';
+  override fillRule: Curve['fillRule'] = 'NONZERO';
   body = 'Text';
   size = 1;
   alignX: (typeof ALIGN_X)[number] = 'LEFT';
@@ -383,7 +389,7 @@ const passing = (t: string, d?: SocketValue, c?: string): Sockets => ({ inputs: 
 /** Those that the trees of every kind have. The sockets of a Group Input and a Group Output are those of the group they are in */
 const COMMON_NODES: Record<string, ShaderNodeType> = {
   NodeGroupInput: { type: 'GROUP_INPUT', name: 'Group Input', world: false, inputs: [], outputs: [EXTEND], props: {} },
-  NodeGroupOutput: { type: 'GROUP_OUTPUT', name: 'Group Output', world: false, inputs: [EXTEND], outputs: [], props: {} },
+  NodeGroupOutput: { type: 'GROUP_OUTPUT', name: 'Group Output', world: false, inputs: [EXTEND], outputs: [], props: { is_active_output: { t: 'boolean', d: false } } },
   NodeReroute: { type: 'REROUTE', name: 'Reroute', world: false, ...passing('RGBA', [0, 0, 0, 1]), props: {} },
   NodeFrame: { type: 'FRAME', name: 'Frame', world: false, inputs: [], outputs: [], props: { shrink: { t: 'boolean', d: true }, label_size: { t: 'int', d: 20, min: 1, max: 32767 } } }
 };
@@ -429,6 +435,10 @@ export class ShaderNode {
   group?: NodeGroup;
   /** What a file calls it, by which modifiers and other files know it; 0 for one that is in none yet */
   uid = 0;
+  /** The items it holds of its own, by Blender's names for their lists */
+  readonly items: Map<string, NodeItems> | undefined;
+  /** The node that ends the zone this one begins: its items give this one sockets too */
+  pair?: ShaderNode;
   /** The sockets of this one, where its type does not say them */
   sockets?: Sockets;
   name: string;
@@ -441,6 +451,7 @@ export class ShaderNode {
     const kind = NODE_TYPES[idname] ?? unknown;
     if (!kind) throw new BpyError('RuntimeError', `Node type ${idname} undefined`);
     this.made = kind;
+    this.items = startItems(idname);
     if (showsGroup(idname)) this.props.set('node_tree', null);
     this.fillInputs();
     for (const [k, p] of Object.entries(kind.props)) this.props.set(k, typeof p.d === 'number' && p.t === 'float' ? f32(p.d) : p.d);
@@ -452,12 +463,18 @@ export class ShaderNode {
   }
   /** Its type, with the sockets this one has: a Group node has those of its group */
   get kind(): ShaderNodeType {
+    const { form, pair } = this;
+    const holder = this.items ? this : pair;
+    return holder?.items && !this.sockets ? { ...form, ...withItems(form, holder.idname, holder.items, holder === pair) } : form;
+  }
+  /** Its type, set as it is, before the items it holds */
+  private get form(): ShaderNodeType {
     const { made, group } = this;
     const shown = this.props.get('node_tree');
     if (shown instanceof NodeGroup) return { ...made, inputs: shown.inputs, outputs: shown.outputs };
     if (group && this.idname === 'NodeGroupInput') return { ...made, outputs: [...group.inputs, ...made.outputs] };
     if (group && this.idname === 'NodeGroupOutput') return { ...made, inputs: [...group.outputs, ...made.inputs] };
-    const own = this.sockets ?? made.forms?.[this.setTo(made)];
+    const own = this.sockets ?? (this.pair && holderOf(this.pair.idname)?.paired) ?? made.forms?.[this.setTo(made)];
     const form = typeof own === 'string' ? made.forms?.[own] : own;
     return typeof form === 'object' ? { ...made, ...form } : made;
   }
@@ -470,9 +487,10 @@ export class ShaderNode {
   }
   /** Whether a socket is there in what the node is set to do */
   isOn(socket: SocketType): boolean {
-    const { inputs, outputs, on } = this.kind;
-    const now = on?.when[this.setTo(this.kind)];
-    return now ? now[[...inputs, ...outputs].indexOf(socket)] === '1' : !socket.off;
+    const { inputs, outputs, on } = this.form;
+    const i = [...inputs, ...outputs].indexOf(socket);
+    const now = i < 0 ? undefined : on?.when[this.setTo(this.form)];
+    return now ? now[i] === '1' : !socket.off;
   }
   /** Gives the inputs that have no value yet the one they start with */
   fillInputs(): void {
@@ -483,6 +501,10 @@ export class ShaderNode {
     const has = new Set(this.kind.inputs.map((s) => s.id));
     for (const id of this.inputs.keys()) if (!has.has(id)) this.inputs.delete(id);
     this.fillInputs();
+  }
+  /** The type of the node that ends the zone this one begins */
+  get end(): string | undefined {
+    return endOf(this.idname);
   }
   /** Makes a reroute one of what comes into it */
   carry({ t, d, c }: SocketType): void {
@@ -594,9 +616,13 @@ export class Material extends Movable {
   surfaceBsdf(): ShaderNode | undefined {
     return this.surfaceNode('ShaderNodeBsdfPrincipled');
   }
+  /** The Material Output in use */
+  get output(): ShaderNode | undefined {
+    return outputIn(this.nodes, 'ShaderNodeOutputMaterial');
+  }
   /** The node of this type that feeds the output's surface */
   surfaceNode(idname: string): ShaderNode | undefined {
-    const out = this.nodes.find((n) => n.idname === 'ShaderNodeOutputMaterial');
+    const out = this.output;
     const link = this.links.find((l) => l.to === out && l.toSocket === 'Surface');
     return link && link.from.idname === idname ? link.from : undefined;
   }
@@ -691,6 +717,11 @@ export interface NodeLink {
   toSocket: string;
   mute?: boolean;
 }
+/** The output in use among those of a type: the one made active, or the first */
+export const outputIn = (nodes: ShaderNode[], idname: string): ShaderNode | undefined => {
+  const outs = nodes.filter((n) => n.idname === idname);
+  return outs.find((n) => n.props.get('is_active_output') === true) ?? outs[0];
+};
 /** Whether an ID has a tree of nodes */
 export const hasNodes = (id: unknown): id is Material | World | NodeGroup => id instanceof Material || id instanceof World || id instanceof NodeGroup;
 /** Whether a group leads to another through the groups in it, or is that one */
@@ -735,6 +766,8 @@ export interface Modifier {
   type: string;
   showViewport: boolean;
   showRender: boolean;
+  /** On a curve: it moves the curve's points, not its surface */
+  onSpline: boolean;
   /** Its settings, by Blender's property names */
   settings: Map<string, unknown>;
   /** Read from a .blend file: it may be set to what bpy cannot work out */
@@ -1398,7 +1431,6 @@ export class Blend {
     };
     for (const n of this.shaderNodes()) for (const m of [n.inputs, n.props]) inMap(m);
     for (const g of this.node_groups) for (const x of g.sockets) if (x.d === id) x.d = to;
-    for (const { animation } of this.animated) for (const t of targetsOf(animation)) if (t.id === id) t.id = to;
     for (const o of this.objects) {
       for (const m of [...o.modifiers, ...o.constraints]) inMap(m.settings);
       o.slotMaterial = o.slotMaterial.map((m) => swap(Material, m));
@@ -1406,6 +1438,8 @@ export class Blend {
       if (o.data === id && isObjectData(to)) o.data = to;
     }
     for (const m of this.surfaced) m.materials = m.materials.map((x) => swap(Material, x));
+    // The shape keys of a mesh, and the nodes of a material, are no part of another's
+    for (const { animation } of this.animated) for (const t of targetsOf(animation)) if (t.id === id && (!to || (t.kind !== 'KEY' && t.kind !== 'NODETREE'))) t.id = to;
     for (const c of this.curves) [c.bevelObject, c.taperObject] = [swap(Obj, c.bevelObject), swap(Obj, c.taperObject)];
     [this.scene.camera, this.scene.bakeCage, this.scene.world] = [swap(Obj, this.scene.camera), swap(Obj, this.scene.bakeCage), swap(World, this.scene.world)];
   }

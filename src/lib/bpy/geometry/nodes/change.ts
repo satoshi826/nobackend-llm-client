@@ -73,7 +73,7 @@ function box(min: Vec3, max: Vec3): Geo {
   return new Geo({ mesh: new GeoMesh(me, new Map([['uv_map', { t: 'VECTOR', domain: 'CORNER', a: uv, as: 'FLOAT2' }]])) });
 }
 
-const OWN_TRANSFORM = reading('MATRIX', ({ comp }) => (comp?.k === 'INSTANCES' ? comp.instances.transforms : undefined));
+export const OWN_TRANSFORM = reading('MATRIX', ({ comp }) => (comp?.k === 'INSTANCES' ? comp.instances.transforms : undefined));
 
 export const CHANGE_NODES: Record<string, NodeFn> = {
   GeometryNodeSetMaterialIndex: (c) => ({ Geometry: () => everywhere(c, c.geo('Geometry'), (g) => changed(g, (comp) => {

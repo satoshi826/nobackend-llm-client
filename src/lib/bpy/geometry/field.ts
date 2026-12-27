@@ -16,6 +16,8 @@ export interface Ctx {
   domain: Domain;
   n: number;
   memo: Map<Field, Vals>;
+  /** The attributes brought to this domain so far, by name */
+  brought?: Map<string, Attr>;
   /** Set where no part is given and a field asked for one */
   missed?: boolean;
 }
@@ -103,9 +105,12 @@ export function attrOn(ctx: Ctx, name: string): Attr | undefined {
   const a = c && readAttr(c, name);
   if (!c || !a) return undefined;
   if (a.domain === ctx.domain) return a;
-  if (c.k === 'MESH') return { ...a, domain: ctx.domain, a: adapted(c.mesh.me, a, ctx.domain) };
-  if (c.k === 'CURVE') return { ...a, domain: ctx.domain, a: adaptedCurve(c.curves, a, ctx.domain) };
-  return undefined;
+  if (c.k !== 'MESH' && c.k !== 'CURVE') return undefined;
+  const have = (ctx.brought ??= new Map<string, Attr>()).get(name);
+  if (have) return have;
+  const made = { ...a, domain: ctx.domain, a: c.k === 'MESH' ? adapted(c.mesh.me, a, ctx.domain) : adaptedCurve(c.curves, a, ctx.domain) };
+  ctx.brought.set(name, made);
+  return made;
 }
 
 /** A field as a field of another kind, as a link between two sockets of those kinds turns it */

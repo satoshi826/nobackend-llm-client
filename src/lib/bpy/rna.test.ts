@@ -9,7 +9,7 @@ const NAMED: Record<string, string> = { NodeTree: 'ShaderNodeTree', NodeGroup: '
 test('every name a type has here is one Blender has, but for its methods of Python', () => {
   const extra = Object.entries(STRUCTS).flatMap(([t, s]) => {
     const type = NAMED[t] ?? t;
-    if (!type || t === 'ShaderNode' || t === 'NodeSocket' || t.startsWith('BM') || t.endsWith('Modifier') || t.startsWith('GeometryNodes')) return [];
+    if (!type || t === 'ShaderNode' || t === 'NodeSocket' || t === 'NodeItem' || t.startsWith('BM') || t.endsWith('Modifier') || t.startsWith('GeometryNodes')) return [];
     return [...Object.keys(s?.props ?? {}), ...Object.keys(s?.lists ?? {})].filter((k) => !blenderHas(type, k)).map((k) => `${type}.${k}`);
   });
   // Lights, textures and groups of other kinds, sockets of other types: each answers only its own

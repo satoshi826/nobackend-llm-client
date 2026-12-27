@@ -1,12 +1,13 @@
 // The Geometry Nodes modifier: its group worked out on the object's mesh. The mesh it leaves goes on down the stack;
 // the instances, points and curves it leaves stay beside the mesh, as in Blender, and the glTF file shows the instances
-import { evaluateTree, kindOf, socketValue } from './geometry/evaluate';
+import { evaluateTree, fieldDefault, kindOf, socketValue } from './geometry/evaluate';
 import { attributeField } from './geometry/field';
 import type { Value } from './geometry/node';
 import { Geo, meshIn, meshOut, type InstanceRef, type Instances } from './geometry/set';
 import { shownBy } from './geometry/shown';
 import type { Env } from './geometry/tree';
 import { identity, mul, type Mat4 } from './math';
+import { firstOr, menuOf } from './menus';
 import { MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { ID, NodeGroup, type Obj, type SocketValue } from './scene';
@@ -34,6 +35,19 @@ export const attributesOf = (settings: { get: (k: string) => unknown }): Map<str
   return made;
 };
 
+/** The geometry a modifier's group makes of what it is given: with the values of its inputs, and the attributes they and the outputs name */
+export function groupOn(geometry: Geo, group: NodeGroup, settings: { get: (k: string) => unknown }, env: Env): Geo {
+  const [given, attributes] = [inputsOf(settings), attributesOf(settings)];
+  const values = new Map<string, Value>();
+  for (const socket of group.inputs) {
+    const [set, from, kind] = [given.get(socket.id), attributes.get(socket.id), kindOf(socket.t)];
+    const v = socket.t === 'MENU' ? firstOr(menuOf(group, socket.id), set ?? socket.d) : set;
+    if (from?.on && kind) values.set(socket.id, attributeField(from.name, kind));
+    else if (v !== undefined && !fieldDefault(socket)) values.set(socket.id, socketValue(socket.t, v));
+  }
+  return evaluateTree(group, geometry, values, env, attributes);
+}
+
 export function nodesModifier(me: MeshData, s: Settings, ctx: EvalContext): MeshData {
   const group = s.get('node_group');
   if (!(group instanceof NodeGroup)) {
@@ -41,15 +55,8 @@ export function nodesModifier(me: MeshData, s: Settings, ctx: EvalContext): Mesh
     if (typeof s.get('angle') === 'number') me.smoothByAngle(s.num('angle'));
     return me;
   }
-  const [given, attributes] = [inputsOf(s), attributesOf(s)];
-  const values = new Map<string, Value>();
-  for (const socket of group.inputs) {
-    const [v, from, kind] = [given.get(socket.id), attributes.get(socket.id), kindOf(socket.t)];
-    if (from?.on && kind) values.set(socket.id, attributeField(from.name, kind));
-    else if (v !== undefined) values.set(socket.id, socketValue(socket.t, v));
-  }
   // What a curve or text object gives is beside, with no mesh
-  const out = evaluateTree(group, (ctx.beside ?? new Geo()).with(me.vertCount || !ctx.beside ? { mesh: meshIn(me, ctx.slotsOf(me)) } : {}), values, ctx.env, attributes);
+  const out = groupOn((ctx.beside ?? new Geo()).with(me.vertCount || !ctx.beside ? { mesh: meshIn(me, ctx.slotsOf(me)) } : {}), group, s, ctx.env);
   ctx.beside = out.points || out.curves || out.instances ? out.with({ mesh: undefined }) : undefined;
   return out.mesh ? meshOut(out.mesh) : new MeshData();
 }

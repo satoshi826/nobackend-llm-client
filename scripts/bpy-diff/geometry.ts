@@ -6,14 +6,13 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { UvLayer } from '../../src/lib/bpy/columns';
-import { socketValue, evaluateTree } from '../../src/lib/bpy/geometry/evaluate';
-import type { Value } from '../../src/lib/bpy/geometry/node';
 import { objectGeo } from '../../src/lib/bpy/geometry/scene';
 import { Geo, isAnonymous, WIDTH, type Attrs, type Kind } from '../../src/lib/bpy/geometry/set';
 import type { Env } from '../../src/lib/bpy/geometry/tree';
 import { MeshData } from '../../src/lib/bpy/mesh';
-import { evaluatedMesh, materialSlots } from '../../src/lib/bpy/modifiers';
-import { Blend, Collection, Curve, ID, Mesh, newBezierPoint, newSpline, newSplinePoint, NodeGroup, Obj, ShaderNode, type HandleType, type Material, type SocketType, type SocketValue } from '../../src/lib/bpy/scene';
+import { groupOn } from '../../src/lib/bpy/mod-nodes';
+import { materialSlots, NODES } from '../../src/lib/bpy/modifiers';
+import { Blend, Collection, COLORSPACES, Curve, ID, Mesh, newBezierPoint, newSpline, newSplinePoint, NodeGroup, Obj, ShaderNode, type HandleType, type Material, type Modifier, type SocketType, type SocketValue } from '../../src/lib/bpy/scene';
 import { fieldsOf, listOf, numberOf, stringOf } from '../../src/lib/parse';
 import { BLENDER, startBlender } from './run';
 
@@ -83,6 +82,17 @@ export function sceneOf(dump: unknown): { blend: Blend; objects: Map<string, Obj
     const kid = collections.get(String(child));
     if (kid) collections.get(name)?.children.push(kid);
   }
+  for (const [name, v] of Object.entries(fieldsOf(d.images))) {
+    const f = fieldsOf(v);
+    const image = blend.newImage(name);
+    const pixels = numbers(f.pixels);
+    [image.width = 0, image.height = 0] = numbers(f.size);
+    image.float = f.float === true;
+    image.alpha = f.alpha === true;
+    image.alphaMode = f.mode === 'CHANNEL_PACKED' ? f.mode : 'STRAIGHT';
+    image.colorspace = COLORSPACES.find((x) => x === f.space) ?? 'sRGB';
+    image.pixels = image.float ? Float32Array.from(pixels) : Uint8Array.from(pixels, (x) => Math.round(x * 255));
+  }
   const objects = new Map<string, Obj>();
   for (const [name, v] of Object.entries(fieldsOf(d.objects))) {
     const f = fieldsOf(v);
@@ -122,16 +132,18 @@ export function sceneOf(dump: unknown): { blend: Blend; objects: Map<string, Obj
   return { blend, objects, collections };
 }
 
+/** What a socket or a setting of a dump holds: an object or a material it names is the scene's */
+function named({ blend, objects, collections }: ReturnType<typeof sceneOf>, trees: Map<string, NodeGroup>, v: unknown): unknown {
+  const { ref, name } = fieldsOf(v);
+  if (typeof ref !== 'string' || typeof name !== 'string') return v;
+  return ref === 'object' ? (objects.get(name) ?? null) : ref === 'collection' ? (collections.get(name) ?? null) : ref === 'material' ? (blend.materials.find((m) => m.name === name) ?? blend.newMaterial(name)) : ref === 'image' ? (blend.images.find((i) => i.name === name) ?? null) : ref === 'group' ? (trees.get(name) ?? null) : null;
+}
+
 /** The node groups of a dump as the scene's groups: what a socket or a setting names (an object, a material) is the scene's */
 export function treesOf(dump: unknown, scene: ReturnType<typeof sceneOf>): Map<string, NodeGroup> {
   const trees = new Map<string, NodeGroup>();
-  const named = (v: unknown): unknown => {
-    const { ref, name } = fieldsOf(v);
-    if (typeof ref !== 'string' || typeof name !== 'string') return v;
-    return ref === 'object' ? (scene.objects.get(name) ?? null) : ref === 'collection' ? (scene.collections.get(name) ?? null) : ref === 'material' ? (scene.blend.materials.find((m) => m.name === name) ?? scene.blend.newMaterial(name)) : ref === 'group' ? (trees.get(name) ?? null) : null;
-  };
   const value = (v: unknown): SocketValue | undefined => {
-    const x = named(v);
+    const x = named(scene, trees, v);
     return typeof x === 'number' || typeof x === 'boolean' || typeof x === 'string' || x instanceof ID || x === null ? x : Array.isArray(x) ? numbers(x) : undefined;
   };
   const socket = (v: unknown): SocketType => {
@@ -139,7 +151,7 @@ export function treesOf(dump: unknown, scene: ReturnType<typeof sceneOf>): Map<s
     const d = value(f.v);
     return { id: String(f.id), n: String(f.n), t: String(f.t), ...(d !== undefined && { d }), ...(f.off === true && { off: true }), ...(f.many === true && { many: true }) };
   };
-  const same = (a: SocketType[], b: SocketType[]): boolean => a.length === b.length && a.every((x, i) => x.id === b[i]?.id && x.t === b[i]?.t);
+  const same = (a: SocketType[], b: SocketType[]): boolean => a.length === b.length && a.every((x, i) => x.id === b[i]?.id && x.t === b[i]?.t && x.n === b[i]?.n);
   const groups = fieldsOf(fieldsOf(dump).groups);
   for (const name of Object.keys(groups)) {
     const g = new NodeGroup();
@@ -157,7 +169,7 @@ export function treesOf(dump: unknown, scene: ReturnType<typeof sceneOf>): Map<s
       const i = fieldsOf(s);
       const kind = /^NodeSocket([A-Z][a-z]+)/.exec(String(i.c))?.[1] ?? '';
       const d = value(i.v);
-      return { id: String(i.id), n: String(i.n), t: KIND[kind] ?? 'VALUE', out: i.io === 'OUTPUT', props: new Map(), ...(d !== undefined && { d }) };
+      return { id: String(i.id), n: String(i.n), t: KIND[kind] ?? 'VALUE', out: i.io === 'OUTPUT', props: new Map(typeof i.from === 'string' ? [['default_input', i.from]] : []), ...(d !== undefined && { d }) };
     });
     tree.arrange();
   }
@@ -170,10 +182,10 @@ export function treesOf(dump: unknown, scene: ReturnType<typeof sceneOf>): Map<s
       const n = fieldsOf(nv);
       const node = new ShaderNode(String(n.name), String(n.idname));
       node.group = tree;
-      for (const [k, v] of Object.entries(fieldsOf(n.props))) node.props.set(k, named(v));
+      for (const [k, v] of Object.entries(fieldsOf(n.props))) node.props.set(k, named(scene, trees, v));
       // Where the table of node types has other sockets than Blender gave this node, it has its own: a node with items
       const [inputs, outputs] = [listOf(n.inputs).map(socket), listOf(n.outputs).map(socket)];
-      if (!same(inputs, node.kind.inputs) || !same(outputs, node.kind.outputs)) node.sockets = { inputs, outputs };
+      if (!same(inputs, node.kind.inputs) || !same(outputs, node.kind.outputs) || typeof n.paired === 'string') node.sockets = { inputs, outputs };
       for (const s of inputs) if (s.d !== undefined) node.inputs.set(s.id, s.d);
       for (const s of outputs) if (s.d !== undefined) node.outputs.set(s.id, s.d);
       node.mute = n.mute === true;
@@ -181,6 +193,11 @@ export function treesOf(dump: unknown, scene: ReturnType<typeof sceneOf>): Map<s
       if (n.ramp) node.ramp = { interpolation: String(ramp.interpolation), colorMode: String(ramp.colorMode), stops: listOf(ramp.stops).map((s) => ({ position: numberOf(fieldsOf(s).position) ?? 0, color: numbers(fieldsOf(s).color) })) };
       nodes.set(node.name, node);
       tree.nodes.push(node);
+    }
+    // A zone's start knows its end
+    for (const nv of listOf(f.nodes)) {
+      const [start, end] = [nodes.get(String(fieldsOf(nv).name)), nodes.get(String(fieldsOf(nv).paired))];
+      if (start && end) start.pair = end;
     }
     // The links into an input that takes several are in the order Blender counts them
     const links = listOf(f.links).map(fieldsOf).sort((x, y) => (numberOf(x.order) ?? 0) - (numberOf(y.order) ?? 0));
@@ -192,36 +209,41 @@ export function treesOf(dump: unknown, scene: ReturnType<typeof sceneOf>): Map<s
   return trees;
 }
 
-/** What the evaluator here makes of each object of a dump that has a geometry nodes modifier */
-export function evaluateDump(dump: unknown): Map<string, Geo> {
+/** What the evaluator here makes of each object of a scene that has a geometry nodes modifier */
+export function evaluateScene({ objects, scene }: Blend): Map<string, Geo> {
+  const out = new Map<string, Geo>();
+  const nodes = (o: Obj): Modifier[] => o.modifiers.filter((m) => m.settings.get('node_group') instanceof NodeGroup);
+  const geometryOf = (o: Obj): Geo => {
+    const have = out.get(o.name);
+    if (have) return have;
+    let g = objectGeo(o, (_, me) => me.data, (x, me) => materialSlots(x, me));
+    const env: Env = { self: o, geometryOf, matrixOf: (x) => x.matrixWorld, objectsOf: (c) => c.allObjects(), time: { frame: scene.frameCurrent, fps: scene.fps } };
+    for (const { settings } of nodes(o)) {
+      const group = settings.get('node_group');
+      if (group instanceof NodeGroup) g = groupOn(g, group, settings, env);
+    }
+    out.set(o.name, g);
+    return g;
+  };
+  return new Map(objects.filter((o) => nodes(o).length).map((o) => [o.name, geometryOf(o)]));
+}
+
+/** The scene of a dump, with its groups and the modifiers that show them */
+export function dumpScene(dump: unknown): Blend {
   const scene = sceneOf(dump);
   const trees = treesOf(dump, scene);
   const d = fieldsOf(dump);
-  const out = new Map<string, Geo>();
-  const own = (o: Obj): Geo => objectGeo(o, (x, me) => evaluatedMesh(x, me), (x, me) => materialSlots(x, me));
-  const geometryOf = (o: Obj): Geo => out.get(o.name) ?? own(o);
-  for (const [name, v] of Object.entries(fieldsOf(d.objects))) {
-    const o = scene.objects.get(name);
-    if (!o) continue;
-    let g = own(o);
-    const env: Env = { self: o, geometryOf, matrixOf: (x) => x.matrixWorld, objectsOf: (c) => c.allObjects(), time: { frame: numberOf(d.frame) ?? 1, fps: numberOf(d.fps) ?? 24 } };
-    const mods = listOf(fieldsOf(v).modifiers);
-    for (const m of mods) {
-      const tree = trees.get(stringOf(fieldsOf(m).group) ?? '');
-      if (!tree) continue;
-      const values = new Map<string, Value>();
-      for (const [id, given] of Object.entries(fieldsOf(fieldsOf(m).inputs))) {
-        const s = tree.inputs.find((x) => x.id === id);
-        const raw = fieldsOf(given).v;
-        const { ref, name: refName } = fieldsOf(raw);
-        const thing = ref === 'object' ? scene.objects.get(String(refName)) : ref === 'collection' ? scene.collections.get(String(refName)) : ref === 'material' ? scene.blend.materials.find((x) => x.name === refName) : raw;
-        if (s) values.set(id, socketValue(s.t, thing ?? null));
-      }
-      g = evaluateTree(tree, g, values, env);
-    }
-    if (mods.length) out.set(name, g);
+  scene.blend.scene.frameCurrent = numberOf(d.frame) ?? 1;
+  scene.blend.scene.fps = numberOf(d.fps) ?? 24;
+  for (const [name, v] of Object.entries(fieldsOf(d.objects))) for (const m of listOf(fieldsOf(v).modifiers)) {
+    const f = fieldsOf(m);
+    const given = Object.entries(fieldsOf(f.inputs)).map(([id, x]): [string, Record<string, unknown>] => [id, fieldsOf(x)]);
+    const settings = new Map<string, unknown>([['node_group', trees.get(stringOf(f.group) ?? '')]]);
+    settings.set('inputs', new Map(given.map(([id, x]) => [id, named(scene, trees, x.v)])));
+    settings.set('attributes', new Map(given.flatMap(([id, x]) => (typeof x.attribute === 'string' ? [[id, { name: x.attribute, on: true }]] : []))));
+    scene.objects.get(name)?.modifiers.push({ name: 'GN', type: NODES, showViewport: true, showRender: true, onSpline: false, settings });
   }
-  return out;
+  return scene.blend;
 }
 
 const TYPES: Record<string, Kind | undefined> = { FLOAT: 'VALUE', INT: 'INT', BOOLEAN: 'BOOLEAN', FLOAT_VECTOR: 'VECTOR', FLOAT_COLOR: 'RGBA', BYTE_COLOR: 'RGBA', QUATERNION: 'ROTATION', FLOAT4X4: 'MATRIX', FLOAT2: 'VECTOR', INT8: 'INT' };

@@ -163,13 +163,14 @@ export const GEOMETRY_NODES: Record<string, NodeFn> = {
   GeometryNodeSetPosition: (c) => ({ Geometry: () => setPosition(c) }),
   GeometryNodeRealizeInstances: (c) => ({
     Geometry: () => {
-      if (c.on('realize_to_point_domain')) throw unsupported('The geometry node Realize Instances with realize_to_point_domain', 'Leave it off.');
-      if (c.linked('Preserve Normals') || c.bool('Preserve Normals')) throw unsupported('The geometry node Realize Instances with Preserve Normals', 'Leave it off.');
       const g = c.geo('Geometry');
       if (!g.instances) return g;
+      // Measured: Preserve Normals leaves a mesh without custom normals as it is without
+      const custom = (x: Geo): boolean => !!x.mesh?.me.hasCustomNormals || !!x.instances?.refs.some((r) => custom(c.shown(r)));
+      if (c.bool('Preserve Normals') && custom(g)) throw unsupported('The geometry node Realize Instances with Preserve Normals, on a mesh with custom normals', 'Leave it off.');
       const ctx = ctxOf({ k: 'INSTANCES', instances: g.instances }, 'INSTANCE');
       const [sel, all, depth] = [c.field('Selection').at(ctx), c.field('Realize All').at(ctx), c.field('Depth').at(ctx)];
-      return realized(g, (r) => c.shown(r), Array.from({ length: ctx.n }, (_, i) => (!pick(sel, i) ? 0 : pick(all, i) ? Infinity : pick(depth, i))));
+      return realized(g, (r) => c.shown(r), Array.from({ length: ctx.n }, (_, i) => (!pick(sel, i) ? 0 : pick(all, i) ? Infinity : pick(depth, i))), c.on('realize_to_point_domain'));
     }
   }),
   GeometryNodeSetMaterial: (c) => ({

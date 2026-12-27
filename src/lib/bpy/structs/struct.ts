@@ -211,7 +211,8 @@ const idProps: Props<ID> = {
   name: { get: (o) => o.name, set: (o, v, p) => p.s.blend.rename(o, str(v, p.what)) },
   users: { get: (o, p) => p.s.blend.users(o) },
   use_fake_user: flag('useFakeUser'),
-  name_full: { get: (o) => o.name }
+  name_full: { get: (o) => o.name },
+  id_data: { get: (o, p) => p.s.id(o) }
 };
 const customProps: Record<string, Method<ID>> = {
   prop_get: (o, a) => {
@@ -229,13 +230,6 @@ const customProps: Record<string, Method<ID>> = {
   },
   prop_keys: (o) => [...o.props.keys()]
 };
-/** Everything that uses the ID uses another instead. What it is parent of, or an action or a collection holds, is not looked at here */
-const userRemap: Method<ID> = (o, a, kw, p) => {
-  const to = a[0] ?? kw.new_id;
-  if (!(to instanceof ID)) throw new BpyError('TypeError', `ID.user_remap(): error with argument 1, "new_id" - Function.new_id expected a ID type, not ${pyType(to ?? null)}`);
-  if (o instanceof Obj || o instanceof Collection || o instanceof Action) throw unsupported(`${dataType(o)}.user_remap()`, 'Set what uses it one by one.');
-  if (dataType(to) === dataType(o)) p.s.blend.remap(o, to);
-};
 /** The action and the tracks that move something */
 export const animationData = {
   prop: { get: (o, p) => (o.animation ? p.s.ref(o, 'AnimData') : null) } satisfies Prop<Animated>,
@@ -248,6 +242,13 @@ export const animationData = {
       o.animation = null;
     }
   } satisfies Record<string, Method<Animated>>
+};
+/** Everything that uses the ID uses another instead. What it is parent of, or an action or a collection holds, is not looked at here */
+const userRemap: Method<ID> = (o, a, kw, p) => {
+  const to = a[0] ?? kw.new_id;
+  if (!(to instanceof ID)) throw new BpyError('TypeError', `ID.user_remap(): error with argument 1, "new_id" - Function.new_id expected a ID type, not ${pyType(to ?? null)}`);
+  if (o instanceof Obj || o instanceof Collection || o instanceof Action) throw unsupported(`${dataType(o)}.user_remap()`, 'Set what uses it one by one.');
+  if (dataType(to) === dataType(o)) p.s.blend.remap(o, to);
 };
 /** A type of datablock: what they all have, a copy made in a new one of its kind, and its own */
 export const datablock = <T extends ID>(make: (b: Blend, name: string, o: T) => T, own: Struct<T>): Struct<T> => ({

@@ -1,7 +1,7 @@
 // What a geometry node is given and what it gives
 import type { Collection, Image, Material, Obj } from '../scene';
 import type { Field } from './field';
-import type { Geo, InstanceRef, Kind } from './set';
+import type { Bundle, Geo, InstanceRef, Kind } from './set';
 import type { ShaderNode } from '../scene';
 import type { Env } from './tree';
 
@@ -12,7 +12,15 @@ export class Thing {
     this.v = v;
   }
 }
-export type Value = Geo | Field | Thing;
+/** A part of a tree given on as a value: Evaluate Closure works it out with inputs of its own, by their names */
+export class Closure {
+  /** Without it, a closure nothing was linked for: Evaluate Closure passes its inputs on to the outputs of their names */
+  readonly call?: (given: (name: string) => Value | undefined) => (name: string) => Value | undefined;
+  constructor(call?: Closure['call']) {
+    this.call = call;
+  }
+}
+export type Value = Geo | Field | Thing | Bundle | Closure;
 /** What a node gives for an output: the value, or a function that works it out when a link asks for it */
 export type Out = Value | (() => Value);
 export type NodeFn = (c: NodeCall) => Record<string, Out>;
@@ -34,6 +42,10 @@ export interface NodeCall {
   geo(id: string): Geo;
   /** Every geometry linked to an input that takes several */
   geos(id: string): Geo[];
+  /** Every text linked to an input that takes several, in the same order */
+  texts(id: string): string[];
+  /** Everything linked to an input that takes several, in the same order */
+  raws(id: string): Value[];
   /** An input as a field of its socket's kind, or of the kind asked for */
   field(id: string, as?: Kind): Field;
   /** An input that takes no field: its numbers */

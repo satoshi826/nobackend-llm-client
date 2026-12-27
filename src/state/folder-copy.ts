@@ -4,6 +4,7 @@
 // one; where the folder is a backup (state/folder-backup.ts), they wait for the next backup. Brought back from the
 // screen shown when the browser deleted the data while the app was open, the notice of a database found empty,
 // Settings → Privacy and data, and when the user picks a folder holding a copy for the files or for backups.
+import { inTime } from '../lib/in-time';
 import { messageOf } from '../lib/parse';
 import { signal } from '@preact/signals';
 import { onTableWrite } from '../lib/db/changes';
@@ -110,19 +111,25 @@ export function stopFolderCopy() {
   clearTimeout(timer);
 }
 
+/** The longest a folder whose disk does not answer holds up the deletion of the rest */
+const FORGET_MS = 10_000;
+
 /**
  * All data is being deleted: so is the copy (the folder keeps the user's files)
  * @returns where a copy may be left (the picked folder's name, and the copy's in it): the app may not use the folder now, or could not delete it
  */
 export async function forgetFolderCopy(): Promise<{ folder: string; name: string } | null> {
   stopFolderCopy();
-  // One being written would put back what is removed here
-  await writing;
-  pending.clear();
   const root = folderChoice?.picked();
-  if (!root) return null;
-  const gone = folderChoice?.access() === 'allowed' && (await removeCopy(root).then(() => true, () => false));
-  return gone ? null : { folder: root.name, name: COPY_DIR };
+  let gone = !root;
+  // One being written would put back what is removed here
+  if (root && folderChoice?.access() === 'allowed')
+    gone = await inTime(writing.then(() => removeCopy(root)), FORGET_MS).then(
+      () => true,
+      () => false
+    );
+  pending.clear();
+  return root && !gone ? { folder: root.name, name: COPY_DIR } : null;
 }
 
 // ---- Bringing it back ----

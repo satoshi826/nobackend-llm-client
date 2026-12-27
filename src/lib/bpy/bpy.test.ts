@@ -3017,6 +3017,24 @@ result.append(bpy.context.object.type)`);
     expect(r).toEqual(['CURVE', 'Pipe', 'POLY', false, [[0, 0, 0], [1, 0, 0], [1, 1, 0]], 'MESH', true, 'MESH']);
   });
 
+  test('dissolve_degenerate joins the ends of short edges, and a corner with the edge it lies on', () => {
+    const r = run(`import bpy, bmesh
+def left(verts, faces):
+    bm = bmesh.new()
+    vs = [bm.verts.new(v) for v in verts]
+    for f in faces:
+        bm.faces.new([vs[i] for i in f])
+    bmesh.ops.dissolve_degenerate(bm, dist=0.05, edges=bm.edges)
+    bm.verts.index_update()
+    return [[[round(c, 3) for c in v.co] for v in bm.verts], [[v.index for v in f.verts] for f in bm.faces]]
+result = [left([(0, 0, 0), (1, 0, 0), (1, 0.01, 0), (0, 1, 0)], [(0, 1, 2, 3)]),
+    left([(0, 0, 0), (2, 0, 0), (1, 0.01, 0), (1, 1, 0)], [(0, 1, 2), (1, 3, 2)])]`);
+    expect(r).toEqual([
+      [[[0, 0, 0], [1, 0.005, 0], [0, 1, 0]], [[0, 1, 2]]],
+      [[[0, 0, 0], [2, 0, 0], [1, 0.005, 0], [1, 1, 0]], [[1, 3, 2]]]
+    ]);
+  });
+
   test('what objects show beside themselves is in the main file, and no object of its own when it opens again', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)

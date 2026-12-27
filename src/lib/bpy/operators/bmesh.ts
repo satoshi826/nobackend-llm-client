@@ -6,6 +6,7 @@ import { bisectPlane } from '../bisect';
 import { BMEdge, BMesh, BMFace, BMVert, deleteGeom, recalcFaceNormals, removeDoubles, weldVerts, type BMElem, type DeleteContext } from '../bmesh';
 import { bridgeLoops } from '../bridge';
 import { connectVerts } from '../connect';
+import { dissolveDegenerate } from '../degenerate';
 import { dissolveLimited, type Delimit } from '../dissolve-limit';
 import { dissolveEdges, dissolveFaces, dissolveVerts, splitEdges } from '../dissolve';
 import { closedLoops, contextualCreate, fillLoops } from '../edit';
@@ -131,6 +132,10 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     if (a.num('angle_threshold', Math.PI) < 3.1415 && verts) throw unsupported('bmesh.ops.dissolve_edges(angle_threshold=…)', 'Leave it out, or leave use_verts out and dissolve the vertices to go with bmesh.ops.dissolve_verts.');
     dissolveEdges(bm, a.elems('edges', BMEdge), verts);
     return { region: [] };
+  },
+  dissolve_degenerate: (_s, bm, a) => {
+    dissolveDegenerate(bm, a.elems('edges', BMEdge), a.num('dist', 0));
+    return {};
   },
   dissolve_limit: (s, bm, a) => {
     const [verts, edges] = [a.elems('verts', BMVert), a.elems('edges', BMEdge)];

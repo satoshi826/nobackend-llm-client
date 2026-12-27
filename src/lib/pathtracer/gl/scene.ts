@@ -73,9 +73,10 @@ export interface GlScene {
   /**
    * Makes it the scene again after its things have moved (GlRenderer.moved has written the scene's buffers over):
    * the first so many bytes of the nodes, and of the tables, or with 'all' the tables anew, which may be of
-   * another length
+   * another length; and of the meshes posed otherwise, the words of the nodes, the triangles and the attributes that
+   * are theirs (from, to)
    */
-  update(scene: PreparedScene, nodes: number, tables: number | 'all'): void;
+  update(scene: PreparedScene, nodes: number, tables: number | 'all', posed?: { nodes: [number, number]; triangles: [number, number]; attributes: [number, number] }[]): void;
   destroy(): void;
 }
 
@@ -114,6 +115,18 @@ export function uploadScene(gl: WebGL2RenderingContext, scene: PreparedScene, sh
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, whole, DATA_WIDTH, 1, gl.RGBA_INTEGER, gl.UNSIGNED_INT, last);
     }
   };
+  // The rows of a buffer that hold its words from one to another, into its texture
+  const refill = (texture: WebGLTexture, words: Uint32Array, from: number, to: number): void => {
+    const [first, end] = [Math.floor(from / row), Math.ceil(to / row)];
+    const whole = Math.min(end, Math.floor(words.length / row));
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    if (whole > first) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, first, DATA_WIDTH, whole - first, gl.RGBA_INTEGER, gl.UNSIGNED_INT, words, first * row);
+    if (end > whole) {
+      const last = new Uint32Array(row);
+      last.set(words.subarray(whole * row));
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, whole, DATA_WIDTH, 1, gl.RGBA_INTEGER, gl.UNSIGNED_INT, last);
+    }
+  };
   // A buffer as rows of DATA_WIDTH texels
   const data = (what: string, buffer: ArrayBuffer | Float32Array): WebGLTexture => {
     const words = wordsOf(buffer);
@@ -146,8 +159,13 @@ export function uploadScene(gl: WebGL2RenderingContext, scene: PreparedScene, sh
       pixels: made(gl),
       shrink,
       bytes: 0,
-      update(moved, nodes, tables) {
+      update(moved, nodes, tables, posed = []) {
         fill(held.nodes, wordsOf(moved.nodes), Math.ceil(nodes / (row * 4)));
+        for (const part of posed) {
+          refill(held.nodes, wordsOf(moved.nodes), ...part.nodes);
+          refill(held.triangles, wordsOf(moved.triangles), ...part.triangles);
+          refill(held.attributes, wordsOf(moved.attributes), ...part.attributes);
+        }
         if (tables === 'all') {
           gl.deleteTexture(held.tables);
           textures.splice(textures.indexOf(held.tables), 1);

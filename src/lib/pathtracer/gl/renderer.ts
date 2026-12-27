@@ -6,6 +6,8 @@
 // neighbours in step, and a draw that takes each path from the camera to its end makes them wait for the longest.
 // A context can be lost at any time (a phone takes it back when memory is short or the page is hidden): what is on
 // the device is then made again from the prepared scene, and the picture starts over.
+import { NODE_WORDS } from '../bvh.ts';
+import { ATTRIBUTE_WORDS, TRIANGLE_WORDS } from '../layout.ts';
 import type { PlacedScene, PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera } from '../scene.ts';
 import { shrinkFor, TooLarge, uploadScene, type GlScene } from './scene.ts';
@@ -477,8 +479,8 @@ export class GlRenderer {
    * The scene made the one whose things have moved, whose lights or materials have changed (prepare.ts placeScene,
    * with the scene's own tables as what is kept: { bytes: scene.tables.byteLength, head: scene.head }). The scene's
    * buffers are written over, so it is what a lost context is made again from; on the device only the tree over the
-   * instances and the tables' head are sent again, or all the tables where they are others. A picture begun is of
-   * the scene as it was: begin another.
+   * instances and the tables' head are sent again, or all the tables where they are others, and the rows of the
+   * meshes posed otherwise (placed.posed). A picture begun is of the scene as it was: begin another.
    */
   moved(scene: PreparedScene, placed: PlacedScene): void {
     new Uint8Array(scene.nodes).set(new Uint8Array(placed.nodes));
@@ -491,8 +493,16 @@ export class GlRenderer {
     scene.tried = placed.tried;
     if (placed.solids) scene.solids = placed.solids;
     else delete scene.solids;
+    const posed = (placed.posed ?? []).map((part) => {
+      const [node, triangle, attribute] = [part.node * NODE_WORDS, part.triangle * TRIANGLE_WORDS, part.triangle * ATTRIBUTE_WORDS];
+      new Uint32Array(scene.nodes).set(part.nodes, node);
+      scene.triangles.set(part.triangles, triangle);
+      scene.attributes.set(part.attributes, attribute);
+      const range = (from: number, length: number): [number, number] => [from, from + length];
+      return { nodes: range(node, part.nodes.length), triangles: range(triangle, part.triangles.length), attributes: range(attribute, part.attributes.length) };
+    });
     this.changed = true;
-    if (!this.lost && this.held.scene?.of === scene) this.held.scene.on.update(scene, placed.nodes.byteLength, head ? placed.head : 'all');
+    if (!this.lost && this.held.scene?.of === scene) this.held.scene.on.update(scene, placed.nodes.byteLength, head ? placed.head : 'all', posed);
   }
 
   /** The scene and the camera, as the shaders that send rays read them */

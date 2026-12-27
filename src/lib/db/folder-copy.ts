@@ -1,11 +1,11 @@
 // A copy of the app's data in the folder the user picked for the files (Settings → Files), or backs them up to
 // (folder-backup.ts), so that everything comes back when the browser deletes the site's data: every table but the
-// models' list (fetched again) and the fetch log (a log of what went out, not data to bring back), with the files'
-// contents but the thumbnails (drawn again), as the database stores the rows. Never an API key: the key vault keeps
-// those.
+// models' list (fetched again), Python (installed again) and the fetch log (a log of what went out, not data to bring
+// back), with the files' contents but the thumbnails (drawn again), as the database stores the rows. Never an API key:
+// the key vault keeps those.
 // The rows are grouped into files, so that a change writes only its group again: a conversation with its messages, a
 // skill with its files, a content kept in the database, a file's versions, a content a version keeps, a month of the
-// usage log, the files' records, the files in the trash, the settings.
+// usage log, the files' records, the files in the trash, the tasks, the settings.
 // One database writes it: app.json names it, and another one stops writing there once it finds itself not named.
 import { BACKUP_SETTING, FOLDER_SETTING } from './file-store';
 import { pack, unpack } from './row-json';
@@ -22,7 +22,7 @@ const VERSION = 2;
 /** The setting naming this database as the copy's writer; of this browser only (`here:`), so neither copied nor backed up */
 const WRITER_SETTING = 'here:copyWriter';
 
-const TABLES = ['conversations', 'messages', 'skills', 'skillFiles', 'settings', 'nodes', 'fileData', 'versions', 'versionData', 'trash', 'usage'] as const;
+const TABLES = ['conversations', 'messages', 'skills', 'skillFiles', 'settings', 'nodes', 'fileData', 'versions', 'versionData', 'trash', 'usage', 'tasks'] as const;
 type CopyTable = (typeof TABLES)[number];
 /** A row as the database stores it: put back as it is, so only its key is checked */
 type StoredRow = Record<string, unknown>;
@@ -55,7 +55,8 @@ export function groupOf(table: string, row: object): string | null {
     case 'nodes':
       return 'files';
     case 'trash':
-      return 'trash';
+    case 'tasks':
+      return table;
     case 'fileData':
       return field('id').endsWith(':thumb') ? null : `contents/${field('id')}`;
     case 'versions':
@@ -85,6 +86,8 @@ async function rowsOf(group: string): Promise<Record<string, object[]>> {
       return { nodes: await d.nodes.toArray() };
     case 'trash':
       return { trash: await d.trash.toArray() };
+    case 'tasks':
+      return { tasks: await d.tasks.toArray() };
     case 'contents':
       return { fileData: one(await d.fileData.get(id)) };
     case 'versions':
@@ -106,7 +109,7 @@ async function rowsOf(group: string): Promise<Record<string, object[]>> {
 /** Every group the database holds now */
 async function allGroups(): Promise<Set<string>> {
   const d = db();
-  const out = new Set(['settings', 'files', 'trash']);
+  const out = new Set(['settings', 'files', 'trash', 'tasks']);
   for (const id of await d.conversations.toCollection().primaryKeys()) out.add(`conversations/${id}`);
   for (const id of await d.messages.orderBy('conversationId').uniqueKeys()) out.add(`conversations/${id}`);
   for (const id of await d.skills.toCollection().primaryKeys()) out.add(`skills/${id}`);

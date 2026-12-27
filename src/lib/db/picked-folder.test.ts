@@ -6,10 +6,10 @@
 // too large to open that another program put in the folder stays there, named, and stops nothing.
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db, type Conversation, type MessageRecord, type SettingRecord } from './schema';
+import { db, type Conversation, type MessageRecord, type SettingRecord, type TaskRecord } from './schema';
 import { forgetsFolderLeave, pickedDisk } from './picked-folder';
 import { StaleWrite } from './folder-store';
-import { readCopy, readCopyInfo, restoreCopy, writeCopy } from './folder-copy';
+import { groupOf, readCopy, readCopyInfo, restoreCopy, writeCopy } from './folder-copy';
 import { onTableWrite } from './changes';
 import { MAX_FILE_BYTES } from '../paths';
 import { unzip } from '../zip';
@@ -366,6 +366,21 @@ describe('the copy of the data in the folder', () => {
     expect(await db().settings.get('here:filesFolder')).toBeDefined();
   });
 
+  it('holds every table but those that are fetched again or only of this browser', () => {
+    const row = { id: 'x', key: 'x', at: 1, conversationId: 'c', skillId: 's', fileId: 'f' };
+    expect(db().tables.map((t) => t.name).filter((name) => groupOf(name, row) === null).sort()).toEqual(['fetchLog', 'models', 'python']);
+  });
+
+  it('brings a task that was going on back, and none of those there were', async () => {
+    const root = new FakeDir('notes');
+    const task = (id: string): TaskRecord => ({ id, kind: 'video', conversationId: 'c1', createdAt: 1, fileId: `${id}-file` });
+    await db().tasks.put(task('paid'));
+    await writeCopy(asHandle(root), 'all');
+    await db().tasks.clear();
+    await db().tasks.put(task('later'));
+    await restoreCopy(asHandle(root), (await readCopy(asHandle(root)))!, 'files');
+    expect(await db().tasks.toArray()).toEqual([task('paid')]);
+  });
 });
 
 describe('backing up to a folder, where the browser forgets its leave', () => {

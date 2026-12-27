@@ -1,6 +1,6 @@
 // UV unwrap, our own: the selected faces, cut along their seams, each piece rolled out flat with its angles kept as well
-// as they can be (a least-squares conformal map), at the mesh's own scale, and packed. A piece that does
-// not lie flat, as one without a border, is cut into patches as smart_project cuts them.
+// as they can be (a least-squares conformal map), at the mesh's own scale, and packed. A piece that does not lie flat, as
+// one without a border, is cut into patches as smart_project cuts them.
 import { isSeam } from './attributes';
 import { at, cross, dot, length, normalize, sub, type Vec3 } from './math';
 import { edgeKey, type MeshData } from './mesh';

@@ -1,7 +1,10 @@
 // Animations as Blender's glTF exporter writes them: every frame of an action, or of the scene, read from the objects
 import type { Json } from './gltfread';
-import { animator, curvesOf, everyCurve, frameRange, keepValues, partsOf } from './animation';
+import { animator, curvesOf, everyCurve, keepValues, moves } from './animation';
+import { partsOf } from './held';
+import { driversOf } from './drivers';
 import { atRest, poseOf, type Bone } from './bones';
+import { frameRange } from './fcurve';
 import type { Quat, Vec3 } from './math';
 import { slotOfStrip, stripEnd, tracksOf as nlaTracks } from './nla';
 import type { Placed } from './placed';
@@ -86,17 +89,19 @@ export function animationsJson(blend: Blend, opt: AnimationOptions, objects: Obj
   const inScene = opt.mode === 'SCENE';
   const clipCurves = opt.mode === 'ACTIONS' || opt.mode === 'ACTIVE_ACTIONS' ? curvesOf : everyCurve;
   const tracksOf = (o: Obj): Track[] => {
-    const parts = clipCurves(o).filter((c) => c.keys.length).map((curve) => ({ curve, ...partsOf(curve.path) }));
+    const parts = clipCurves(o).filter(moves).map((curve) => ({ curve, ...partsOf(curve.path) }));
     const track = (curves: FCurve[], bone?: Bone): Track => {
       const of = bone ? poseOf(o.pose, bone.id) : o;
-      return { node: out.node(o, bone), read: () => ({ ...out.trs(o, bone) }), drives: (c) => drives(of, partsOf(c.path).prop), curves, whole: bone !== undefined, led: bone === undefined && o.constraints.some((c) => c.bone === undefined) };
+      return { node: out.node(o, bone), read: () => ({ ...out.trs(o, bone) }), drives: (c) => drives(of, partsOf(c.path).prop), curves, whole: bone !== undefined, led: bone === undefined && (o.constraints.some((c) => c.bone === undefined) || driversOf(o).length > 0) };
     };
     const own = parts.flatMap((p) => (p.bone === undefined ? [p.curve] : []));
-    return [...((inScene || own.length) && out.moves(o) ? [track(own)] : []), ...out.joints(o).map((b) => track(parts.flatMap((p) => (p.bone === b.name ? [p.curve] : [])), b))];
+    return [...((inScene || own.length) && out.moves(o) ? [track(own)] : []), ...out.joints(o).map((b) => track(parts.flatMap((p) => (p.bone === b.name ? [p.curve] : [])), b)), ...objects.flatMap((x) => (rigOf(x) === o ? weightsOf(x, []) : []))];
   };
-  const weightsOf = (o: Obj): Track[] => {
+  // Shape keys that drivers move are in the animations of the armature their object hangs on, as in Blender
+  const rigOf = (o: Obj): Obj | null => (o.parent?.data instanceof Armature && o.data instanceof Mesh && driversOf(o.data).length && objects.includes(o.parent) ? o.parent : null);
+  const weightsOf = (o: Obj, curves = o.data instanceof Mesh ? clipCurves(o.data) : []): Track[] => {
     const read = opt.morph ? out.weights(o) : undefined;
-    return read ? [{ node: out.node(o), read: () => ({ weights: read() }), drives: () => 'weights', curves: o.data instanceof Mesh ? clipCurves(o.data) : [], whole: true, led: false }] : [];
+    return read ? [{ node: out.node(o), read: () => ({ weights: read() }), drives: () => 'weights', curves, whole: true, led: false }] : [];
   };
   const cut = (all: Track[], first: number, last: number, name: string): Run[] => {
     const start = Math.max(first, opt.sceneRange || inScene ? frameStart : -Infinity, inScene || opt.negative === 'CROP' ? 0 : -Infinity);
@@ -105,7 +110,7 @@ export function animationsJson(blend: Blend, opt: AnimationOptions, objects: Obj
   };
   /** Reads the frames of these, which run at once */
   const frames = <T extends Run>(runs: T[]) => {
-    const go = animator(blend.animated);
+    const go = animator(blend);
     // The steps count from the first frame of all
     const first = Math.min(...runs.map((r) => r.start));
     const last = Math.max(...runs.map((r) => r.end));
@@ -119,7 +124,7 @@ export function animationsJson(blend: Blend, opt: AnimationOptions, objects: Obj
     return runs.flatMap((r) => r.tracks.map((t) => ({ ...r, ...t, samples: samples.get(t) ?? [] })));
   };
   const runOf = (o: Obj): Run[] => {
-    if (inScene) return cut([...tracksOf(o), ...weightsOf(o)], -Infinity, Infinity, opt.split ? o.name : blend.scene.name);
+    if (inScene) return cut([...tracksOf(o), ...(rigOf(o) && o.parentType !== 'BONE' ? [] : weightsOf(o))], -Infinity, Infinity, opt.split ? o.name : blend.scene.name);
     return [...clipOf(o, () => tracksOf(o)), ...(o.data instanceof Mesh ? clipOf(o.data, () => weightsOf(o)) : [])];
   };
   const clipOf = (o: Animated, tracks: () => Track[]): Run[] => {
@@ -151,9 +156,9 @@ export function animationsJson(blend: Blend, opt: AnimationOptions, objects: Obj
   }
   // A scene with one armature has an animation for each action made for it, whether a track has it or not
   const [rig, second] = objects.filter((o) => o.data instanceof Armature);
-  if (opt.mode === 'ACTIONS' && rig && !second) {
+  if (opt.mode === 'ACTIONS' && rig?.animation && !second) {
     for (const action of blend.actions) {
-      const slot = action === rig.animation?.action ? undefined : action.slots.find((s) => s.name === rig.name && s.curves?.some((c) => partsOf(c.path).bone !== undefined));
+      const slot = action === rig.animation.action ? undefined : action.slots.find((s) => s.name === rig.name && s.curves?.some((c) => partsOf(c.path).bone !== undefined));
       if (slot) later(action, rig, { action, slot: slot.handle });
     }
   }

@@ -66,7 +66,38 @@ class KDTree:
                     stack.append((far, side * side))
         return [(Vector(p), -i, math.sqrt(-d)) for d, i, p in sorted(best, reverse=True)]
 
+    def _nearest(self, co):
+        """_near for one point of all, the most asked: without a heap"""
+        if not self._ready:
+            raise RuntimeError("KDTree must be balanced before calling find()")
+        co = x, y, z = tuple(Vector(co).to_3d())
+        best, reach = None, math.inf
+        stack = [(self._root, 0.0)]
+        pop, push = stack.pop, stack.append
+        while stack:
+            node, gap = pop()
+            if gap >= reach:
+                continue
+            while node is not None:
+                px, py, pz, _, axis, low, high = node
+                dx, dy, dz = px - x, py - y, pz - z
+                d = dx * dx + dy * dy + dz * dz
+                if d < reach:
+                    best, reach = node, d
+                side = co[axis] - node[axis]
+                if side < 0:
+                    node, far = low, high
+                else:
+                    node, far = high, low
+                if far is not None:
+                    gap = side * side
+                    if gap < reach:
+                        push((far, gap))
+        return (Vector(best[:3]), best[3], math.sqrt(reach)) if best else (None, None, None)
+
     def find(self, co, *, filter=None):
+        if filter is None:
+            return self._nearest(co)
         found = self._near(co, 1, math.inf, filter)
         return found[0] if found else (None, None, None)
 

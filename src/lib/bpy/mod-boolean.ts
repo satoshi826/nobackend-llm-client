@@ -4,7 +4,7 @@
 // material, shading and UVs (interpolated where the face was cut)
 import { UvLayer } from './columns';
 import { angle, at, cross, dot, f32, length, normalize, sub, type Vec3 } from './math';
-import { edgeKey, MeshData } from './mesh';
+import { edgeKey, MeshData, type EdgeMark } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { evalNotes } from './eval-notes';
 import { facingOut } from './solid-parts';
@@ -53,8 +53,6 @@ interface Source {
 }
 
 export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): MeshData {
-  const L = lib;
-  if (!L) throw unsupported('The Boolean modifier here', 'Manifold did not load: build the shape without a Boolean.');
   const operands: MeshData[] = [];
   const target = s.get('operand_type') === 'COLLECTION' ? s.get('collection') : s.get('object');
   if (s.get('operand_type') === 'COLLECTION') {
@@ -66,11 +64,26 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): M
     const m = ctx.meshOf(target);
     if (m) operands.push(m);
   }
+  return combined(me, operands, { operation: s.str('operation'), transfer: s.str('material_mode') === 'TRANSFER', simple: s.str('solver') === 'MANIFOLD', slots: ctx.slotsOf(me) }, o ? ` on ${o.name}` : '');
+}
+
+/** How meshes are combined. simple: vertices the meshes had go too where nothing bends at them. slots: the first mesh's materials */
+export interface Combination {
+  operation: string;
+  transfer: boolean;
+  simple: boolean;
+  slots: (Material | null)[];
+}
+
+/** who: what a warning says after "the Boolean" */
+export function combined(me: MeshData, operands: MeshData[], how: Combination, who = ''): MeshData {
+  const L = lib;
+  if (!L) throw unsupported('The Boolean modifier here', 'Manifold did not load: build the shape without a Boolean.');
   if (!operands.length) return me;
   const sources: Source[] = [];
   let base = 0;
   let inward = false;
-  const op = s.str('operation');
+  const op = how.operation;
   const solid = (m: MeshData, cutter: boolean): Solid[] => {
     sources.push({ me: m, base, materials: new Map() });
     const tris: number[] = [];
@@ -102,7 +115,6 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): M
   const [a] = solid(me, false);
   const others = operands.flatMap((m) => solid(m, op === 'DIFFERENCE'));
   // Not Blender's: a Boolean that leaves nothing or cuts nothing is most likely a cutter in the wrong place
-  const who = o ? ` on ${o.name}` : '';
   if (inward) evalNotes.add(`Warning: the Boolean${who} does not cut where the cutter's faces point inward. bmesh.ops.recalc_face_normals or reverse_faces turns them.`);
   const [first, ...rest] = others;
   if (!a) return me;
@@ -110,8 +122,8 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): M
   const r = !b ? a : op === 'UNION' ? a.add(b) : op === 'INTERSECT' ? a.intersect(b) : a.subtract(b);
   if (r.isEmpty()) evalNotes.add(`Warning: the Boolean${who} leaves nothing.`);
   else if (!inward && op === 'DIFFERENCE' && Math.abs(a.volume() - r.volume()) <= 1e-6 * Math.max(a.volume(), 1e-12)) evalNotes.add(`Warning: the Boolean${who} cuts nothing: the cutter does not reach the mesh.`);
-  const slots = joinSlots(sources, ctx.slotsOf(me), s.str('material_mode') === 'TRANSFER');
-  const out = fromManifold(r.getMesh(), sources, me, s.str('solver') === 'MANIFOLD');
+  const slots = joinSlots(sources, how.slots, how.transfer);
+  const out = fromManifold(r.getMesh(), sources, me, how.simple);
   out.slots = slots;
   for (const x of new Set([a, b, r, ...others])) x?.delete();
   return out;
@@ -165,6 +177,7 @@ function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData, simple
   // The mesh's own UV maps, then those only the others have
   out.uvLayers = [...new Set([self, ...sources.map((x) => x.me)].flatMap((x) => x.uvLayers.map((l) => l.name)))].map((name) => new UvLayer(name));
   out.activeUv = self.activeUv;
+  out.renderUv = self.renderUv;
   // The triangles of each source face, in the order they come
   const groups = new Map<number, number[]>();
   for (let t = 0; t < m.numTri; t++) {
@@ -200,11 +213,19 @@ function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData, simple
   const order = [...used.filter((v) => ownOf[v] !== undefined).sort((a, b) => (ownOf[a] ?? 0) - (ownOf[b] ?? 0)), ...used.filter((v) => ownOf[v] === undefined)];
   const kept = new Map(order.map((v, i) => [v, i]));
   out.co = order.flatMap((v) => out.vert(v));
+  const marks = new Map<number, EdgeMark>();
+  const marksOf = new Map(sources.map((x) => [x, x.me.edgeMarks()]));
   for (const { src, f, faces } of parts) {
+    const markAt = marksOn(src.me, f, marksOf.get(src));
     const uvAt = uvsOf(src.me, triangulate(src.me, f));
     const material = src.me.materialIndex[f] ?? 0;
     for (const face of faces) {
       const vs = face.map((v) => kept.get(v) ?? 0);
+      if (markAt) vs.forEach((v, i) => {
+        const w = at(vs, (i + 1) % vs.length);
+        const mark = markAt(out.vert(v), out.vert(w));
+        if (mark) marks.set(edgeKey(v, w), mark);
+      });
       out.addFace(vs, src.me.sharpFace[f], src.materials.get(material) ?? material);
       out.uvLayers.forEach((l) => {
         const sl = src.me.uvLayers.find((x) => x.name === l.name);
@@ -213,7 +234,27 @@ function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData, simple
     }
   }
   out.calcEdges();
+  out.markEdges(marks);
   return out;
+}
+
+/** What a source face's edge says that a piece from one point to another is part of; nothing for a face without marked edges */
+function marksOn(me: MeshData, f: number, marks?: Map<number, EdgeMark>): ((p: Vec3, q: Vec3) => EdgeMark | undefined) | undefined {
+  if (!marks?.size) return undefined;
+  const vs = me.faceVerts(f);
+  const sides = vs.flatMap((v, i) => {
+    const w = at(vs, (i + 1) % vs.length);
+    const mark = marks.get(edgeKey(v, w));
+    const [a, along] = [me.vert(v), sub(me.vert(w), me.vert(v))];
+    // Shares of the edge's length: how far along it a point is, and how far from it
+    const [size, near] = [dot(along, along) || 1, 1e-5];
+    const on = (p: Vec3) => {
+      const [d, t] = [sub(p, a), dot(sub(p, a), along) / size];
+      return t > -near && t < 1 + near && length(cross(d, along)) / size < near;
+    };
+    return mark ? [{ mark, on }] : [];
+  });
+  return sides.length ? (p, q) => sides.find(({ on }) => on(p) && on(q))?.mark : undefined;
 }
 
 /**

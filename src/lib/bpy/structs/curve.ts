@@ -6,7 +6,10 @@ import { calcHandles } from '../spline';
 import { checkText } from '../text';
 import { ASSIGN, bool, enumOf, int, num, pointer, str, vec4 } from '../values';
 import { materials } from './material';
-import { choice, datablock, fixed, flag, float, integer, itemOf, ofItem, onlyAs, places, vector, type List, type Place, type Prop, type Struct } from './struct';
+import { choice, fixed, flag, float, integer, itemOf, ofItem, onlyAs, places, vector, movable, type List, type Place, type Prop, type Struct } from './struct';
+
+/** The last frame Blender counts to */
+const MAXFRAME = 1048574;
 
 /** What a reference to a part of a curve names */
 const spline = (o: Curve, p: Place): Spline | undefined => o.splines[p.i];
@@ -21,6 +24,13 @@ const ofText = (prop: Prop<TextCurve>): Prop<Curve> => {
   };
   return { get: (o, p) => prop.get(text(o, p.name), p), set: (o, v, p) => prop.set?.(text(o, p.name), v, p) };
 };
+const selected = (part: 0 | 1 | 2): Prop<Curve> => ({
+  get: (o, p) => bezierPoint(o, p)?.selected?.[part] ?? false,
+  set: (o, v, p) => {
+    const b = bezierPoint(o, p);
+    if (b) (b.selected ??= [false, false, false])[part] = bool(v, p.what, p.float);
+  }
+});
 /** A handle: worked out from the points while it is automatic */
 const handle = (key: 'handleLeft' | 'handleRight'): Prop<Curve> => {
   const prop = ofItem(bezierPoint, vector(key));
@@ -68,7 +78,7 @@ const curveObject = (key: 'bevelObject' | 'taperObject'): Prop<Curve> => ({
 });
 
 export const curveStructs = {
-  Curve: datablock<Curve>((b, name, o) => b.newCurve(name, o instanceof TextCurve ? 'FONT' : 'CURVE'), {
+  Curve: movable<Curve>((b, name, o) => b.newCurve(name, o instanceof TextCurve ? 'FONT' : 'CURVE'), {
     type: (o) => (o instanceof TextCurve ? 'TextCurve' : 'Curve'),
     props: {
       dimensions: choice('dimensions', ['2D', '3D']),
@@ -92,7 +102,18 @@ export const curveStructs = {
           o.fillBack = m === 'BACK' || m === 'BOTH' || m === 'HALF';
         }
       },
-      twist_mode: onlyAs('twist_mode', 'MINIMUM', "Leave twist_mode at 'MINIMUM'."),
+      use_path: { get: (o) => o.usePath, set: (o, v, p) => (o.usePath = bool(v, p.what)) },
+      use_path_follow: { get: (o) => o.usePathFollow, set: (o, v, p) => (o.usePathFollow = bool(v, p.what)) },
+      path_duration: { get: (o) => o.pathDuration, set: (o, v, p) => (o.pathDuration = Math.max(1, Math.min(MAXFRAME, int(v, p.what, p.float)))) },
+      eval_time: { get: (o) => o.evalTime, set: (o, v, p) => (o.evalTime = f32(num(v, p.what))) },
+      twist_mode: {
+        get: (o) => o.twistMode,
+        set: (o, v) => {
+          const m = enumOf(v, ['Z_UP', 'MINIMUM', 'TANGENT'], ASSIGN);
+          if (m === 'TANGENT') throw unsupported("twist_mode = 'TANGENT'", "Use 'MINIMUM' or 'Z_UP', and turn the points with their tilt.");
+          o.twistMode = m;
+        }
+      },
       bevel_mode: {
         get: (o) => o.bevelMode,
         set: (o, v) => {
@@ -102,8 +123,13 @@ export const curveStructs = {
         }
       },
       offset: float('offset'),
-      twist_smooth: onlyAs('twist_smooth', 0, 'Leave twist_smooth at 0.'),
-      use_radius: fixed(true, bool),
+      twist_smooth: {
+        get: (o) => o.twistSmooth,
+        set: (_o, v, p) => {
+          if (num(v, p.what) !== 0) throw unsupported('A twist_smooth other than 0', 'Leave it 0.');
+        }
+      },
+      use_radius: { get: (o) => o.useRadius, set: (o, v, p) => (o.useRadius = bool(v, p.what)) },
       bevel_object: curveObject('bevelObject'),
       taper_object: curveObject('taperObject'),
       taper_radius_mode: choice('taperRadiusMode', ['OVERRIDE', 'MULTIPLY', 'ADD']),
@@ -120,6 +146,8 @@ export const curveStructs = {
           o.body = body;
         }
       }),
+      use_stretch: { get: (o) => o.useStretch, set: (o, v, p) => (o.useStretch = bool(v, p.what)) },
+      use_deform_bounds: { get: (o) => o.useDeformBounds, set: (o, v, p) => (o.useDeformBounds = bool(v, p.what)) },
       size: ofText(float('size', 1e-4, 10000)),
       align_x: ofText(choice('alignX', ALIGN_X)),
       align_y: ofText(choice('alignY', ALIGN_Y)),
@@ -191,7 +219,9 @@ export const curveStructs = {
       handle_right_type: ofItem(bezierPoint, choice('handleRightType', HANDLES)),
       radius: ofItem(bezierPoint, float('radius')),
       tilt: ofItem(bezierPoint, float('tilt')),
-      select_control_point: fixed(false, bool)
+      select_left_handle: selected(0),
+      select_control_point: selected(1),
+      select_right_handle: selected(2)
     }
   } satisfies Struct<Curve>,
 

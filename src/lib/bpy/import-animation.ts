@@ -1,6 +1,8 @@
 // The animations of a glTF as Blender's importer makes them: an action for each, with a slot for each object, armature
 // and mesh it moves. Each has a muted NLA track for every one, and runs those of the first
-import { animator, bagOf, bonePath, newSlot, settle, shapePath } from './animation';
+import { animator, bagOf, lettersOf, newSlot } from './animation';
+import { bonePath, shapePath } from './held';
+import { settle } from './fcurve';
 import { arr, numOr, obj, type GltfFile, type Json } from './gltfread';
 import { at, decompose, f32, matToQuat, mul, mulQuat, scaling, transformPoint, type Mat4, type Quat, type Vec3 } from './math';
 import { newStrip, newTrack } from './nla';
@@ -28,12 +30,12 @@ export function importAnimations(blend: Blend, file: GltfFile, placed: Map<numbe
     const action = blend.newAction(typeof json.name === 'string' ? json.name : `Anim_${nth}`);
     const samplers = arr(json.samplers).map(obj);
     const key = (o: Animated, name: string, path: string, index: number, times: ArrayLike<number>, kind: Interpolation, value: (key: number) => number) => {
-      const slot = moved.get(o) ?? newSlot(action, name, o instanceof Mesh);
+      const slot = moved.get(o) ?? newSlot(action, name, lettersOf(o));
       moved.set(o, slot);
       const curves = bagOf(action, slot);
       // The first of two channels for the same is the one
       if (curves.some((c) => c.path === path && c.index === index)) return;
-      const curve = { path, index, keys: Array.from(times, (t, k) => ({ frame: f32(t * fps), value: f32(value(k)), interpolation: kind, ...(kind === 'BEZIER' && { free: true }) })) };
+      const curve = { path, index, keys: Array.from(times, (t, k) => ({ frame: f32(t * fps), value: f32(value(k)), interpolation: kind, ...(kind === 'BEZIER' && { left: 'AUTO' as const, right: 'AUTO' as const }) })) };
       settle(curve);
       curves.push(curve);
     };
@@ -72,7 +74,7 @@ export function importAnimations(blend: Blend, file: GltfFile, placed: Map<numbe
       o.animation.tracks?.unshift(...o.animation.tracks.splice(-1));
     }
   });
-  animator(blend.animated)(blend.scene.frameCurrent + blend.scene.subframe);
+  animator(blend)(blend.scene.frameCurrent + blend.scene.subframe);
 }
 
 /** The values of a channel as those of the object or the bone */

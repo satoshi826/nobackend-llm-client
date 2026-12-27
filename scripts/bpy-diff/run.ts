@@ -1,32 +1,58 @@
 // Runs a bpy script in this bpy (Pyodide in Node) and in real Blender, each giving the glTF files it wrote
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
+import { zstdDecompressSync } from 'node:zlib';
 import { loadPyodide, type PyodideAPI } from 'pyodide';
 import type { PyProxy } from 'pyodide/ffi';
 
 const isPyProxy = (v: unknown): v is PyProxy & { set(k: string, v: unknown): void } => typeof v === 'object' && v !== null && 'destroy' in v;
 import Manifold from 'manifold-3d';
+import { encodeJpeg } from '../../sandbox/jpeg';
 import { fieldsOf } from '../../src/lib/parse';
+import { openBlend, saveBlend } from '../../src/lib/bpy/blend/index';
+import type { Blend } from '../../src/lib/bpy/scene';
 import inter from '../../src/lib/sandbox/bpy-letters.json?raw';
+import { faults } from './blend-check';
 import { BPY_PATH, installBpy, isManifoldLib, type BpyParts, type ManifoldLib } from '../../src/lib/bpy/index';
 
 /** manifold-3d's module, set up */
-async function loadManifold(): Promise<ManifoldLib> {
+export async function loadManifold(): Promise<ManifoldLib> {
   const m = await Manifold();
   m.setup();
   if (!isManifoldLib(m)) throw new Error('manifold-3d did not set up');
   return m;
 }
 
+/** Saves a .blend file, and fails where there is a fault in it that was not in the file it came from: Blender may crash on one */
+const saveChecked: typeof saveBlend = (blend, o) => {
+  const saved = saveBlend(blend, o);
+  const raw = o.compress ? new Uint8Array(zstdDecompressSync(saved.bytes)) : saved.bytes;
+  const had = o.origin ? faults(o.origin.bytes, o.origin.bytes, new Set()) : [];
+  const wrong = faults(raw, o.origin?.bytes ?? raw, new Set()).filter((f) => !had.includes(f));
+  if (wrong.length) throw new Error(`Faults in the .blend file: ${wrong.join('; ')}`);
+  return saved;
+};
+
 /** What the app gives bpy (src/lib/sandbox/python.ts) */
 export async function loadParts(): Promise<BpyParts> {
-  return { manifold: await loadManifold(), font: inter };
+  return { manifold: await loadManifold(), font: inter, jpeg: encodeJpeg, blend: { openBlend, saveBlend: saveChecked } };
 }
 
 export const BLENDER = process.env.BLENDER ?? join(homedir(), 'Applications/Blender-5.3.0.app/Contents/MacOS/Blender');
+
+const DIR = process.env.BPY_DIFF_DIR ?? join(import.meta.dirname, 'cases');
+const ONLY = process.env.BPY_DIFF_ONLY ?? '';
+/** The scripts of BPY_DIFF_DIR by their names (`01.py`), and whether BPY_DIFF_ONLY, a part of a name, asks for each */
+export function scripts(dir = DIR, prefix = ''): { name: string; file: string; asked: boolean }[] {
+  const files = readdirSync(dir, { withFileTypes: true, recursive: true }).filter((f) => f.isFile() && /^\d+\.py$/.test(f.name));
+  return files.map((f) => join(f.parentPath, f.name)).sort().map((file) => {
+    const name = prefix + relative(dir, file);
+    return { name, file, asked: name.includes(ONLY) };
+  });
+}
 
 let py: PyodideAPI | undefined;
 let parts: BpyParts | undefined;
@@ -37,9 +63,13 @@ export interface Run {
   error?: string;
   out: string;
 }
+/** What a script left in this bpy, besides */
+export interface OurRun extends Run {
+  blend: Blend;
+}
 
 /** Runs a script in this bpy: a fresh session and fresh modules each time */
-export async function runOurs(script: string): Promise<Run> {
+export async function runOurs(script: string): Promise<OurRun> {
   // numpy, for the scripts that import it: kept here once downloaded
   py ??= await loadPyodide({ packageCacheDir: resolve('tmp/pyodide-packages') });
   parts ??= await loadParts();
@@ -47,10 +77,10 @@ export async function runOurs(script: string): Promise<Run> {
   let out = '';
   p.setStdout({ batched: (s) => (out += `${s}\n`) });
   p.setStderr({ batched: (s) => (out += `${s}\n`) });
-  installBpy(p, parts);
+  const session = installBpy(p, parts);
   p.runPython(`
 import sys, shutil, os
-for m in [m for m in sys.modules if m.split('.')[0] in ('bpy', 'bmesh', 'mathutils', 'bpy_extras', '_bpy_rt', '_bpy_elements', '_bpy_idprop', '_bpy_core')]:
+for m in [m for m in sys.modules if m.split('.')[0] in ('bpy', 'bmesh', 'mathutils', 'bpy_extras', '_bpy_rt', '_bpy_elements', '_bpy_idprop', '_bpy_pack', '_bpy_core')]:
     del sys.modules[m]
 if '${BPY_PATH}' not in sys.path:
     sys.path.insert(0, '${BPY_PATH}')
@@ -85,7 +115,7 @@ for f in _glb_files():
     const bytes: unknown = typeof read === 'function' ? Reflect.apply(read, fs, [path]) : undefined;
     if (typeof path === 'string' && bytes instanceof Uint8Array) files.set(path, bytes);
   }
-  return { files, error, out };
+  return { files, error, out, blend: session.blend };
 }
 
 /** The .glb/.gltf paths a script names: where both runs are looked for */
@@ -95,13 +125,21 @@ export function written(script: string): string[] {
 
 /** What a survey's script may do in Blender: no network, and files written only to the temporary folders */
 const SANDBOX = '(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/dev"))';
+
+/** Runs a Python file in real Blender, headless, with nothing rendered */
+export function startBlender(file: string, args: string[] = [], env: Record<string, string> = {}) {
+  const all = ['-b', '--factory-startup', '--python-exit-code', '1', '--python', file, ...(args.length ? ['--', ...args] : [])];
+  const [cmd, given] = process.platform === 'darwin' ? ['/usr/bin/sandbox-exec', ['-p', SANDBOX, BLENDER, ...all]] : [BLENDER, all];
+  return spawnSync(cmd, given, { encoding: 'utf8', timeout: 600_000, maxBuffer: 2 ** 28, env: { ...process.env, ...env } });
+}
+
 const CACHE = 'tmp/bpy-diff/blender';
 const INTER = resolve('scripts/bpy-diff/inter.otf');
 
 /**
- * Runs a script in real Blender, headless, with nothing rendered; looks for the files at paths. Blender's side does
- * not change between runs, so what it gave is kept (BPY_DIFF_FRESH=1 runs it again). INTER names the font whose letters
- * this bpy has, for the scripts with text to load
+ * Runs a script in real Blender; looks for the files at paths. Blender's side does not change between runs, so what it
+ * gave is kept (BPY_DIFF_FRESH=1 runs it again). INTER names the font whose letters this bpy has, for the scripts with
+ * text to load
  */
 export function runBlender(paths: string[], file: string): Run {
   const script = readFileSync(file, 'utf8');
@@ -113,9 +151,7 @@ export function runBlender(paths: string[], file: string): Run {
     return { files: new Map(Object.entries(fieldsOf(files)).map(([p, b]) => [p, new Uint8Array(Buffer.from(String(b), 'base64'))])), error: typeof error === 'string' ? error : undefined, out: String(out) };
   }
   for (const p of paths) rmSync(p, { force: true });
-  const args = ['-b', '--factory-startup', '--python-exit-code', '1', '--python', file];
-  const [cmd, all] = process.platform === 'darwin' ? ['/usr/bin/sandbox-exec', ['-p', SANDBOX, BLENDER, ...args]] : [BLENDER, args];
-  const r = spawnSync(cmd, all, { encoding: 'utf8', timeout: 600_000, env: { ...process.env, INTER } });
+  const r = startBlender(file, [], { INTER });
   const files = new Map<string, Uint8Array>();
   for (const p of paths) if (existsSync(p)) files.set(p, readFileSync(p));
   const err = r.status === 0 ? undefined : (r.stderr + r.stdout).split('\n').filter((l) => /^\w+(Error|Exception): /.test(l)).slice(-1)[0] ?? `exit ${r.status}`;

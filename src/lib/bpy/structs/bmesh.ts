@@ -1,16 +1,17 @@
 // The bmesh module's mesh, for editing
 import { BMEdge, BMesh, BMFace, BMVert, cornerSides, cornerTurn, edgeWeightedCenter, faceArea, faceCenter, SELECT_MODES, shellFactor, type BMElem, type BMLoop, type SelectMode } from '../bmesh';
-import { add, angle, at, cross, dot, f32, length, length32, normalize, sub, sub32, type Vec3 } from '../math';
-import type { MeshData, VertexGroup } from '../mesh';
+import { freeBMesh, settledGroups } from '../edit';
+import { angle, at, cross, dot, f32, length, length32, normalize, sub, sub32, type Vec3 } from '../math';
 import { evaluatedMesh } from '../modifiers';
 import { cutFace } from '../polyfill';
 import { BpyError, Mesh, Obj, unsupported } from '../scene';
+import { bend, faceAngle, isManifold } from '../meeting';
 import { flushMode, flushSelect, setSelect } from '../select';
 import { openedAt, settleShapes } from '../shapes';
-import { ASSIGN, bool, decimal, int, mathValue, matrix, str, vec3 } from '../values';
-import { deformMethods, layerMethods, skinMethods, valueMethods } from './bmesh-layers';
+import { ASSIGN, bool, decimal, int, mathValue, matrix, pyType, str, vec3 } from '../values';
+import { deformMethods, edgeValueMethods, layerMethods, skinMethods, valueMethods } from './bmesh-layers';
 import { checkDepsgraph } from './object';
-import { always, flag, integer, uv, vector, type Place, type Method, type Prop, type Props, type Struct } from './struct';
+import { flag, integer, uv, vector, type Place, type Method, type Prop, type Props, type Struct } from './struct';
 
 const bmSeq = (bm: BMesh, a: unknown[]) => {
   const seq = str(a[0], 'seq');
@@ -29,43 +30,12 @@ const elemMethods = {
 } satisfies Record<string, Method<BMElem>>;
 
 
-/** Whether the faces around a vertex make one fan, closed or open, and no edge there is without one */
-function isManifold(v: BMVert): boolean {
-  const { bm } = v;
-  if (!v.edges.length || v.edges.some((e) => ![1, 2].includes(bm.facesOfEdge(e).length))) return false;
-  const reached = new Set(v.faces.slice(0, 1));
-  for (const f of reached) for (const e of v.edges) {
-    const beside = bm.facesOfEdge(e);
-    if (beside.includes(f)) for (const g of beside) reached.add(g);
-  }
-  return reached.size === v.faces.length;
-}
-
-/** The angle between two normals as Blender works it out, whatever their lengths */
-function between(a: Vec3, b: Vec3): number {
-  const half = (v: Vec3) => 2 * Math.asin(Math.min(1, length(v) / 2));
-  return dot(a, b) >= 0 ? half(sub(a, b)) : Math.PI - half(add(a, b));
-}
-/** Which way the two faces of an edge meet: more than 0 outward, less than 0 inward; none of an edge without two faces */
-function bend(e: BMEdge): number | undefined {
-  const [a, b, ...more] = e.bm.loopsOfEdge(e);
-  const [from, to] = [a?.face.verts[a.i], a?.face.verts[(a.i + 1) % a.face.verts.length]];
-  if (!a || !b || more.length || !from || !to) return undefined;
-  return dot(cross(a.face.normal, b.face.normal), sub(to.co, from.co));
-}
 /** What a function gives that a fallback may stand in for: without one, it fails */
 function orFallback(value: number | undefined, a: unknown[], error: string): unknown {
   if (value !== undefined) return decimal(f32(value));
   if (!a.length) throw new BpyError('ValueError', error);
   return a[0];
 }
-const faceAngle = (e: BMEdge, signed: boolean): number | undefined => {
-  const way = bend(e);
-  const [a, b] = e.bm.loopsOfEdge(e);
-  if (way === undefined || !a || !b) return undefined;
-  const angle = between(a.face.normal, b.face.normal);
-  return signed && way < 0 ? -angle : angle;
-};
 /** The corner of a loop: its point and those before and after it */
 function cornerOf(f: BMFace, i: number): [Vec3, Vec3, Vec3] {
   const co = (k: number): Vec3 => f.verts[(k + f.verts.length) % f.verts.length]?.co ?? [0, 0, 0];
@@ -104,26 +74,18 @@ function selectMode(v: unknown): SelectMode[] {
   return SELECT_MODES.filter((m) => given.includes(m));
 }
 
-/** The vertex groups of a mesh a bmesh is written to: its own, by their order, and none for the weights of others */
-function settledGroups(made: MeshData, own: VertexGroup[]): VertexGroup[] {
-  const nobody = Array.from({ length: made.vertCount }, () => -1);
-  const known = own.filter((g) => g.name !== undefined).map((g, i) => ({ ...g, w: made.groups[i]?.w ?? nobody.slice() }));
-  const next = Math.max(0, ...known.map((g) => g.id)) + 1;
-  const more = made.groups.slice(known.length).map(({ w }, i) => ({ id: next + i, w }));
-  return [...known, ...more.slice(0, more.findLastIndex(({ w }) => w.some((x) => x >= 0)) + 1)];
-}
-
 export const bmeshStructs = {
   BMesh: {
-    props: { is_wrapped: always(false), select_mode: { get: (o) => o.selectMode, set: (o, v) => (o.selectMode = selectMode(v)) } },
+    props: { is_wrapped: { get: (o) => o.wrapped }, is_valid: { get: (o) => !o.freed }, select_mode: { get: (o) => o.selectMode, set: (o, v) => (o.selectMode = selectMode(v)) } },
     methods: {
+      // The one of edit mode goes on being edited
       free: (o) => {
-        o.clear();
-        o.freed = true;
+        if (!o.wrapped) freeBMesh(o);
       },
       to_mesh: (o, a, kw) => {
         const me = a[0] ?? kw.mesh;
         if (!(me instanceof Mesh)) throw new BpyError('TypeError', 'to_mesh(mesh): expected a Mesh');
+        if (me.edit) throw new BpyError('ValueError', `to_mesh(): Mesh '${me.name}' is in editmode`);
         const { activeColor, renderColor, activeGroup } = me.data;
         const data = Object.assign(o.toMesh(), { activeColor, renderColor, activeGroup });
         data.groups = settledGroups(data, me.data.groups);
@@ -181,6 +143,13 @@ export const bmeshStructs = {
         return made(o.newEdge(v, w));
       },
       seq_len: (o, a) => bmSeq(o, a).size,
+      active_face: (o, _a, _kw, p) => (o.active?.alive ? p.s.elem(o.active) : null),
+      set_active_face: (o, a) => {
+        const f = a[0];
+        if (f !== null && !(f instanceof BMFace)) throw new BpyError('TypeError', `faces.active = f: expected BMFace or None, not ${pyType(f)}`);
+        if (f && f.bm !== o) throw new BpyError('ValueError', 'faces.active = f: BMesh data of type BMFace is from another mesh');
+        o.active = f ?? undefined;
+      },
       seq_item: (o, a, _kw, p) => {
         const { all, looked } = bmSeq(o, a);
         if (!looked) throw new BpyError('IndexError', `BMElemSeq[index]: outdated internal index table, run ensure_lookup_table() first`);
@@ -255,6 +224,7 @@ export const bmeshStructs = {
       }
     },
     methods: {
+      ...edgeValueMethods,
       ...elemMethods,
       link_faces: (o, _a, _kw, p) => elems(p, o.bm.loopsOfEdge(o).map((l) => l.face)),
       link_loops: (o, _a, _kw, p) => loops(p, o.bm.loopsOfEdge(o)),

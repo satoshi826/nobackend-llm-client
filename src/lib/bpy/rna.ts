@@ -18,10 +18,16 @@ export function blenderHas(type: string, name: string): boolean {
   }
   return false;
 }
+const STILL: Record<string, string | undefined> = names.still;
+/** Whether Blender lets a number or a switch of a type have keys */
+export function isAnimatable(type: string, name: string): boolean {
+  for (let t = type; t; t = TYPES[t]?.[0] ?? '') if (list(STILL[t]).includes(name)) return false;
+  return true;
+}
 const FLOATS = new Set(list(names.floats));
 const INTS = new Set(list(names.ints));
-/** Whether a type's number is a float; an attribute says it itself, by its own type */
-export const isFloat = (type: string, name: string): boolean => !type.startsWith('Attribute') && FLOATS.has(name) && !INTS.has(`${type}.${name}`);
+/** Whether a type's number is a float; attributes and sockets say it themselves, by their own types */
+export const isFloat = (type: string, name: string): boolean => !/^(Attribute|NodeSocket|NodeTreeInterfaceSocket)/.test(type) && FLOATS.has(name) && !INTS.has(`${type}.${name}`);
 /** A type of Blender's as its classes spell it: POINT, PointLight */
 export const titled = (type: string): string => type.charAt(0) + type.slice(1).toLowerCase();
 export const isBlenderType = (name: string): boolean => list(names.classes).includes(name) || TYPES[name] !== undefined || name.startsWith('ShaderNode');
@@ -42,13 +48,8 @@ const INSTEAD: Record<string, string | undefined> = {
   'Object.particle_systems': 'Place linked copies in a loop: bpy.data.objects.new(name, mesh).',
   'Object.instance_type': 'Place linked copies in a loop: bpy.data.objects.new(name, mesh).',
   'Object.instance_collection': 'Link copies of the objects instead: obj.copy().',
-  keyframe_insert: 'glTF holds only the movement of objects, bones and shape keys: key their location, rotation and scale, and the value of a shape key.',
   'Mesh.vertex_colors': 'Use mesh.color_attributes.',
   'Context.temp_override': 'Set what the operator reads instead: view_layer.objects.active and select_set.',
-  'NodesModifier.properties': 'Set the angle with bpy.ops.object.shade_auto_smooth(angle=…): called again, it changes the modifier that is there.',
-  'NodesModifier.node_group': 'Geometry nodes are not evaluated here: build the shape with bmesh.',
-  'AnimData.drivers': 'Work out the values in the script and key them.',
-  driver_add: 'Work out the values in the script and key them.',
   'PoseBone.color': "Leave it out: it only shows in Blender's window.",
   'Bone.color': "Leave it out: it only shows in Blender's window.",
   'EditBone.color': "Leave it out: it only shows in Blender's window.",
@@ -57,7 +58,6 @@ const INSTEAD: Record<string, string | undefined> = {
   'TextCurve.font': 'Leave it out: text is drawn in the one font here, Inter.',
   'TextCurve.text_boxes': 'Break the lines with \\n in curve.body.',
   'TextCurve.body_format': 'Make a text object for each part that looks different.',
-  'BlendData.metaballs': 'Join spheres with a Boolean union, or shape one mesh with a Subdivision Surface modifier.',
   'BlendData.lattices': 'Move the vertices with bmesh.',
   'BlendData.libraries': 'Open glTF files with bpy.ops.import_scene.gltf.'
 };
@@ -76,8 +76,8 @@ const COLLECTIONS: Record<string, string | undefined> = {
   'Mesh.vertices': 'MeshVertices', 'Mesh.edges': 'MeshEdges', 'Mesh.polygons': 'MeshPolygons', 'Mesh.loops': 'MeshLoops', 'Mesh.uv_layers': 'UVLoopLayers', 'Mesh.materials': 'IDMaterials',
   'Curve.materials': 'IDMaterials', 'Curve.splines': 'CurveSplines', 'Spline.bezier_points': 'SplineBezierPoints', 'Spline.points': 'SplinePoints',
   'Object.modifiers': 'ObjectModifiers', 'Object.constraints': 'ObjectConstraints', 'PoseBone.constraints': 'PoseBoneConstraints', 'Collection.objects': 'CollectionObjects', 'Collection.children': 'CollectionChildren', 'Scene.objects': 'SceneObjects', 'ViewLayer.objects': 'LayerObjects',
-  'NodeTree.nodes': 'Nodes', 'NodeTree.links': 'NodeLinks', 'ColorRamp.elements': 'ColorRampElements', 'Mesh.color_attributes': 'AttributeGroupMesh', 'Mesh.attributes': 'AttributeGroupMesh',
-  'BlendData.node_groups': 'BlendDataNodeTrees', 'Object.vertex_groups': 'VertexGroups', 'Armature.bones': 'ArmatureBones', 'Armature.edit_bones': 'ArmatureEditBones'
+  'NodeTree.nodes': 'Nodes', 'NodeTree.links': 'NodeLinks', 'NodeGroup.nodes': 'Nodes', 'NodeGroup.links': 'NodeLinks', 'ColorRamp.elements': 'ColorRampElements', 'Mesh.color_attributes': 'AttributeGroupMesh', 'Mesh.attributes': 'AttributeGroupMesh',
+  'MetaBall.elements': 'MetaBallElements', 'MetaBall.materials': 'IDMaterials', 'BlendData.metaballs': 'BlendDataMetaBalls', 'BlendData.lattices': 'BlendDataLattices', 'BlendData.node_groups': 'BlendDataNodeTrees', 'Object.vertex_groups': 'VertexGroups', 'Armature.bones': 'ArmatureBones', 'Armature.edit_bones': 'ArmatureEditBones'
 };
 /** The same for a collection, whose own errors Blender words differently */
 export function missingOp(owner: string, name: string, op: string, supported: string[]): BpyError {

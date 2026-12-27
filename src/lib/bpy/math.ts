@@ -108,14 +108,15 @@ export function mul(a: Mat4, b: Mat4): Mat4 {
   return m;
 }
 
-export const transformPoint = (m: Mat4, [x, y, z]: Vec3): Vec3 => {
-  const row = (r: number) => f32(f32(f32(f32(at(m, r) * x) + f32(at(m, r + 1) * y)) + f32(at(m, r + 2) * z)) + at(m, r + 3));
-  return [row(0), row(4), row(8)];
-};
-export const transformDir = (m: Mat4, v: Vec3): Vec3 => [
-  at(m, 0) * v[0] + at(m, 1) * v[1] + at(m, 2) * v[2],
-  at(m, 4) * v[0] + at(m, 5) * v[1] + at(m, 6) * v[2],
-  at(m, 8) * v[0] + at(m, 9) * v[1] + at(m, 10) * v[2]
+export const transformPoint = (m: Mat4, [x, y, z]: Vec3): Vec3 => [
+  f32(f32(f32(f32((m[0] ?? 0) * x) + f32((m[1] ?? 0) * y)) + f32((m[2] ?? 0) * z)) + (m[3] ?? 0)),
+  f32(f32(f32(f32((m[4] ?? 0) * x) + f32((m[5] ?? 0) * y)) + f32((m[6] ?? 0) * z)) + (m[7] ?? 0)),
+  f32(f32(f32(f32((m[8] ?? 0) * x) + f32((m[9] ?? 0) * y)) + f32((m[10] ?? 0) * z)) + (m[11] ?? 0))
+];
+export const transformDir = (m: Mat4, [x, y, z]: Vec3): Vec3 => [
+  (m[0] ?? 0) * x + (m[1] ?? 0) * y + (m[2] ?? 0) * z,
+  (m[4] ?? 0) * x + (m[5] ?? 0) * y + (m[6] ?? 0) * z,
+  (m[8] ?? 0) * x + (m[9] ?? 0) * y + (m[10] ?? 0) * z
 ];
 
 export const translation = (v: Vec3): Mat4 => [1, 0, 0, v[0], 0, 1, 0, v[1], 0, 0, 1, v[2], 0, 0, 0, 1];

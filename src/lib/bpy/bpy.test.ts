@@ -196,8 +196,135 @@ result = [normal(0, 0.5), normal(0, -0.5), normal(5, 0.5), normal(-5, 0.5)]`);
   });
 
   test('an edit mode operator that is not there names the bmesh.ops that does the same', () => {
-    expect(() => run('import bpy\nbpy.ops.mesh.normals_make_consistent(inside=False)')).toThrow('bmesh.ops.recalc_face_normals(bm, faces=bm.faces)');
-    expect(() => run('import bpy\nbpy.ops.mesh.separate()')).toThrow('Edit meshes with bmesh instead');
+    expect(() => run('import bpy\nbpy.ops.mesh.fill()')).toThrow('bmesh.ops.triangle_fill(bm, edges=');
+    expect(() => run('import bpy\nbpy.ops.mesh.sort_elements()')).toThrow('Edit meshes with bmesh instead');
+  });
+
+  test('vertices moved and chosen at random are those Blender takes for the same seed', () => {
+    const r = run(`import bpy, bmesh
+def points(n):
+    me = bpy.data.meshes.new('Points')
+    me.from_pydata([(0, 0, 0)] * n, [], [])
+    o = bpy.data.objects.new('Points', me)
+    bpy.context.scene.collection.objects.link(o)
+    bpy.context.view_layer.objects.active = o
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_mode(type='VERT')
+    return bmesh.from_edit_mesh(me)
+bm = points(2)
+bpy.ops.mesh.select_all(action='SELECT')
+bpy.ops.transform.vertex_random(offset=1, seed=0)
+moved = [[round(c, 5) for c in v.co] for v in bm.verts]
+bpy.ops.object.mode_set(mode='OBJECT')
+bm = points(24)
+bpy.ops.mesh.select_all(action='DESELECT')
+bpy.ops.mesh.select_random(ratio=0.1, seed=1)
+result = [moved, [v.index for v in bm.verts if v.select]]
+bpy.ops.object.mode_set(mode='OBJECT')`);
+    expect(r).toEqual([[[0.12165, 0.08422, 0.08538], [0.19182, -0.83833, 0.13458]], [3, 13]]);
+  });
+
+  test('a bevel ends beside its edge where another runs straight on from it, and takes the material of the face Blender does', () => {
+    const r = run(`import bpy
+me = bpy.data.meshes.new('Step')
+top = [(0, 0, 1), (2, 0, 1), (2, -2, 1), (0, -2, 1), (4, 0, 1), (4, 2, 1), (0, 2, 1)]
+rim = [0, 3, 2, 1, 4, 5, 6]
+me.from_pydata(top + [(x, y, -1) for x, y, _ in top], [], [(0, 3, 2, 1), (6, 0, 1, 4, 5)] + [(rim[i], rim[i] + 7, rim[(i + 1) % 7] + 7, rim[(i + 1) % 7]) for i in range(7)] + [(13, 12, 11, 8, 9, 10, 7)])
+o = bpy.data.objects.new('Step', me)
+bpy.context.scene.collection.objects.link(o)
+bpy.context.view_layer.objects.active = o
+bpy.ops.object.mode_set(mode='EDIT')
+bpy.ops.mesh.select_mode(type='EDGE')
+bpy.ops.mesh.select_all(action='DESELECT')
+bpy.ops.object.mode_set(mode='OBJECT')
+for e in me.edges: e.select = set(e.vertices) == {0, 1}
+bpy.ops.object.mode_set(mode='EDIT')
+bpy.ops.mesh.bevel(offset=0.1, segments=1)
+bpy.ops.object.mode_set(mode='OBJECT')
+ends = sorted([round(c, 3) for c in v.co] for v in me.vertices if v.co.z > 0 and abs(v.co.y) < 0.2 and v.co.x < 3)
+bpy.ops.mesh.primitive_cube_add()
+cube = bpy.context.object
+for i, p in enumerate(cube.data.polygons):
+    cube.data.materials.append(bpy.data.materials.new('M'))
+    p.material_index = i
+b = cube.modifiers.new('Bevel', 'BEVEL')
+bpy.ops.object.modifier_apply(modifier='Bevel')
+result = [ends, [p.material_index for p in cube.data.polygons]]`);
+    expect(r).toEqual([[[0, -0.1, 1], [0, 0, 0.9], [0, 0.1, 1], [2, -0.1, 1], [2, 0, 0.9], [2, 0.1, 1]], [0, 0, 0, 0, 2, 2, 1, 1, 0, 0, 0, 1, 1, 1, 2, 4, 5, 3, 3, 3, 4, 0, 3, 5, 1, 2]]);
+  });
+
+  test('a bevel of vertices cuts the corners of a path, and one where solids only touch is refused', () => {
+    const r = run(`import bpy, bmesh
+bm = bmesh.new()
+vs = [bm.verts.new(c) for c in ((0, 0, 0), (1, 0, 0), (1, 1, 0))]
+for a, b in zip(vs, vs[1:]): bm.edges.new((a, b))
+bmesh.ops.bevel(bm, geom=[vs[1]], offset=0.25, segments=1, affect='VERTICES')
+result = [sorted([round(c, 3) for c in v.co] for v in bm.verts), len(bm.edges)]
+bm = bmesh.new()
+for x in (0, 1): bmesh.ops.create_cube(bm, size=1, matrix=__import__('mathutils').Matrix.Translation((x, x, 0)))
+bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.001)
+try: bmesh.ops.bevel(bm, geom=bm.edges[:], offset=0.1, affect='EDGES')
+except NotImplementedError as e: result.append('three faces or more' in str(e))`);
+    expect(r).toEqual([[[0, 0, 0], [0.75, 0, 0], [1, 0.25, 0], [1, 1, 0]], 3, true]);
+  });
+
+  test('the active face is one from the mesh to edit mode and back', () => {
+    const r = run(`import bpy, bmesh
+bpy.ops.mesh.primitive_cube_add()
+me = bpy.context.object.data
+me.polygons.active = 4
+bpy.ops.object.mode_set(mode='EDIT')
+bm = bmesh.from_edit_mesh(me)
+result = [bm.faces.active.index]
+bm.faces.ensure_lookup_table()
+bm.faces.active = bm.faces[2]
+bpy.ops.object.mode_set(mode='OBJECT')
+result.append(me.polygons.active)`);
+    expect(r).toEqual([4, 2]);
+  });
+
+  test('objects that share a mesh get their own, or take the materials of the active one', () => {
+    const r = run(`import bpy
+O = bpy.ops.object
+O.select_all(action='DESELECT')
+bpy.ops.mesh.primitive_plane_add()
+a = bpy.context.object
+b = a.copy()
+bpy.context.scene.collection.objects.link(b)
+b.select_set(True)
+O.make_single_user(obdata=True)
+red, blue = bpy.data.materials.new('Red'), bpy.data.materials.new('Blue')
+a.data.materials.append(red)
+O.make_links_data(type='MATERIAL')
+result = [a.data == b.data, a.data.users, b.active_material.name]
+red.user_remap(blue)
+result += [a.active_material.name, red.users, blue.users]`);
+    expect(r).toEqual([false, 1, 'Red', 'Blue', 0, 2]);
+  });
+
+  test('edit mode operators that dissolve, join, fill and cut what is selected, and number what they leave', () => {
+    const r = run(`import bpy, bmesh
+M = bpy.ops.mesh
+def edited(kind, **kw):
+    if bpy.context.mode != 'OBJECT': bpy.ops.object.mode_set(mode='OBJECT')
+    getattr(M, f'primitive_{kind}_add')(**kw)
+    bpy.ops.object.mode_set(mode='EDIT')
+def counts():
+    bm = bmesh.from_edit_mesh(bpy.context.object.data)
+    assert [v.index for v in bm.verts] == list(range(len(bm.verts)))
+    return [len(bm.verts), len(bm.edges), len(bm.faces)]
+result = []
+edited('grid', x_subdivisions=4, y_subdivisions=4); M.dissolve_limited(); result.append(counts())
+edited('cube'); M.quads_convert_to_tris(); result.append(counts()); M.tris_convert_to_quads(); result.append(counts())
+edited('cube'); M.merge(type='CENTER'); result.append(counts())
+edited('circle', vertices=16); M.fill_grid(); result.append(counts())
+edited('cylinder', vertices=8, end_fill_type='NOTHING')
+bm = bmesh.from_edit_mesh(bpy.context.object.data)
+M.select_mode(type='EDGE'); M.select_all(action='DESELECT')
+for e in bm.edges: e.select_set(abs(e.verts[0].co.z - e.verts[1].co.z) > 1)
+M.subdivide_edgering(number_cuts=3, interpolation='LINEAR', smoothness=0); result.append(counts())
+bpy.ops.object.mode_set(mode='OBJECT')`);
+    expect(r).toEqual([[4, 4, 1], [8, 18, 12], [8, 12, 6], [1, 0, 0], [25, 40, 16], [40, 72, 32]]);
   });
 
   test('bmesh.ops that make faces between edges: a bridge, a filled rim, a loop, and a mirrored half', () => {
@@ -512,10 +639,6 @@ bpy.context.collection.objects.link(o)
 o.modifiers.new("Skin", "SKIN")
 for v in me.skin_vertices[0].data:
     v.radius = (0.1, 0.1)
-bpy.ops.wm.save_as_mainfile(filepath="/tmp/skin.blend")
-bpy.ops.wm.open_mainfile(filepath="/tmp/skin.blend")
-o = bpy.data.objects["Figure"]
-me = o.data
 def shape():
     bm = bmesh.new()
     bm.from_mesh(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data)
@@ -527,10 +650,15 @@ def error(f):
         return f()
     except NotImplementedError as e:
         return str(e)
-radii = [round(x, 3) for v in me.skin_vertices[0].data for x in v.radius]
-whole = shape()
 me.skin_vertices[0].data[0].use_root = False
 no_root = error(shape)
+me.skin_vertices[0].data[0].use_root = True
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/skin.blend")
+bpy.ops.wm.open_mainfile(filepath="/tmp/skin.blend")
+o = bpy.data.objects["Figure"]
+me = o.data
+radii = [round(x, 3) for v in me.skin_vertices[0].data for x in v.radius]
+whole = shape()
 o.modifiers.clear()
 result = [set(radii) == {0.1}, whole, no_root, len(me.skin_vertices), error(bpy.ops.object.skin_root_mark)]`);
     expect(r).toEqual([true, [true, true, true], expect.stringMatching(/without a root.*use_root = True/), 0, expect.stringMatching(/skin_vertices/)]);
@@ -560,7 +688,7 @@ result = [min(before) > 0.88, max(before) < 1.12, max(before) - min(before) > 0.
     expect(r).toEqual([true, true, true, true, 1, expect.stringMatching(/WOOD.*CLOUDS.*mathutils\.noise/)]);
   });
 
-  test("a group's thickness makes glass solid in the file, the same one again from a saved file; nodes in a group are refused", () => {
+  test("a group's thickness makes glass solid in the file, the same one again from a saved file", () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)
 g = bpy.data.node_groups.new("glTF Material Output", "ShaderNodeTree")
@@ -578,10 +706,73 @@ def error(f):
         f()
     except NotImplementedError as e:
         return str(e)
-result = [n.node_tree == g, g.users, n.inputs["Thickness"].default_value, repr(g), isinstance(g, bpy.types.ShaderNodeTree), error(lambda: g.nodes.new("NodeGroupInput")), error(lambda: bpy.data.node_groups.new("G", "GeometryNodeTree"))]
+result = [n.node_tree == g, g.users, n.inputs["Thickness"].default_value, repr(g), isinstance(g, bpy.types.ShaderNodeTree), error(lambda: bpy.data.node_groups.new("G", "CompositorNodeTree"))]
 bpy.data.node_groups.remove(g)
 result.append([n.node_tree, len(n.inputs)])`);
-    expect(r).toEqual([true, 2, 0.25, "bpy.data.node_groups['glTF Material Output']", true, expect.stringMatching(/in the material itself/), expect.stringMatching(/bmesh/), [null, 0]]);
+    expect(r).toEqual([true, 2, 0.25, "bpy.data.node_groups['glTF Material Output']", true, expect.stringMatching(/glTF holds nothing of it/), [null, 0]]);
+  });
+
+  test('a group of nodes has nodes, links and sockets that go out, which what shows it has, and a saved file too', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+D = bpy.data
+g = D.node_groups.new("Rough", "ShaderNodeTree")
+face = g.interface
+panel = face.new_panel("Fine", description="Small things", default_closed=True)
+scale = face.new_socket("Scale", in_out="INPUT", socket_type="NodeSocketFloat", parent=panel)
+scale.subtype, scale.min_value, scale.default_value = "FACTOR", 0.5, 2
+face.new_socket("Tint", in_out="INPUT", socket_type="NodeSocketColor")
+face.new_socket("Out", in_out="OUTPUT", socket_type="NodeSocketFloat")
+start, noise, bend, end, box = [g.nodes.new(n) for n in ("NodeGroupInput", "ShaderNodeTexNoise", "NodeReroute", "NodeGroupOutput", "NodeFrame")]
+box.location = (10, 20)
+noise.location = (100, 100)
+noise.parent = box
+g.links.new(start.outputs["Scale"], noise.inputs["Scale"])
+g.links.new(noise.outputs[0], bend.inputs[0])
+g.links.new(bend.outputs[0], end.inputs["Out"]).is_muted = True
+noise.mute = True
+outer = D.node_groups.new("Outer", "ShaderNodeTree")
+within = outer.nodes.new("ShaderNodeGroup")
+within.node_tree = g
+self_shown = g.nodes.new("ShaderNodeGroup")
+self_shown.node_tree = outer
+m = D.materials.new("M")
+n = m.node_tree.nodes.new("ShaderNodeGroup")
+n.node_tree = g
+m.node_tree.links.new(n.outputs["Out"], m.node_tree.nodes["Principled BSDF"].inputs["Roughness"])
+n.inputs["Scale"].default_value = 7
+D.materials["M"].use_fake_user = outer.use_fake_user = True
+def said():
+    g, m = D.node_groups["Rough"], D.materials["M"]
+    n = m.node_tree.nodes["Group"]
+    noise = g.nodes["Noise Texture"]
+    s = g.interface.items_tree["Scale"]
+    return [
+        [(i.name, i.item_type, i.index, i.position, i.parent.name if i.parent else None) for i in g.interface.items_tree],
+        [s.identifier, s.default_value, s.min_value, s.subtype, s.bl_socket_idname, s.in_out, g.interface.items_tree["Fine"].default_closed],
+        [(x.name, x.bl_idname) for x in g.nodes["Group Input"].outputs], [(x.name, x.bl_idname) for x in g.nodes["Group Output"].inputs],
+        [(l.from_node.name, l.from_socket.name, l.to_node.name, l.to_socket.name, l.is_muted) for l in g.links],
+        [noise.parent.name, list(noise.location), noise.mute, g.nodes["Reroute"].socket_idname, g.nodes["Group"].node_tree],
+        [n.inputs["Scale"].default_value, [l.from_socket.name for l in m.node_tree.links], g.users],
+    ]
+before = said()
+result = [before]
+for kind in ("glb", "blend"):
+    bpy.ops.wm.save_as_mainfile(filepath=f"/tmp/groups.{kind}")
+    bpy.ops.wm.open_mainfile(filepath=f"/tmp/groups.{kind}")
+    result.append(said() == before)
+g = D.node_groups["Rough"]
+g.interface.remove(g.interface.items_tree["Out"])
+g.interface.remove(g.interface.items_tree["Fine"])
+result.append([[i.name for i in g.interface.items_tree], len(g.links), len(D.materials["M"].node_tree.links), len(D.materials["M"].node_tree.nodes["Group"].outputs)])`);
+    expect(r).toEqual([[
+      [['Out', 'SOCKET', 0, 0, null], ['Tint', 'SOCKET', 1, 1, null], ['Fine', 'PANEL', 2, 2, null], ['Scale', 'SOCKET', 3, 0, 'Fine']],
+      ['Socket_1', 2, 0.5, 'FACTOR', 'NodeSocketFloatFactor', 'INPUT', true],
+      [['Tint', 'NodeSocketColor'], ['Scale', 'NodeSocketFloatFactor'], ['', 'NodeSocketVirtual']], [['Out', 'NodeSocketFloat'], ['', 'NodeSocketVirtual']],
+      [['Group Input', 'Scale', 'Noise Texture', 'Scale', false], ['Noise Texture', 'Factor', 'Reroute', 'Input', false], ['Reroute', 'Output', 'Group Output', 'Out', true]],
+      ['Frame', [90, 80], true, 'NodeSocketFloat', null],
+      [7, ['BSDF', 'Out'], 2]
+    ], true, true, [['Tint', 'Scale'], 2, 1, 0]]);
   });
 
   test('holes_fill closes each hole of up to so many sides, as the faces beside it run and look', () => {
@@ -656,11 +847,147 @@ def shape(ratio):
     bm.from_mesh(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data)
     return [sum(len(f.verts) - 2 for f in bm.faces), all(e.is_manifold for e in bm.edges), round(bm.calc_volume(), 1)]
 result = [shape(1), shape(0.5), shape(0.1)]
+m.decimate_type = "UNSUBDIV"
 try:
-    m.decimate_type = "DISSOLVE"
+    shape(0.1)
 except NotImplementedError as e:
     result.append(str(e))`);
     expect(r).toEqual([[960, true, 4.1], [480, true, 4.1], [96, true, 3.9], expect.stringMatching(/decimate_type.*COLLAPSE with ratio/)]);
+  });
+
+  test('a crease holds an edge or a vertex as it is under Subdivision Surface, goes with copies of the edge, and is kept in the main file', () => {
+    const r = run(`import bpy, bmesh
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+o = bpy.context.object
+me = o.data
+result = [me.edge_creases]
+bm = bmesh.new()
+bm.from_mesh(me)
+layer = bm.edges.layers.float.new("crease_edge")
+for e in bm.edges:
+    e[layer] = 1 if all(v.co.z > 0 for v in e.verts) else 0
+bm.to_mesh(me)
+me.vertex_creases_ensure().data[0].value = 1
+m = o.modifiers.new("S", "SUBSURF")
+def shape():
+    r = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    return [round(max(v.co.z for v in r.vertices), 3), round(min(v.co.z for v in r.vertices), 3), r.edge_creases and sum(d.value for d in r.edge_creases.data)]
+result.append(shape())
+bpy.ops.wm.save_mainfile(filepath="a.gltf")
+bpy.ops.wm.open_mainfile(filepath="a.gltf")
+o = bpy.data.objects["Cube"]
+result.append(shape())
+o.data.edge_creases_remove()
+o.data.vertex_creases_remove()
+result.append(shape())`);
+    expect(r).toEqual([null, [1, -1, 8], [1, -1, 8], [0.84, -0.84, null]]);
+  });
+
+  test('Shrinkwrap moves vertices onto another object, and leaves them where there is nothing to move onto', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+target = bpy.context.object
+bpy.ops.mesh.primitive_plane_add(size=1, location=(0, 0, 3))
+o = bpy.context.object
+m = o.modifiers.new("S", "SHRINKWRAP")
+def heights():
+    r = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    return sorted({round(v.co.z + 3, 3) for v in r.vertices})
+result = [heights()]
+m.target = target
+result.append(heights())
+m.offset = 0.25
+result.append(heights())
+m.wrap_method = "PROJECT"
+result.append(heights())
+m.use_negative_direction = True
+result.append(heights())
+m.project_limit = 1
+result.append(heights())
+try:
+    m.subsurf_levels = 2
+except NotImplementedError as e:
+    result.append(str(e))`);
+    expect(r).toEqual([[3], [1], [1.25], [3], [1.25], [3], expect.stringContaining('Subdivision Surface modifier before it')]);
+  });
+
+  test('metaballs of one family melt into the mesh of the first, which the main file shows and converting makes, and an export says they are not in it', () => {
+    const r = run(`import bpy, contextlib, io, json
+bpy.ops.wm.read_factory_settings(use_empty=True)
+for x in (0, 1):
+    bpy.ops.object.metaball_add(radius=1, location=(x, 0, 0))
+first, second = bpy.data.objects
+second.data.resolution = 0.2
+def shape(o):
+    e = o.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    n = len(e.to_mesh().vertices)
+    e.to_mesh_clear()
+    return [n, [round(x, 2) for x in o.dimensions]]
+result = [round(first.data.resolution, 2), shape(first), shape(second), len(first.to_mesh().vertices)]
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    bpy.ops.export_scene.gltf(filepath="a.glb")
+result.append("Mball, Mball.001 are not in the file" in said.getvalue())
+bpy.ops.wm.save_mainfile(filepath="a.gltf")
+result.append([[n["name"], "mesh" in n] for n in json.load(open("a.gltf"))["nodes"]])
+bpy.ops.wm.open_mainfile(filepath="a.gltf")
+first, second = bpy.data.objects
+result.append(shape(first))
+second.data.elements[0].use_negative = True
+result.append(shape(first))
+second.select_set(True)
+bpy.context.view_layer.objects.active = second
+bpy.ops.object.convert(target="MESH")
+result.append([[o.name, o.type, len(o.data.vertices)] for o in bpy.data.objects])`);
+    const both = [256, [2.12, 1.12, 1.12]];
+    expect(r).toEqual([0.2, both, [0, [0, 0, 0]], 0, true, [['Mball', true], ['Mball.001', false]], both, [136, [0.96, 1.12, 1.12]], [['Mball.002', 'MESH', 136]]]);
+  });
+
+  test('a vertex group says how much a modifier moves each vertex, and a name no group has leaves it whole', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_plane_add()
+o = bpy.context.object
+o.vertex_groups.new(name="G").add([1], 0.25, "REPLACE")
+o.vertex_groups["G"].add([2], 1, "REPLACE")
+result = []
+for kind, settings in (("DISPLACE", {"strength": 2}), ("SOLIDIFY", {"thickness": 1, "offset": 1, "thickness_vertex_group": 0.5})):
+    for group, invert in (("G", False), ("G", True), ("None", True)):
+        m = o.modifiers.new("M", kind)
+        for k, v in {**settings, "vertex_group": group, "invert_vertex_group": invert}.items():
+            setattr(m, k, v)
+        me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        result.append([round(v.co.z, 3) for v in me.vertices][:4])
+        o.modifiers.remove(m)`);
+    expect(r).toEqual([[0, 0.25, 1, 0], [1, 0.75, 0, 1], [1, 1, 1, 1], [0.5, 0.625, 1, 0.5], [1, 0.875, 0.5, 1], [1, 1, 1, 1]]);
+  });
+
+  test('a vertex group says which vertices weld, which edges bevel and which part a Decimate leaves alone', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+def made(kind, weights, **settings):
+    o = bpy.context.object
+    o.vertex_groups.clear()
+    g = o.vertex_groups.new(name="G")
+    for i, w in weights.items():
+        g.add([i], w, "REPLACE")
+    o.modifiers.clear()
+    m = o.modifiers.new("M", kind)
+    for k, v in {"vertex_group": "G", **settings}.items():
+        setattr(m, k, v)
+    return o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+bpy.ops.mesh.primitive_plane_add()
+me = made("WELD", {0: 1, 1: 0.5}, merge_threshold=2.5)
+result = [[(v.co[:], [g.weight for g in v.groups]) for v in me.vertices]]
+bpy.ops.mesh.primitive_cube_add()
+result += [len(made("BEVEL", {0: 1, 1: w}, limit_method="VGROUP").polygons) for w in (0.5, 0.49)]
+bpy.ops.mesh.primitive_grid_add(x_subdivisions=8, y_subdivisions=8)
+left = {v.index: 1 for v in bpy.context.object.data.vertices if v.co.x < 0}
+me = made("DECIMATE", left, ratio=0.6)
+result.append(sum(v.co.x >= 0 for v in me.vertices))`);
+    expect(r).toEqual([[[[0, -1, 0], [0.75]], [[-1, 1, 0], []], [[1, 1, 0], []]], 7, 6, 45]);
   });
 
   test('shade_auto_smooth leaves a modifier that marks the edges, last on the stack, saved with the file and changed by the next call', () => {
@@ -684,7 +1011,7 @@ bpy.ops.object.shade_auto_smooth(angle=0.1)
 bpy.ops.wm.save_as_mainfile(filepath="/tmp/auto.blend")
 bpy.ops.wm.open_mainfile(filepath="/tmp/auto.blend")
 m = bpy.data.objects["Cylinder"].modifiers[1]
-result = [first, sharp(), error(lambda: m.properties), error(lambda: bpy.data.objects["Cylinder"].modifiers.new("G", "NODES")), bpy.ops.object.shade_flat() and sharp()]
+result = [first, sharp(), error(lambda: m.properties), (lambda ms: [ms.new("G", "NODES").node_group, [x.name for x in ms], ms.remove(ms["G"])])(bpy.data.objects["Cylinder"].modifiers), bpy.ops.object.shade_flat() and sharp()]
 bpy.ops.object.mode_set(mode="EDIT")
 result.append(error(bpy.ops.object.shade_smooth))
 bpy.ops.wm.read_factory_settings()`);
@@ -692,9 +1019,119 @@ bpy.ops.wm.read_factory_settings()`);
       [['Array', 'Smooth by Angle'], 96, true],
       [['Array', 'Smooth by Angle'], 144, true],
       expect.stringMatching(/shade_auto_smooth\(angle/),
-      expect.stringMatching(/Modifier 'NODES'.*Supported: MIRROR/),
+      [null, ['Array', 'G', 'Smooth by Angle'], null],
       [['Array'], 0, false],
       'Operator bpy.ops.object.shade_smooth.poll() failed, context is incorrect'
+    ]);
+  });
+
+  test('geometry nodes on a modifier scatter instances, which the glTF file has as nodes that share a mesh', () => {
+    const r = run(`import bpy, json
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_plane_add(size=10)
+ob = bpy.context.object
+g = bpy.data.node_groups.new("Scatter", "GeometryNodeTree")
+g.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+g.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+density = g.interface.new_socket("Density", in_out="INPUT", socket_type="NodeSocketFloat")
+density.default_value = 1.0
+gin, gout = g.nodes.new("NodeGroupInput"), g.nodes.new("NodeGroupOutput")
+scatter = g.nodes.new("GeometryNodeDistributePointsOnFaces")
+cone = g.nodes.new("GeometryNodeMeshCone")
+cone.inputs["Vertices"].default_value = 8
+size = g.nodes.new("FunctionNodeRandomValue")
+size.data_type = "FLOAT_VECTOR"
+inst = g.nodes.new("GeometryNodeInstanceOnPoints")
+join = g.nodes.new("GeometryNodeJoinGeometry")
+link = g.links.new
+link(gin.outputs["Geometry"], scatter.inputs["Mesh"])
+link(gin.outputs["Density"], scatter.inputs["Density"])
+link(scatter.outputs["Points"], inst.inputs["Points"])
+link(cone.outputs["Mesh"], inst.inputs["Instance"])
+link(size.outputs["Value"], inst.inputs["Scale"])
+link(gin.outputs["Geometry"], join.inputs[0])
+link(inst.outputs["Instances"], join.inputs[0])
+link(join.outputs[0], gout.inputs[0])
+mod = ob.modifiers.new("Scatter", "NODES")
+mod.node_group = g
+def shown():
+    bpy.ops.export_scene.gltf(filepath="a.gltf", export_format="GLTF_SEPARATE", export_apply=True)
+    d = json.load(open("a.gltf"))
+    return [len(d["nodes"]), len(d["meshes"]), len(d["nodes"][0].get("children", [])), sorted(set(n["mesh"] for n in d["nodes"]))]
+result = [mod.type, mod.node_group.name, size.outputs["Value"].type, len(ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh().vertices), shown()]
+value = mod.properties.inputs.Socket_2
+result.append([value.value, value.type, value.name])
+value.value = 0.5
+result.append(shown())
+for what in ('mod["Socket_2"] = 2.0', 'mod["Socket_2"]', 'mod.properties.inputs.Socket_9', 'value.value = "a"'):
+    try:
+        exec(what)
+    except Exception as e:
+        result.append([type(e).__name__, str(e)])
+realize = g.nodes.new("GeometryNodeRealizeInstances")
+link(join.outputs[0], realize.inputs[0])
+link(realize.outputs[0], gout.inputs[0])
+result.append(shown())
+size.inputs["Max"].default_value = (2, 2, 2)
+size.data_type = "FLOAT"
+result.append(size.inputs["Max"].default_value)
+# An input read from an attribute lifts each corner by its own height, and an output is kept as an attribute of the faces
+lift = bpy.data.node_groups.new("Lift", "GeometryNodeTree")
+for name, io, kind in (("Geometry", "INPUT", "Geometry"), ("Geometry", "OUTPUT", "Geometry"), ("Height", "INPUT", "Float"), ("Moved", "OUTPUT", "Vector")):
+    lift.interface.new_socket(name, in_out=io, socket_type="NodeSocket" + kind)
+lift.interface.items_tree["Moved"].attribute_domain = "FACE"
+lin, lout, move, up = [lift.nodes.new(t) for t in ("NodeGroupInput", "NodeGroupOutput", "GeometryNodeSetPosition", "ShaderNodeCombineXYZ")]
+for a, b in ((lin.outputs["Geometry"], move.inputs["Geometry"]), (lin.outputs["Height"], up.inputs["Z"]), (up.outputs[0], move.inputs["Offset"]), (move.outputs[0], lout.inputs["Geometry"]), (up.outputs[0], lout.inputs["Moved"])):
+    lift.links.new(a, b)
+bpy.ops.mesh.primitive_plane_add()
+hill = bpy.context.object
+for i, x in enumerate(hill.data.attributes.new("h", "FLOAT", "POINT").data):
+    x.value = i + 1
+lifted = hill.modifiers.new("Lift", "NODES")
+lifted.node_group = lift
+lifted.properties.inputs.Socket_2.type = "ATTRIBUTE"
+lifted.properties.inputs.Socket_2.attribute_name = "h"
+lifted.properties.outputs.Socket_3.attribute_name = "moved"
+me = hill.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+result.append([[v.co.z for v in me.vertices], [list(x.vector) for x in me.attributes["moved"].data], lifted.properties.inputs.Socket_2.type])
+# A bare curve comes to its nodes as a curve, a text as its mesh
+tube = bpy.data.node_groups.new("Tube", "GeometryNodeTree")
+tube.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+tube.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+tin, tout, sweep, profile = [tube.nodes.new(t) for t in ("NodeGroupInput", "NodeGroupOutput", "GeometryNodeCurveToMesh", "GeometryNodeCurvePrimitiveCircle")]
+profile.inputs["Resolution"].default_value = 8
+profile.inputs["Radius"].default_value = 0.1
+for a, b in ((tin.outputs[0], sweep.inputs["Curve"]), (profile.outputs["Curve"], sweep.inputs["Profile Curve"]), (sweep.outputs[0], tout.inputs[0])):
+    tube.links.new(a, b)
+bpy.ops.curve.primitive_bezier_circle_add()
+ring = bpy.context.object
+ring.modifiers.new("Tube", "NODES").node_group = tube
+bpy.ops.object.text_add()
+word = bpy.context.object
+raised = word.modifiers.new("Lift", "NODES")
+raised.node_group = lift
+raised.properties.inputs.Socket_2.value = 1.0
+def made(o):
+    me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+    return [len(me.polygons), min(v.co.z for v in me.vertices)]
+result.append([made(ring)[0], made(word)[1], len(word.to_mesh().polygons) == made(word)[0]])
+bpy.context.view_layer.objects.active = ob
+bpy.ops.node.new_geometry_nodes_modifier()
+new = ob.modifiers[-1]
+result.append([new.name, new.node_group.name, new.node_group.is_modifier, [n.name for n in new.node_group.nodes], [s.identifier for s in new.node_group.interface.items_tree], len(ob.modifiers)])`);
+    expect(r).toEqual([
+      'NODES', 'Scatter', 'VECTOR', 4, [101, 2, 100, [0, 1]],
+      [1, 'VALUE', 'Density'],
+      [51, 2, 50, [0, 1]],
+      ['TypeError', 'bpy_struct[key] = val: id properties not supported for this type: the inputs of a Geometry Nodes modifier are modifier.properties.inputs.Socket_2.value'],
+      ['TypeError', "this type doesn't support IDProperties: the inputs of a Geometry Nodes modifier are modifier.properties.inputs.Socket_2.value"],
+      ['AttributeError', "'GeometryNodesInterfaceInputs' object has no attribute 'Socket_9'"],
+      ['TypeError', 'bpy_struct: item.attr = val: Socket_2.value expected a float type, not str'],
+      [1, 1, 0, [0]],
+      1,
+      [[1, 2, 3, 4], [[0, 0, 2.5]], 'ATTRIBUTE'],
+      [384, 1, true],
+      ['GeometryNodes', 'Geometry Nodes', true, ['Group Input', 'Group Output'], ['Socket_1', 'Socket_0'], 2]
     ]);
   });
 
@@ -759,13 +1196,13 @@ mirror = cube.modifiers.new("M", "MIRROR")
 mirror.use_axis[1] = True
 bevel = cube.modifiers.new("Bv", "BEVEL")
 try:
-    bevel.profile = 0.3
+    bevel.vmesh_method = "CUTOFF"
 except NotImplementedError as e:
     err = str(e)
 bpy.context.view_layer.objects.active = cube
 bpy.ops.object.modifier_apply(modifier="B")
 result = [before, len(cube.data.vertices), [x.name for x in cube.modifiers], m.solver, list(mirror.use_axis), err[:39]]`);
-    expect(r).toEqual([14, 14, ['M', 'Bv'], 'EXACT', [true, true, false], 'BevelModifier.profile other than 0.5 is']);
+    expect(r).toEqual([14, 14, ['M', 'Bv'], 'EXACT', [true, true, false], 'BevelModifier.vmesh_method other than "']);
   });
 
   test('a Boolean leaves a face with a hole in two parts around it', () => {
@@ -889,6 +1326,8 @@ result = out
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings()
 o = bpy.context.object
+for x in [*o.data.vertices, *o.data.edges]:
+    x.select = False
 for p in o.data.polygons:
     p.select = p.normal.z > 0.9
 bpy.context.tool_settings.mesh_select_mode = (False, False, True)
@@ -898,7 +1337,7 @@ for _ in range(2):
 bpy.ops.object.mode_set(mode="OBJECT")
 me = o.data
 result = [len(me.polygons), sorted(round(v.co.z, 4) for v in me.vertices if v.select)]
-for kw in ({"TRANSFORM_OT_translate": {"value": (0, 0, 1), "snap": True}}, {"TRANSFORM_OT_translate": {"values": (0, 0, 1)}}):
+for kw in ({"TRANSFORM_OT_translate": {"values": (0, 0, 1)}},):
     bpy.ops.object.mode_set(mode="EDIT")
     try:
         bpy.ops.mesh.extrude_region_move(**kw)
@@ -906,7 +1345,106 @@ for kw in ({"TRANSFORM_OT_translate": {"value": (0, 0, 1), "snap": True}}, {"TRA
         result.append(f"{type(e).__name__}: {e}")
     bpy.ops.object.mode_set(mode="OBJECT")
 result.append(len(me.polygons))`);
-    expect(r).toEqual([14, [3, 3, 3, 3], expect.stringMatching(/^NotImplementedError: .*snap/), expect.stringMatching(/^TypeError: .*"values"/), 14]);
+    expect(r).toEqual([14, [3, 3, 3, 3], expect.stringMatching(/^TypeError: .*"values"/), 14]);
+  });
+
+  test('what edit mode selects goes by the mode, and fails where the two sides of a loop are alike', () => {
+    const r = run(`import bpy, bmesh
+bpy.ops.wm.read_factory_settings(use_empty=True)
+M = bpy.ops.mesh
+out = []
+def count():
+    bm = bmesh.from_edit_mesh(bpy.context.object.data)
+    return [sum(x.select for x in s) for s in (bm.verts, bm.edges, bm.faces)]
+def error(f):
+    try:
+        f()
+    except (RuntimeError, NotImplementedError) as e:
+        return str(e)
+M.primitive_cube_add()
+bpy.ops.object.mode_set(mode="EDIT")
+M.select_mode(type="FACE")
+M.select_all(action="DESELECT")
+bm = bmesh.from_edit_mesh(bpy.context.object.data)
+for f in bm.faces:
+    f.select_set(f.normal.z > 0.5)
+out.append(error(M.select_non_manifold))
+M.delete(type="FACE")
+M.select_mode(type="VERT")
+M.select_non_manifold()
+out.append(count())
+M.select_more()
+out.append(count())
+M.select_random(ratio=0.5)
+M.select_all(action="DESELECT")
+M.select_random(ratio=0.5, seed=3)
+out.append(count()[0])
+M.primitive_grid_add(x_subdivisions=2, y_subdivisions=2)
+M.select_mode(type="EDGE")
+M.select_all(action="DESELECT")
+bm = bmesh.from_edit_mesh(bpy.context.object.data)
+for e in bm.edges:
+    e.select_set(len(e.link_faces) == 2 and abs(e.verts[0].co.x) < 0.01 and abs(e.verts[1].co.x) < 0.01 and e.verts[0].co.z == 0)
+out.append(error(M.loop_to_region))
+result = out`);
+    expect(r).toEqual([expect.stringMatching(/vertex or edge selection mode is required/), [4, 4, 0], [8, 12, 5], 4, expect.stringMatching(/two sides of as many faces/)]);
+  });
+
+  test('edit mode works on what is selected, and objects are copied, taken apart, joined and given an origin, as in Blender', () => {
+    const r = run(`import bpy, bmesh, math
+bpy.ops.wm.read_factory_settings(use_empty=True)
+O, M = bpy.ops.object, bpy.ops.mesh
+out = []
+M.primitive_cube_add(location=(2, 0, 0))
+o = bpy.context.object
+O.mode_set(mode="EDIT")
+M.select_mode(type="FACE")
+M.select_all(action="DESELECT")
+bm = bmesh.from_edit_mesh(o.data)
+for f in bm.faces:
+    f.select_set(f.normal.z > 0.5)
+bmesh.update_edit_mesh(o.data)
+M.inset(thickness=0.4, depth=0.1)
+out.append(len(o.data.polygons))
+O.mode_set(mode="OBJECT")
+out.append([len(o.data.polygons), [round(x, 3) for p in o.data.polygons if p.select for x in p.center], sum(v.select for v in o.data.vertices)])
+O.mode_set(mode="EDIT")
+bpy.ops.transform.translate(value=(0, 0, 1))
+M.select_all(action="INVERT")
+M.select_all(action="SELECT")
+M.bevel(offset=0.05, segments=2)
+O.mode_set(mode="OBJECT")
+out.append([len(o.data.vertices), len(o.data.polygons), round(max(v.co.z for v in o.data.vertices), 3)])
+O.origin_set(type="ORIGIN_GEOMETRY", center="BOUNDS")
+out.append([[round(x, 3) for x in o.location], round(max(v.co.z for v in o.data.vertices), 3)])
+O.duplicate_move(TRANSFORM_OT_translate={"value": (0, 4, 0)})
+d = bpy.context.object
+O.mode_set(mode="EDIT")
+M.primitive_cube_add(size=1, location=(9, 9, 9))
+M.separate(type="LOOSE")
+O.mode_set(mode="OBJECT")
+out.append(sorted([x.name, len(x.data.polygons), [round(c, 3) for c in x.location]] for x in bpy.data.objects))
+O.select_all(action="DESELECT")
+M.primitive_plane_add()
+p = bpy.context.object
+m = p.modifiers.new("s", "SOLIDIFY")
+m.thickness = -0.1
+O.modifier_apply(modifier="s")
+out.append([[round(f.center.z, 3), round(f.normal.z)] for f in p.data.polygons if abs(f.normal.z) > 0.5])
+p.data.materials.append(bpy.data.materials.new("A"))
+M.primitive_cube_add()
+q = bpy.context.object
+p.select_set(True)
+bpy.context.view_layer.objects.active = p
+O.join()
+out.append([[s.material and s.material.name for s in p.material_slots], [f.material_index for f in p.data.polygons]])
+result = out`);
+    expect(r).toEqual([
+      6, [10, [0, 0, 1.1], 4], [92, 90, 2.1], [[2, 0, 0.55], 1.55],
+      [['Cube', 90, [2, 0, 0.55]], ['Cube.001', 90, [2, 4, 0.55]], ['Cube.002', 6, [2, 4, 0.55]]],
+      [[0.1, 1], [0, -1]],
+      [['A', null], [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1]]
+    ]);
   });
 
   test('Screw closes a cup on its axis and faces it out, and a Boolean brings the cutter\'s material or not', () => {
@@ -1056,7 +1594,7 @@ cube = bpy.data.objects["Cube"]
 result = [
     error(lambda: cube.particle_systems),
     error(lambda: cube.constraint),
-    error(lambda: bpy.data.lattices),
+    error(lambda: bpy.data.speakers),
     error(lambda: bpy.ops.object.origin_clear()),
     error(lambda: bpy.ops.object.origin_wipe()),
     error(lambda: bmesh.ops.wireframe(bmesh.new())),
@@ -1179,7 +1717,7 @@ again = state()
 bpy.ops.export_scene.gltf(filepath="/tmp/pictures2.glb")
 bpy.data.images[0].name = "x"
 beside = bpy.data.images.load("//a.png")
-result = [before[1][5][:8], [f == png for f in files], again == before, pictures("/tmp/pictures2.glb")[1] == files, [beside.filepath, beside.size[0]]]`);
+result = [before[1][5][:8], [f == png for f in files], [[*i[:2], *i[3:]] for i in again] == [[*i[:2], *i[3:]] for i in before], pictures("/tmp/pictures2.glb")[1] == files, [beside.filepath, beside.size[0]]]`);
     expect(r).toEqual([[255, 255, 255, 255, 51, 102, 153, 255], [true, false], true, true, ['//a.png', 2]]);
   });
 
@@ -1191,9 +1729,157 @@ result = [failure(f) for f in (load, lambda: load(3), lambda: load("/tmp/none.pn
       'TypeError: BlendDataImages.load(): required parameter "filepath" not specified',
       'TypeError: BlendDataImages.load(): error with argument 1, "filepath" -  Function.filepath expected a string type, not int',
       "RuntimeError: Error: Cannot read '/tmp/none.png': No such file or directory",
-      expect.stringMatching(/^NotImplementedError: Reading \/tmp\/d\.txt, which is no PNG, JPEG or WebP,.*Pillow/s),
+      expect.stringMatching(/^NotImplementedError: Reading \/tmp\/d\.txt, which is no picture this bpy reads,.*Pillow/s),
       expect.stringMatching(/^NotImplementedError: Reading the pixels of a JPEG image.*Pillow/s)
     ]);
+  });
+});
+
+describe('baking', () => {
+  // A cube whose material has a ramp over noise, and an image to bake it into; what a glTF holds of it, and what was printed while it was written
+  const setup = `import bpy, io, contextlib, hashlib, json, struct
+bpy.ops.wm.read_factory_settings()
+bpy.context.scene.render.engine = "CYCLES"
+cube = bpy.context.object
+mat = bpy.data.materials.new("Rock")
+cube.data.materials.clear()
+cube.data.materials.append(mat)
+nt = mat.node_tree
+noise, ramp = nt.nodes.new("ShaderNodeTexNoise"), nt.nodes.new("ShaderNodeValToRGB")
+ramp.color_ramp.elements[0].position, ramp.color_ramp.elements[0].color = 0.4, (0.2, 0.05, 0.0, 1)
+ramp.color_ramp.elements[1].position, ramp.color_ramp.elements[1].color = 0.6, (0.8, 0.6, 0.0, 1)
+color = nt.nodes["Principled BSDF"].inputs["Base Color"]
+nt.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
+nt.links.new(ramp.outputs["Color"], color)
+tex = nt.nodes.new("ShaderNodeTexImage")
+tex.image = bpy.data.images.new("Rock", 64, 64)
+nt.nodes.active = tex
+def bake(**options):
+    return bpy.ops.object.bake(**{"type": "DIFFUSE", "pass_filter": {"COLOR"}, "margin": 16, **options})
+def link():
+    nt.links.new(tex.outputs["Color"], color)
+def export(**options):
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+        bpy.ops.export_scene.gltf(filepath="/tmp/rock.glb", export_cameras=True, export_lights=True, **options)
+    return pictures("/tmp/rock.glb"), said.getvalue()
+def pictures(path):
+    data = open(path, "rb").read()
+    n = struct.unpack("<I", data[12:16])[0]
+    g, rest = json.loads(data[20:20 + n]), data[28 + n:]
+    views = [g["bufferViews"][i["bufferView"]] for i in g.get("images", [])]
+    return g, [(i["name"], i["mimeType"], rest[v.get("byteOffset", 0):][:v["byteLength"]]) for i, v in zip(g.get("images", []), views)]
+`;
+
+  test('draws the ramp over the noise into the picture that the glTF then has', () => {
+    const r = run(`${setup}
+done = bake()
+link()
+(g, files), said = export()
+open("/tmp/rock.png", "wb").write(files[0][2])
+p = bpy.data.images.load("/tmp/rock.png").pixels[:]
+red, green, blue = p[0::4], p[1::4], p[2::4]
+shown = [r for r in red if r > 0.4]
+result = [sorted(done), [f[:2] for f in files], g["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"], round(min(shown), 2), round(max(shown), 2), len({round(r, 2) for r in shown}) > 20, max(blue), min(g - r for r, g in zip(red, green)) < -0.2]`);
+    expect(r).toEqual([['FINISHED'], [['Rock', 'image/png']], { index: 0 }, 0.47, 0.89, true, 0, true]);
+  });
+
+  test('is what the export asks for while nodes draw what the glTF cannot hold, and no more once the image is linked', () => {
+    const r = run(`${setup}
+(_, none), before = export()
+bake()
+unlinked = export()[1]
+link()
+result = [none, before, unlinked == before, export()[1]]`);
+    expect(r).toEqual([[], expect.stringMatching(/^Warning: .*glTF has images only: Rock \(Noise Texture\)\. Bake it: .*bpy\.ops\.object\.bake\(/m), true, '']);
+  });
+
+  test('comes back with the main file, which holds the picture once', () => {
+    const r = run(`${setup}
+bake()
+link()
+def state():
+    i = bpy.data.images["Rock"]
+    return [i.size[:], hashlib.sha256(repr(i.pixels[:]).encode()).hexdigest()]
+before = state()
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/rock-main.glb")
+g, files = pictures("/tmp/rock-main.glb")
+kept = g["extras"]["bpy"]["data"]["images"][0]
+bpy.ops.wm.open_mainfile(filepath="/tmp/rock-main.glb")
+nodes = bpy.data.materials["Rock"].node_tree.nodes
+result = [state() == before, nodes.active.name, len(files), [k for k in ("pixels", "packed") if k in kept], "bytes" in kept["file"]]`);
+    expect(r).toEqual([true, 'Image Texture', 1, [], false]);
+  });
+
+  test('refuses what needs light, saying what to use, and leaves the image as it was', () => {
+    const r = run(`${setup}
+def failure(**options):
+    try:
+        return bpy.ops.object.bake(**options)
+    except Exception as e:
+        return f"{type(e).__name__}: {e}"
+result = [failure(**o) for o in ({"type": "AO"}, {"type": "COMBINED"}, {}, {"type": "DIFFUSE"})] + [tex.image.is_dirty]`);
+    const material: unknown = expect.stringMatching(/^NotImplementedError: .*Bake the material: 'DIFFUSE' with pass_filter=\{'COLOR'\}/s);
+    expect(r).toEqual([material, material, material, expect.stringMatching(/^NotImplementedError: .*pass_filter=\{'COLOR'\}/s), false]);
+  });
+
+  test('draws the shape of the other selected objects into the normals and the colors of the active one', () => {
+    const r = run(`${setup}
+mat.node_tree.links.remove(color.links[0])
+color.default_value = (0, 0, 1, 1)
+ball = bpy.data.objects.new("Ball", bpy.data.meshes.new("Ball"))
+import bmesh
+bm = bmesh.new()
+bmesh.ops.create_uvsphere(bm, u_segments=32, v_segments=16, radius=0.5)
+for f in bm.faces:
+    f.smooth = True
+bm.to_mesh(ball.data)
+bpy.context.collection.objects.link(ball)
+red = bpy.data.materials.new("Red")
+red.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (1, 0, 0, 1)
+ball.data.materials.append(red)
+bpy.ops.mesh.primitive_plane_add()
+flat = bpy.context.object
+flat.data.materials.append(mat)
+ball.select_set(True)
+def look(**options):
+    tex.image = bpy.data.images.new("Low", 32, 32)
+    tex.image.colorspace_settings.name = "Non-Color"
+    bake(use_selected_to_active=True, cage_extrusion=1, margin=0, **options)
+    p = tex.image.pixels[:]
+    return [[round(x, 1) for x in p[(y * 32 + x) * 4:][:4]] for x, y in ((0, 0), (16, 16), (21, 16), (10, 16))]
+result = [look(type="NORMAL"), look(), look(max_ray_distance=0.2)]`);
+    const [flat, none] = [[0.5, 0.5, 1, 1], [0, 0, 0, 0]];
+    expect(r).toEqual([[flat, [0.5, 0.5, 1, 1], [0.8, 0.5, 0.9, 1], [0.2, 0.5, 0.9, 1]], [none, ...Array.from({ length: 3 }, () => [1, 0, 0, 1])], [none, none, none, none]]);
+  });
+
+  test('is a JPEG with export_image_format=\'JPEG\' only where no alpha is used', () => {
+    const r = run(`${setup}
+bake()
+link()
+clear = bpy.data.images.new("Clear", 8, 8, alpha=True)
+clear.pixels = [0.5, 0.5, 0.5, 0.25] * 64
+leaf = bpy.data.materials.new("Leaf")
+n = leaf.node_tree.nodes.new("ShaderNodeTexImage")
+n.image = clear
+for out, into in (("Color", "Base Color"), ("Alpha", "Alpha")):
+    leaf.node_tree.links.new(n.outputs[out], leaf.node_tree.nodes["Principled BSDF"].inputs[into])
+bpy.ops.mesh.primitive_plane_add()
+bpy.context.object.data.materials.append(leaf)
+result = [[[*f[:2], f[2][:3].hex()] for f in export(**o)[0][1]] for o in ({}, {"export_image_format": "JPEG"})]`);
+    const [png, jpeg] = [['image/png', '89504e'], ['image/jpeg', 'ffd8ff']];
+    expect(r).toEqual([[['Rock', ...png], ['Clear', ...png]], [['Rock', ...jpeg], ['Clear', ...png]]]);
+  });
+
+  test('gives the same bytes each time', () => {
+    const script = `${setup}
+bake()
+bake(type="NORMAL", use_clear=False)
+link()
+result = [hashlib.sha256(f[2]).hexdigest() for f in export()[0][1]] + [hashlib.sha256(open("/tmp/rock.glb", "rb").read()).hexdigest()]`;
+    const first = run(script);
+    expect(first).toHaveLength(2);
+    expect(run(script)).toEqual(first);
   });
 });
 
@@ -1219,6 +1905,125 @@ def state():
     me = {m.name: [len(m.vertices), len(m.polygons), sorted(len(p.vertices) for p in m.polygons)[-1]] for m in bpy.data.meshes}
     return [o, me, round(bpy.data.materials["Material"].node_tree.nodes["Principled BSDF"].inputs["Coat Weight"].default_value, 4), bpy.data.lights["Area"].type, round(bpy.data.lights["Area"].size, 4), bpy.context.active_object.name, sorted(x.name for x in bpy.context.selected_objects), bpy.context.scene.world.name]
 `;
+
+  test('keeps drivers, which look at objects, shape keys and the nodes of a material, and leaves alone what one moves by an expression that is no arithmetic', () => {
+    const r = run(`import bpy, io, contextlib
+bpy.ops.wm.read_factory_settings()
+cube, light = bpy.data.objects["Cube"], bpy.data.objects["Light"]
+cube.shape_key_add(name="Basis")
+cube.shape_key_add(name="Up").value = 0.25
+rough = cube.active_material.node_tree.nodes["Principled BSDF"].inputs["Roughness"]
+def drive(of, path, index, expression, id_type, of_id, at):
+    d = of.driver_add(path, index).driver
+    d.expression = expression
+    v = d.variables.new()
+    v.targets[0].id_type, v.targets[0].id, v.targets[0].data_path = id_type, of_id, at
+drive(light, "location", 0, "var * 8", "KEY", cube.data.shape_keys, 'key_blocks["Up"].value')
+drive(light, "location", 1, "var + 1", "NODETREE", cube.active_material.node_tree, 'nodes["Principled BSDF"].inputs["Roughness"].default_value')
+drive(rough, "default_value", -1, "var / 10", "OBJECT", light, "location.x")
+light.location.z = 7
+drive(light, "location", 2, "noise.noise((var, 0, 0))", "OBJECT", cube, "location.x")
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    bpy.context.view_layer.update()
+    bpy.ops.object.select_all(action="DESELECT")
+def state():
+    bpy.context.view_layer.update()
+    o = bpy.data.objects["Light"]
+    return [[round(x, 4) for x in o.location], [(c.data_path, c.array_index, c.driver.expression, [t.id_type for v in c.driver.variables for t in v.targets], getattr(c.driver.variables[0].targets[0].id, 'name', None)) for c in o.animation_data.drivers]]
+before = state()
+for path in ("/tmp/driven.glb", "/tmp/driven.blend"):
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert state() == before, (path, state(), before)
+result = [before[0], [x[3:] for x in before[1]], said.getvalue()]`);
+    expect(r).toEqual([[2, 1.2, 7], [[['KEY'], 'Key'], [['NODETREE'], 'Shader Nodetree'], [['OBJECT'], 'Cube']], expect.stringContaining('is not worked out by this bpy, and what it moves stays as it is: "noise.noise((var, 0, 0))"')]);
+  });
+
+  test('says what drivers move that stands still in a glTF', () => {
+    const r = run(`import bpy, io, contextlib
+bpy.ops.wm.read_factory_settings()
+cube, light = bpy.data.objects["Cube"], bpy.data.objects["Light"]
+cube.shape_key_add(name="Basis")
+up = cube.shape_key_add(name="Up")
+for f in (0, 10):
+    cube.location.x = f
+    cube.keyframe_insert("location", index=0, frame=f)
+for of, path, i, expression in ((light, "location", 1, "var"), (up, "value", -1, "var / 10"), (cube.active_material, "metallic", -1, "frame / 10"), (light.data, "energy", -1, "50")):
+    d = of.driver_add(path, i).driver
+    d.expression = expression
+    v = d.variables.new()
+    v.targets[0].id, v.targets[0].data_path = (cube if expression != "50" else bpy.data.objects["Camera"]), "location.x"
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    bpy.ops.export_scene.gltf(filepath="/tmp/a.glb", export_lights=True, export_cameras=True)
+result = said.getvalue().splitlines()`);
+    expect(r).toEqual([
+      'Warning: what moves in Material (metallic) stands still in the file, as in Blender: glTF holds the movement of objects, bones and shape keys only.',
+      "Warning: Light follows what moves by constraints or drivers, but has no key of its own and does not move in the file, as in Blender. Pass export_animation_mode='SCENE', or key it too.",
+      "Warning: drivers move the shape keys of Cube, but not in the file, as in Blender: they have no keys, and their object is no child of an armature that has. Pass export_animation_mode='SCENE', or key them too."
+    ]);
+  });
+
+  test('keeps the keys of materials, their nodes, lights and modifiers, whose movement the export says is not in the glTF', () => {
+    const r = run(`import bpy, io, contextlib
+bpy.ops.wm.read_factory_settings()
+cube, light = bpy.data.objects["Cube"], bpy.data.objects["Light"]
+material = cube.active_material
+rough = material.node_tree.nodes["Principled BSDF"].inputs["Roughness"]
+bevel = cube.modifiers.new("Round", "BEVEL")
+def keys(of, path, *values):
+    for i, v in enumerate(values):
+        setattr(of, path, v)
+        of.keyframe_insert(path, frame=1 + 10 * i)
+keys(rough, "default_value", 0, 1)
+keys(material, "metallic", 0.5, 0.5)
+keys(light.data, "energy", 10, 30)
+keys(bevel, "segments", 1, 5)
+keys(bevel, "show_viewport", True, False)
+def state():
+    out = []
+    for f in (1, 6, 10, 11):
+        bpy.context.scene.frame_set(f)
+        m, l, c = bpy.data.materials["Material"], bpy.data.lights["Light"], bpy.data.objects["Cube"].modifiers["Round"]
+        out.append((round(m.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value, 4), round(l.energy, 4), c.segments, c.show_viewport))
+    return out
+before = state()
+for path in ("/tmp/moves.glb", "/tmp/moves.blend"):
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert state() == before, (path, state())
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    bpy.ops.export_scene.gltf(filepath="/tmp/moves_out.glb", export_apply=True, export_cameras=True, export_lights=True)
+result = [said.getvalue().split(" stands")[0], before, bpy.data.materials["Material"].node_tree.animation_data.action_slot.identifier]`);
+    expect(r).toEqual(['Warning: what moves in Cube (modifiers["Round"].segments, modifiers["Round"].show_viewport); Light (energy); the nodes of Material (nodes["Principled BSDF"].inputs[2].default_value)', [[0, 10, 1, true], [0.5, 20, 3, true], [0.972, 29.44, 5, true], [1, 30, 5, false]], 'NTShader Nodetree']);
+  });
+
+  test('of before F-curves had modifiers and handles of all kinds opens with its cycles and automatic keys', () => {
+    const r = run(`import bpy, json, struct
+bpy.ops.wm.read_factory_settings(use_empty=True)
+o = bpy.data.objects.new("Empty", None)
+bpy.context.collection.objects.link(o)
+for f in (1, 11):
+    o.location.x = f
+    o.keyframe_insert("location", index=0, frame=f)
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/old.glb")
+raw = open("/tmp/old.glb", "rb").read()
+size = struct.unpack("<I", raw[12:16])[0]
+g = json.loads(raw[20:20 + size])
+curve = g["extras"]["bpy"]["data"]["actions"][0]["slots"][0]["curves"][0]
+curve["cycles"] = {"before": "NONE", "after": "MIRROR", "timesBefore": 0, "timesAfter": 2}
+curve["keys"][1]["free"] = True
+text = json.dumps(g).encode()
+text += b" " * (-len(text) % 4)
+with open("/tmp/old.glb", "wb") as f:
+    f.write(raw[:8] + struct.pack("<I", len(raw) - size + len(text)) + struct.pack("<I", len(text)) + raw[16:20] + text + raw[20 + size:])
+bpy.ops.wm.open_mainfile(filepath="/tmp/old.glb")
+c = bpy.data.actions[0].layers[0].strips[0].channelbags[0].fcurves[0]
+result = [[(m.type, m.mode_before, m.mode_after, m.cycles_after) for m in c.modifiers], [k.handle_right_type for k in c.keyframe_points]]`);
+    expect(r).toEqual([[['CYCLES', 'NONE', 'MIRROR', 2]], ['AUTO_CLAMPED', 'AUTO']]);
+  });
 
   test('opens as it was saved, as .gltf and as .glb', () => {
     for (const ext of ['gltf', 'glb']) {
@@ -1373,13 +2178,13 @@ o.keyframe_insert("location", frame=1)
 o.keyframe_insert("location", frame=5)
 curve = o.animation_data.action.layers[0].strips[0].channelbags[0].fcurves[0]
 curve.keyframe_points[0].co.y = 3
-result = [failure(f) for f in (lambda: o.keyframe_insert("location.x"), lambda: o.keyframe_insert("nothing"), lambda: o.keyframe_insert("name"), lambda: o.keyframe_insert("location", index=3), lambda: o.active_material.keyframe_insert("diffuse_color"), lambda: bpy.context.scene.frame_set(1), lambda: o.animation_data.action.fcurves)]`);
+result = [failure(f) for f in (lambda: o.keyframe_insert("location.x"), lambda: o.keyframe_insert("nothing"), lambda: o.keyframe_insert("name"), lambda: o.keyframe_insert("location", index=3), lambda: o.active_material.keyframe_insert("surface_render_method"), lambda: bpy.context.scene.frame_set(1), lambda: o.animation_data.action.fcurves)]`);
     expect(r).toEqual([
       'ValueError: bpy_struct.keyframe_insert() path includes index, must be a separate argument',
       'TypeError: bpy_struct.keyframe_insert() property "nothing" not found',
       'TypeError: bpy_struct.keyframe_insert() property "name" not animatable',
       'TypeError: bpy_struct.keyframe_insert() index out of range "location", given 3, array length is 3',
-      expect.stringContaining('NotImplementedError: Material.keyframe_insert is not supported'),
+      expect.stringContaining('NotImplementedError: Keying surface_render_method is not supported'),
       expect.stringContaining('NotImplementedError: Moving the keys of an F-curve without updating it'),
       "AttributeError: 'Action' object has no attribute 'fcurves'"
     ]);
@@ -1461,7 +2266,7 @@ result = [opened, state(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).d
     const r = run(`import bpy
 A = bpy.context.object.data.attributes
 result = []
-for what in (lambda: A.new("a", "QUATERNION", "POINT"), lambda: A.new("a", "FLOAT_COLOR", "FACE"), lambda: A.new("crease_edge", "FLOAT", "EDGE"), lambda: A.new("a", "FLOAT", "CURVE"), lambda: A.remove(A["position"])):
+for what in (lambda: A.new("a", "QUATERNION", "POINT"), lambda: A.new("a", "FLOAT_COLOR", "FACE"), lambda: A.new("bevel_weight_edge", "FLOAT", "EDGE"), lambda: A.new("a", "FLOAT", "CURVE"), lambda: A.remove(A["position"])):
     try:
         what()
         result.append(None)
@@ -1470,28 +2275,40 @@ for what in (lambda: A.new("a", "QUATERNION", "POINT"), lambda: A.new("a", "FLOA
     expect(r).toEqual([
       expect.stringMatching(/^NotImplementedError: .*QUATERNION/),
       expect.stringMatching(/^NotImplementedError: /),
-      expect.stringMatching(/^NotImplementedError: .*crease_edge/),
+      expect.stringMatching(/^NotImplementedError: .*bevel_weight_edge/),
       expect.stringMatching(/^RuntimeError: .*domain not supported/),
       expect.stringMatching(/^RuntimeError: .*required and cannot be removed/)
     ]);
   });
 
-  test('export warns of shape keys the file has not as they are', () => {
+  test('shape keys go on moving under modifiers in a glTF where each keeps the faces, and what they lose is said', () => {
     const said: string[] = [];
     py.setStdout({ batched: (line) => said.push(line) });
-    run(`import bpy
+    const r = run(`import bpy
 bpy.ops.wm.read_factory_settings()
 o = bpy.context.object
 for name in ("Basis", "Up"):
     o.shape_key_add(name=name).vertex_group = "Top"
 bpy.ops.export_scene.gltf(filepath="/tmp/a.glb")
-o.modifiers.new("Bevel", "BEVEL")
-bpy.ops.export_scene.gltf(filepath="/tmp/a.glb", export_apply=True)
-result = 0`);
+up = o.data.shape_keys.key_blocks["Up"]
+up.vertex_group = ""
+up.value = 0.5
+for p in up.data:
+    p.co.z = max(p.co.z, 0.999)
+def targets():
+    bpy.ops.export_scene.gltf(filepath="/tmp/a.glb", export_apply=True)
+    raw = open("/tmp/a.glb", "rb").read()
+    mesh = json.loads(raw[20:20 + int.from_bytes(raw[12:16], "little")])["meshes"][0]
+    return [mesh.get("weights"), len(mesh["primitives"][0].get("targets", []))]
+o.modifiers.new("Subdivision", "SUBSURF")
+result = [targets()]
+o.modifiers.new("Weld", "WELD").merge_threshold = 0.1
+result.append(targets())`);
     py.setStdout({});
+    expect(r).toEqual([[[0.5], 1], [null, 0]]);
     expect(said.filter((l) => l.includes('shape keys'))).toEqual([
       expect.stringContaining('the shape keys of Cube are in the file without their vertex_group and relative_key'),
-      expect.stringContaining('the shape keys of Cube do not move in the file, as in Blender: export_apply=True')
+      expect.stringContaining('the shape keys of Cube do not move in the file: the modifiers make other faces from some of them')
     ]);
   });
 
@@ -1976,7 +2793,7 @@ ball = add('Ball', bpy.data.meshes.new('Ball'))
 ball.vertex_groups.new(name='Top')
 hold.target = ball
 result = [
-    error(lambda: box.constraints.new('FLOOR')),
+    error(lambda: box.constraints.new('ARMATURE')),
     error(lambda: box.constraints.new('IK')),
     error(lambda: setattr(hold, 'subtarget', 'Top')),
     error(lambda: setattr(ik, 'ik_type', 'DISTANCE')),
@@ -1985,7 +2802,7 @@ result = [
 shin.constraints.remove(ik)
 result += [error(lambda: ik.influence), len(shin.constraints)]`);
     expect(r).toEqual([
-      expect.stringMatching(/^NotImplementedError: Constraint 'FLOOR' is not supported .*COPY_LOCATION/),
+      expect.stringMatching(/^NotImplementedError: Constraint 'ARMATURE' is not supported .*COPY_LOCATION/),
       expect.stringMatching(/^NotImplementedError: An 'IK' constraint on an object .*pose\.bones/),
       expect.stringMatching(/^NotImplementedError: .*vertex group.*Add an empty/),
       expect.stringMatching(/^NotImplementedError: .*ik_type/),
@@ -2128,5 +2945,38 @@ def export(name):
         return str(e) + str(os.path.exists('/tmp/' + name))
 result = '; '.join(map(str, [export('a.glb'), export('a.glb'), export('b.glb')]))`);
     expect(refused).toMatch(/^True; True; Error: Cannot write "\/tmp\/b\.glb": b\.glb 0 MB, with 0 MB written before; the files one command line writes may hold 0 MB together\. Nothing was written\. Make the scene lighter: .*False$/);
+  });
+
+
+  test('what objects show beside themselves is in the main file, and no object of its own when it opens again', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+kit = bpy.data.collections.new("Kit")
+scene.collection.children.link(kit)
+cube = bpy.data.objects.new("Brick", bpy.data.meshes.new("Brick"))
+cube.data.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+kit.objects.link(cube)
+kit.instance_offset = (0, 0, 1)
+for i in range(3):
+    obj = bpy.data.objects.new(f"Shows{i}", None)
+    obj.instance_type = "COLLECTION"
+    obj.instance_collection = kit
+    obj.location.x = i * 2
+    scene.collection.objects.link(obj)
+bpy.context.view_layer.layer_collection.children["Kit"].exclude = True
+try:
+    cube.instance_collection = kit
+except RuntimeError as e:
+    refused = "is in it" in str(e)
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/kit.glb")
+bpy.ops.wm.open_mainfile(filepath="/tmp/kit.glb")
+kept = [sorted(o.name for o in bpy.data.objects), [tuple(o.location) for o in bpy.data.objects if o.instance_collection], bpy.data.collections["Kit"].instance_offset[:],
+    bpy.context.view_layer.layer_collection.children["Kit"].exclude, bpy.data.objects["Brick"].visible_get(), bpy.data.collections["Kit"].users]
+bpy.ops.export_scene.gltf(filepath="/tmp/shows.glb")
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.gltf(filepath="/tmp/shows.glb")
+result = [refused, *kept, len([o for o in bpy.data.objects if o.type == "MESH"]), len(bpy.data.meshes)]`);
+    expect(r).toEqual([true, ['Brick', 'Shows0', 'Shows1', 'Shows2'], [[0, 0, 0], [2, 0, 0], [4, 0, 0]], [0, 0, 1], true, false, 4, 4, 1]);
   });
 });

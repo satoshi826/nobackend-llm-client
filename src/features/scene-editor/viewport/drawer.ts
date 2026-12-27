@@ -8,8 +8,10 @@ import type { SceneState } from '../../../lib/scene/model';
 import type { Look } from '../three/environment';
 
 export interface PreviewFrame {
-  /** The scene's objects (Models.root), world matrices up to date */
+  /** The scene's objects (Models.drawn), world matrices up to date */
   models: Object3D;
+  /** Another once anything of them changed (Models.version) */
+  version: number;
   state: SceneState;
   /** The environment without the sun (null while its picture is not loaded) */
   look: Look | null;

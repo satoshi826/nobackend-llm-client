@@ -1,6 +1,7 @@
 // Meshes: their elements, UV maps, color attributes and vertex groups
 import type { Session } from '../api';
-import { everyCurve, partsOf, shapePath } from '../animation';
+import { everyCurve } from '../animation';
+import { partsOf, shapePath } from '../held';
 import { keptColor, toSrgb } from '../colors';
 import { UvLayer, type Row } from '../columns';
 import { at, f32, polygonArea, polygonCenter, polygonNormal, type Vec3, scale } from '../math';
@@ -10,10 +11,10 @@ import { missing } from '../rna';
 import { BpyError, copyInto, cut, Material, numbered, unsupported, type Mesh } from '../scene';
 import type { ShapeKey } from '../shapes';
 import { ASSIGN, bool, decimal, enumOf, floats, int, matrix, num, pyType, refOf, sequence, str, vec3 } from '../values';
-import { deleteKeys, insertKeys } from './animation';
-import { attributeList, attributeName, colorAttributes, removeUv } from './attribute';
+import { CREASE_EDGE, CREASE_VERT, removeAttribute } from '../attributes';
+import { attributeList, attributeName, colorAttributes, creases, notEdited, removeUv } from './attribute';
 import { materials } from './material';
-import { always, datablock, fixed, flag, float, index, itemOf, nothing, objects, ofItem, onlyAs, places, text, uv, type List, type Place, type Prop, type Struct } from './struct';
+import { always, animationData, datablock, fixed, flag, float, index, itemOf, nothing, objects, ofItem, onlyAs, places, text, uv, type List, type Place, type Prop, type Struct } from './struct';
 
 export const skinRadius = (v: number[]): [number, number] => [f32(Math.max(0, at(v, 0))), f32(Math.max(0, at(v, 1)))];
 const attributeColor = (srgb: boolean): Prop<Mesh> => ({
@@ -249,10 +250,12 @@ function validate(me: MeshData): boolean {
 export const meshStructs = {
   Mesh: datablock<Mesh>((b, name) => b.newMesh(name), {
     props: {
-      is_editmode: always(false),
+      is_editmode: { get: (o) => o.edit !== null },
       shape_keys: { get: (o, p) => (o.data.shapes.length ? p.s.ref(o, 'Key') : null) },
       has_custom_normals: { get: (o) => o.data.hasCustomNormals },
       normals_domain: { get: ({ data }) => (data.hasCustomNormals || new Set(data.sharpFace).size > 1 || (!data.sharpFace[0] && data.sharpEdge.some(Boolean)) ? 'CORNER' : data.sharpFace[0] ? 'FACE' : 'POINT') },
+      edge_creases: { get: (o, p) => creases(o, p, CREASE_EDGE) },
+      vertex_creases: { get: (o, p) => creases(o, p, CREASE_VERT) },
       remesh_voxel_size: ofItem((o: Mesh) => o.remesh, float('size', 0)),
       use_remesh_preserve_volume: ofItem((o: Mesh) => o.remesh, flag('volume')),
       use_remesh_preserve_attributes: ofItem((o: Mesh) => o.remesh, flag('attributes')),
@@ -261,6 +264,10 @@ export const meshStructs = {
       use_remesh_fix_poles: onlyAs('mesh.use_remesh_fix_poles', false, 'Leave it off.')
     },
     methods: {
+      edge_creases_ensure: (o, _a, _kw, p) => creases(o, p, CREASE_EDGE, true),
+      vertex_creases_ensure: (o, _a, _kw, p) => creases(o, p, CREASE_VERT, true),
+      edge_creases_remove: ({ data }) => removeAttribute(data, CREASE_EDGE),
+      vertex_creases_remove: ({ data }) => removeAttribute(data, CREASE_VERT),
       from_pydata: (o, a, kw) => {
         const [verts = kw.vertices, edges = kw.edges, faces = kw.faces, shadeFlat = kw.shade_flat ?? true] = a;
         fromPydata(o.data, verts, edges, faces, bool(shadeFlat, 'shade_flat'));
@@ -311,7 +318,12 @@ export const meshStructs = {
             for (let i = int(a[0], 'count'); i > 0; i--) o.data.addEdge(0, 0);
           }
         }),
-      polygons: (o, p) => elements(p, o, 'polygons', o.data.faceCount, 'MeshPolygon'),
+      polygons: (o, p) => elements(p, o, 'polygons', o.data.faceCount, 'MeshPolygon', {
+          active: () => o.data.activeFace,
+          set: (a) => {
+            o.data.activeFace = int(a[1], 'MeshPolygons.active');
+          }
+        }),
       loops: (o, p) => elements(p, o, 'loops', o.data.loopCount, 'MeshLoop'),
       loop_triangles: (o, p) => elements(p, o, 'loop_triangles', p.s.workedOut(o.data, 'triangles').length, 'MeshLoopTriangle'),
       vertex_normals: (o, p) => elements(p, o, 'vertex_normals', o.data.vertCount, 'MeshVertexNormal'),
@@ -327,11 +339,25 @@ export const meshStructs = {
               const src = data.uvLayers[data.activeUv];
               const filled = bool(a[1] ?? true, 'do_init');
               data.uvLayers.push(new UvLayer(name, !filled ? new Float32Array(data.loopCount * 2) : (src?.uv ?? [...data.loopTotal].flatMap(wholeImage))));
-              if (data.uvLayers.length === 1) data.activeUv = 0;
+              if (data.uvLayers.length === 1) data.activeUv = data.renderUv = 0;
+              o.edit?.uvLayers.push(name);
+              for (const f of o.edit?.faces.all ?? []) f.uv.set(name, (filled && src && f.uv.get(src.name)?.slice()) || wholeImage(f.verts.length).map((x) => (filled ? x : 0)));
               return p.s.ref(o, 'MeshUVLoopLayer', data.uvLayers.length - 1);
             },
-            active: () => (data.uvLayers.length ? p.s.ref(o, 'MeshUVLoopLayer', data.activeUv) : null),
+            active: () => (data.uvLayers[data.activeUv] ? p.s.ref(o, 'MeshUVLoopLayer', data.activeUv) : null),
+            active_index: () => (data.uvLayers.length ? data.activeUv : 0),
+            set: (a, raw) => {
+              const last = data.uvLayers.length - 1;
+              if (a[0] === 'active_index') {
+                const i = int(a[1], 'UVLoopLayers.active_index');
+                data.activeUv = i < 0 ? last : Math.min(i, last);
+              } else {
+                data.activeUv = itemOf(raw[1], 'MeshUVLoopLayer');
+                if (data.activeUv < 0 && raw[1] !== null) throw new BpyError('TypeError', `BPy_PropertyRNA - Attribute (setattr): UVLoopLayers.active expected a MeshUVLoopLayer type, not ${pyType(raw[1])}`);
+              }
+            },
             remove: (_a, raw) => {
+              notEdited(o, 'Removing a UV layer');
               const i = itemOf(raw[0], 'MeshUVLoopLayer');
               if (i < 0 || i >= data.uvLayers.length) throw new BpyError('ValueError', 'Unable to remove UV layer');
               removeUv(data, i);
@@ -364,19 +390,9 @@ export const meshStructs = {
       id_type: always('KEY'),
       reference_key: { get: (o, p) => p.s.ref(o, 'ShapeKey', o.data.shapes[0]?.id) },
       use_relative: onlyAs('shape_keys.use_relative', true, 'Leave it on, and key the value of each shape key.'),
-      animation_data: { get: (o, p) => (o.animation ? p.s.ref(o, 'AnimData') : null) }
+      animation_data: animationData.prop
     },
-    methods: {
-      animation_data_create: (o, _a, _kw, p) => {
-        o.animation ??= { action: null, slot: 0 };
-        return p.s.ref(o, 'AnimData');
-      },
-      animation_data_clear: (o) => {
-        o.animation = null;
-      },
-      keyframe_insert: (o, a, kw, p) => insertKeys(p, o, a, kw),
-      keyframe_delete: (o, a, kw, p) => deleteKeys(p, o, a, kw)
-    },
+    methods: animationData.methods,
     lists: { key_blocks: (o, p) => objects(o.data.shapes, (k) => p.s.ref(o, 'ShapeKey', k.id), (k) => k.name, {}) }
   } satisfies Struct<Mesh>,
 
@@ -410,10 +426,6 @@ export const meshStructs = {
         }
       },
       interpolation: onlyAs('shape_key.interpolation', 'KEY_LINEAR', 'Leave it out.')
-    },
-    methods: {
-      keyframe_insert: (o, a, kw, p) => insertKeys(p, o, a, kw, shapePath(shapeAt(o, p.i).name)),
-      keyframe_delete: (o, a, kw, p) => deleteKeys(p, o, a, kw, shapePath(shapeAt(o, p.i).name))
     },
     lists: { data: shapePoints, points: shapePoints }
   } satisfies Struct<Mesh>,
@@ -585,7 +597,13 @@ export const meshStructs = {
           if (bool(v, p.what, p.float)) o.data.activeUv = p.i;
         }
       },
-      active_render: { get: (_o, p) => p.i === 0 }
+      active_render: {
+        get: (o, p) => o.data.renderUv === p.i,
+        set: (o, v, p) => {
+          if (bool(v, p.what, p.float)) o.data.renderUv = p.i;
+        }
+      },
+      active_clone: { get: () => false }
     },
     lists: {
       data: (o, p) => corners(o, p, 'MeshUVLoop', 'uv'),

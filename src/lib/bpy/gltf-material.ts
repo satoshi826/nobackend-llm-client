@@ -1,9 +1,10 @@
 // A material as Blender's glTF exporter writes it: the Principled BSDF's values and the images its links lead to, in
 // glTF's PBR and its extensions; and which color attribute shows on the mesh
 import type { Json } from './gltfread';
-import { pixelsOf } from './image-file';
+import { evalNotes } from './eval-notes';
+import { channelsOf, encodePicture, pixelsOf, pngOfFile } from './image-file';
 import { at, f32 } from './math';
-import { png } from './png';
+import { crc32 } from './png';
 import { Image, linkedInput, NodeGroup, type Material, type NodeLink, type ShaderNode, unsupported } from './scene';
 
 
@@ -16,10 +17,14 @@ export class Textures {
   private readonly made = new Map<string, number>();
   private readonly store: (file: Uint8Array) => number;
   private readonly used: Set<string>;
-  /** What puts a file's bytes in the glTF, giving its buffer view */
-  constructor(store: (file: Uint8Array) => number, used: Set<string>) {
+  private readonly jpeg?: { quality: number };
+  private readonly drawn: Map<Image, number>;
+  /** store: puts a file's bytes in the glTF, giving its buffer view; drawn: is given the crc of the PNG that holds an image a script or a bake drew, just as it is; jpeg: what has no alpha becomes a JPEG */
+  constructor(store: (file: Uint8Array) => number, used: Set<string>, drawn: Map<Image, number>, jpeg?: { quality: number }) {
     this.store = store;
     this.used = used;
+    this.drawn = drawn;
+    this.jpeg = jpeg;
   }
 
   /** A texture's index: an image with the way it is read */
@@ -44,31 +49,38 @@ export class Textures {
     const [first] = images;
     if (!first) return -1;
     const whole = images.length === 1 && (sources.length > 1 || sources[0]?.from === undefined) && sources.every((s) => s.from === s.to);
-    // A picture read from a file goes by the file's name, and one read twice is one
-    const name = images.map((i) => (i.path ? i.path.replace(/^.*\//, '').replace(/\.[^.]*$/, '') : i.name)).join('-');
+    // A picture read from a file goes by the file's name, without the extension of a kind glTF holds; one read twice is one
+    const name = images.map((i) => (i.path ? i.path.replace(/^.*\//, '').replace(/\.(png|jpe?g|webp)$/i, '') : i.name)).join('-');
     const id = (i: Image): string => (i.unchanged ? `${i.path || i.name} ${i.unchanged.crc}` : `${i.name}|`);
-    const key = whole ? id(first) : sources.map((s) => `${id(s.image)} ${s.from}>${s.to}`).join();
+    // Alpha that nothing is linked to does not keep an image from being a JPEG
+    const jpeg = sources.some((s) => s.to === 3) ? undefined : this.jpeg;
+    const key = whole ? `${id(first)}${jpeg ? ' JPEG' : ''}` : sources.map((s) => `${id(s.image)} ${s.from}>${s.to}`).join();
     const have = this.made.get(key);
     if (have !== undefined) return have;
-    const keep = (bytes: Uint8Array, mimeType: string): number => {
-      const index = this.images.push({ bufferView: this.store(bytes), mimeType, name }) - 1;
+    const keep = ({ format, bytes }: { format: string; bytes: Uint8Array }): number => {
+      const index = this.images.push({ bufferView: this.store(bytes), mimeType: `image/${format.toLowerCase()}`, name }) - 1;
       this.made.set(key, index);
       return index;
     };
-    if (whole && first.unchanged) return keep(first.unchanged.bytes, `image/${first.unchanged.format.toLowerCase()}`);
+    const file = whole ? first.unchanged : undefined;
+    if (file && jpeg && file.format === 'WEBP') evalNotes.add(`Warning: ${name} is in the file as the WebP it was read from: this bpy cannot read a WebP to make a JPEG of it.`);
+    // glTF holds these three: a file of another kind is written anew from its pixels
+    const held = file && (file.format === 'PNG' || file.format === 'JPEG' || file.format === 'WEBP');
+    if (held && !(jpeg && file.format === 'PNG')) return keep(file);
     const { width, height } = first;
     if (images.some((i) => i.width !== width || i.height !== height)) throw unsupported(`Exporting images of different sizes in one texture (${name})`, 'Make them the same size.');
-    const alpha = whole ? first.alpha : sources.some((s) => s.to === 3);
-    const channels = alpha ? 4 : 3;
-    const out = new Uint8Array(width * height * channels).fill(255);
-    for (let c = 0; c < channels; c++) {
-      const s = whole ? { image: first, from: c } : (sources.find((x) => x.to === c) ?? sources.find((x) => x.to === undefined && c < 3));
-      if (!s) continue;
-      const pixels = whole ? s.image.written() : pixelsOf(s.image);
-      // Blender's first row is the bottom one
-      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) out[((height - 1 - y) * width + x) * channels + c] = pixels[(y * width + x) * 4 + (s.from ?? c)] ?? 0;
+    if (whole) {
+      const kept = file && !jpeg ? pngOfFile(file, first.alpha) : undefined;
+      if (kept) return keep({ format: 'PNG', bytes: kept });
+      const made = encodePicture(width, height, channelsOf(first), jpeg);
+      if ((!file || held) && made.format === 'PNG' && first.pixels instanceof Uint8Array && first.colorspace !== 'Linear Rec.709' && (first.alpha || first.pixels.every((x, i) => i % 4 < 3 || x === 255))) this.drawn.set(first, crc32(made.bytes));
+      return keep(made);
     }
-    return keep(png(width, height, channels, out), 'image/png');
+    const channels = Array.from({ length: sources.some((s) => s.to === 3) ? 4 : 3 }, (_, c) => {
+      const s = sources.find((x) => x.to === c) ?? sources.find((x) => x.to === undefined && c < 3);
+      return { pixels: s && pixelsOf(s.image), from: s?.from ?? c };
+    });
+    return keep(encodePicture(width, height, channels, jpeg));
   }
 }
 
@@ -188,12 +200,17 @@ export function usedColors(m: Material): { color?: string; alpha: boolean } {
 }
 
 const uvName = (n: ShaderNode): string | undefined => (n.idname === 'ShaderNodeUVMap' ? String(n.props.get('uv_map')) : n.idname === 'ShaderNodeAttribute' ? String(n.props.get('attribute_name')) : undefined);
+/** A mesh's UV maps, and which one is taken when none is named */
+export interface UvMaps {
+  names: string[];
+  shown: number;
+}
 /** Whether a material names UV maps, whose place depends on the mesh */
 export const namesUvs = (m: Material): boolean => m.nodes.some((n) => uvName(n) !== undefined);
 
 const WRAPS: Record<string, number | undefined> = { EXTEND: 33071, CLIP: 33071, MIRROR: 33648 };
 /** How a node reads its image: its filter and how the image goes on past its edges, and where: which UV map, moved as a Mapping node says */
-function sampling(m: Material, node: ShaderNode, uvs: string[]): { sampler: Json; place: Json } {
+function sampling(m: Material, node: ShaderNode, uvs: UvMaps): { sampler: Json; place: Json } {
   const near = node.props.get('interpolation') === 'Closest';
   let wraps = [0, 1].map(() => WRAPS[String(node.props.get('extension'))] ?? 10497);
   let from = linkTo(m, node, 'Vector')?.from;
@@ -223,7 +240,7 @@ function sampling(m: Material, node: ShaderNode, uvs: string[]): { sampler: Json
     if (Object.keys(transform).length) place.extensions = { KHR_texture_transform: transform };
     from = linkTo(m, from, 'Vector')?.from;
   }
-  const layer = from ? uvs.indexOf(uvName(from) ?? '') : 0;
+  const layer = (from && uvName(from) && uvs.names.indexOf(uvName(from) ?? '')) || uvs.shown;
   if (layer > 0) place.texCoord = layer;
   return { sampler, place };
 }
@@ -266,6 +283,21 @@ function absorption(m: Material): Json {
   return { attenuationColor: Array.isArray(color) ? color.slice(0, 3) : [1, 1, 1], ...(typeof density === 'number' && density !== 0 && { attenuationDistance: 1 / density }) };
 }
 
+/** Nodes that draw something over a surface and that no part of a glTF stands for */
+const DRAWS = new Set(['Brick', 'Checker', 'Gabor', 'Gradient', 'Magic', 'Noise', 'Voronoi', 'Wave', 'WhiteNoise'].map((k) => `ShaderNodeTex${k}`).concat('ShaderNodeBump'));
+/** What a material's nodes draw on its surface that is not in the file: the names of the nodes' types */
+export function lost(m: Material): string[] {
+  const seen = new Set<ShaderNode>();
+  const look = (n: ShaderNode, into?: string): void => {
+    if (seen.has(n)) return;
+    seen.add(n);
+    for (const l of m.links) if (l.to === n && (!into || l.toSocket === into)) look(l.from);
+  };
+  const out = m.nodes.find((n) => n.idname === 'ShaderNodeOutputMaterial');
+  if (out) look(out, 'Surface');
+  return [...new Set([...seen].filter((n) => DRAWS.has(n.idname)).map((n) => n.kind.name))];
+}
+
 /** Inputs of the Principled BSDF whose images Blender's exporter writes, and this does not */
 const NO_IMAGE = ['Sheen Weight', 'IOR', 'Anisotropic', 'Anisotropic Rotation'];
 
@@ -279,7 +311,7 @@ function emission(json: Json, ext: Json, color: number[], strength: number): voi
 }
 
 /** A material as the exporter turns the shader that makes its surface into glTF's PBR and its extensions; uvs: its mesh's UV maps */
-export function materialJson(m: Material, used: Set<string>, textures: Textures, uvs: string[]): Json {
+export function materialJson(m: Material, used: Set<string>, textures: Textures, uvs: UvMaps): Json {
   const json: Json = {};
   const ext: Json = {};
   const texture = (found: Found, sources: Source[]): Json => {

@@ -5,6 +5,8 @@
 import {
   Box3,
   BufferGeometry,
+  Group,
+  InstancedMesh,
   Light,
   Line,
   LineBasicMaterial,
@@ -23,6 +25,7 @@ import {
   type Object3D
 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { joinerOf } from '../../../../sandbox/joined.js';
 import type { SceneState, Vec3 } from '../../../lib/scene/model';
 import { assetOf, reachable, sunDirection } from '../../../lib/scene/model';
 import { fieldsOf, listOf } from '../../../lib/parse';
@@ -48,12 +51,15 @@ interface Dressed {
 }
 
 export class Models {
+  /** Every asset's objects; its own transform stays the identity, so its children's world matrices are the scene's */
+  readonly root = new Group();
   /**
-   * Every asset's objects; its own transform stays the identity, so its children's world matrices are the scene's. A
-   * Scene (inside a drawer's own, where its background and environment are not read) so that a view can draw it
-   * alone with one material for all, as the overlay draws its depth.
+   * What a view draws: the root, with what draws many alike of its meshes at once. A Scene (inside a drawer's own,
+   * where its background and environment are not read) so that a view can draw it alone with one material for all, as
+   * the overlay draws its depth.
    */
-  readonly root = new Scene();
+  readonly drawn = new Scene();
+  private readonly joined = joinerOf(this.root);
   private readonly objects = new Map<string, Object3D>();
   private readonly ids = new WeakMap<Object3D, string>();
   private readonly materials = new Map<string, MeshPhysicalMaterial[]>();
@@ -70,6 +76,7 @@ export class Models {
 
   constructor() {
     this.root.name = 'Scene objects';
+    this.drawn.add(this.root, this.joined.group);
   }
 
   /** Parses an asset's GLB and adds its objects (hidden until a sync says they are in the scene). fixed: the ids of its camera's and its sun's nodes */
@@ -160,6 +167,7 @@ export class Models {
         });
     }
     this.root.updateMatrixWorld(true);
+    this.joined.update();
     // A skinned mesh keeps the boxes of the pose they were asked for in
     for (const mesh of this.skinned) {
       Reflect.set(mesh, 'boundingBox', null);
@@ -269,8 +277,9 @@ export class Models {
 
   /** What a renderer keeps of the objects on the GPU let go, as the view that drew them closes; another draws them anew */
   release(): void {
-    this.root.traverse((o) => {
+    this.drawn.traverse((o) => {
       if (!isShape(o)) return;
+      if (o instanceof InstancedMesh) o.dispose();
       const geometry: unknown = o.geometry;
       if (geometry instanceof BufferGeometry) geometry.dispose();
     });

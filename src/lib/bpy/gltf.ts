@@ -1,20 +1,26 @@
 // glTF export as Blender 5.3's exporter (io_scene_gltf2) writes it with the options the survey's scripts use: the
 // same nodes, transforms (+Z up to +Y up), meshes split by material, corner normals, UV maps, materials from the
 // Principled BSDF, skins, cameras, KHR_lights_punctual lights and extras from custom properties
-import { animator, everyCurve, partsOf } from './animation';
+import { animator, everyCurve } from './animation';
+import { partsOf } from './held';
+import { driversOf } from './drivers';
 import type { Bone } from './bones';
 import type { ColorAttribute } from './colors';
 import { curveToMesh } from './curve-mesh';
 import { animationsJson, DEFAULT_ANIMATION, type AnimationOptions, type Trs } from './gltf-animation';
 import { glb, range, Writer } from './gltf-buffer';
-import { materialJson, namesUvs, Textures, usedColors } from './gltf-material';
+import { materialJson, namesUvs, Textures, usedColors, type UvMaps } from './gltf-material';
 import { DEFAULT_SKIN, influences, Rig, rigOf, TO_GLTF, type SkinOptions } from './gltf-skin';
 import { arr, numOr, obj, type Json } from './gltfread';
-import { at, decompose, det3, f32, identity, invert, mul, mulQuat, normalize, normalizeQuat, normalMatrix, quatToMat, sub, transformDir, type Mat4, type Quat, type Vec3 } from './math';
+import { at, decompose, det3, f32, identity, invert, mul, mulQuat, normalize, normalizeQuat, normalMatrix, quatToMat, scale, sub, transformDir, translation, type Mat4, type Quat, type Vec3 } from './math';
+import { spots, spotted } from './instances';
 import type { MeshData } from './mesh';
-import { evaluatedMesh, materialSlots } from './modifiers';
+import { metaMesh } from './metaball';
+import { instancedBeside, type Instanced } from './mod-nodes';
+import { evaluatedCurve, evaluatedMesh, materialSlots } from './modifiers';
 import { triangulate } from './polyfill';
-import { Armature, Camera, Curve, ID, Light, Mesh, type Blend, type Material, type Obj } from './scene';
+import { Rows } from './rows';
+import { Armature, BpyError, Camera, copyInto, Curve, ID, Light, Material, Mesh, MetaBall, Obj, type Blend, type Image } from './scene';
 import { openedAt, type ShapeKey } from './shapes';
 import { atOnce } from './stands';
 import { plain, toBase64 } from './values';
@@ -28,8 +34,14 @@ export interface ExportOptions {
   cameras: boolean;
   lights: boolean;
   extras: boolean;
+  /** Whether the nodes of what objects show beside themselves say so (COPY) */
+  copies: boolean;
   copyright: string;
   materials: 'EXPORT' | 'PLACEHOLDER' | 'NONE';
+  /** Metaballs go out as the mesh they show, which Blender's exporter leaves out */
+  metaballs: boolean;
+  /** AUTO: as their files are, the others as PNG. JPEG: those without alpha, at a quality from 0 to 1 */
+  images: { format: 'AUTO' | 'JPEG' | 'NONE'; quality: number };
   normals: boolean;
   texcoords: boolean;
   lighting: LightingMode;
@@ -62,11 +74,14 @@ export const DEFAULT_EXPORT: ExportOptions = {
   useVisible: false,
   applyModifiers: false,
   yUp: true,
+  metaballs: false,
   cameras: false,
   lights: false,
   extras: false,
+  copies: false,
   copyright: '',
   materials: 'EXPORT',
+  images: { format: 'AUTO', quality: 0.75 },
   normals: true,
   texcoords: true,
   // Not Blender's default (SPEC): a sun of 3 would be 2049 lux, which viewers without exposure control show as white
@@ -87,6 +102,9 @@ const SQ = Math.SQRT1_2;
 const CORRECTION: Quat = [SQ, -SQ, 0, 0];
 const STILL: Trs = { translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] };
 
+/** What the main file's nodes say in their extras of an object that another shows: its own node is elsewhere */
+export const COPY = 'bpy_instance';
+
 /** An ID's custom properties as extras: not Blender's own, nor values that are not JSON */
 function addExtras(json: Json, { props }: ID, opt: ExportOptions): void {
   const own = [...props].filter(([k]) => !k.startsWith('_') && k !== 'cycles');
@@ -102,15 +120,29 @@ export interface ExportedFile {
 }
 
 /** Exports the scene; the main file's name is given for the separate buffer's URI, and what evaluates an object's modifiers */
-export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, evaluate = evaluatedMesh): ExportedFile[] {
+export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, evaluate = evaluatedMesh, drawn = new Map<Image, number>()): ExportedFile[] {
   const w = new Writer();
   // A camera or light is left out when cameras or lights are not exported, as Blender's exporter does: its children
   // become roots
+  const inFile = (o: Obj): boolean => !(o.type === 'CAMERA' && !opt.cameras) && !(o.type === 'LIGHT' && !opt.lights);
+  const shown = blend.visibleObjects();
   const objects = blend
     .sceneObjects()
-    .filter((o) => (!opt.useSelection || blend.viewLayer.selected.has(o)) && (!opt.useVisible || (!o.hidden && !o.hideViewport)))
-    .filter((o) => !(o.type === 'CAMERA' && !opt.cameras) && !(o.type === 'LIGHT' && !opt.lights));
-  const exported = new Set(objects);
+    .filter((o) => (!opt.useSelection || blend.viewLayer.selected.has(o)) && (!opt.useVisible || shown.includes(o)))
+    .filter(inFile);
+  /** Objects that are placed together, with the nodes made of them and of their bones: those of the scene, and then those of each collection an object shows */
+  interface Scope {
+    list: Obj[];
+    has: Set<Obj>;
+    nodes: Map<Obj | Bone, number>;
+  }
+  const scopeOf = (list: Obj[]): Scope => ({ list, has: new Set(list), nodes: new Map() });
+  const main = scopeOf(objects);
+  const scopes = [main];
+  let scope = main;
+  /** With those that are there only in the collections others show */
+  const everything = new Set(objects);
+  for (const o of everything) if (o.instanceType === 'COLLECTION') for (const x of o.instanceCollection?.allObjects() ?? []) everything.add(x);
   const nodes: Json[] = [];
   const meshes: Json[] = [];
   const materials: Json[] = [];
@@ -118,23 +150,27 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   const lights: Json[] = [];
   const used = new Set<string>();
   const materialIndex = new Map<string, number>();
-  const textures = new Textures((file) => w.bytes(file), used);
+  const textures = new Textures((file) => w.bytes(file), used, drawn, opt.images.format === 'JPEG' ? opt.images : undefined);
   const meshCache = new Map<string, number>();
+  /** What the geometry nodes of an object left beside its mesh */
+  const instanced = new Map<Obj, Instanced>();
   /** The ids of the shape keys a mesh of the file has as morph targets, by its index */
   const morphs = new Map<number, number[]>();
   const axes = opt.yUp ? TO_GLTF : identity();
-  const rigs = new Map(objects.flatMap((o): [Obj, Rig][] => (o.data instanceof Armature ? [[o, new Rig(o, o.data, opt.skin.deforming)]] : [])));
-  const skinned = new Map(opt.skin.on ? objects.flatMap((o): [Obj, Rig][] => [rigOf(o, rigs)].flatMap((rig) => (rig ? [[o, rig]] : []))) : []);
+  const rigs = new Map([...everything].flatMap((o): [Obj, Rig][] => (o.data instanceof Armature ? [[o, new Rig(o, o.data, opt.skin.deforming)]] : [])));
+  const skinned = new Map(opt.skin.on ? [...everything].flatMap((o): [Obj, Rig][] => [rigOf(o, rigs)].flatMap((rig) => (rig ? [[o, rig]] : []))) : []);
   /** Where an object stands, a camera or a light with the turn glTF gives it */
   const worldMatrix = (o: Obj): Mat4 => {
     let m = o.matrixWorld;
+    // An object stands where the point of the collection it shows is
+    if (o.instanceType === 'COLLECTION' && o.instanceCollection) m = mul(m, translation(scale(o.instanceCollection.instanceOffset, -1)));
     if ((o.type === 'CAMERA' && opt.cameras) || (o.type === 'LIGHT' && opt.lights)) m = mul(m, opt.yUp ? quatToMat(CORRECTION) : quatToMat([1, 0, 0, 0]));
     return m;
   };
   /** The nearest exported ancestor: a node's parent in the file */
   const exportedParent = (o: Obj): Obj | null => {
     let p = o.parent;
-    while (p && !exported.has(p)) p = p.parent;
+    while (p && !scope.has.has(p)) p = p.parent;
     return p;
   };
 
@@ -144,11 +180,13 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     return rig && o.parentType === 'BONE' ? rig.nearest(rig.armature.bones.find((b) => b.name === o.parentBone)) : undefined;
   };
 
-  const material = (m: Material, uvs: string[]): number => {
-    const key = `${blend.materials.indexOf(m)}|${namesUvs(m) ? uvs.join('\0') : ''}`;
+  const material = (m: Material, uvs: UvMaps): number => {
+    const key = `${blend.materials.indexOf(m)}|${uvs.shown}${namesUvs(m) ? uvs.names.join('\0') : ''}`;
     const have = materialIndex.get(key);
     if (have !== undefined) return have;
-    const json = materialJson(m, used, textures, uvs);
+    const plain = opt.images.format === 'NONE';
+    const json = materialJson(plain ? withoutImages(m) : m, used, textures, uvs);
+    if (plain && m.links.some((l) => l.from.idname === 'ShaderNodeTexImage' && l.toSocket === 'Alpha' && l.to === m.surfaceBsdf())) json.alphaMode ??= 'BLEND';
     addExtras(json, m, opt);
     materials.push(json);
     materialIndex.set(key, materials.length - 1);
@@ -163,6 +201,8 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     const have = meshCache.get(key);
     if (have !== undefined) return have;
     const data = mods || (opt.morph.whole && me.data.shapes.length) ? evaluate(o, me, !opt.skin.on) : me.data;
+    const beside = mods ? instancedBeside(data) : undefined;
+    if (beside && !rig) instanced.set(o, beside);
     const slots = materialSlots(o, data);
     /** The mesh at one of its shape keys. A skin moves its vertices from where they stand in the world */
     const placed = (key?: ShapeKey): MeshData => {
@@ -235,22 +275,24 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   };
 
   // Blender reads the nodes' places at frame 0, and leaves the objects as they are at the current frame
-  const animated = blend.actions.some((a) => a.slots.some((x) => x.curves?.length));
+  const animated = blend.actions.some((a) => a.slots.some((x) => x.curves?.length)) || blend.animated.some((o) => driversOf(o).length);
   const now = blend.scene.frameCurrent + blend.scene.subframe;
-  if (animated) animator(blend.animated)(opt.currentFrame ? now : 0);
+  if (animated) animator(blend)(opt.currentFrame ? now : 0);
 
-  const nodeOf = new Map<Obj | Bone, number>();
   /** A node with its place, whose children come before it */
-  const addNode = (node: Json, { translation, rotation, scale }: Trs, of: Obj | Bone, children: () => number[]): number => {
+  const placed = (node: Json, { translation, rotation, scale }: Trs): Json => {
     const T = translation.map((x) => near(x, 0));
     const R = rotation.map((x, i) => near(x, i === 3 ? 1 : 0));
     const S = scale.map((x) => near(x, 1));
     if (R.some((x, i) => x !== (i === 3 ? 1 : 0))) node.rotation = R;
     if (S.some((x) => x !== 1)) node.scale = S;
     if (T.some((x) => x !== 0)) node.translation = T;
-    nodes.push(node);
+    return node;
+  };
+  const addNode = (node: Json, trs: Trs, of: Obj | Bone, children: () => number[]): number => {
+    nodes.push(placed(node, trs));
     const index = nodes.length - 1;
-    nodeOf.set(of, index);
+    scope.nodes.set(of, index);
     const kids = children();
     if (kids.length) node.children = kids;
     return index;
@@ -258,44 +300,95 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   const childrenOf = (o: Obj, bone?: Bone): number[] => {
     const rig = rigs.get(o);
     return [
-      ...objects.filter((c) => exportedParent(c) === o && heldBy(c) === bone).sort(byName).map(makeNode),
+      // Those an object spreads over its mesh are there only
+      ...(spreads(o) ? [] : scope.list.filter((c) => exportedParent(c) === o && heldBy(c) === bone).sort(byName).map((c) => makeNode(c))),
       ...(rig?.bones.filter((b) => rig.above(b) === bone) ?? []).map((b) => addNode({ name: b.name }, trs(o, b, worldMatrix, !opt.skin.rest), b, () => childrenOf(o, b)))
     ];
   };
-  const makeNode = (o: Obj): number => {
+  const spreads = (o: Obj): boolean => (o.instanceType === 'VERTS' || o.instanceType === 'FACES') && o.data instanceof Mesh;
+  /** What an object shows beside itself, under its node */
+  const shownBy = (o: Obj): number[] => {
+    const outer = scope;
+    /** The nodes of others in a scope of their own */
+    const within = (list: Obj[], make: () => number[]): number[] => {
+      if (nodes.length > MOST_NODES) throw new BpyError('RuntimeError', `What "${o.name}" and others show makes more than ${MOST_NODES} objects`);
+      scope = scopeOf(list);
+      scopes.push(scope);
+      const made = make();
+      scope = outer;
+      return made;
+    };
+    if (o.instanceType === 'COLLECTION' && o.instanceCollection) {
+      const list = o.instanceCollection.allObjects().filter(inFile);
+      return within(list, () => list.filter((c) => !exportedParent(c)).sort(byName).map((c) => makeNode(c)));
+    }
+    if (!spreads(o) || !(o.data instanceof Mesh)) return [];
+    const below = (of: Obj): Obj[] => outer.list.filter((c) => c.parent === of).flatMap((c) => [c, ...below(c)]);
+    const all = below(o);
+    const own = invert(worldMatrix(o));
+    return spots(o, evaluate(o, o.data, true)).flatMap((spot) => all.flatMap((c) => within([c], () => [makeNode(c, trsOf(mul(own, spotted(worldMatrix(c), spot)), opt.yUp))])));
+  };
+  // What a curve or a metaball makes, a camera or a light, made once for all that show it
+  const made = new Map<Obj, number>();
+  const once = (o: Obj, make: () => number): number => {
+    const index = made.get(o) ?? make();
+    made.set(o, index);
+    return index;
+  };
+  /** Not Blender's exporter, which leaves them out: the instances geometry nodes make, each a node under the object's, and those that show the same thing share its mesh */
+  const instanceNodes = (o: Obj): number[] => {
+    const shown = instanced.get(o);
+    if (!shown) return [];
+    const made = shown.meshes.map(({ mesh: me, object }, k) => {
+      if (object?.data instanceof Mesh && !skinned.has(object)) return mesh(object, object.data);
+      const prims = primitives(me, me.slots ?? [], opt, w, material);
+      return prims.length ? meshes.push({ name: `${o.name} instance ${k}`, primitives: prims }) - 1 : undefined;
+    });
+    return shown.all.flatMap((x) => {
+      const mi = made[x.mesh];
+      return mi === undefined ? [] : [nodes.push(placed({ name: 'GN Instance', mesh: mi, ...(opt.copies && { extras: { [COPY]: true } }) }, trsOf(x.matrix, opt.yUp))) - 1];
+    });
+  };
+  /** place: where it is from the node above, when it is not where the scene has it */
+  const makeNode = (o: Obj, place?: Trs): number => {
     const node: Json = { name: o.name };
-    if (o.data instanceof Mesh) {
+    if (o.data instanceof Mesh && !(spreads(o) && !o.showInstancerForRender)) {
       const mi = mesh(o, o.data);
       if (mi !== undefined) node.mesh = mi;
     }
     // A curve goes out as the mesh it makes, named after the curve, as Blender's exporter does
-    if (o.data instanceof Curve) {
-      const slots = Array.from({ length: Math.max(o.slotCount, 0) }, (_, i) => o.slotMaterialAt(i));
-      const prims = primitives(curveToMesh(o.data), slots, opt, w, material);
-      if (prims.length) {
-        meshes.push({ name: o.data.name, primitives: prims });
-        node.mesh = meshes.length - 1;
-      }
+    if (o.data instanceof Curve || (o.data instanceof MetaBall && opt.metaballs)) {
+      const { data } = o;
+      const mi = once(o, () => {
+        // The geometry nodes of a curve or text object come with its modifiers, as a mesh's do
+        const made = data instanceof Curve ? (opt.applyModifiers ? evaluatedCurve(o, data) : curveToMesh(data)) : metaMesh(o, blend);
+        const beside = instancedBeside(made);
+        if (beside) instanced.set(o, beside);
+        const prims = primitives(made, materialSlots(o, made), opt, w, material);
+        return prims.length ? meshes.push({ name: data.name, primitives: prims }) - 1 : -1;
+      });
+      if (mi >= 0) node.mesh = mi;
     }
     if (o.data instanceof Camera && opt.cameras) {
-      cameras.push(cameraJson(o.data, blend, opt));
-      node.camera = cameras.length - 1;
+      const { data } = o;
+      node.camera = once(o, () => cameras.push(cameraJson(data, blend, opt)) - 1);
     }
     if (o.data instanceof Light && opt.lights) {
       const l = lightJson(o.data, opt.lighting);
       if (l) {
-        lights.push(l);
-        node.extensions = { KHR_lights_punctual: { light: lights.length - 1 } };
+        node.extensions = { KHR_lights_punctual: { light: once(o, () => lights.push(l) - 1) } };
         used.add('KHR_lights_punctual');
       }
     }
     addExtras(node, o, opt);
-    return addNode(node, skinned.has(o) ? STILL : trs(o), o, () => childrenOf(o));
+    if (opt.copies && scope !== main) node.extras = { ...obj(node.extras), [COPY]: true };
+    return addNode(node, place ?? (skinned.has(o) ? STILL : trs(o)), o, () => [...(place ? [] : childrenOf(o)), ...shownBy(o), ...instanceNodes(o)]);
   };
-  const roots = atOnce(() => objects.filter((o) => !exportedParent(o)).sort(byName).map(makeNode));
+  const roots = atOnce(() => objects.filter((o) => !exportedParent(o)).sort(byName).map((o) => makeNode(o)));
 
   const skins: Json[] = [];
-  for (const [o, rig] of opt.skin.on ? rigs : []) {
+  for (const { nodes: nodeOf } of opt.skin.on ? scopes : []) for (const [o, rig] of rigs) {
+    if (!nodeOf.has(o)) continue;
     const joints = rig.bones.map((b) => nodeOf.get(b));
     if (rig.still) {
       const [, x, y, z] = CORRECTION;
@@ -312,29 +405,39 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     }
   }
 
-  /** Whether curves or constraints move an object's node: its own, or those of what the file has not above it. A skin's node stays */
+  /** Whether curves, drivers or constraints move an object's node: its own, or those of what the file has not above it. A skin's node stays */
   const moves = (o: Obj): boolean => {
     if (skinned.has(o)) return false;
     for (let x: Obj | null = o; x; x = x.parent) {
-      if (x !== o && exported.has(x) && !skinned.has(x)) return false;
-      if (x.constraints.some((c) => c.bone === undefined) || everyCurve(x).some((c) => partsOf(c.path).bone === undefined)) return true;
+      if (x !== o && main.has.has(x) && !skinned.has(x)) return false;
+      if (x.constraints.some((c) => c.bone === undefined) || [...everyCurve(x), ...driversOf(x)].some((c) => partsOf(c.path).bone === undefined)) return true;
     }
     return false;
   };
   const animations = animated && opt.animation ? animationsJson(blend, opt.animation, [...objects].sort(byName), {
-    node: (o, bone) => nodeOf.get(bone ?? o),
+    node: (o, bone) => main.nodes.get(bone ?? o),
     // Blender's exporter leaves out the turn of a camera or light above an animated node
     trs: moved,
     joints: (o) => rigs.get(o)?.bones ?? [],
     moves,
     weights: (o) => {
       const { data } = o;
-      const ids = morphs.get(numOr(nodes[nodeOf.get(o) ?? -1]?.mesh, -1));
+      const ids = morphs.get(numOr(nodes[main.nodes.get(o) ?? -1]?.mesh, -1));
       return data instanceof Mesh && ids ? () => ids.map((id) => data.data.shapes.find((k) => k.id === id)?.value ?? 0) : undefined;
     },
     store: (v, type) => w.samples(v, type)
   }) : [];
-  if (animated) animator(blend.animated)(now);
+  // The nodes of those in the collections others show move with them
+  if (scopes.length > 1) {
+    const of = new Map([...main.nodes].map(([o, node]) => [node, o]));
+    const copies = (node: number): number[] => {
+      const o = of.get(node);
+      const above = o instanceof Obj ? exportedParent(o) : null;
+      return o ? scopes.slice(1).flatMap((s) => (!above || s.has.has(above) ? (s.nodes.get(o) ?? []) : [])) : [];
+    };
+    for (const a of animations) a.channels = arr(a.channels).flatMap((c) => [c, ...copies(numOr(obj(obj(c).target).node, -1)).map((node) => ({ ...obj(c), target: { ...obj(obj(c).target), node } }))]);
+  }
+  if (animated) animator(blend)(now);
 
   const scene: Json = { name: blend.scene.name, nodes: roots };
   addExtras(scene, blend.scene, opt);
@@ -364,10 +467,13 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   return [{ suffix: '', bytes: glb(json, w.accessors.length ? bin : undefined) }];
 }
 
+/** More nodes than any scene has: a few objects that show one another's collections may stand for millions */
+const MOST_NODES = 300_000;
+
 const byName = (a: Obj, b: Obj) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 /** The mesh's primitives, one per material slot used, its corners shared where position, normal and UVs agree. Targets: the same mesh with its vertices where its shape keys have them */
-function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions, w: Writer, material: (m: Material, uvs: string[]) => number, skin: { joint: number; weight: number }[][] = [], targets: MeshData[] = []): Json[] {
+function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions, w: Writer, material: (m: Material, uvs: UvMaps) => number, skin: { joint: number; weight: number }[][] = [], targets: MeshData[] = []): Json[] {
   if (!me.faceCount) return [];
   const normals = opt.normals ? me.cornerNormals() : [];
   const uvLayers = opt.texcoords ? me.uvLayers : [];
@@ -382,94 +488,67 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
     if (g) g.push(f);
     else groups.set(mi, [f]);
   }
-  // Each vertex's position as written, and the first vertex that has the same one: with targets each is its own, as they may part
-  const places: Vec3[] = [];
-  const firstAt = new Map<string, number>();
-  const same = Array.from({ length: me.vertCount }, (_, v) => {
-    const [x, y, z] = swizzle(me.vert(v), opt.yUp);
-    // Adding 0 makes −0 the 0 it equals
-    places.push([f32(x) + 0, f32(y) + 0, f32(z) + 0]);
-    if (targets.length) return v;
-    const key = places[v]?.join() ?? '';
-    const first = firstAt.get(key) ?? v;
-    firstAt.set(key, first);
-    return first;
-  });
   const out: Json[] = [];
   for (const [mi, faces] of [...groups].sort((a, b) => a[0] - b[0])) {
-    const pos: number[] = [];
-    const from: number[] = [];
-    const turned: number[][] = turns.map(() => []);
-    const nrm: number[] = [];
-    const uvs: number[][] = uvLayers.map(() => []);
-    const index: number[] = [];
     const m = opt.materials === 'EXPORT' ? slots[mi] : null;
     const shown = shownColors(me, m ?? null, opt);
-    const cols: number[][] = shown.list.map(() => []);
-    // The corners kept: what each has beside its position, and for each place the ones there
-    const kept: Float32Array[] = [];
-    const keptAt = new Map<number, number[]>();
-    // The joints that move a vertex, then how much each does
+    // The joints that move a vertex, and how much each does
     const width = skin[0]?.length ?? 0;
-    const joints: number[][] = Array.from({ length: width / 4 }, () => []);
-    const weights: number[][] = joints.map(() => []);
-    const row = new Float32Array((opt.normals ? 3 : 0) + uvLayers.length * 2 + shown.list.length * 4 + width * 2 + turns.length * 3);
+    // What a corner has, each different one once: its place, and with targets its vertex, as those of one place may part; its normal, UVs and colors, joints and how much each moves it, and the targets' turns
+    const sizes = [3, targets.length ? 1 : 0, opt.normals ? 3 : 0, uvLayers.length * 2, shown.list.length * 4, width * 2, turns.length * 3];
+    const [, , normalAt = 0, uvAt = 0, colorAt = 0, skinAt = 0, turnAt = 0, size = 0] = [0, ...sizes].map((_, i, all) => all.slice(0, i + 1).reduce((a, b) => a + b));
+    const rows = new Rows(size, faces.length);
+    const index: number[] = [];
     for (const f of faces) for (const l of triangulate(me, f)) {
       const v = at(me.loopVert, l);
-      const place = at(same, v);
-      const p = places[place] ?? [0, 0, 0];
-      let i = 0;
-      const n = normals[l] && swizzle(normals[l], opt.yUp);
-      if (n) for (const x of n) row[i++] = x + 0;
-      for (const u of uvLayers) {
-        row[i++] = at(u.uv, l * 2) + 0;
-        row[i++] = 1 - at(u.uv, l * 2 + 1);
+      const { floats, ints } = rows;
+      let i = rows.next;
+      const put = (p: Vec3): void => {
+        const [x, y, z] = swizzle(p, opt.yUp);
+        floats[i++] = x;
+        floats[i++] = y;
+        floats[i++] = z;
+      };
+      put(me.vert(v));
+      if (targets.length) ints[i++] = v;
+      if (opt.normals) put(normals[l] ?? [0, 0, 0]);
+      for (const { uv } of uvLayers) {
+        floats[i++] = uv[l * 2] ?? 0;
+        floats[i++] = 1 - (uv[l * 2 + 1] ?? 0);
       }
-      for (const a of shown.list) for (let c = 0; c < 4; c++) row[i++] = at(a.v, (a.domain === 'POINT' ? v : l) * 4 + c) + 0;
+      for (const a of shown.list) for (let c = 0; c < 4; c++) floats[i++] = a.v[(a.domain === 'POINT' ? v : l) * 4 + c] ?? 0;
       for (const x of skin[v] ?? []) {
-        row[i++] = x.joint;
-        row[i++] = x.weight;
+        floats[i++] = x.joint;
+        floats[i++] = x.weight;
       }
-      for (const t of turns) for (const x of swizzle(t[l] ?? [0, 0, 0], opt.yUp)) row[i++] = x + 0;
-      let here = keptAt.get(place);
-      if (!here) keptAt.set(place, (here = []));
-      let k = here.find((x) => kept[x]?.every((value, c) => value === row[c]));
-      if (k === undefined) {
-        k = kept.length;
-        here.push(k);
-        kept.push(row.slice());
-        pos.push(p[0], p[1], p[2]);
-        from.push(v);
-        if (n) nrm.push(at(row, 0), at(row, 1), at(row, 2));
-        let c = n ? 3 : 0;
-        for (const u of uvs) u.push(at(row, c++), at(row, c++));
-        for (const x of cols) x.push(at(row, c++), at(row, c++), at(row, c++), at(row, c++));
-        for (let j = 0; j < width; j++) {
-          joints[j >> 2]?.push(at(row, c++));
-          weights[j >> 2]?.push(at(row, c++));
-        }
-        for (const x of turned) x.push(at(row, c++), at(row, c++), at(row, c++));
-      }
-      index.push(k);
+      for (const t of turns) put(t[l] ?? [0, 0, 0]);
+      index.push(rows.keep());
     }
-    const attributes: Json = { POSITION: w.vertices(new Float32Array(pos), 'VEC3', range(pos, 3)) };
-    if (opt.normals) attributes.NORMAL = w.vertices(new Float32Array(nrm), 'VEC3');
-    uvs.forEach((u, i) => (attributes[`TEXCOORD_${i}`] = w.vertices(new Float32Array(u), 'VEC2')));
+    /** Some numbers of each row; adding 0 makes −0 the 0 it equals */
+    const part = (from: number, n: number): Float32Array => rows.part(from, n).map((x) => x + 0);
+    const pos = part(0, 3);
+    const attributes: Json = { POSITION: w.vertices(pos, 'VEC3', range(pos, 3)) };
+    if (opt.normals) attributes.NORMAL = w.vertices(part(normalAt, 3), 'VEC3');
+    uvLayers.forEach((_, i) => (attributes[`TEXCOORD_${i}`] = w.vertices(part(uvAt + i * 2, 2), 'VEC2')));
     // The color the material uses goes first and in full, white when it uses none; the rest follow with 16 bits
-    if (shown.first === 'white') attributes.COLOR_0 = w.vertices(new Uint8Array((pos.length / 3) * 4).fill(255), 'VEC4', { normalized: true });
-    cols.forEach((c, i) => {
+    if (shown.first === 'white') attributes.COLOR_0 = w.vertices(new Uint8Array(rows.count * 4).fill(255), 'VEC4', { normalized: true });
+    shown.list.forEach((_, i) => {
       const name = `COLOR_${i + (shown.first === 'white' || shown.first === 'missing' ? 1 : 0)}`;
-      attributes[name] = shown.first === 'rgb' && i === 0 ? w.vertices(Float32Array.from(c.filter((_, k) => k % 4 < 3)), 'VEC3') : w.vertices(Uint16Array.from(c, (x) => Math.round(Math.min(1, Math.max(0, x)) * 65535)), 'VEC4', { normalized: true });
+      attributes[name] = shown.first === 'rgb' && i === 0 ? w.vertices(part(colorAt, 3), 'VEC3') : w.vertices(Uint16Array.from(part(colorAt + i * 4, 4), (x) => Math.round(Math.min(1, Math.max(0, x)) * 65535)), 'VEC4', { normalized: true });
     });
-    joints.forEach((x, i) => (attributes[`JOINTS_${i}`] = w.vertices(x.some((k) => k > 255) ? new Uint16Array(x) : new Uint8Array(x), 'VEC4')));
-    weights.forEach((x, i) => (attributes[`WEIGHTS_${i}`] = w.vertices(new Float32Array(x), 'VEC4')));
-    const prim: Json = { attributes, indices: w.indices(pos.length / 3 < 65536 ? new Uint16Array(index) : new Uint32Array(index)) };
+    for (let i = 0; i < width / 4; i++) {
+      const pairs = part(skinAt + i * 8, 8);
+      const joints = pairs.filter((_, k) => k % 2 === 0);
+      attributes[`JOINTS_${i}`] = w.vertices(joints.some((k) => k > 255) ? Uint16Array.from(joints) : Uint8Array.from(joints), 'VEC4');
+      attributes[`WEIGHTS_${i}`] = w.vertices(pairs.filter((_, k) => k % 2), 'VEC4');
+    }
+    const prim: Json = { attributes, indices: w.indices(rows.count < 65536 ? new Uint16Array(index) : new Uint32Array(index)) };
     if (targets.length) prim.targets = moves.map((move, t) => {
-      const moved = from.flatMap((v) => swizzle([at(move, v * 3), at(move, v * 3 + 1), at(move, v * 3 + 2)], opt.yUp).map((x) => f32(x) + 0));
-      const turn = turned[t];
+      const moved = Array.from({ length: rows.count }, (_, row) => rows.ints[row * size + 3] ?? 0).flatMap((v) => swizzle([at(move, v * 3), at(move, v * 3 + 1), at(move, v * 3 + 2)], opt.yUp).map((x) => f32(x) + 0));
+      const turn = turns.length ? Array.from(part(turnAt + t * 3, 3)) : undefined;
       return { POSITION: w.changes(moved, opt.morph.sparse, range(moved, 3)), ...(turn && { NORMAL: w.changes(turn, opt.morph.sparse) }) };
     });
-    if (m) prim.material = material(m, me.uvLayers.map((l) => l.name));
+    if (m) prim.material = material(m, { names: me.uvLayers.map((l) => l.name), shown: me.renderUv });
     out.push(prim);
   }
   return out;
@@ -509,6 +588,18 @@ function cameraJson(c: Camera, blend: Blend, opt: ExportOptions): Json {
   }
   addExtras(json, c, opt);
   return json;
+}
+
+/** A material without its images, as the exporter has it: a color input has its own value, and a number is 1 */
+function withoutImages(m: Material): Material {
+  const plain = copyInto(m, new Material());
+  plain.name = m.name;
+  plain.links = plain.links.filter((l) => {
+    if (l.from.idname !== 'ShaderNodeTexImage') return true;
+    if (typeof l.to.inputs.get(l.toSocket) === 'number') l.to.inputs.set(l.toSocket, 1);
+    return false;
+  });
+  return plain;
 }
 
 /** The exporter's yfov_blender_to_gltf */

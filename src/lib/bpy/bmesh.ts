@@ -2,7 +2,8 @@
 // Blender's memory pools reuse them, so the order to_mesh writes follows the same rule as Blender's. Each vertex knows
 // the edges and faces that use it, so what meets at an element is found without going through the whole mesh, and is
 // given in the order of the slots
-import { carriedAttributes, carriedLayers, carriedValues, groupLayer, layersOf, restoreCarried, type Carried, type CarriedLayer } from './carry';
+import { addAttribute, attributesOf, CREASE_EDGE, isOwn, SIZES, type Attribute } from './attributes';
+import { attributeLayers, carriedAttributes, carriedLayers, carriedValues, groupLayer, layersOf, restoreCarried, type Carried, type CarriedLayer } from './carry';
 import { meanValue } from './bevel-uv';
 import { UvLayer } from './columns';
 import { doubleTargets } from './doubles';
@@ -41,6 +42,9 @@ export class BMEdge {
   hide = false;
   smooth = true;
   seam = false;
+  crease = 0;
+  /** What it has in a script's attributes of the edges */
+  held: Map<string, number[]> | undefined;
   index = -1;
   alive = true;
   slot = -1;
@@ -136,6 +140,14 @@ class Pool<T extends { alive: boolean; slot: number }> {
   get size(): number {
     return this.slots.length - this.free.length;
   }
+  /** Puts the elements it has in another order */
+  arrange(order: T[]): void {
+    this.slots = order;
+    this.free = [];
+    order.forEach((e, i) => (e.slot = i));
+    this.listed = undefined;
+    this.looked = false;
+  }
   clear(): void {
     for (const e of this.all) e.alive = false;
     this.slots = [];
@@ -158,12 +170,20 @@ export class BMesh {
   uvLayers: string[] = [];
   /** The color attributes, vertex groups, shape keys and a script's attributes; their values go with the corners, beside the UVs */
   carried: Carried = { colors: [], groups: [], shapes: [], attributes: [] };
+  /** A script's attributes of the edges */
+  edgeAttributes: Omit<Attribute, 'v'>[] = [];
   /** Whether its vertices have a layer of weights, and one of what a Skin modifier reads */
   weighted = false;
   skinned = false;
+  /** Whether its edges have a layer of creases */
+  creased = false;
   /** The shape key its vertices are at, when that is not the first */
   openedAt: string | undefined;
   freed = false;
+  /** Whether it is what edit mode edits */
+  wrapped = false;
+  /** The active face; one that is gone is no longer */
+  active: BMFace | undefined;
   /** What is selected on its own: vertices, edges or faces */
   selectMode: SelectMode[] = ['VERT'];
 
@@ -187,6 +207,8 @@ export class BMesh {
     } else if (to instanceof BMEdge && from instanceof BMEdge) {
       to.smooth = from.smooth;
       to.seam = from.seam;
+      to.crease = from.crease;
+      to.held = from.held && new Map(from.held);
     } else if (to instanceof BMFace && from instanceof BMFace) {
       to.smooth = from.smooth;
       to.materialIndex = from.materialIndex;
@@ -199,6 +221,16 @@ export class BMesh {
     const flat = (co: Vec3) => sub(co, scale(normal, dot(co, normal)));
     const shares = meanValue(Float64Array.from(f.verts.flatMap((v) => flat(v.co))), flat(point), normal);
     return new Map([...f.uv].map(([name, uv]) => [name, [0, 1].map((k) => shares.reduce((sum, w, i) => sum + w * at(uv, i * 2 + k), 0))]));
+  }
+  /** Adds an attribute of a script's, of zeros */
+  addAttribute(a: Omit<Attribute, 'v'>): void {
+    this.carried.attributes.push(a);
+    this.begin(attributeLayers(a));
+  }
+  /** Gives every face the corners' numbers of layers just added */
+  begin(names: string[]): void {
+    const added = layersOf(this.carried).filter((l) => names.includes(l.name));
+    for (const f of this.faces.all) for (const l of added) f.uv.set(l.name, f.verts.flatMap((v) => l.start(v.co)));
   }
   setOfVert(v: BMVert, name: string, two: number[]): void {
     if (!v.faces.length) (v.held ??= new Map()).set(name, two);
@@ -264,7 +296,7 @@ export class BMesh {
     return polygonNormal(f.verts.map((v) => v.co));
   }
 
-  /** Numbers the elements in order, as every bmesh.ops call leaves them */
+  /** Numbers the elements in order, as every bmesh.ops call and every operator of edit mode leaves them */
   index(): void {
     for (const { all } of [this.verts, this.edges, this.faces]) all.forEach((x, i) => (x.index = i));
   }
@@ -278,9 +310,16 @@ export class BMesh {
   }
   /** Works out a vertex's normal from its faces' normals as they are; without a face it is the direction of its place */
   vertNormalUpdate(v: BMVert): void {
-    let sum: Vec3 = [0, 0, 0];
-    for (const f of v.faces) sum = add(sum, scale(f.normal, cornerWeight(...cornerSides(f, f.verts.indexOf(v)))));
-    const n = normalize(sum);
+    let [x, y, z] = [0, 0, 0];
+    for (const { normal, verts } of v.faces) {
+      const i = verts.indexOf(v);
+      const [before, after] = [verts[i ? i - 1 : verts.length - 1] ?? v, verts[i + 1 === verts.length ? 0 : i + 1] ?? v];
+      const w = cornerWeight(sub(before.co, v.co), sub(after.co, v.co));
+      x += normal[0] * w;
+      y += normal[1] * w;
+      z += normal[2] * w;
+    }
+    const n = normalize([x, y, z]);
     v.normal = n.some(Boolean) ? [f32(n[0]), f32(n[1]), f32(n[2])] : normalize(v.co);
   }
 
@@ -387,7 +426,8 @@ export class BMesh {
     for (const v of vs) m.addVert(...v.co);
     if (this.skinned) m.skin = vs.map((v) => (v.skin ? copySkin(v.skin) : { radius: [0, 0], root: false }));
     m.select = { vert: vs.map((v) => v.select), edge: this.edges.all.map((e) => e.select), face: this.faces.all.map((f) => f.select) };
-    for (const e of this.edges.all) m.addEdge(e.v1.index, e.v2.index, !e.smooth);
+    m.activeFace = this.active?.alive ? this.active.index : -1;
+    for (const e of this.edges.all) m.addEdge(e.v1.index, e.v2.index, !e.smooth, e.crease);
     m.uvLayers = this.cornerLayers.map((name) => new UvLayer(name));
     for (const f of this.faces.all) {
       f.loopStart = m.loopCount;
@@ -404,6 +444,8 @@ export class BMesh {
       const [v, l] = [vs[i], points.get(name)];
       return v && l ? this.ofVert(v, l) : [0, 0];
     });
+    if (this.creased) addAttribute(m, CREASE_EDGE, 'FLOAT', 'EDGE');
+    for (const a of this.edgeAttributes) m.attributes.push({ ...a, v: this.edges.all.flatMap((e) => e.held?.get(a.name) ?? Array.from({ length: SIZES[a.type] }, () => 0)) });
     return m;
   }
 
@@ -411,6 +453,7 @@ export class BMesh {
   fromMesh(m: MeshData): void {
     const vs: BMVert[] = [];
     this.skinned ||= m.skin !== undefined;
+    this.creased ||= attributesOf(m).some((a) => a.name === CREASE_EDGE);
     this.weighted ||= m.groups.some((g) => g.w.some((w) => w >= 0));
     const custom = m.hasCustomNormals ? m.cornerNormals() : undefined;
     for (let i = 0; i < m.vertCount; i++) vs.push(this.newVert(m.vert(i)));
@@ -422,6 +465,8 @@ export class BMesh {
     });
     for (const l of m.uvLayers) if (!this.uvLayers.includes(l.name)) this.uvLayers.push(l.name);
     const { colors, groups, shapes, attributes } = this.carried;
+    const ofEdges = m.attributes.filter((a) => isOwn(a) && a.domain === 'EDGE');
+    for (const { name, type, domain } of ofEdges) if (!this.edgeAttributes.some((a) => a.name === name)) this.edgeAttributes.push({ name, type, domain });
     for (const { name, type, domain } of carriedAttributes(m)) if (!attributes.some((a) => a.name === name)) attributes.push({ name, type, domain });
     for (const { name, type, domain } of m.colors) if (!colors.some((c) => c.name === name)) colors.push({ name, type, domain });
     // Vertex groups are told apart by their order alone
@@ -438,7 +483,9 @@ export class BMesh {
       const edge = this.newEdge(a, b, false);
       edge.index = e;
       edge.smooth = !m.sharpEdge[e];
+      edge.crease = at(m.crease, e);
       edge.select = m.select?.edge[e] ?? true;
+      if (ofEdges.length) edge.held = new Map(ofEdges.map(({ name, type, v }) => [name, v.slice(e * SIZES[type], (e + 1) * SIZES[type])]));
     }
     for (let f = 0; f < m.faceCount; f++) {
       const face = this.newFace(m.faceVerts(f).map((i) => vs[i]).filter((v): v is BMVert => v !== undefined), false);
@@ -446,6 +493,7 @@ export class BMesh {
       face.smooth = !m.sharpFace[f];
       face.select = m.select?.face[f] ?? true;
       face.materialIndex = at(m.materialIndex, f);
+      if (f === m.activeFace) this.active = face;
       const s = at(m.loopStart, f);
       face.loopStart = s;
       face.custom = custom?.slice(s, s + face.verts.length);
@@ -608,15 +656,15 @@ export function faceCenter({ verts }: BMFace): Vec3 {
 /** Newell's sum from the second corner on, as Blender takes a BMesh's */
 export const faceArea = ({ verts: [first, ...rest] }: BMFace): number => (first ? length32(newell([...rest, first].map((v) => v.co))) / 2 : 0);
 
-/** remove_doubles: faces left with fewer than three corners go, and edges that collapse */
-export function removeDoubles(bm: BMesh, verts: BMVert[], dist: number): void {
+/** remove_doubles: faces left with fewer than three corners go, and edges that collapse. centered as weldVerts has it */
+export function removeDoubles(bm: BMesh, verts: BMVert[], dist: number, centered = false): void {
   const target = new Map<BMVert, BMVert>();
   for (const [i, j] of doubleTargets(verts.map((v) => v.co), dist)) {
     const v = verts[i];
     const into = verts[j];
     if (v && into) target.set(v, into);
   }
-  if (target.size) weld(bm, target);
+  if (target.size) weldVerts(bm, target, centered);
 }
 
 /** bmesh.ops.weld_verts: each vertex into its target; centered, what stays moves to the middle of what it took in */
@@ -641,7 +689,7 @@ export function weld(bm: BMesh, target: Map<BMVert, BMVert>): void {
     const b = map(e.v2);
     if (a === b || bm.edgeBetween(a, b)) continue;
     const made = bm.newEdge(a, b);
-    made.smooth = e.smooth;
+    bm.copyTo(made, e);
     made.select = e.select;
   }
   for (const f of bm.faces.all) {

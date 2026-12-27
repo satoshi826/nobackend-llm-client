@@ -5,8 +5,8 @@ import type { Row } from '../columns';
 import { at, f32, type Mat4, type Vec3 } from '../math';
 import { turnMode, type Placed } from '../placed';
 import { blenderHas, missing } from '../rna';
-import { BpyError, copyInto, unsupported, type Blend, type ID } from '../scene';
-import { ASSIGN, bool, enumOf, floats, int, isRecord, mathValue, matrix, num, refOf, str, vec3, vec4, type MathValue, type Ref } from '../values';
+import { Action, BpyError, Collection, copyInto, dataType, ID, ID_LETTERS, kindOfLetters, Obj, unsupported, type Animated, type Blend, type Movable } from '../scene';
+import { ASSIGN, bool, enumOf, floats, int, isRecord, mathValue, matrix, num, pyType, refOf, str, vec3, vec4, type MathValue, type Ref } from '../values';
 
 /** What Python asks about: a property, method or collection of what a reference names */
 export class Place {
@@ -55,6 +55,8 @@ export interface List {
   key?: (i: number) => string;
   /** Another name an item is found by, after every key */
   alias?: (i: number) => string | undefined;
+  /** Whether an item is there to look up: not a socket that is off */
+  on?: (i: number) => boolean;
   /** The arguments with references resolved, and as they came */
   ops?: Record<string, (a: unknown[], raw: unknown[]) => unknown>;
 }
@@ -63,6 +65,8 @@ export interface Struct<T> {
   /** The type's name in Blender, when it depends on the object */
   type?: { run(o: T, ref: Pick<Ref, 'i' | 'j'>): string }['run'];
   props?: Props<T>;
+  /** A property whose name the object says: an input of a modifier's group, by its identifier */
+  other?: { run(o: T, name: string): Prop<T> | undefined }['run'];
   methods?: Record<string, Method<T>>;
   lists?: Record<string, MakeList<T>>;
 }
@@ -77,7 +81,7 @@ export const always = (value: unknown): Prop<unknown> => ({ get: () => value });
 export const onlyAs = (name: string, value: string | number | boolean | null, hint: string): Prop<unknown> => ({
   get: () => value,
   set: (_o, v) => {
-    if (v !== value) throw unsupported(`${name} = ${JSON.stringify(v)}`, hint);
+    if (v !== value) throw unsupported(`${name} = ${JSON.stringify(v instanceof ID ? v.name : v)}`, hint);
   }
 });
 export const index: Prop<unknown> = { get: (_o, p) => p.i };
@@ -225,9 +229,32 @@ const customProps: Record<string, Method<ID>> = {
   },
   prop_keys: (o) => [...o.props.keys()]
 };
+/** Everything that uses the ID uses another instead. What it is parent of, or an action or a collection holds, is not looked at here */
+const userRemap: Method<ID> = (o, a, kw, p) => {
+  const to = a[0] ?? kw.new_id;
+  if (!(to instanceof ID)) throw new BpyError('TypeError', `ID.user_remap(): error with argument 1, "new_id" - Function.new_id expected a ID type, not ${pyType(to ?? null)}`);
+  if (o instanceof Obj || o instanceof Collection || o instanceof Action) throw unsupported(`${dataType(o)}.user_remap()`, 'Set what uses it one by one.');
+  if (dataType(to) === dataType(o)) p.s.blend.remap(o, to);
+};
+/** The action and the tracks that move something */
+export const animationData = {
+  prop: { get: (o, p) => (o.animation ? p.s.ref(o, 'AnimData') : null) } satisfies Prop<Animated>,
+  methods: {
+    animation_data_create: (o, _a, _kw, p) => {
+      o.animation ??= { action: null, slot: 0 };
+      return p.s.ref(o, 'AnimData');
+    },
+    animation_data_clear: (o) => {
+      o.animation = null;
+    }
+  } satisfies Record<string, Method<Animated>>
+};
 /** A type of datablock: what they all have, a copy made in a new one of its kind, and its own */
 export const datablock = <T extends ID>(make: (b: Blend, name: string, o: T) => T, own: Struct<T>): Struct<T> => ({
   ...own,
-  props: { ...idProps, ...own.props },
-  methods: { ...customProps, copy: (o, _a, _kw, p) => p.s.id(copyInto(o, make(p.s.blend, o.name, o))), ...own.methods }
+  props: { id_type: { get: (o) => kindOfLetters(ID_LETTERS[o.kind]) }, ...idProps, ...own.props },
+  methods: { ...customProps, user_remap: userRemap, copy: (o, _a, _kw, p) => p.s.id(copyInto(o, make(p.s.blend, o.name, o))), ...own.methods }
 });
+/** One of a type that actions may move */
+export const movable = <T extends Movable>(make: (b: Blend, name: string, o: T) => T, own: Struct<T>): Struct<T> =>
+  datablock(make, { ...own, props: { animation_data: animationData.prop, ...own.props }, methods: { ...animationData.methods, ...own.methods } });

@@ -2,18 +2,19 @@
 import type { Session } from '../api';
 import { boneLength } from '../bones';
 import { curveToMesh } from '../curve-mesh';
+import { settleMesh } from '../edit';
 import { add, at, f32, f32v, invert, mul, normalize, scale, transformPoint, type Vec3 } from '../math';
-import type { MeshData, VertexGroup } from '../mesh';
-import { evaluatedMesh, newModifier, removeModifiers } from '../modifiers';
-import { Armature, BpyError, Camera, copyInto, Curve, cut, EMPTY_TYPES, ID_TYPES, Light, Material, Mesh, numbered, Obj, unsupported, type Modifier } from '../scene';
+import { MeshData, type VertexGroup } from '../mesh';
+import { metaMesh } from '../metaball';
+import { evaluatedCurve, evaluatedMesh, newModifier, removeModifiers } from '../modifiers';
+import { Armature, BpyError, Collection, copyInto, Curve, cut, dataType, EMPTY_TYPES, ID_TYPES, INSTANCE_TYPES, isObjectData, isSurfaced, Material, Mesh, MetaBall, numbered, Obj, typeWith, unsupported, type Blend, type Modifier, type Surfaced } from '../scene';
 import { addShape, removeShape } from '../shapes';
 import { parentPlace, posedAt } from '../stands';
-import { ASSIGN, bool, enumOf, int, mathValue, num, pointer, pyType, refOf, str, vec3 } from '../values';
-import { deleteKeys, insertKeys } from './animation';
+import { ASSIGN, bool, enumOf, int, mathValue, num, pointer, pyType, refOf, str, vec3, vec4 } from '../values';
 import { constraintList } from './constraint';
 import { groupAt, shapeAt } from './mesh';
 import { modifierClass } from './modifier';
-import { choice, color, datablock, fixed, flag, float, matrixProp, nothing, objects, onlyAs, placed, places, text, vector, type Struct } from './struct';
+import { choice, color, fixed, flag, float, integer, matrixProp, nothing, objects, onlyAs, placed, places, text, vector, movable, type Struct } from './struct';
 
 // Evaluated objects (evaluated_get), each with the object it came from
 const originals = new WeakMap<Obj, Obj>();
@@ -23,41 +24,49 @@ export const checkDepsgraph = (s: Session, v: unknown): void => {
 };
 /** The object as the depsgraph evaluates it: a copy, outside bpy.data, whose mesh has the modifiers applied */
 const evaluated = (o: Obj): Obj => {
-  if (originals.has(o) || !(o.data instanceof Mesh)) return o;
+  // A curve or text with geometry nodes too: the mesh made of the copy has them worked out
+  const noded = o.data instanceof Curve && o.modifiers.length > 0;
+  if (originals.has(o) || !(o.data instanceof Mesh || o.data instanceof MetaBall || noded)) return o;
+  const copy = (data: Mesh | MetaBall | Curve): Obj => {
+    const e = Object.assign(copyInto(o, new Obj(null)), { name: o.name, data, modifiers: [] });
+    originals.set(e, o);
+    return e;
+  };
+  if (o.data instanceof MetaBall || o.data instanceof Curve) return copy(o.data);
+  if (!(o.data instanceof Mesh)) return o;
   const me = new Mesh();
   me.name = o.data.name;
   me.data = evaluatedMesh(o, o.data);
   me.materials = me.data.slots ?? [...o.data.materials];
-  const e = Object.assign(copyInto(o, new Obj(null)), { name: o.name, data: me, modifiers: [] });
-  originals.set(e, o);
-  return e;
+  return copy(me);
 };
 
-/** Gives a mesh another's geometry and materials: what a mesh made from an object has of it */
-export function fillMesh(from: Mesh | Curve, to: Mesh): Mesh {
-  to.data = from instanceof Mesh ? from.data.copy() : curveToMesh(from);
+/** Gives a mesh another's geometry and materials: what a mesh made from an object has of it. Only an evaluated metaball has a surface */
+export function fillMesh(b: Blend, o: Obj, to: Mesh): Mesh {
+  const from = surfaceOf(o);
+  to.data = from instanceof Mesh ? from.data.copy() : from instanceof Curve ? (originals.has(o) ? evaluatedCurve(originals.get(o) ?? o, from) : curveToMesh(from)) : originals.has(o) ? metaMesh(originals.get(o) ?? o, b) : new MeshData();
   to.materials = [...from.materials];
   return to;
 }
-
-/** What an object's mesh is made from */
-export function meshed(o: Obj): Mesh | Curve {
-  if (o.data instanceof Mesh || o.data instanceof Curve) return o.data;
+/** The name such a mesh starts from */
+export const meshName = (o: Obj): string => (originals.has(o) && o.data instanceof MetaBall ? 'Mesh' : surfaceOf(o).name);
+function surfaceOf(o: Obj): Surfaced {
+  if (isSurfaced(o.data)) return o.data;
   throw new BpyError('RuntimeError', 'Error: Object does not have geometry data');
 }
 
 /** Gives a slot a material, in the object or its data as the slot links */
-function setSlot(o: Obj, data: Mesh | Curve, i: number, m: Material | null): void {
+function setSlot(o: Obj, data: Surfaced, i: number, m: Material | null): void {
   (o.slotLink[i] === 'OBJECT' ? o.slotMaterial : data.materials)[i] = m;
 }
 
-/** The mesh an object shows, when it shows one: with its modifiers, or of its curve */
-export const shownMesh = (o: Obj): MeshData | undefined => (o.data instanceof Mesh ? evaluatedMesh(o, o.data) : o.data instanceof Curve ? curveToMesh(o.data) : undefined);
+/** The mesh an object shows, when it shows one: with its modifiers, or of its curve or metaballs */
+export const shownMesh = (b: Blend, o: Obj): MeshData | undefined => (o.data instanceof Mesh ? evaluatedMesh(o, o.data) : o.data instanceof Curve ? evaluatedCurve(o, o.data) : o.data instanceof MetaBall ? metaMesh(originals.get(o) ?? o, b) : undefined);
 
 /** The object's least and greatest corner in its own axes, before scale */
-function bounds(o: Obj): [Vec3, Vec3] {
+function bounds(b: Blend, o: Obj): [Vec3, Vec3] {
   const { data } = o;
-  const co = shownMesh(o)?.co ?? (data instanceof Armature ? data.bones.flatMap((b) => [0, boneLength(b)].flatMap((y) => transformPoint(posedAt(o, data, b), [0, y, 0]))) : []);
+  const co = shownMesh(b, o)?.co ?? (data instanceof Armature ? data.bones.flatMap((b) => [0, boneLength(b)].flatMap((y) => transformPoint(posedAt(o, data, b), [0, y, 0]))) : []);
   if (!co.length) return [[0, 0, 0], [0, 0, 0]];
   const min: Vec3 = [Infinity, Infinity, Infinity];
   const max: Vec3 = [-Infinity, -Infinity, -Infinity];
@@ -67,15 +76,24 @@ function bounds(o: Obj): [Vec3, Vec3] {
   });
   return [min, max];
 }
-function boundsSize(o: Obj): number[] {
-  const [min, max] = bounds(o);
+function boundsSize(b: Blend, o: Obj): number[] {
+  const [min, max] = bounds(b, o);
   return max.map((x, i) => x - at(min, i));
 }
 // Which end a corner of bound_box has on each axis
 const BOX = [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0], [1, 0, 0], [1, 0, 1], [1, 1, 1], [1, 1, 0]];
 
+/** All objects a collection shows, and those that the collections shown by them do */
+function placesOf(c: Collection, seen = new Set<Obj>()): Set<Obj> {
+  for (const o of c.allObjects()) if (!seen.has(o)) {
+    seen.add(o);
+    if (o.instanceCollection) placesOf(o.instanceCollection, seen);
+  }
+  return seen;
+}
+
 export const objectStructs = {
-  Object: datablock<Obj>((b, name, o) => b.newObject(name, o.data), {
+  Object: movable<Obj>((b, name, o) => b.newObject(name, o.data), {
     props: {
       type: { get: (o) => o.type },
       is_evaluated: { get: (o) => originals.has(o) },
@@ -86,23 +104,41 @@ export const objectStructs = {
           if (o.data instanceof Armature && v instanceof Armature) {
             o.data = v;
             o.pose = [];
-          } else if ((o.type === 'MESH' && v instanceof Mesh) || (o.type === 'CAMERA' && v instanceof Camera) || (o.type === 'LIGHT' && v instanceof Light)) o.data = v;
+          } else if (isObjectData(v) && typeWith(v) === o.type) o.data = v;
           else throw o.data ? new BpyError('TypeError', `${p.what} expected a ${ID_TYPES[o.data.kind]} type, not ${pyType(v)}`) : unsupported('Giving data to an empty', 'Make the object with its data: bpy.data.objects.new(name, data).');
         }
       },
       ...placed,
       delta_location: vector('deltaLocation'),
+      delta_rotation_euler: { get: (o, p) => p.bound('Euler', o.deltaRotationEuler, o.rotationMode.length === 3 ? o.rotationMode : 'XYZ'), set: (o, v) => (o.deltaRotationEuler = vec3(v, ASSIGN)) },
+      delta_rotation_quaternion: { get: (o, p) => p.bound('Quaternion', o.deltaRotationQuaternion), set: (o, v) => (o.deltaRotationQuaternion = vec4(v, ASSIGN)) },
+      delta_scale: vector('deltaScale'),
+      instance_type: choice('instanceType', INSTANCE_TYPES),
+      instance_collection: {
+        get: (o, p) => p.s.id(o.instanceCollection),
+        set: (o, v, p) => {
+          const c = pointer(v, Collection, 'Collection', p.what);
+          if (c && placesOf(c).has(o)) throw new BpyError('RuntimeError', `Error: Collection '${c.name}' cannot be shown by '${o.name}', which is in it`);
+          o.instanceCollection = c;
+        }
+      },
+      use_instance_vertices_rotation: flag('useInstanceVerticesRotation'),
+      use_instance_faces_scale: flag('useInstanceFacesScale'),
+      instance_faces_scale: float('instanceFacesScale', 0.001, 10000),
+      show_instancer_for_viewport: flag('showInstancerForViewport'),
+      show_instancer_for_render: flag('showInstancerForRender'),
+      is_instancer: { get: (o) => o.instanceType !== 'NONE' },
       bound_box: {
         get: (o, p) => {
-          const ends = bounds(o);
+          const ends = bounds(p.s.blend, o);
           return p.bound('Rows', BOX.map((c) => c.map((end, i) => f32(at(ends[end] ?? [], i)))));
         }
       },
       dimensions: {
-        get: (o, p) => p.bound('Vector', boundsSize(o).map((x, i) => f32(x * Math.abs(at(o.scale, i))))),
-        set: (o, v) => {
+        get: (o, p) => p.bound('Vector', boundsSize(p.s.blend, o).map((x, i) => f32(x * Math.abs(at(o.scale, i))))),
+        set: (o, v, p) => {
           const want = vec3(v, ASSIGN);
-          const size = boundsSize(o);
+          const size = boundsSize(p.s.blend, o);
           const k = (i: number) => (at(size, i) > 0 ? at(want, i) / at(size, i) : at(o.scale, i));
           o.scale = f32v([k(0), k(1), k(2)]);
         }
@@ -118,12 +154,13 @@ export const objectStructs = {
       parent_type: {
         get: (o) => o.parentType,
         set: (o, v) => {
-          const kind = enumOf(v, o.parent?.data instanceof Armature ? ['OBJECT', 'ARMATURE', 'BONE'] : ['OBJECT'], ASSIGN);
+          const kind = enumOf(v, o.parent?.data instanceof Armature ? ['OBJECT', 'ARMATURE', 'BONE'] : o.parent?.data instanceof Mesh ? ['OBJECT', 'VERTEX', 'VERTEX_3'] : ['OBJECT'], ASSIGN);
           if (kind === 'ARMATURE') throw unsupported("parent_type = 'ARMATURE'", "Leave it 'OBJECT' and give the mesh an Armature modifier: m = obj.modifiers.new('Armature', 'ARMATURE'); m.object = rig.");
-          o.parentType = kind === 'BONE' ? 'BONE' : 'OBJECT';
+          o.parentType = kind;
         }
       },
       parent_bone: text('parentBone'),
+      parent_vertices: { get: (o, p) => p.bound('Array', o.parentVertices), set: (o, v) => (o.parentVertices = vec3(v, ASSIGN)) },
       pose: { get: (o, p) => (o.data instanceof Armature ? p.s.ref(o, 'Pose') : null) },
       matrix_world: matrixProp((o) => o.matrixWorld, (o, m) => (o.matrixWorld = m)),
       matrix_basis: matrixProp((o) => o.matrixBasis, (o, m) => (o.matrixBasis = m)),
@@ -132,12 +169,15 @@ export const objectStructs = {
         (o, m) => (o.matrixBasis = o.parent ? mul(invert(o.matrixParentInverse), m) : m)
       ),
       matrix_parent_inverse: matrixProp((o) => o.matrixParentInverse, (o, m) => (o.matrixParentInverse = m.map(f32))),
-      animation_data: { get: (o, p) => (o.animation ? p.s.ref(o, 'AnimData') : null) },
-      hide_viewport: flag('hideViewport'),
+      hide_viewport: { get: (o) => o.hideViewport, set: (o, v, p) => {
+          o.hideViewport = bool(v, p.what, p.float);
+          p.s.blend.dropHidden();
+        } },
       hide_render: flag('hideRender'),
       display_type: choice('displayType', ['BOUNDS', 'WIRE', 'SOLID', 'TEXTURED']),
       show_in_front: fixed(false, bool),
       color: color('color', 4),
+      pass_index: integer('passIndex', 0, 32767),
       show_name: fixed(false, bool),
       show_wire: fixed(false, bool),
       empty_display_type: choice('emptyDisplayType', EMPTY_TYPES),
@@ -150,7 +190,7 @@ export const objectStructs = {
         get: (o, p) => p.s.id(o.slotMaterialAt(o.activeMaterialIndex)),
         set: (o, v, p) => {
           const m = pointer(v, Material, 'Material', p.what);
-          if (!(o.data instanceof Mesh || o.data instanceof Curve)) return;
+          if (!isSurfaced(o.data)) return;
           if (!o.slotCount) o.data.materials.push(m);
           else setSlot(o, o.data, o.activeMaterialIndex, m);
         }
@@ -168,15 +208,6 @@ export const objectStructs = {
       mode: { get: (o) => o.mode }
     },
     methods: {
-      animation_data_create: (o, _a, _kw, p) => {
-        o.animation ??= { action: null, slot: 0 };
-        return p.s.ref(o, 'AnimData');
-      },
-      animation_data_clear: (o) => {
-        o.animation = null;
-      },
-      keyframe_insert: (o, a, kw, p) => insertKeys(p, o, a, kw),
-      keyframe_delete: (o, a, kw, p) => deleteKeys(p, o, a, kw),
       shape_key_add: (o, a, kw, p) => {
         const fn = 'Object.shape_key_add()';
         if (a.length) throw new BpyError('TypeError', `${fn}: required parameter "name" to be a keyword argument!`);
@@ -200,11 +231,17 @@ export const objectStructs = {
       },
       select_set: (o, a, kw, p) => p.s.blend.select(o, bool(a[0] ?? kw.state, 'state')),
       select_get: (o, _a, _kw, p) => p.s.blend.inViewLayer(o) && p.s.blend.viewLayer.selected.has(o),
-      hide_set: (o, a, kw) => {
+      hide_set: (o, a, kw, p) => {
         o.hidden = bool(a[0] ?? kw.state, 'state');
+        p.s.blend.dropHidden();
       },
       hide_get: (o) => o.hidden,
-      visible_get: (o, _a, _kw, p) => p.s.blend.inViewLayer(o) && !o.hidden && !o.hideViewport,
+      visible_get: (o, _a, _kw, p) => p.s.blend.visibleObjects().includes(o),
+      update_from_editmode: (o) => {
+        if (!(o.data instanceof Mesh) || !o.data.edit) return false;
+        settleMesh(o.data);
+        return true;
+      },
       copy: (o, _a, _kw, p) => {
         const c = copyInto(o, p.s.blend.newObject(o.name, o.data));
         // A copy of a selected object is selected once it is linked, as in Blender
@@ -228,7 +265,7 @@ export const objectStructs = {
         const from = given(0, 'origin');
         const way = f32v(normalize(given(1, 'direction')));
         if (kw.depsgraph) checkDepsgraph(p.s, kw.depsgraph);
-        const shown = p.s.blend.inViewLayer(originals.get(o) ?? o) && !o.hideViewport ? p.s.raysAt(o, () => shownMesh(o)) : undefined;
+        const shown = p.s.blend.inViewLayer(originals.get(o) ?? o) && !o.hideViewport ? p.s.raysAt(o, () => shownMesh(p.s.blend, o)) : undefined;
         if (!shown) throw new BpyError('RuntimeError', `Error: Object '${o.name}' has no evaluated mesh data`);
         const { tri, far } = shown.ahead(from, way, num(kw.distance ?? Infinity, 'distance'));
         const [at, normal]: [Vec3, Vec3] = tri < 0 ? [[0, 0, 0], [0, 0, 0]] : [f32v(add(from, scale(way, far))), f32v(shown.normal(tri))];
@@ -238,8 +275,8 @@ export const objectStructs = {
         const given = a[1] ?? kw.depsgraph;
         if (given) checkDepsgraph(p.s, given);
         const me = new Mesh();
-        me.name = meshed(o).name;
-        return p.s.id(fillMesh(meshed(o), me));
+        me.name = meshName(o);
+        return p.s.id(fillMesh(p.s.blend, o, me));
       },
       to_mesh_clear: nothing
     },
@@ -251,7 +288,7 @@ export const objectStructs = {
         const active = () => groups.findIndex((g) => g.id === me?.data.activeGroup);
         return objects(groups, ref, (g) => g.name ?? '', {
           new: (a) => {
-            if (!me) throw new BpyError('RuntimeError', `Error: VertexGroups.new() is not supported for '${o.data ? ID_TYPES[o.data.kind] : 'Empty'}' objects`);
+            if (!me) throw new BpyError('RuntimeError', `Error: VertexGroups.new() is not supported for '${o.data ? dataType(o.data) : 'Empty'}' objects`);
             const name = typeof a[0] === 'string' ? cut(a[0], 63) : '';
             const g = me.data.addGroup(numbered(name || 'Group', (n) => groups.some((x) => x.name === n)));
             me.data.activeGroup = g.id;
@@ -283,7 +320,8 @@ export const objectStructs = {
         const ref = (m: Modifier) => p.s.ref(m, modifierClass(m.type));
         return objects(o.modifiers, ref, (m) => m.name, {
           new: (a) => {
-            if (!(o.data instanceof Mesh)) throw unsupported(`Modifiers on a ${o.type} object`, o.data instanceof Curve ? "Convert it to a mesh first: bpy.ops.object.convert(target='MESH')." : 'Add modifiers to mesh objects.');
+            // A curve or a text takes geometry nodes, and no other modifier
+            if (!(o.data instanceof Mesh) && !(o.data instanceof Curve && a[1] === 'NODES')) throw unsupported(`Modifiers on a ${o.type} object`, isSurfaced(o.data) ? "Convert it to a mesh first: bpy.ops.object.convert(target='MESH'). A curve or a text takes a 'NODES' modifier as it is." : 'Add modifiers to mesh objects.');
             return ref(newModifier(o, str(a[0], 'name'), str(a[1], 'type')));
           },
           remove: (a) => {

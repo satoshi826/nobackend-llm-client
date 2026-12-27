@@ -1,7 +1,7 @@
 // The layers of a bmesh: what bm.verts.layers, bm.faces.layers and bm.loops.layers add and what an element has in them.
 // They are the UV maps, vertex groups, color attributes and attributes of the mesh (../carry.ts)
-import { isBuiltIn, type Attribute } from '../attributes';
-import { BMFace, BMVert, type BMesh } from '../bmesh';
+import { CREASE_EDGE, isBuiltIn, type Attribute } from '../attributes';
+import { BMFace, BMVert, type BMEdge, type BMesh } from '../bmesh';
 import { attributeLayers, colorLayers, groupLayer, layersOf, type CarriedLayer } from '../carry';
 import type { ColorAttribute } from '../colors';
 import { f32 } from '../math';
@@ -16,11 +16,14 @@ const VALUES: Record<string, Attribute['type']> = { float: 'FLOAT', int: 'INT', 
 const NAMES: Record<string, string> = { uv: 'Float2', color: 'Col', float_color: 'Color', float: 'Float', int: 'Int', bool: 'Boolean', float_vector: 'Float3' };
 const DOMAINS: Record<string, CarriedLayer['domain']> = { verts: 'POINT', faces: 'FACE', loops: 'CORNER' };
 
+const EDGE_LAYERS = "Edges have their creases as a layer, bm.edges.layers.float.new('crease_edge'); write another attribute after bm.to_mesh(mesh): mesh.attributes.new(name, type, 'EDGE').";
+
 /** What a script may put a group's weight in: one past it would need every group up to it */
 const MOST_GROUPS = 4096;
 
 const named = (o: BMesh, seq: string, kind: string): string[] => {
   const domain = DOMAINS[seq];
+  if (seq === 'edges') return o.creased ? [CREASE_EDGE] : [];
   if (kind === 'uv') return o.uvLayers;
   if (kind === 'deform') return o.weighted ? [''] : [];
   if (kind === 'skin') return o.skinned ? ['skin_modifier_radius'] : [];
@@ -28,13 +31,12 @@ const named = (o: BMesh, seq: string, kind: string): string[] => {
   return of.filter((x) => x.domain === domain && x.type === (COLORS[kind] ?? VALUES[kind])).map((x) => x.name);
 };
 
-/** Gives every face the corners' numbers of layers just added */
-function begin(o: BMesh, names: string[]): void {
-  const added = layersOf(o.carried).filter((l) => names.includes(l.name));
-  for (const f of o.faces.all) for (const l of added) f.uv.set(l.name, f.verts.flatMap((v) => l.start(v.co)));
-}
-
 function add(o: BMesh, seq: string, kind: string, asked: string): string {
+  if (seq === 'edges') {
+    if (asked !== CREASE_EDGE || o.creased) throw unsupported(`The layer "${asked}" of bm.edges`, EDGE_LAYERS);
+    o.creased = true;
+    return CREASE_EDGE;
+  }
   const domain = DOMAINS[seq] ?? 'CORNER';
   if (kind === 'deform') return ((o.weighted = true), '');
   if (kind === 'skin') return ((o.skinned = true), 'skin_modifier_radius');
@@ -50,17 +52,17 @@ function add(o: BMesh, seq: string, kind: string, asked: string): string {
   const [color, type] = [COLORS[kind], VALUES[kind]];
   if (color && domain !== 'FACE') {
     colors.push({ name, type: color, domain });
-    begin(o, colorLayers(name));
-  } else if (type) {
-    attributes.push({ name, type, domain });
-    begin(o, attributeLayers({ name, type }));
-  }
+    o.begin(colorLayers(name));
+  } else if (type) o.addAttribute({ name, type, domain });
   return name;
 }
 
 function remove(o: BMesh, seq: string, kind: string, name: string): void {
   const kept = (x: { name: string; domain: string }): boolean => x.name !== name || x.domain !== DOMAINS[seq];
-  if (kind === 'uv') o.uvLayers = o.uvLayers.filter((n) => n !== name);
+  if (seq === 'edges') {
+    o.creased = false;
+    for (const e of o.edges.all) e.crease = 0;
+  } else if (kind === 'uv') o.uvLayers = o.uvLayers.filter((n) => n !== name);
   else if (kind === 'skin') {
     o.skinned = false;
     for (const v of o.verts.all) v.skin = undefined;
@@ -70,6 +72,13 @@ function remove(o: BMesh, seq: string, kind: string, name: string): void {
   } else if (kind in COLORS) o.carried.colors = o.carried.colors.filter(kept);
   else o.carried.attributes = o.carried.attributes.filter(kept);
 }
+
+export const edgeValueMethods = {
+  layer_get: (o) => [decimal(o.crease)],
+  layer_set: (o, a) => {
+    o.crease = f32(floats(a[2], 1, 'BMElem[layer]')[0] ?? 0);
+  }
+} satisfies Record<string, Method<BMEdge>>;
 
 export const layerMethods = {
   layer_names: (o, a) => named(o, str(a[0], 'seq'), str(a[1], 'kind')),
@@ -126,7 +135,7 @@ export const deformMethods = {
     while (groups.length <= i) {
       const g = { id: Math.max(0, ...groups.map((x) => x.id)) + 1 };
       groups.push(g);
-      begin(o.bm, [groupLayer(g)]);
+      o.bm.begin([groupLayer(g)]);
     }
     const g = groups[i];
     if (g) o.bm.setOfVert(o, groupLayer(g), [weightOf(num(a[1], 'BMDeformVert[key]')), 1]);

@@ -231,6 +231,10 @@ class bpy_prop_array(_Live):
         return tuple(self._v) + tuple(o)
 
 
+# What any type has that an action may move
+_ANYWHERE = ("keyframe_insert", "keyframe_delete", "path_from_id", "driver_add", "driver_remove", "animation_data_create", "animation_data_clear")
+
+
 class bpy_struct:
     __slots__ = ("_r",)
     _colls = ()
@@ -254,6 +258,8 @@ class bpy_struct:
         if name in cls._colls:
             return self._coll(name)
         if name in cls._methods:
+            return _Method(self._r, name)
+        if name in _ANYWHERE:
             return _Method(self._r, name)
         if name in cls._method_props:
             return call("call", self._r, name, [], {})
@@ -281,6 +287,17 @@ class bpy_struct:
             raise AttributeError(f'bpy_struct: attribute "{name}" from "{self._r["t"]}" is read-only')
         call("set", self._r, name, value, type(value) is float)
 
+    def _no_props(self, key, said):
+        # Blender 5.3 keeps a Geometry Nodes modifier's inputs elsewhere than 4.x did, which scripts still write
+        to = f": the inputs of a Geometry Nodes modifier are modifier.properties.inputs.{key}.value" if self._r["t"] == "NodesModifier" else ""
+        return TypeError(said + to)
+
+    def __getitem__(self, key):
+        raise self._no_props(key, "this type doesn't support IDProperties")
+
+    def __setitem__(self, key, value):
+        raise self._no_props(key, "bpy_struct[key] = val: id properties not supported for this type")
+
     def _key(self):
         r = self._r
         return (r["h"], r.get("i"), r.get("j"))
@@ -305,9 +322,6 @@ class bpy_struct:
     @property
     def bl_rna(self):
         raise unsupported("bl_rna", "Read the properties directly.")
-
-    def path_from_id(self, *a):
-        raise unsupported("path_from_id()", "Keep the reference to the data instead.")
 
 
 class _Method:
@@ -341,7 +355,7 @@ def _custom(v):
 
 class ID(bpy_struct):
     __slots__ = ()
-    _methods = ("copy",)
+    _methods = ("copy", "user_remap")
 
     def __getitem__(self, key):
         v = call("call", self._r, "prop_get", [key], {})
@@ -389,7 +403,7 @@ class ID(bpy_struct):
 class Object(ID):
     __slots__ = ()
     _colls = ("modifiers", "constraints", "material_slots", "vertex_groups")
-    _methods = ("select_set", "select_get", "hide_set", "hide_get", "visible_get", "copy", "evaluated_get", "to_mesh", "to_mesh_clear", "ray_cast", "animation_data_create", "animation_data_clear", "keyframe_insert", "keyframe_delete", "shape_key_add", "shape_key_remove", "shape_key_clear")
+    _methods = ("select_set", "select_get", "hide_set", "hide_get", "visible_get", "copy", "evaluated_get", "to_mesh", "to_mesh_clear", "ray_cast", "shape_key_add", "shape_key_remove", "shape_key_clear")
 
     @property
     def is_evaluated(self):
@@ -400,13 +414,13 @@ class Object(ID):
         return call("get", self._r, "original")
 
     def update_from_editmode(self):
-        return False
+        return call("call", self._r, "update_from_editmode", [], {})
 
 
 class Mesh(ID):
     __slots__ = ()
     _colls = ("vertices", "edges", "polygons", "loops", "materials", "uv_layers", "attributes", "color_attributes", "skin_vertices", "loop_triangles", "vertex_normals", "polygon_normals", "corner_normals")
-    _methods = ("update", "validate", "transform", "shade_smooth", "shade_flat", "set_sharp_from_angle", "clear_geometry", "copy", "calc_loop_triangles", "flip_normals", "normals_split_custom_set", "normals_split_custom_set_from_vertices")
+    _methods = ("update", "validate", "transform", "shade_smooth", "shade_flat", "set_sharp_from_angle", "clear_geometry", "copy", "user_remap", "calc_loop_triangles", "flip_normals", "normals_split_custom_set", "normals_split_custom_set_from_vertices", "edge_creases_ensure", "edge_creases_remove", "vertex_creases_ensure", "vertex_creases_remove")
 
     def from_pydata(self, vertices, edges, faces, shade_flat=True):
         call("call", self._r, "from_pydata", [vertices, edges, faces, shade_flat], {})
@@ -473,12 +487,16 @@ def _float_bytes(values):
 
 class Image(ID):
     __slots__ = ()
-    _methods = ("copy", "pack", "update", "save", "save_render", "reload", "scale")
+    _methods = ("copy", "user_remap", "pack", "update", "save_render", "reload", "scale")
 
     def __getattr__(self, name):
         if name == "pixels":
             return _Pixels(self._r)
         return ID.__getattr__(self, name)
+
+    def save(self, *, filepath="", quality=0, save_copy=False):
+        call("call", self._r, "save", [], {**({"filepath": filepath} if filepath else {}), "quality": quality, "save_copy": save_copy})
+        flush()
 
     def __setattr__(self, name, value):
         if name != "pixels":
@@ -500,12 +518,27 @@ class ColorAttribute(Attribute):
 
 class AnimData(bpy_struct):
     __slots__ = ()
-    _colls = ("nla_tracks",)
+    _colls = ("nla_tracks", "drivers")
+
+
+class Driver(bpy_struct):
+    __slots__ = ()
+    _colls = ("variables",)
+
+
+class DriverVariable(bpy_struct):
+    __slots__ = ()
+    _colls = ("targets",)
 
 
 class NlaTrack(bpy_struct):
     __slots__ = ()
     _colls = ("strips",)
+
+
+class NlaStrip(bpy_struct):
+    __slots__ = ()
+    _colls = ("fcurves",)
 
 
 class Action(ID):
@@ -530,6 +563,11 @@ class ActionChannelbag(bpy_struct):
     _colls = ("fcurves",)
 
 
+class FModifierEnvelope(bpy_struct):
+    __slots__ = ()
+    _colls = ("control_points",)
+
+
 class FCurve(bpy_struct):
     __slots__ = ()
     _colls = ("keyframe_points", "modifiers")
@@ -542,6 +580,19 @@ class FCurve(bpy_struct):
 class Curve(ID):
     __slots__ = ()
     _colls = ("splines", "materials")
+    _methods = ("copy", "user_remap")
+
+
+class MetaBall(ID):
+    __slots__ = ()
+    _colls = ("elements", "materials")
+    _methods = ("copy", "user_remap", "transform")
+
+
+class Lattice(ID):
+    __slots__ = ()
+    _colls = ("points",)
+    _methods = ("copy", "user_remap", "transform")
 
 
 class Spline(bpy_struct):
@@ -552,7 +603,7 @@ class Spline(bpy_struct):
 class Armature(ID):
     __slots__ = ()
     _colls = ("bones", "edit_bones")
-    _methods = ("copy", "transform")
+    _methods = ("copy", "user_remap", "transform")
 
 
 class Bone(bpy_struct):
@@ -572,12 +623,15 @@ class Pose(bpy_struct):
 class PoseBone(bpy_struct):
     __slots__ = ()
     _colls = ("constraints",)
-    _methods = ("keyframe_insert", "keyframe_delete")
 
 
 class Constraint(bpy_struct):
     __slots__ = ()
-    _methods = ("keyframe_insert", "keyframe_delete")
+
+
+class HookModifier(bpy_struct):
+    __slots__ = ()
+    _methods = ("vertex_indices_set",)
 
 
 class VertexGroup(bpy_struct):
@@ -590,13 +644,11 @@ class Key(bpy_struct):
 
     __slots__ = ()
     _colls = ("key_blocks",)
-    _methods = ("animation_data_create", "animation_data_clear", "keyframe_insert", "keyframe_delete")
 
 
 class ShapeKey(bpy_struct):
     __slots__ = ()
     _colls = ("data", "points")
-    _methods = ("keyframe_insert", "keyframe_delete")
 
 
 class Material(ID):
@@ -617,7 +669,7 @@ class World(ID):
 
 class Texture(ID):
     __slots__ = ()
-    _methods = ("evaluate", "copy")
+    _methods = ("evaluate", "copy", "user_remap")
 
 
 class Collection(ID):
@@ -641,6 +693,11 @@ class ViewLayer(bpy_struct):
     _methods = ("update",)
 
 
+class LayerCollection(bpy_struct):
+    __slots__ = ()
+    _colls = ("children",)
+
+
 class NodeTree(bpy_struct):
     __slots__ = ()
     _colls = ("nodes", "links")
@@ -653,12 +710,21 @@ class NodeGroup(ID, NodeTree):
 class NodeTreeInterface(bpy_struct):
     __slots__ = ()
     _colls = ("items_tree",)
-    _methods = ("new_socket", "clear")
+    _methods = ("new_socket", "new_panel", "copy", "remove", "move", "move_to_parent", "clear")
+
+
+class NodeTreeInterfacePanel(bpy_struct):
+    __slots__ = ()
+    _colls = ("interface_items",)
 
 
 class ShaderNode(bpy_struct):
     __slots__ = ()
     _colls = ("inputs", "outputs")
+
+
+class NodeSocket(bpy_struct):
+    __slots__ = ()
 
 
 class ColorRamp(bpy_struct):
@@ -698,17 +764,19 @@ _ARGS = {
         "color_attributes": ("name", "type", "domain"),
         "attributes": ("name", "type", "domain"),
         "splines": ("type",),
+        "MetaBall.elements": ("type",),
         "fcurves": ("data_path", "index", "group_name"),
         "slots": ("id_type", "name"),
         "strips": ("type",),
         "NlaTrack.strips": ("name", "start", "action"),
         "nla_tracks": ("prev",),
         "constraints": ("type",),
+        "links": ("input", "output", "verify_limits", "handle_dynamic_sockets"),
     },
     "insert": ("frame", "value", "options", "keyframe_type"),
     "ensure": ("data_path", "index", "group_name"),
     "add": ("count",),
-    "remove": {"": ("object", "do_unlink", "do_id_user", "do_ui_user"), "edit_bones": ("bone",), "vertex_groups": ("group",), "nla_tracks": ("track",), "strips": ("strip",), "constraints": ("constraint",)},
+    "remove": {"": ("object", "do_unlink", "do_id_user", "do_ui_user"), "edit_bones": ("bone",), "vertex_groups": ("group",), "nla_tracks": ("track",), "strips": ("strip",), "MetaBall.elements": ("element",), "constraints": ("constraint",)},
     "new_from_object": ("object", "preserve_all_data_layers", "depsgraph"),
     "move": ("from_index", "to_index"),
     "link": ("object",),
@@ -836,7 +904,7 @@ class _LayerObjects(bpy_prop_collection):
 
 
 class _WithActive(bpy_prop_collection):
-    """Bones or vertex groups, with the active one"""
+    """Bones, vertex groups or nodes, with the active one"""
 
     __slots__ = ()
     _OWN = ("active", "active_index")
@@ -849,6 +917,11 @@ class _WithActive(bpy_prop_collection):
             self._op("set", name, value)
         else:
             object.__setattr__(self, name, value)
+
+
+class _Nodes(_WithActive):
+    __slots__ = ()
+    _OWN = ("active",)
 
 
 class _ColorAttributes(_WithActive):
@@ -889,6 +962,16 @@ class _FCurves(bpy_prop_collection):
         return self._op("find_curve", data_path, index)
 
 
+class _Drivers(_FCurves):
+    __slots__ = ()
+
+    def new(self, data_path, *, index=0):
+        return self._op("new", data_path, index)
+
+    def from_existing(self, *, src_driver=None):
+        return self._op("from_existing", src_driver)
+
+
 class Depsgraph(bpy_struct):
     __slots__ = ()
     _methods = ("update",)
@@ -899,11 +982,14 @@ TYPES = {
     "Object": Object,
     "Mesh": Mesh,
     "Curve": Curve,
+    "MetaBall": MetaBall,
+    "Lattice": Lattice,
     "Armature": Armature,
     "Bone": Bone,
     "EditBone": EditBone,
     "Pose": Pose,
     "PoseBone": PoseBone,
+    "HookModifier": HookModifier,
     "VertexGroup": VertexGroup,
     "Key": Key,
     "ShapeKey": ShapeKey,
@@ -914,6 +1000,8 @@ TYPES = {
     "AnimData": AnimData,
     "NlaTrack": NlaTrack,
     "FCurve": FCurve,
+    "FModifierEnvelope": FModifierEnvelope,
+    "NlaStrip": NlaStrip,
     "Image": Image,
     "Attribute": Attribute,
     "ColorAttribute": ColorAttribute,
@@ -926,20 +1014,25 @@ TYPES = {
     "Collection": Collection,
     "Scene": Scene,
     "ViewLayer": ViewLayer,
+    "LayerCollection": LayerCollection,
     "NodeTree": NodeTree,
+    "Driver": Driver,
+    "DriverVariable": DriverVariable,
     "NodeGroup": NodeGroup,
     "NodeTreeInterface": NodeTreeInterface,
+    "NodeTreeInterfacePanel": NodeTreeInterfacePanel,
     "ShaderNode": ShaderNode,
+    "NodeSocket": NodeSocket,
     "ColorRamp": ColorRamp,
     "MeshUVLoopLayer": MeshUVLoopLayer,
     "MeshSkinVertexLayer": MeshSkinVertexLayer,
 }
-for _t in ("Kinematic", "CopyLocation", "CopyRotation", "CopyScale", "CopyTransforms", "LimitLocation", "LimitRotation", "LimitScale", "DampedTrack", "TrackTo", "LockedTrack", "StretchTo", "ChildOf"):
+for _t in ("Kinematic", "CopyLocation", "CopyRotation", "CopyScale", "CopyTransforms", "LimitLocation", "LimitRotation", "LimitScale", "DampedTrack", "TrackTo", "LockedTrack", "StretchTo", "ChildOf", "FollowPath", "LimitDistance", "Floor", "Transform", "MaintainVolume", "ClampTo", "Pivot", "Shrinkwrap", "Action", "SplineIK"):
     TYPES[_t + "Constraint"] = Constraint
 # What has lists of elements: the first one brings in their classes (_bpy_elements.py)
 _WITH_ELEMENTS = ("Mesh", "MeshUVLoopLayer", "ColorAttribute", "ShapeKey")
-COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("Mesh", "attributes"): _Attributes, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
-KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Texture": "textures", "NodeGroup": "node_groups", "Collection": "collections", "Scene": "scenes"}
+COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("Mesh", "attributes"): _Attributes, ("Mesh", "uv_layers"): _WithActive, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("AnimData", "drivers"): _Drivers, ("NodeTree", "nodes"): _Nodes, ("NodeGroup", "nodes"): _Nodes, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
+KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "MetaBall": "metaballs", "Lattice": "lattices", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Texture": "textures", "NodeGroup": "node_groups", "Collection": "collections", "Scene": "scenes"}
 
 
 def ensure_dir_of(path):

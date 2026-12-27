@@ -9,11 +9,11 @@ const NAMED: Record<string, string> = { NodeTree: 'ShaderNodeTree', NodeGroup: '
 test('every name a type has here is one Blender has, but for its methods of Python', () => {
   const extra = Object.entries(STRUCTS).flatMap(([t, s]) => {
     const type = NAMED[t] ?? t;
-    if (!type || t === 'ShaderNode' || t === 'NodeSocket' || t.startsWith('BM') || t.endsWith('Modifier')) return [];
+    if (!type || t === 'ShaderNode' || t === 'NodeSocket' || t.startsWith('BM') || t.endsWith('Modifier') || t.startsWith('GeometryNodes')) return [];
     return [...Object.keys(s?.props ?? {}), ...Object.keys(s?.lists ?? {})].filter((k) => !blenderHas(type, k)).map((k) => `${type}.${k}`);
   });
-  // Lights and textures of other kinds: each answers only its own
-  expect(extra).toEqual([...['spot_size', 'spot_blend', 'angle'].map((x) => `AreaLight.${x}`), ...['weight_1', 'weight_2', 'weight_3', 'weight_4', 'noise_intensity', 'distance_metric', 'color_mode'].map((x) => `CloudsTexture.${x}`)]);
+  // Lights, textures and groups of other kinds, sockets of other types: each answers only its own
+  expect(extra).toEqual([...['spot_size', 'spot_blend', 'angle'].map((x) => `AreaLight.${x}`), 'ShaderNodeTree.is_modifier', 'ShaderNodeTree.is_tool', 'NodeTreeInterfaceSocketFloat.dimensions', ...['weight_1', 'weight_2', 'weight_3', 'weight_4', 'noise_intensity', 'distance_metric', 'color_mode'].map((x) => `CloudsTexture.${x}`)]);
 });
 
 test('names are found on the types a type inherits from', () => {

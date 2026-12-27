@@ -10,15 +10,15 @@ class BMesh(bpy_struct):
 
     @property
     def verts(self):
-        return BMElemSeq(self, "verts")
+        return BMVertSeq(self, "verts")
 
     @property
     def edges(self):
-        return BMElemSeq(self, "edges")
+        return BMEdgeSeq(self, "edges")
 
     @property
     def faces(self):
-        return BMElemSeq(self, "faces")
+        return BMFaceSeq(self, "faces")
 
     @property
     def loops(self):
@@ -258,7 +258,26 @@ class BMElemSeq:
         raise unsupported("BMElemSeq.sort()", "Build the elements in the order you need.")
 
 
+class BMVertSeq(BMElemSeq):
+    __slots__ = ()
+
+
+class BMEdgeSeq(BMElemSeq):
+    __slots__ = ()
+
+
+class BMFaceSeq(BMElemSeq):
+    __slots__ = ()
+
+    @property
+    def active(self):
+        return call("call", self._bm._r, "active_face", [], {})
+
+    @active.setter
+    def active(self, face):
+        call("call", self._bm._r, "set_active_face", [face], {})
+
+
 _ELEMS = {"verts": BMVert, "edges": BMEdge, "faces": BMFace}
 _CALLERS = {}
-BMVertSeq = BMEdgeSeq = BMFaceSeq = BMElemSeq
 TYPES.update(BMesh=BMesh, BMVert=BMVert, BMEdge=BMEdge, BMFace=BMFace, BMLoop=BMLoop)

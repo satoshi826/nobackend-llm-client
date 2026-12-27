@@ -2,7 +2,7 @@
 // split between the cuts. Every split leaves the face the part that runs from the first vertex to the second and makes
 // a new face of the rest, so the elements come in Blender's order
 import type { BMEdge, BMesh, BMFace, BMVert } from './bmesh';
-import { add, at, scale } from './math';
+import { add, at, f32, f32v, scale, sub } from './math';
 
 export interface Subdivided {
   /** Elements made, or left smaller, by the cuts: on the edges given, inside the faces, and all of them */
@@ -95,19 +95,24 @@ function fillTriangle(bm: BMesh, [a, b]: BMVert[], [base = [], right = [], left 
   });
 }
 
-/** Cuts an edge into equal parts, and with it the corners of the faces on it; the edge keeps its last part */
-function cutEdge(bm: BMesh, e: BMEdge, cuts: number): { verts: BMVert[]; parts: BMEdge[] } {
-  const { v1: a, v2: b } = e;
+/** Cuts an edge into equal parts from one end on, and with it the corners of the faces on it; the edge keeps its last part */
+export function cutEdge(bm: BMesh, e: BMEdge, cuts: number, a = e.v1): { verts: BMVert[]; parts: BMEdge[] } {
+  const b = e.other(a);
   const faces = bm.facesOfEdge(e);
-  const verts = Array.from({ length: cuts }, (_, i) => bm.newVert(add(scale(a.co, 1 - (i + 1) / (cuts + 1)), scale(b.co, (i + 1) / (cuts + 1)))));
+  // One after the other, each off what is left, in Blender's single precision: scripts choose faces by where they come to lie
+  let left = a.co;
+  const verts = Array.from({ length: cuts }, (_, i) => {
+    const part = f32(1 / (cuts + 1 - i));
+    left = f32v(add(left, f32v(scale(f32v(sub(b.co, left)), part))));
+    return bm.newVert(left);
+  });
   for (const v of verts) v.select = e.select;
   const last = verts[cuts - 1];
   if (!last) return { verts, parts: [e] };
   bm.setEdgeVerts(e, last, b);
   const parts = verts.map((v, i) => {
     const part = bm.newEdge(verts[i - 1] ?? a, v);
-    part.smooth = e.smooth;
-    part.seam = e.seam;
+    bm.copyTo(part, e);
     part.select = e.select;
     return part;
   });
@@ -128,7 +133,7 @@ function cutEdge(bm: BMesh, e: BMEdge, cuts: number): { verts: BMVert[]; parts: 
 }
 
 /** Joins two vertices of a face with an edge: the face keeps what runs from the first to the second */
-function joinTo(bm: BMesh, a: BMVert | undefined, b: BMVert | undefined, made?: Made): BMEdge | undefined {
+export function joinTo(bm: BMesh, a: BMVert | undefined, b: BMVert | undefined, made?: Made): BMEdge | undefined {
   const f = a && b && a.faces.find((x) => x.verts.includes(b));
   if (!f) return undefined;
   const { verts, uv } = f;

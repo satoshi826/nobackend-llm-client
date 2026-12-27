@@ -12,11 +12,13 @@
 // what bpy begins that may take long, then { result } or { failed }; and tells the page { imported }, the
 // modules the run imported from packages, for the Python after it. The page stops it afterwards.
 import type { PyodideAPI } from 'pyodide';
+import type * as BpyScript from './bpy';
 import { importPyodide } from './pyodide';
 import { parsePyRun, type PyResult } from './python-run';
-import { bpyPartsFrom, fromCdn, importAhead, importedFromPackages, parseLock, runPython } from './python-runner';
+import { importBlob } from './import-blob';
+import { fromCdn, importAhead, importedFromPackages, parseLock, runPython } from './python-runner';
 import { isOneOf, isRecord, isStrings } from '../src/lib/parse';
-import { parsePyodideFiles, PYODIDE_CDN, PYODIDE_FILES as INDEX, WRITE_MAX, type PyodideFiles } from './shell-protocol';
+import { BPY_FILES, parsePyodideFiles, PYODIDE_CDN, PYODIDE_FILES as INDEX, WRITE_MAX, type PyodideFiles } from './shell-protocol';
 
 const CDN_HOST = new URL(PYODIDE_CDN).host;
 
@@ -79,6 +81,20 @@ const askPage = (name: string) =>
     postMessage({ file: { n: lastAsked, name } });
   });
 const response = (name: string, blob: Blob) => new Response(blob, { headers: { 'content-type': name.endsWith('.wasm') ? 'application/wasm' : 'application/zip' } });
+
+/** bpy's script (bpy.ts), which a run that imports it needs: the rest never load it */
+async function loadBpy(): Promise<typeof BpyScript> {
+  let why = 'it is not the script the app expects';
+  try {
+    const js = await askPage(BPY_FILES.bpy);
+    const m: object = js ? await importBlob(js) : {};
+    if (isBpy(m)) return m;
+  } catch (err) {
+    why = err instanceof Error ? err.message : String(err);
+  }
+  throw new Error(`bpy could not be loaded: ${why}`);
+}
+const isBpy = (m: object): m is typeof BpyScript => 'startBpy' in m && 'bpyPartsFrom' in m;
 
 const plainFetch = self.fetch.bind(self);
 self.fetch = async (input, init) => {
@@ -197,7 +213,10 @@ function serve(port: MessagePort, { files, started }: NonNullable<typeof begun>)
         }
         say({ running: true });
         return undefined;
-      }, (stream, bytes) => say({ out: { stream, bytes } }, [bytes.buffer]), network !== 'none', async () => ({ ...(await bpyPartsFrom(askPage)), doing: (doing) => say({ doing }), writeMax: WRITE_MAX }), loads);
+      }, (stream, bytes) => say({ out: { stream, bytes } }, [bytes.buffer]), network !== 'none', async (python, blend) => {
+        const { bpyPartsFrom, startBpy } = await loadBpy();
+        startBpy(python, { ...(await bpyPartsFrom(askPage, blend)), doing: (doing) => say({ doing }), writeMax: WRITE_MAX });
+      }, loads);
     } catch (err) {
       return say({ failed: `python3: ${err instanceof Error ? err.message : String(err)}` });
     }

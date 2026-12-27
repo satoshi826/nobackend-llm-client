@@ -232,12 +232,15 @@ class Vector(_Bound):
     __slots__ = ("_v", "_owner", "_was")
 
     def __init__(self, seq=(0.0, 0.0, 0.0)):
-        vals = _seq(seq)
-        if not 2 <= len(vals) <= 4 and len(vals) != 0:
-            if len(vals) > 4:
-                pass
-        self._v = array("f", vals)
         self._owner = None
+        if type(seq) is tuple:
+            # The most made: what the array takes at once needs no other look
+            try:
+                self._v = array("f", seq)
+                return
+            except TypeError:
+                pass
+        self._v = array("f", _seq(seq))
 
     @classmethod
     def _new(cls, vals, owner=None):
@@ -331,7 +334,7 @@ class Vector(_Bound):
 
     def __mul__(self, o):
         if isinstance(o, (int, float)):
-            o = _f32(o)
+            o = array("f", (o,))[0]
             return _vec([a * o for a in self._v])
         vals = self._other(o, "*")
         if vals is None:

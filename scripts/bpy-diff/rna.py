@@ -12,12 +12,12 @@ import bpy
 TYPES = """ID Object Mesh Material Curve TextCurve Camera Light PointLight SunLight SpotLight AreaLight World Texture CloudsTexture VoronoiTexture Collection Scene
 Image PackedFile ColorManagedInputColorspaceSettings
 Action AnimData AnimDataDrivers NlaTracks NlaTrack NlaStrips NlaStrip ActionSlot ActionLayer ActionStrip ActionKeyframeStrip ActionChannelbag ActionSlots ActionLayers
-ActionStrips ActionChannelbags ActionChannelbagFCurves FCurve FCurveKeyframePoints FCurveModifiers FModifier FModifierCycles Keyframe Preferences PreferencesEdit
-BlendDataNodeTrees NodeTreeInterface NodeTreeInterfaceItem NodeTreeInterfaceSocket NodeTreeInterfaceSocketFloat NodeTreeInterfaceSocketColor NodeTreeInterfaceSocketVector
-ActionGroup Armature Bone EditBone Pose PoseBone ArmatureBones ArmatureEditBones Lattice MetaBall VectorFont NodeTree
+ActionStrips ActionChannelbags ActionChannelbagFCurves FCurve FCurveKeyframePoints FCurveModifiers FModifier FModifierCycles FModifierNoise FModifierGenerator FModifierFunctionGenerator FModifierLimits FModifierStepped FModifierEnvelope FModifierEnvelopeControlPoints FModifierEnvelopeControlPoint FModifierSmooth Keyframe Preferences PreferencesEdit
+BlendDataNodeTrees NodeTreeInterface NodeTreeInterfaceItem NodeTreeInterfaceSocket NodeTreeInterfaceSocketFloat NodeTreeInterfaceSocketColor NodeTreeInterfaceSocketVector NodeTreeInterfaceSocketInt NodeTreeInterfaceSocketBool NodeTreeInterfaceSocketString NodeTreeInterfaceSocketMenu NodeTreeInterfaceSocketShader NodeTreeInterfaceSocketGeometry NodeTreeInterfaceSocketObject NodeTreeInterfaceSocketRotation NodeTreeInterfacePanel
+ActionGroup Armature Bone EditBone Pose PoseBone ArmatureBones ArmatureEditBones Lattice MetaBall MetaElement MetaBallElements BlendDataMetaBalls VectorFont NodeTree
 MaterialSlot MeshVertex MeshEdge MeshPolygon MeshLoop MeshUVLoopLayer MeshUVLoop MeshSkinVertexLayer MeshSkinVertex MeshLoopTriangle MeshNormalValue Float2AttributeValue Attribute FloatAttribute FloatAttributeValue
 ByteColorAttribute FloatColorAttribute FloatColorAttributeValue ByteColorAttributeValue VertexGroup VertexGroupElement Key ShapeKey ShapeKeyPoint
-ShaderNodeTree Node NodeInternal ShaderNode NodeSocket NodeLink ColorRamp ColorRampElement
+ShaderNodeTree GeometryNodeTree Node NodeInternal ShaderNode NodeReroute NodeFrame NodeGroupInput NodeGroupOutput NodeSocket NodeLink ColorRamp ColorRampElement
 Spline BezierSplinePoint SplinePoint RenderSettings UnitSettings ToolSettings View3DCursor ViewLayer Depsgraph Modifier NodesModifier
 BlendData Context
 BlendDataObjects BlendDataMeshes BlendDataCurves BlendDataMaterials BlendDataCameras BlendDataLights BlendDataWorlds
@@ -26,7 +26,8 @@ MeshVertices MeshEdges MeshPolygons MeshLoops UVLoopLayers IDMaterials ObjectMod
 CollectionObjects CollectionChildren SceneObjects LayerObjects Nodes NodeLinks ColorRampElements CurveSplines
 SplineBezierPoints SplinePoints ObjectConstraints PoseBoneConstraints Constraint KinematicConstraint CopyLocationConstraint CopyRotationConstraint CopyScaleConstraint
 CopyTransformsConstraint LimitLocationConstraint LimitRotationConstraint LimitScaleConstraint DampedTrackConstraint TrackToConstraint LockedTrackConstraint StretchToConstraint
-ChildOfConstraint""".split()
+ChildOfConstraint FollowPathConstraint FloorConstraint LimitDistanceConstraint MaintainVolumeConstraint PivotConstraint ShrinkwrapConstraint TransformConstraint ClampToConstraint SplineIKConstraint
+ActionConstraint LatticePoint BlendDataLattices Driver ChannelDriverVariables DriverVariable DriverTarget LayerCollection BakeSettings CyclesRenderSettings""".split()
 # The modules of operators a script that makes things calls: a wrong name in the others is said to be unsupported
 OPS = "armature constraint curve export_scene font import_scene material mball mesh nla object pose transform uv wm".split()
 
@@ -43,7 +44,7 @@ def words(names):
 
 types = {}
 for name in TYPES:
-    cls = getattr(bpy.types, name)
+    cls = type(bpy.context.scene.cycles) if name == "CyclesRenderSettings" else getattr(bpy.types, name)
     names = own(cls)
     if name == "Context":
         names |= {n for n in dir(bpy.context) if not n.startswith("_")}
@@ -83,9 +84,20 @@ def base_of(name):
 numbers = [(name, p.identifier, p.type) for name in types if hasattr(bpy.types, name) for p in getattr(bpy.types, name).bl_rna.properties if p.type in ("FLOAT", "INT")]
 floats = {p for _, p, kind in numbers if kind == "FLOAT"}
 
+# The numbers and switches that take no keys, by the type that has them
+still = {}
+for name in [*types, *(n for n in dir(bpy.types) if n.endswith("Modifier"))]:
+    rna = getattr(getattr(bpy.types, name, None), "bl_rna", None)
+    if rna:
+        had = rna.base.properties if rna.base else {}
+        names = [p.identifier for p in rna.properties if p.type in ("FLOAT", "INT", "BOOLEAN") and not p.is_animatable and not p.is_readonly and p.identifier not in had]
+        if names:
+            still[name] = words(names)
+
 modifiers = bpy.types.Modifier.bl_rna.properties["type"].enum_items
 data = {
     "types": types,
+    "still": still,
     "floats": words(floats),
     "ints": words(f"{name}.{p}" for name, p, kind in numbers if kind == "INT" and p in floats),
     "classes": words(n for n in dir(bpy.types) if not INTERFACE.search(n) and base_of(n) in ("ID", "Modifier", "Constraint", "Light", "Texture", "NodeTree", "Curve")),

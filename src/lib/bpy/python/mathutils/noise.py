@@ -29,7 +29,7 @@ _state = {"rng": _random.Random(0)}
 
 
 def _pos(v, what):
-    p = _seq(v, what)
+    p = v._v if type(v) is Vector else _seq(v, what)
     if len(p) < 3:
         raise ValueError(f"{what}: expected a 3D position, not {len(p)} values")
     return p[0], p[1], p[2]

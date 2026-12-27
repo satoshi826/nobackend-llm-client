@@ -3,13 +3,16 @@ import type { Session } from '../api';
 import { readImage } from '../image-file';
 import { SELECT_MODES } from '../bmesh';
 import { f32 } from '../math';
+import { RENDER_RNA } from '../render-settings';
 import { titled } from '../rna';
 import { Blend, BpyError, Camera, Collection, ID, ID_TYPES, isIdKind, isObjectData, Obj, unsupported, World, type IdKind, type Light, type LightType, type Scene, type ViewLayer } from '../scene';
-import { argument, ASSIGN, bool, enumOf, fromBase64, int, num, pointer, pyType, sequence, str, vec3 } from '../values';
+import { changeMode } from '../select';
+import { argument, ASSIGN, bool, enumOf, fromBase64, int, num, pointer, pyType, refOf, sequence, str, vec3 } from '../values';
 import { animated } from './animation';
 import { textureType } from './material';
-import { fillMesh, meshed } from './object';
-import { choice, color, datablock, fixed, flag, float, ids, integer, objects, ofKind, type List, type Place, type Struct } from './struct';
+import { settingProp } from './modifier';
+import { fillMesh, meshName } from './object';
+import { choice, color, datablock, fixed, flag, float, ids, integer, objects, ofKind, vector, movable, type List, type Place, type Prop, type Props, type Struct } from './struct';
 
 /** What bpy.data.<kind>.new gives */
 const newData = (b: Blend, kind: IdKind, a: unknown[]): ID => {
@@ -18,7 +21,7 @@ const newData = (b: Blend, kind: IdKind, a: unknown[]): ID => {
     case 'objects': {
       const d = a[1] ?? null;
       if (d === null || isObjectData(d)) return b.newObject(name, d);
-      throw d instanceof ID ? unsupported(`An object with data of type ${ID_TYPES[d.kind]}`, 'Use a mesh, curve, armature, camera or light, or None for an empty.') : new BpyError('TypeError', `BlendDataObjects.new(): error with argument 2, "object_data" -  Function.object_data expected a ID type, not ${pyType(d)}`);
+      throw d instanceof ID ? unsupported(`An object with data of type ${ID_TYPES[d.kind]}`, 'Use a mesh, curve, metaball, lattice, armature, camera or light, or None for an empty.') : new BpyError('TypeError', `BlendDataObjects.new(): error with argument 2, "object_data" -  Function.object_data expected a ID type, not ${pyType(d)}`);
     }
     case 'meshes':
       return b.newMesh(name);
@@ -29,15 +32,20 @@ const newData = (b: Blend, kind: IdKind, a: unknown[]): ID => {
       if (type === 'SURFACE') throw unsupported("bpy.data.curves.new(type='SURFACE')", "Use type='CURVE', or build the surface as a mesh.");
       return b.newCurve(name, type);
     }
+    case 'metaballs':
+      return b.newMetaBall(name);
+    case 'lattices':
+      return b.newLattice(name);
     case 'images': {
       for (const [i, k] of ['width', 'height'].entries()) if (a[i + 1] === undefined || a[i + 1] === null) throw new BpyError('TypeError', `BlendDataImages.new(): required parameter "${k}" not specified`);
       const [alpha, float, stereo, isData, tiled] = a.slice(3).map((x) => x === true || x === 1);
-      if (float || stereo || tiled) throw unsupported(`bpy.data.images.new(${float ? 'float_buffer' : stereo ? 'stereo3d' : 'tiled'}=True)`, 'Leave it out: the image has 8 bits a channel.');
+      if (stereo || tiled) throw unsupported(`bpy.data.images.new(${stereo ? 'stereo3d' : 'tiled'}=True)`, 'Leave it out.');
       const image = b.newImage(name);
       image.width = Math.max(1, int(a[1], 'width'));
       image.height = Math.max(1, int(a[2], 'height'));
       image.alpha = !!alpha;
-      image.colorspace = isData ? 'Non-Color' : 'sRGB';
+      image.float = !!float;
+      image.colorspace = isData ? 'Non-Color' : float ? 'Linear Rec.709' : 'sRGB';
       image.reload();
       return image;
     }
@@ -58,8 +66,8 @@ const newData = (b: Blend, kind: IdKind, a: unknown[]): ID => {
     }
     case 'node_groups': {
       const type = enumOf(a[1], ['ShaderNodeTree', 'GeometryNodeTree', 'CompositorNodeTree', 'TextureNodeTree'], 'type');
-      if (type !== 'ShaderNodeTree') throw unsupported(`bpy.data.node_groups.new(type='${type}')`, type === 'GeometryNodeTree' ? 'Geometry nodes are not evaluated here: build the shape with bmesh.' : 'glTF holds nothing of it.');
-      return b.newNodeGroup(name);
+      if (type !== 'ShaderNodeTree' && type !== 'GeometryNodeTree') throw unsupported(`bpy.data.node_groups.new(type='${type}')`, 'glTF holds nothing of it.');
+      return Object.assign(b.newNodeGroup(name), { idname: type });
     }
     case 'collections':
       return b.newCollection(name);
@@ -75,7 +83,7 @@ const blendData = (p: Place, kind: IdKind): List => {
     ...(kind === 'meshes' && {
       new_from_object: (a: unknown[]) => {
         const obj = argument(a[0], Obj, 'Object', `${type}.new_from_object()`, 'object');
-        const me = fillMesh(meshed(obj), p.s.blend.newMesh(meshed(obj).name));
+        const me = fillMesh(p.s.blend, obj, p.s.blend.newMesh(meshName(obj)));
         me.data.shapes = [];
         return p.s.id(me);
       }
@@ -87,7 +95,7 @@ const blendData = (p: Place, kind: IdKind): List => {
         const have = a[2] === true ? p.s.blend.images.find((i) => i.path === path) : undefined;
         if (have) return p.s.id(have);
         const read = readImage(fromBase64(bytes));
-        if (!read) throw unsupported(`Reading ${path}, which is no PNG, JPEG or WebP,`, "Convert it with Pillow first: from PIL import Image; Image.open(path).save('picture.png').");
+        if (!read) throw unsupported(`Reading ${path}, which is no picture this bpy reads,`, "Convert it with Pillow first: from PIL import Image; Image.open(path).save('picture.png').");
         return p.s.id(Object.assign(p.s.blend.newImage(path.replace(/^.*\//, '')), read, { path }));
       }
     }),
@@ -101,10 +109,19 @@ const blendData = (p: Place, kind: IdKind): List => {
 const lightClass = (o: Light): string => `${titled(o.type)}Light`;
 const ofLight = ofKind(lightClass);
 
+/** The settings of Cycles or of baking: what a script did not change is Blender's default */
+const renderSettings = (kept: 'cycles' | 'bake', type: 'CyclesRenderSettings' | 'BakeSettings'): Props<Scene> =>
+  Object.fromEntries(
+    Object.entries(RENDER_RNA[type] ?? {}).map(([k, rna]): [string, Prop<Scene>] => {
+      const setting = settingProp(k, rna, type);
+      return [k, { get: (o) => (o[kept].has(k) ? o[kept].get(k) : rna.d), set: (o, v, p) => setting.set?.({ settings: o[kept] }, v, p) }];
+    })
+  );
+
 export const sceneStructs = {
   BlendData: { lists: { shape_keys: (_o: unknown, p: Place) => objects(p.s.blend.meshes.filter((m) => m.data.shapes.length).sort((a, b) => (a.keyName < b.keyName ? -1 : 1)), (m) => p.s.ref(m, 'Key'), (m) => m.keyName, {}), ...Object.fromEntries(Object.keys(ID_TYPES).filter(isIdKind).map((kind) => [kind, (_o: unknown, p: Place) => blendData(p, kind)])) } },
 
-  Camera: datablock<Camera>((b, name) => b.newCamera(name), {
+  Camera: movable<Camera>((b, name) => b.newCamera(name), {
     props: {
       type: {
         get: (o) => o.type,
@@ -131,7 +148,7 @@ export const sceneStructs = {
     }
   }),
 
-  Light: datablock<Light>((b, name, o) => b.newLight(name, o.type), {
+  Light: movable<Light>((b, name, o) => b.newLight(name, o.type), {
     type: lightClass,
     props: {
       type: choice('type', ['POINT', 'SUN', 'SPOT', 'AREA']),
@@ -152,12 +169,15 @@ export const sceneStructs = {
     }
   }),
 
-  World: datablock<World>((b, name) => b.newWorld(name), {
+  World: movable<World>((b, name) => b.newWorld(name), {
     props: { color: color('color', 3), use_nodes: fixed(true, bool), node_tree: { get: (o, p) => p.s.ref(o, 'NodeTree') } }
   }),
 
   Collection: datablock<Collection>((b, name) => b.newCollection(name), {
-    props: { hide_viewport: flag('hideViewport'), hide_render: flag('hideRender'), all_objects: { get: (o, p) => o.allObjects().map((x) => p.s.id(x)) } },
+    props: { hide_viewport: { get: (o) => o.hideViewport, set: (o, v, p) => {
+          o.hideViewport = bool(v, p.what, p.float);
+          p.s.blend.dropHidden();
+        } }, hide_render: flag('hideRender'), instance_offset: vector('instanceOffset'), all_objects: { get: (o, p) => o.allObjects().map((x) => p.s.id(x)) } },
     lists: {
       objects: (o, p) => ids(p, o.objects, { link: (a) => p.s.blend.link(o, argument(a[0], Obj, 'Object', 'CollectionObjects.link()', 'object')), unlink: (a) => p.s.blend.unlink(o, argument(a[0], Obj, 'Object', 'CollectionObjects.unlink()', 'object')) }),
       children: (o, p) =>
@@ -174,7 +194,7 @@ export const sceneStructs = {
     }
   }),
 
-  Scene: datablock<Scene>((b, name) => b.newScene(name), {
+  Scene: movable<Scene>((b, name) => b.newScene(name), {
     props: {
       collection: { get: (o, p) => p.s.id(o.collection) },
       camera: {
@@ -186,6 +206,7 @@ export const sceneStructs = {
         set: (o, v, p) => (o.world = pointer(v, World, 'World', p.what))
       },
       render: { get: (o, p) => p.s.ref(o, 'RenderSettings') },
+      cycles: { get: (o, p) => p.s.ref(o, 'CyclesRenderSettings') },
       cursor: { get: (o, p) => p.s.ref(o, 'View3DCursor') },
       unit_settings: { get: (o, p) => p.s.ref(o, 'UnitSettings') },
       tool_settings: { get: (o, p) => p.s.ref(o, 'ToolSettings') },
@@ -227,15 +248,26 @@ export const sceneStructs = {
       resolution_percentage: integer('resolutionPercentage'),
       pixel_aspect_x: float('pixelAspectX', 1),
       pixel_aspect_y: float('pixelAspectY', 1),
+      bake: { get: (o, p) => p.s.ref(o, 'BakeSettings') },
       fps: integer('fps', 1, 32767),
       fps_base: float('fpsBase', 1e-5, 1e6),
       engine: choice('engine', ['BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'])
     }
   } satisfies Struct<Scene>,
 
+  // What a bake reads of them: how many samples a pixel has. The rest says how Blender's own rendering goes
+  CyclesRenderSettings: { props: renderSettings('cycles', 'CyclesRenderSettings') } satisfies Struct<Scene>,
+  BakeSettings: {
+    props: {
+      ...renderSettings('bake', 'BakeSettings'),
+      cage_object: { get: (o, p) => p.s.id(o.bakeCage), set: (o, v, p) => (o.bakeCage = pointer(v, Obj, 'Object', p.what)) }
+    }
+  } satisfies Struct<Scene>,
+
   // Kept for scripts that set them; Blender's glTF export does not read them
   ToolSettings: {
     props: {
+      transform_pivot_point: choice('pivotPoint', ['BOUNDING_BOX_CENTER', 'CURSOR', 'INDIVIDUAL_ORIGINS', 'MEDIAN_POINT', 'ACTIVE_ELEMENT']),
       mesh_select_mode: {
         get: (_o, p) => p.bound('Array', SELECT_MODES.map((m) => p.s.blend.selectMode.includes(m))),
         set: (_o, v, p) => {
@@ -243,7 +275,9 @@ export const sceneStructs = {
           const wrong = on.find((x) => typeof x !== 'boolean');
           if (wrong !== undefined) throw new BpyError('TypeError', `${ASSIGN} expected sequence items of type boolean, not ${pyType(wrong)}`);
           // One is always on
-          if (on.includes(true)) p.s.blend.selectMode = SELECT_MODES.filter((_, i) => on[i]);
+          if (!on.includes(true)) return;
+          p.s.blend.selectMode = SELECT_MODES.filter((_, i) => on[i]);
+          for (const { edit } of p.s.blend.meshes) if (edit) changeMode(edit, p.s.blend.selectMode);
         }
       }
     }
@@ -270,10 +304,50 @@ export const sceneStructs = {
   } satisfies Struct<Scene>,
 
   ViewLayer: {
-    props: { name: { get: (o) => o.name }, depsgraph: { get: (_o, p) => p.s.ref(p.s.depsgraph, 'Depsgraph') } },
+    props: {
+      name: { get: (o) => o.name },
+      layer_collection: { get: (_o, p) => p.s.ref(p.s.blend.scene.collection, 'LayerCollection') },
+      active_layer_collection: {
+        get: (_o, p) => p.s.ref(p.s.blend.activeCollection, 'LayerCollection'),
+        set: (_o, v, p) => {
+          if (!(v instanceof Collection) || refOf(p.raw)?.t !== 'LayerCollection') throw new BpyError('TypeError', `${p.what} expected a LayerCollection type, not ${pyType(v)}`);
+          p.s.blend.activeCollection = v;
+        }
+      },
+      depsgraph: { get: (_o, p) => p.s.ref(p.s.depsgraph, 'Depsgraph') }
+    },
     methods: { update: (_o, _a, _kw, p) => p.s.update() },
-    lists: { objects: (_o, p) => ids(p, p.s.blend.sceneObjects()) }
+    lists: { objects: (_o, p) => ids(p, p.s.blend.layerObjects()) }
   } satisfies Struct<ViewLayer>,
+  // A collection as the view layer has it
+  LayerCollection: {
+    props: {
+      name: { get: (o) => o.name },
+      collection: { get: (o, p) => p.s.id(o) },
+      exclude: {
+        get: (o, p) => p.s.blend.viewLayer.excluded.has(o),
+        set: (o, v, p) => {
+          const { blend } = p.s;
+          // The scene's own cannot be left out
+          if (o === blend.scene.collection) return;
+          const { excluded } = blend.viewLayer;
+          const on = bool(v, p.what, p.float);
+          for (const c of o.withAll()) if (on) excluded.add(c);
+            else excluded.delete(c);
+          blend.dropHidden();
+        }
+      },
+      hide_viewport: {
+        get: (o, p) => p.s.blend.viewLayer.hidden.has(o),
+        set: (o, v, p) => {
+          if (bool(v, p.what, p.float)) p.s.blend.viewLayer.hidden.add(o);
+          else p.s.blend.viewLayer.hidden.delete(o);
+          p.s.blend.dropHidden();
+        }
+      }
+    },
+    lists: { children: (o, p) => objects(o.children, (c) => p.s.ref(c, 'LayerCollection'), (c) => c.name, undefined) }
+  } satisfies Struct<Collection>,
 
   Depsgraph: {
     props: { scene: { get: (_o, p) => p.s.id(p.s.blend.scene) }, view_layer: { get: (_o, p) => p.s.ref(p.s.blend.viewLayer, 'ViewLayer') } },

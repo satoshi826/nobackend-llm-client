@@ -1,6 +1,8 @@
 // bmesh.ops.convex_hull: the triangles of the hull are Blender's where no four corners lie in one plane; a flat part
-// is the same surface split into triangles of its own, and the order of the faces is our own
+// is the same surface split into triangles of its own, and the order of the faces, by which new ones take the UVs of
+// those beside them, is our own
 import type { BMEdge, BMElem, BMesh, BMFace } from './bmesh';
+import { copyUvs } from './edit';
 import { cross, dot, length, sub, type Vec3 } from './math';
 import { unsupported } from './scene';
 
@@ -105,15 +107,23 @@ export interface Hull {
   /** The elements given that are not on the hull, and those of them that nothing else uses */
   interior: BMElem[];
   unused: BMElem[];
+  /** The faces given that lie on the hull, which `existing` keeps in place of new triangles */
+  kept: BMFace[];
 }
 
-export function convexHull(bm: BMesh, input: BMElem[]): Hull {
+export function convexHull(bm: BMesh, input: BMElem[], existing = false): Hull {
   const given = new Set(input);
   const verts = bm.verts.all.filter((v) => given.has(v));
-  if (verts.length < 3) return { geom: [], interior: [], unused: [] };
+  if (verts.length < 3) return { geom: [], interior: [], unused: [], kept: [] };
   const on = new Set<BMElem>();
+  const kept = new Set<BMFace>();
+  const flat = (f: BMFace) => f.verts.every(({ co }) => Math.abs(dot(f.normal, sub(co, f.verts[0]?.co ?? co))) < 1e-5);
   for (const t of hullTriangles(verts.map((v) => v.co))) {
-    const f = bm.newFace(t.flatMap((i) => verts[i] ?? []), false, true);
+    const corners = t.flatMap((i) => verts[i] ?? []);
+    const there = existing ? corners[0]?.faces.find((g) => given.has(g) && flat(g) && corners.every((v) => g.verts.includes(v))) : undefined;
+    if (there) kept.add(there);
+    const f = there ?? bm.newFace(corners, false, true);
+    if (!there) copyUvs(bm, f);
     f.select = true;
     for (const x of [...f.verts, ...bm.faceEdges(f), f]) on.add(x);
   }
@@ -121,5 +131,5 @@ export function convexHull(bm: BMesh, input: BMElem[]): Hull {
   const interior = all.filter((x) => given.has(x) && !on.has(x));
   const inside = new Set(interior);
   const users = (x: BMElem): (BMEdge | BMFace)[] => ('co' in x ? [...x.edges, ...x.faces] : 'v1' in x ? bm.facesOfEdge(x) : []);
-  return { geom: all.filter((x) => on.has(x)), interior, unused: interior.filter((x) => users(x).every((u) => inside.has(u))) };
+  return { geom: all.filter((x) => on.has(x)), interior, unused: interior.filter((x) => users(x).every((u) => inside.has(u))), kept: [...kept] };
 }

@@ -3,12 +3,17 @@
 // type has is in structs/, the operators are in operators/. Everything not there fails with the error Blender would
 // give for a name it lacks, or with "not supported" for a name Blender has and this does not
 import { animator } from './animation';
+import { clock } from './clock';
 import { BMEdge, BMesh, BMFace, BMVert, type BMElem } from './bmesh';
 import { runUtil } from './bmesh-utils';
 import type { MakeArray, SharedArray } from './columns';
 import { doing } from './doing';
 import { at } from './math';
 import { edgeKey, type MeshData } from './mesh';
+import type { BlendPart } from './blend/index';
+import { objectsInMode, settleEdits } from './mode';
+import { givePictures, picturesBeside, type OpenBlend } from './operators/blend-file';
+import { filesOf } from './operators/file';
 import { runBmeshOp, runOperator } from './operators/index';
 import { triangulate } from './polyfill';
 import { Loans, type Forget, type Lending } from './loans';
@@ -18,9 +23,13 @@ import { sceneSummary } from './roundtrip';
 import { Armature, BpyError, ID, ID_TYPES, isIdKind, Mesh, Obj, unsupported, type Blend } from './scene';
 import { factorySettings } from './startup';
 import { makeBvh } from './structs/bvhtree';
+import { driven } from './drivers';
+import { rna } from './reach';
+import { ANYWHERE } from './structs/animation';
 import { STRUCTS } from './structs/index';
 import { meshColumn } from './structs/mesh';
-import { Place, type List, type Struct } from './structs/struct';
+import { reachFrom, rootOf } from './structs/reach';
+import { Place, type List, type Prop, type Struct } from './structs/struct';
 import { settleConstraints } from './stands';
 import { TriTree } from './tri-tree';
 import { ASSIGN, decimal, isRecord, pointer, refOf, str, type Ref } from './values';
@@ -80,9 +89,38 @@ export class Session {
 
   private loans: Loans | undefined;
 
-  constructor(writeMax = Infinity) {
+  /** What reads and writes .blend files, when the run names one; and the one that is open */
+  readonly blendPart: BlendPart | undefined;
+  openBlend: OpenBlend | undefined;
+
+  constructor(writeMax = Infinity, blendPart?: BlendPart) {
     this.writeMax = writeMax;
+    this.blendPart = blendPart;
+    clock.frame = () => this.blend.scene.frameCurrent + this.blend.scene.subframe;
+    rna.reach = (o, path) => {
+      const root = rootOf(this, o);
+      const of = root && reachFrom(this, root, path);
+      if (!of) return undefined;
+      const set = (i: number, v: number) => {
+        try {
+          of.set(i, v);
+        } catch (e) {
+          // A value this bpy does not take leaves the last, and is told once
+          if (!(e instanceof BpyError)) throw e;
+          this.tellOnce(`Warning: ${path} of ${o.name} does not move: ${e.message}`);
+        }
+      };
+      return { ...of, set };
+    };
   }
+
+  private readonly told = new Set<string>();
+  /** For what comes up again at each frame */
+  tellOnce = (message: string): void => {
+    if (this.told.has(message)) return;
+    this.told.add(message);
+    this.messages.push(message);
+  };
 
   // References -------------------------------------------------------------------------------------------------
   ref(o: object, t: string, i?: number, j?: number): { $r: Ref } {
@@ -200,6 +238,13 @@ export class Session {
         return doing(`bpy.ops.${str(a0, 'op')}()`, () => runOperator(this, str(a0, 'op'), isRecord(a1) ? a1 : {}));
       case 'bmesh_new':
         return this.ref(new BMesh(), 'BMesh');
+      // The mesh of edit mode, which update_edit_mesh takes too
+      case 'bmesh_edit': {
+        const me = pointer(this.arg(a0), Mesh, 'Mesh', `${str(a1, 'name')}(): argument 1`);
+        if (!me?.edit) throw new BpyError('ValueError', 'The mesh must be in editmode');
+        if (a2 === true) me.edit.normalUpdate();
+        return this.ref(me.edit, 'BMesh');
+      }
       case 'bmesh_op':
         return doing(`bmesh.ops.${str(a0, 'op')}()`, () => runBmeshOp(this, str(a0, 'op'), isRecord(a1) ? a1 : {}));
       case 'bmesh_util':
@@ -224,6 +269,9 @@ export class Session {
         const type = str(a0, 'name');
         throw isBlenderType(type) ? unsupported(`bpy.types.${type}`, 'Nothing here is of this type.') : new BpyError('AttributeError', `module 'bpy.types' has no attribute '${type}'`);
       }
+      // The pictures beside a .blend just opened: their names, then those that were there
+      case 'pictures':
+        return a0 === undefined || a0 === null ? picturesBeside(this) : givePictures(this, filesOf(a0));
       case 'exported':
         return this.exported;
       case 'scene_summary':
@@ -239,27 +287,43 @@ export class Session {
   }
 
   get(ref: Ref, name: string): unknown {
+    // What one asks of a mesh that may be freed
+    const held = name === 'is_valid' ? this.handles.get(ref.h) : undefined;
+    if (held instanceof BMesh) return !held.freed;
     const target = this.resolve(ref);
-    const prop = this.struct(ref).props?.[name];
-    if (!prop) throw this.missing(ref, target, name);
+    const prop = this.prop(ref, target, name);
     const v = prop.get(target, this.place(ref, target, name));
     return typeof v === 'number' && isFloat(ref.t, name) ? decimal(v) : v;
   }
   set(ref: Ref, name: string, v: unknown, float: boolean): void {
     const target = this.resolve(ref);
-    const prop = this.struct(ref).props?.[name];
-    if (!prop) throw this.missing(ref, target, name);
+    const prop = this.prop(ref, target, name);
     if (!prop.set) throw new BpyError('AttributeError', `bpy_struct: attribute "${name}" from "${this.type(ref, target)}" is read-only`);
     prop.set(target, this.arg(v), Object.assign(this.place(ref, target, name), { float, raw: v }));
     if (!ofBmesh(target)) this.touch(prop.moves === true);
   }
+  /** For a data path: a property where a reference leads, if there is one */
+  found(ref: Ref, name: string): { prop: Prop<unknown>; target: object; place: Place; type: string } | undefined {
+    const target = this.resolve(ref);
+    const { props, other } = this.struct(ref);
+    const prop = props?.[name] ?? other?.(target, name);
+    return prop && { prop, target, place: this.place(ref, target, name), type: this.type(ref, target) };
+  }
+  hasList = (ref: Ref, name: string): boolean => this.struct(ref).lists?.[name] !== undefined;
+  typeOf = (ref: Ref): string => this.type(ref, this.resolve(ref));
   method(ref: Ref, name: string, args: unknown[], kw: Record<string, unknown>): unknown {
     const target = this.resolve(ref);
-    const run = this.struct(ref).methods?.[name];
+    const run = this.struct(ref).methods?.[name] ?? ANYWHERE[name];
     if (!run) throw this.missing(ref, target, name);
     const out = run(target, args.map((a) => this.arg(a)), Object.fromEntries(Object.entries(kw).map(([k, v]) => [k, this.arg(v)])), Object.assign(this.place(ref, target, name), { raw: args[0] ?? Object.values(kw)[0] }));
     if (ofBmesh(target) ? name === 'to_mesh' : !READS.has(name) && !READS.has(`${ref.t}.${name}`)) this.touch();
     return out;
+  }
+  private prop(ref: Ref, target: unknown, name: string): Prop<unknown> {
+    const { props, other } = this.struct(ref);
+    const prop = props?.[name] ?? other?.(target, name);
+    if (!prop) throw this.missing(ref, target, name);
+    return prop;
   }
   /** The error for a name the type has not here, which may have others */
   private missing(ref: Ref, target: unknown, name: string): BpyError {
@@ -280,7 +344,7 @@ export class Session {
   private collection(ref: Ref, name: string, op: string, raw: unknown[]): unknown {
     const list = this.list(ref, name);
     const a = raw.map((x) => this.arg(x));
-    const every = Array.from({ length: op === 'all' || op === 'keys' ? list.size : 0 }, (_, i) => i);
+    const every = Array.from({ length: op === 'all' || op === 'keys' || op === 'find' ? list.size : 0 }, (_, i) => i);
     switch (op) {
       case 'len':
         return list.size;
@@ -304,7 +368,7 @@ export class Session {
         return i < 0 ? raw[1] : list.item(i);
       }
       case 'find':
-        return find(list, str(a[0], 'key'));
+        return every.map((i) => list.key?.(i)).indexOf(str(a[0], 'key'));
       case 'contains':
         // A name and the library it is linked from: only bpy.data has such keys, and nothing here is linked
         if (Array.isArray(a[0])) {
@@ -342,7 +406,8 @@ export class Session {
   update(): void {
     const { blend } = this;
     const { scene } = blend;
-    if (blend.stale) animator(blend.animated)(scene.frameCurrent + scene.subframe);
+    if (blend.stale) animator(blend, this.tellOnce)(scene.frameCurrent + scene.subframe);
+    else driven(blend, this.tellOnce)(scene.frameCurrent + scene.subframe);
     blend.stale = false;
     settleConstraints(blend.objects);
   }
@@ -404,11 +469,13 @@ export class Session {
       case 'selected_objects':
         return b.selectedObjects().map((o) => this.id(o));
       case 'visible_objects':
-        return b.sceneObjects().filter((o) => !o.hidden && !o.hideViewport).map((o) => this.id(o));
+        return b.visibleObjects().map((o) => this.id(o));
       case 'scene':
         return this.id(b.scene);
       case 'collection':
         return this.id(b.activeCollection);
+      case 'layer_collection':
+        return this.ref(b.activeCollection, 'LayerCollection');
       case 'view_layer':
         return this.ref(b.viewLayer, 'ViewLayer');
       case 'tool_settings':
@@ -419,6 +486,8 @@ export class Session {
         return b.mode === 'EDIT' ? (b.viewLayer.active?.data instanceof Armature ? 'EDIT_ARMATURE' : 'EDIT_MESH') : b.mode;
       case 'edit_object':
         return b.mode === 'EDIT' ? this.id(b.viewLayer.active) : null;
+      case 'objects_in_mode':
+        return objectsInMode(b).map((o) => this.id(o));
       case 'pose_object':
         return b.mode === 'POSE' ? this.id(b.viewLayer.active) : null;
       case 'active_bone':
@@ -430,6 +499,8 @@ export class Session {
         return b.mode === 'POSE' ? this.ref(o, 'PoseBone', a?.active) : null;
       }
       case 'depsgraph':
+        // It shows what is edited as it is now
+        settleEdits(b);
         this.update();
         return this.ref(this.depsgraph, 'Depsgraph');
       default:
@@ -449,7 +520,7 @@ const ofBmesh = (o: object): boolean => o instanceof BMVert || o instanceof BMFa
 
 /** By name, else by identifier (a node socket's) */
 function find(list: List, key: string): number {
-  for (const name of [list.key, list.alias]) for (let i = 0; name && i < list.size; i++) if (name(i) === key) return i;
+  for (const name of [list.key, list.alias]) for (let i = 0; name && i < list.size; i++) if (name(i) === key && (list.on?.(i) ?? true)) return i;
   return -1;
 }
 

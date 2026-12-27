@@ -1,5 +1,5 @@
 // Where an object, or a posed bone beside its rest, stands: a location, a rotation in one of Blender's kinds, a scale
-import { at, axisAngleToQuat, decompose, eulerToMat, eulerToQuat, f32v, matToEuler, mul, normalizeQuat, quatToMat, scaling, translation, type Mat4, type Quat, type Vec3 } from './math';
+import { at, axisAngleToQuat, decompose, eulerToMat, eulerToQuat, f32v, matToEuler, mul, mulQuat, normalizeQuat, quatToMat, scaling, translation, type Mat4, type Quat, type Vec3 } from './math';
 
 export interface Placed {
   location: Vec3;
@@ -35,6 +35,14 @@ export function placeAt(p: Placed, m: Mat4): void {
   }
 }
 
+/** Gives it the rotation alone of a matrix: its angles are those of the matrix's axes, also where they are out of right angles */
+export function turnTo(p: Placed, m: Mat4): void {
+  const { location, scale } = p;
+  if (p.rotationMode.length === 3) p.rotationEuler = f32v(compatibleEuler(matToEuler(m, p.rotationMode), p.rotationEuler));
+  else placeAt(p, m);
+  Object.assign(p, { location, scale });
+}
+
 function axisAngle([w, x, y, z]: Quat): Placed['rotationAxisAngle'] {
   const a = 2 * Math.acos(Math.max(-1, Math.min(1, w)));
   const sn = Math.sqrt(1 - w * w);
@@ -56,7 +64,7 @@ export function turnMode(p: Placed, mode: string): void {
 }
 
 /** An Euler of a matrix, turned by whole turns to lie next to the old one, as Blender keeps rotations continuous */
-function compatibleEuler(e: Vec3, old: Vec3): Vec3 {
+export function compatibleEuler(e: Vec3, old: Vec3): Vec3 {
   // Blender's mat3_normalized_to_compatible_eul picks, of the two solutions, the one closer to the old angles
   const out: Vec3 = [...e];
   for (let i = 0; i < 3; i++) {
@@ -65,3 +73,35 @@ function compatibleEuler(e: Vec3, old: Vec3): Vec3 {
   }
   return out;
 }
+
+/** What of an object's place comes on top of the rest: the turn in the kind it uses. One by axis and angle has none */
+export interface Delta {
+  deltaLocation: Vec3;
+  deltaRotationEuler: Vec3;
+  deltaRotationQuaternion: Quat;
+  deltaScale: Vec3;
+}
+const turned = (p: Placed & Delta): boolean => (p.rotationMode === 'QUATERNION' ? p.deltaRotationQuaternion.some((x, i) => x !== (i ? 0 : 1)) : p.rotationMode !== 'AXIS_ANGLE' && p.deltaRotationEuler.some(Boolean));
+const deltaTurn = (p: Placed & Delta): Quat => normalizeQuat(p.rotationMode === 'QUATERNION' ? p.deltaRotationQuaternion : eulerToQuat(p.deltaRotationEuler, p.rotationMode));
+const isPlain = (p: Placed & Delta): boolean => !p.deltaLocation.some(Boolean) && p.deltaScale.every((x) => x === 1) && !turned(p);
+
+/** The place with what comes on top of it */
+export function withDelta(p: Placed & Delta): Placed {
+  if (isPlain(p)) return p;
+  const { location: l, scale: s, deltaLocation: dl, deltaScale: ds } = p;
+  const place: Placed = { ...p, location: [l[0] + dl[0], l[1] + dl[1], l[2] + dl[2]], scale: [s[0] * ds[0], s[1] * ds[1], s[2] * ds[2]] };
+  return turned(p) ? { ...place, rotationMode: 'QUATERNION', rotationQuaternion: mulQuat(deltaTurn(p), quatOf(p)) } : place;
+}
+/** Takes what comes on top out of the place, so that both together are what the place was */
+export function withoutDelta(p: Placed & Delta): void {
+  if (isPlain(p)) return;
+  const { location: l, scale: s, deltaLocation: dl, deltaScale: ds } = p;
+  p.location = f32v([l[0] - dl[0], l[1] - dl[1], l[2] - dl[2]]);
+  p.scale = f32v([ds[0] ? s[0] / ds[0] : s[0], ds[1] ? s[1] / ds[1] : s[1], ds[2] ? s[2] / ds[2] : s[2]]);
+  if (!turned(p)) return;
+  const [w, x, y, z] = deltaTurn(p);
+  const own = mulQuat([w, -x, -y, -z], quatOf(p));
+  if (p.rotationMode === 'QUATERNION') p.rotationQuaternion = f32v(own);
+  else p.rotationEuler = f32v(compatibleEuler(matToEuler(quatToMat(own), p.rotationMode), p.rotationEuler));
+}
+const quatOf = (p: Placed): Quat => (p.rotationMode === 'QUATERNION' ? normalizeQuat(p.rotationQuaternion) : eulerToQuat(p.rotationEuler, p.rotationMode));

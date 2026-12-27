@@ -3,7 +3,7 @@ import type { Page } from 'playwright';
 import { addVenice, attachPdf, type Flow, send, settled, until, WAIT_MS } from './helpers.ts';
 
 /** Controlled by the Service Worker, which has cached the build's files */
-const swReady = (page: Page) => until('the Service Worker to control the page', () => page.evaluate(() => navigator.serviceWorker.ready.then(() => !!navigator.serviceWorker.controller)));
+export const swReady = (page: Page) => until('the Service Worker to control the page', () => page.evaluate(() => navigator.serviceWorker.ready.then(() => !!navigator.serviceWorker.controller)));
 
 /**
  * Has the browser check for a new Service Worker now (as it does by itself now and then), and waits until it has
@@ -25,7 +25,7 @@ const swUpdate = (page: Page) =>
   }, WAIT_MS);
 
 /** The files under assets/ the Service Worker has cached */
-const cachedAssets = (page: Page) =>
+export const cachedAssets = (page: Page) =>
   page.evaluate(async () => {
     const names: string[] = [];
     for (const key of await caches.keys()) for (const req of await (await caches.open(key)).keys()) if (new URL(req.url).pathname.startsWith('/assets/')) names.push(new URL(req.url).pathname);

@@ -60,7 +60,8 @@ const RULES = [
   { name: 'nothing-knows-the-cli', from: /^(?!cli\/)/, to: /^cli\//, why: 'the CLI stands on the app, never the app on it' },
   { name: 'vault-is-separate', from: /^vault\//, to: /^src\/(state|components|features)\//, why: 'the key vault page must not depend on the app' },
   { name: 'pathtracer-is-carried', from: /^(?!src\/lib\/pathtracer\/)/, to: /^src\/lib\/pathtracer\//, why: 'the path tracer joins the app as a file of its own (scripts/carried.ts) that only the 3D view loads: no module of the app imports it' },
-  { name: 'bpy-joins-in-one-place', from: /^(?!src\/lib\/bpy\/|sandbox\/python-runner\.ts$)/, to: /^src\/lib\/bpy\//, why: 'bpy is joined to the app in one place: the sandbox’s Python runner' },
+  { name: 'bpy-joins-in-one-place', from: /^(?!src\/lib\/bpy\/|sandbox\/(bpy|bpy-blend)\.ts$)/, to: /^src\/lib\/bpy\//, why: 'bpy is joined to the app in one place, a script of its own that only a Python running code that imports bpy loads, and its part for .blend files as another' },
+  { name: 'blend-has-one-door', from: /^src\/lib\/bpy\/blend\/(?!core\.ts$)/, to: /^src\/lib\/bpy\/(?!blend\/)/, why: 'bpy’s part for .blend files is loaded by itself, and takes what it shares with bpy from blend/core.ts' },
   { name: 'fetch-is-separate', from: /^fetch\//, to: /^src\/(state|components|features)\//, why: 'the fetch page must not depend on the app' }
 ];
 
@@ -95,6 +96,8 @@ for (const file of files) {
     if (!target) continue;
     edges++;
     const to = rel(target);
+    if (!typeOnly && !/^(src\/lib\/bpy\/blend\/|sandbox\/bpy-blend\.ts$)/.test(from) && /^src\/lib\/bpy\/blend\/(?!core\.ts$)/.test(to))
+      problems.push(`blend-loads-by-itself: ${from} → ${to} (only a run that names a .blend file loads what reads and writes them: sandbox/bpy-blend.ts)`);
     for (const r of RULES) if (r.from.test(from) && r.to.test(to)) problems.push(`${r.name}: ${from} → ${to} (${r.why})`);
     // A feature may use another feature only through that feature's logic.ts (its logic) or index.ts (its views)
     const a = /^src\/features\/([^/]+)\//.exec(from);

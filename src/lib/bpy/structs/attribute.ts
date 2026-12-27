@@ -1,5 +1,5 @@
 // Mesh.attributes and Mesh.color_attributes
-import { addAttribute, attributeNames, attributesOf, domainSize, DOMAINS, isBuiltIn, isDomain, isRequired, isType, removeAttribute, SIZES, type AttributeType, type Domain, type Held } from '../attributes';
+import { addAttribute, attributeNames, attributesOf, CREASE_EDGE, domainSize, DOMAINS, isBuiltIn, isDomain, isRequired, isType, removeAttribute, SIZES, type AttributeType, type Domain, type Held } from '../attributes';
 import { newColors } from '../colors';
 import { f32 } from '../math';
 import type { MeshData } from '../mesh';
@@ -17,7 +17,9 @@ export const attributeName = (data: MeshData, name: string): string => {
 
 export function removeUv(data: MeshData, i: number): void {
   data.uvLayers.splice(i, 1);
-  if (data.activeUv >= i && data.activeUv > 0) data.activeUv--;
+  const moved = (now: number): number => (now > i ? now - 1 : Math.min(now, data.uvLayers.length - 1));
+  data.activeUv = moved(data.activeUv);
+  data.renderUv = Math.max(0, moved(data.renderUv));
 }
 
 /** What Blender calls a type's attributes, and the property of an element that holds its value */
@@ -38,9 +40,7 @@ const NORMALS_HINT = 'Read mesh.corner_normals and set mesh.normals_split_custom
 const REFUSED: Record<string, string | undefined> = {
   [CUSTOM_NORMAL]: NORMALS_HINT,
   bevel_weight_edge: 'Bevel the edges with bmesh.ops.bevel(bm, geom=edges, …), or by limit_method ANGLE.',
-  bevel_weight_vert: 'Bevel the edges with bmesh.ops.bevel(bm, geom=edges, …), or by limit_method ANGLE.',
-  crease_edge: 'Add an edge loop close to the edge that is to stay sharp: a Bevel modifier with 2 segments before the Subdivision Surface.',
-  crease_vert: 'Add an edge loop close to the vertex that is to stay sharp.'
+  bevel_weight_vert: 'Bevel the edges with bmesh.ops.bevel(bm, geom=edges, …), or by limit_method ANGLE.'
 };
 
 /** An attribute as a reference names it: by its name on its mesh */
@@ -75,7 +75,13 @@ const named = (name: string, what: string) => {
   if (hint) throw unsupported(what, hint);
 };
 
+/** Fails while a mesh is edited, whose layers are those of its bmesh */
+export function notEdited({ edit }: Mesh, what: string): void {
+  if (edit) throw unsupported(`${what} in edit mode`, "Do it in object mode: bpy.ops.object.mode_set(mode='OBJECT').");
+}
+
 function newAttribute(o: Mesh, p: Place, a: unknown[]): unknown {
+  notEdited(o, 'Adding an attribute');
   const fn = 'AttributeGroupMesh.new()';
   for (const [i, name] of ['name', 'type', 'domain'].entries()) if (a[i] === undefined || a[i] === null) throw new BpyError('TypeError', `${fn}: required parameter "${name}" not specified`);
   const { data } = o;
@@ -95,6 +101,15 @@ function newAttribute(o: Mesh, p: Place, a: unknown[]): unknown {
   return p.s.ref(viewOf(o, name), 'Attribute');
 }
 
+/** Mesh.edge_creases and vertex_creases: the attribute where it is as Subdivision Surface reads it, made first where that is asked */
+export function creases(o: Mesh, p: Place, name: string, make = false): unknown {
+  const domain = name === CREASE_EDGE ? 'EDGE' : 'POINT';
+  const has = () => attributesOf(o.data).some((a) => a.name === name && a.type === 'FLOAT' && a.domain === domain);
+  if (make && !has()) notEdited(o, 'Adding an attribute');
+  if (!has() && !(make && !attributeNames(o.data).includes(name) && addAttribute(o.data, name, 'FLOAT', domain))) return null;
+  return p.s.ref(viewOf(o, name), 'Attribute');
+}
+
 /** The color attributes of a mesh */
 export const colorAttributes = (o: Mesh, p: Place): List => {
   const { data } = o;
@@ -104,6 +119,7 @@ export const colorAttributes = (o: Mesh, p: Place): List => {
     ops: {
       new: (a) => newAttribute(o, p, a),
       remove: (_a, raw) => {
+        notEdited(o, 'Removing an attribute');
         const i = itemOf(raw[0], 'ColorAttribute');
         if (i < 0 || i >= data.colors.length) throw new BpyError('RuntimeError', 'Error: Attribute not found in this group');
         data.colors.splice(i, 1);
@@ -155,6 +171,7 @@ export const attributeList = (o: Mesh, p: Place): List => {
           return;
         }
         const { name } = view;
+        notEdited(o, 'Removing an attribute');
         if (isRequired(name)) throw new BpyError('RuntimeError', 'Error: Attribute is required and cannot be removed');
         const uv = data.uvLayers.findIndex((l) => l.name === name);
         if (name === CUSTOM_NORMAL) data.customNormals = [];

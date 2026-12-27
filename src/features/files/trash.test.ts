@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it, vi } from 'vitest';
 import { createFile, getFile, listFiles, newFile, readText, readVersion, setText, storeBytes } from '../../lib/db/files';
-import { exportBackup } from '../../lib/db/export';
+import { exportBackup, importBackup } from '../../lib/db/export';
 import { storedFileIds } from '../../lib/db/contents';
 import * as stored from '../../lib/db/trash';
 import { filesVersion } from '../../state/stored';
@@ -52,6 +52,20 @@ describe('the trash', () => {
     expect(await shows('c1', 'pic')).toBe(true);
     expect(await listTrash()).toEqual([]);
     await deleteFiles(['pic', 'note']);
+    await emptyTrash();
+  });
+
+  it('gives a file back as it was deleted, not as an older backup has it, when that backup is imported', async () => {
+    await createFile(newFile({ id: 'worked-on', path: 'plan.md', origin: { kind: 'made' }, text: 'in the backup', by: 'user' }), 'in the backup');
+    const backup = await exportBackup();
+    await setText('worked-on', 'since then', 'user');
+    await deleteFiles(['worked-on']);
+    expect(await importBackup(backup)).toMatchObject({ tables: { files: 1 } });
+    const back = (await getFile('worked-on'))!;
+    expect(await readText('worked-on')).toBe('since then');
+    expect(await readVersion('worked-on', back.previous!.at)).toBe('in the backup');
+    expect(await listTrash()).toEqual([]);
+    await deleteFiles(['worked-on']);
     await emptyTrash();
   });
 

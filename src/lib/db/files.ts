@@ -7,7 +7,7 @@
 // node in a folder, and a path's folders are made as a file is put there. Lists and path checks read the catalog, which
 // the filesystem keeps up to date; a content is read only when it is needed. A deleted file goes into the trash
 // (trash.ts), from which it can be restored. The files of temporary chats are held in memory only.
-import { PREVIEW_CHARS, textBytes, type FileRecord, type Origin, type SavedBy, type Stamp } from './schema';
+import { PREVIEW_CHARS, textBytes, type FileRecord, type Origin, type SavedBy, type Stamp, type TrashRecord } from './schema';
 import type { DataTable } from './data-tables';
 import { allFiles, allFolders, catalogFile, catalogLoaded, ensureCatalog, folderAt, isTemporary, recordOf, THUMB_MIME, tree, userFs, withTakenPaths, type FileEntry, type FolderEntry, type TextEntry } from './catalog';
 import { nodeOf } from './nodes';
@@ -415,15 +415,18 @@ export function restoreFile(id: string): Promise<FileEntry | undefined> {
   return withTakenPaths(async (space) => {
     const got = await trashed(id);
     if (!got) return undefined;
-    const { record, current } = got;
-    if (current === undefined) throw new Error(`${record.path} has no content in the trash`);
-    const path = freePath(record.path, space);
-    const { parent, made } = folderFor(folderOf(path), Date.now());
-    const node: FileNode = { ...record.node, parent, name: baseName(path) };
-    await userFs.commit([...made.map((d) => ({ op: 'put' as const, node: d })), { op: 'put', node, contents: { current } }]);
-    await leaveTrash(id);
-    return written(id);
+    if (got.current === undefined) throw new Error(`${got.record.path} has no content in the trash`);
+    return outOfTrash(got.record, got.current, space);
   });
+}
+
+async function outOfTrash(record: TrashRecord, current: Content, space: PathSpace): Promise<FileEntry> {
+  const path = freePath(record.path, space);
+  const { parent, made } = folderFor(folderOf(path), Date.now());
+  const node: FileNode = { ...record.node, parent, name: baseName(path) };
+  await userFs.commit([...made.map((d) => ({ op: 'put' as const, node: d })), { op: 'put', node, contents: { current } }]);
+  await leaveTrash(record.id);
+  return written(record.id);
 }
 
 /**
@@ -698,7 +701,8 @@ export function cleanFiles(raw: unknown, entries: ReadonlyMap<string, Blob>): Ex
 
 /**
  * Add the files that do not exist yet, each at its path, or with a number when that is in use (principles §3: what the
- * user brings in gets the number); returns how many were added. One whose path has no room for a number is left out
+ * user brings in gets the number); returns how many were added. One in the trash comes back from there, as it was
+ * deleted: the backup may be older than what was written since. One whose path has no room for a number is left out
  */
 function importFiles(files: ExportedFile[]): Promise<number> {
   return withTakenPaths(async (space) => {
@@ -707,6 +711,12 @@ function importFiles(files: ExportedFile[]): Promise<number> {
       if (catalogFile(f.id)) continue;
       let path: string;
       try {
+        const inTrash = await trashed(f.id);
+        if (inTrash?.current !== undefined) {
+          await outOfTrash(inTrash.record, inTrash.current, space);
+          added++;
+          continue;
+        }
         path = freePath(f.path, space);
       } catch (e) {
         if (e instanceof TranslatedError) continue;

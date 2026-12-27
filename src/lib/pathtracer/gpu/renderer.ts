@@ -133,7 +133,8 @@ export class Renderer {
 
   /** A renderer on a device of its own; with a canvas it can show the image (present) */
   static async create(canvas?: OffscreenCanvas | HTMLCanvasElement): Promise<Renderer> {
-    const adapter = await navigator.gpu.requestAdapter();
+    // (a browser without WebGPU has no navigator.gpu at all, and so has a page that is not served securely)
+    const adapter = 'gpu' in navigator ? await navigator.gpu.requestAdapter() : null;
     if (!adapter) throw new Error('WebGPU is not available here');
     const { maxStorageBufferBindingSize, maxBufferSize } = adapter.limits;
     const device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize, maxBufferSize } });

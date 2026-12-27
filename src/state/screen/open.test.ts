@@ -111,6 +111,17 @@ describe('new chats (drafts)', () => {
     expect((await repo.getConversation(c.id))?.options).toBeUndefined();
   });
 
+  it('as a temporary chat, keep a task started before the first message out of the database', async () => {
+    startNewChat(true);
+    const task = { id: 'early', kind: 'render', conversationId: currentConv.value.id, createdAt: 1, fileId: 'f' };
+    await repo.saveTask(task);
+    expect(await repo.listTasks()).toEqual([]);
+    startNewChat();
+    await repo.saveTask(task);
+    expect(await repo.listTasks()).toEqual([task]);
+    await repo.removeTask(task.id);
+  });
+
   it('as a temporary chat, are never written and get no address', async () => {
     startNewChat(true);
     const c = await saveConversation(currentConv.value, 'secret');

@@ -7,7 +7,7 @@
 // (which ones: version-rules.ts).
 import { memoryStore } from './memory';
 import { nameProblem, pathKey } from './names';
-import { StoppedPartway, takenOut, type Content, type OutsideChange, type Slot, type Store, type StoreOp } from './store';
+import { SLOTS, StoppedPartway, takenOut, type Content, type Contents, type OutsideChange, type Slot, type Store, type StoreOp } from './store';
 import { Tree } from './tree';
 import { VfsError, type FileNode, type Node, type NodeId, type VfsEvent } from './types';
 import type { Version, VersionStore } from './versions';
@@ -256,6 +256,56 @@ export class Vfs {
     if (removed.length) this.emit({ kind: 'removed', ids: removed });
     if (put.length) this.emit({ kind: 'put', nodes: put, held: put.flatMap((n) => (this.held.has(n.id) ? [n.id] : [])) });
     if (stopped) throw stopped;
+  }
+
+  /**
+   * Keep files where `held` says from now on: in memory only (out of the store, with their versions, for good), or in
+   * the store. One kept there already stays as it is
+   */
+  keep(ids: readonly NodeId[], held: boolean): Promise<void> {
+    const done = this.queue.then(() => this.keepNow(ids, held));
+    this.queue = done.catch(() => undefined);
+    return done;
+  }
+
+  private async keepNow(ids: readonly NodeId[], held: boolean): Promise<void> {
+    const files = ids.flatMap((id) => (this.held.has(id) === held ? [] : (this.file(id) ?? [])));
+    if (!files.length) return;
+    const [from, to] = held ? [this.store, this.memory] : [this.memory, this.store];
+    const [oldVersions, newVersions] = [await this.versionsOf(!held), await this.versionsOf(held)];
+    const puts: StoreOp[] = [];
+    // A stored node never lies in a folder held in memory: such folders are stored with it
+    const dirs: Node[] = [];
+    for (const node of files) {
+      const contents: Contents = {};
+      for (const slot of SLOTS) {
+        const c = await from.read(node.id, slot, slot === 'current' ? node.mime : '');
+        if (c !== undefined) contents[slot] = c;
+      }
+      const dirOf = (n: Node) => (n.parent === null ? undefined : this.nodes.get(n.parent));
+      for (let dir = dirOf(node); !held && dir && this.held.has(dir.id) && !dirs.includes(dir); dir = dirOf(dir)) {
+        dirs.push(dir);
+        puts.unshift({ op: 'put', node: dir });
+      }
+      puts.push({ op: 'put', node, contents });
+      const rows = (await oldVersions?.list(node.id)) ?? [];
+      const kept: [string, Content][] = [];
+      for (const v of rows)
+        for (const [key, mime] of [[v.key, v.mime], [v.thumb, '']] as const) {
+          const c = key ? await oldVersions?.read(key, mime) : undefined;
+          if (key && c !== undefined) kept.push([key, c]);
+        }
+      if (rows.length) await newVersions?.commit({ put: rows, remove: [], contents: kept });
+    }
+    await to.commit(puts);
+    const moved = [...dirs, ...files];
+    for (const n of moved) {
+      if (held) this.held.add(n.id);
+      else this.held.delete(n.id);
+    }
+    this.emit({ kind: 'put', nodes: moved, held: held ? moved.map((n) => n.id) : [] });
+    await from.commit([{ op: 'remove', ids: moved.map((n) => n.id) }]);
+    await oldVersions?.drop(files.map((n) => n.id));
   }
 
   /** Keep the versions these ops make and replace (of held nodes, or of the store's); the rows added */

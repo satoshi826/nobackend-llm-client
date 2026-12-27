@@ -9,7 +9,7 @@
 // (trash.ts), from which it can be restored. The files of temporary chats are held in memory only.
 import { PREVIEW_CHARS, textBytes, type FileRecord, type Origin, type SavedBy, type Stamp } from './schema';
 import type { DataTable } from './data-tables';
-import { allFiles, allFolders, catalogFile, ensureCatalog, folderAt, isTemporary, recordOf, THUMB_MIME, tree, userFs, withTakenPaths, type FileEntry, type FolderEntry, type TextEntry } from './catalog';
+import { allFiles, allFolders, catalogFile, catalogLoaded, ensureCatalog, folderAt, isTemporary, recordOf, THUMB_MIME, tree, userFs, withTakenPaths, type FileEntry, type FolderEntry, type TextEntry } from './catalog';
 import { nodeOf } from './nodes';
 import { inMemory } from './bytes';
 import { formatNumber, TranslatedError } from '../i18n';
@@ -748,6 +748,11 @@ export const filesTable: DataTable<ExportedFile> = {
   clean: (raw, { files }) => cleanFiles(raw, files),
   importRows: (rows) => importFiles(rows),
   countMadeIn: async (id) => (await storedMadeIn(id)).length,
+  // The new chat may have been made temporary, or kept after all, since a file was brought into it. (A file brought into
+  // a chat not saved yet was so since the app started, with the catalog loaded)
+  async onConversationAdded(id, { temporary }) {
+    if (catalogLoaded()) await userFs.keep(allFiles().flatMap((f) => (f.conversationId === id ? [f.id] : [])), temporary);
+  },
   // Files outlive the conversation they were made in unless the user deletes them with it; a temporary chat's go with it
   async onConversationDeleted(id, { temporary, withItems }) {
     if (temporary) await forgetTemporaryFiles(id);

@@ -30,6 +30,18 @@ export async function getConversation(id: string): Promise<Conversation | undefi
   return db().conversations.get(id);
 }
 
+/** A new conversation, saved with its first message: what was brought into it is kept where it is */
+export async function addConversation(c: Conversation): Promise<void> {
+  for (const t of DATA_TABLES) await t.onConversationAdded?.(c.id, { temporary: !!c.temporary });
+  await putConversation(c);
+}
+
+/** Whether the new chat, not saved yet, is a temporary one now: what is saved for it before its first message (a task) stays in memory too */
+export function setTemporary(id: string, temporary: boolean): void {
+  if (temporary) temporaryIds.add(id);
+  else temporaryIds.delete(id);
+}
+
 export async function putConversation(c: Conversation): Promise<void> {
   if (c.temporary) {
     temporaryIds.add(c.id);

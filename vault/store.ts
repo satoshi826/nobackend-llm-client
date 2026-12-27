@@ -146,13 +146,14 @@ async function syncCopy() {
   writeCopy(await allOf(await openDB()));
 }
 
-/** What a request on the store gives, still unread */
+/** What a request on the store gives, still unread, once its transaction is through: a full disk refuses a write only then */
 async function idb(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest): Promise<unknown> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
-    const req = fn(db.transaction('secrets', mode).objectStore('secrets'));
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    const tx = db.transaction('secrets', mode);
+    const req = fn(tx.objectStore('secrets'));
+    tx.oncomplete = () => resolve(req.result);
+    tx.onabort = () => reject(tx.error);
   });
 }
 

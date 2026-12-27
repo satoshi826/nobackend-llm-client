@@ -112,7 +112,7 @@ export function NumberField({
   axis?: 'x' | 'y' | 'z';
 }) {
   const [editing, setEditing] = useState(false);
-  const drag = useRef<{ x: number; value: number; moved: boolean; width: number } | null>(null);
+  const drag = useRef<{ id: number; x: number; value: number; moved: boolean; width: number } | null>(null);
   const ranged = min !== undefined && max !== undefined && Number.isFinite(min) && Number.isFinite(max);
   const set = (v: number) => onChange(clamp(v, min, max));
   const shown = format ? format(value) : plain(value, digits);
@@ -159,23 +159,27 @@ export function NumberField({
       aria-valuetext={unit ? `${shown} ${unit}` : shown}
       class={cx(FIELD, 'cursor-ew-resize touch-pan-y select-none outline-none hover:border-line-strong focus-visible:border-line-strong')}
       onPointerDown={(e) => {
+        if (drag.current && !e.isPrimary) return;
         e.currentTarget.setPointerCapture(e.pointerId);
-        drag.current = { x: e.clientX, value, moved: false, width: e.currentTarget.clientWidth };
+        drag.current = { id: e.pointerId, x: e.clientX, value, moved: false, width: e.currentTarget.clientWidth };
       }}
       onPointerMove={(e) => {
         const d = drag.current;
-        if (!d) return;
+        if (d?.id !== e.pointerId) return;
         const dx = e.clientX - d.x;
         if (!d.moved && Math.abs(dx) < 3) return;
         d.moved = true;
         const fine = e.shiftKey ? 0.1 : 1;
         set(ranged ? d.value + (dx / d.width) * (max - min) * fine : d.value + dx * step * fine);
       }}
-      onPointerUp={() => {
-        if (drag.current && !drag.current.moved) setEditing(true);
+      onPointerUp={(e) => {
+        if (drag.current?.id !== e.pointerId) return;
+        if (!drag.current.moved) setEditing(true);
         drag.current = null;
       }}
-      onPointerCancel={() => (drag.current = null)}
+      onPointerCancel={(e) => {
+        if (drag.current?.id === e.pointerId) drag.current = null;
+      }}
       onKeyDown={(e) => {
         const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
         if (by !== undefined) {
@@ -220,7 +224,10 @@ export function ColorField({ label, value, onChange }: { label: string; value: s
  * the size it sets; `grows` is the way the pointer moves to make it larger.
  */
 export function Divider({ label, orientation, value, min, max, grows, onChange }: { label: string; orientation: 'vertical' | 'horizontal'; value: number; min: number; max: number; grows: 'left' | 'right' | 'up' | 'down'; onChange: (v: number) => void }) {
-  const start = useRef<{ at: number; value: number } | null>(null);
+  const start = useRef<{ id: number; at: number; value: number } | null>(null);
+  const end = (e: PointerEvent) => {
+    if (start.current?.id === e.pointerId) start.current = null;
+  };
   const sign = grows === 'right' || grows === 'down' ? 1 : -1;
   const across = orientation === 'vertical';
   return (
@@ -237,15 +244,16 @@ export function Divider({ label, orientation, value, min, max, grows, onChange }
         across ? '-mx-[3px] w-[7px] cursor-col-resize' : '-my-[3px] h-[7px] cursor-row-resize'
       )}
       onPointerDown={(e) => {
+        if (start.current && !e.isPrimary) return;
         e.currentTarget.setPointerCapture(e.pointerId);
-        start.current = { at: across ? e.clientX : e.clientY, value };
+        start.current = { id: e.pointerId, at: across ? e.clientX : e.clientY, value };
       }}
       onPointerMove={(e) => {
         const s = start.current;
-        if (s) onChange(clamp(s.value + sign * ((across ? e.clientX : e.clientY) - s.at), min, max));
+        if (s?.id === e.pointerId) onChange(clamp(s.value + sign * ((across ? e.clientX : e.clientY) - s.at), min, max));
       }}
-      onPointerUp={() => (start.current = null)}
-      onPointerCancel={() => (start.current = null)}
+      onPointerUp={end}
+      onPointerCancel={end}
       onKeyDown={(e) => {
         const keys: Record<string, number> = across ? { ArrowLeft: -1, ArrowRight: 1 } : { ArrowUp: -1, ArrowDown: 1 };
         const by = keys[e.key];

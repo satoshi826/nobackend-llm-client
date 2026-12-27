@@ -9,7 +9,7 @@ import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { touchDevice } from '../../../../components/device';
 import { MenuItem, Popover } from '../../../../components/menu';
-import { Button, Chevron, cx, Icon, IconButton, Select } from '../../../../components/ui';
+import { Button, Chevron, cx, Icon, IconButton, pointerDrag, Select } from '../../../../components/ui';
 import { NumberField } from '../../../../components/ui/dense';
 import { Switch } from '../../../../components/settings/settings-ui';
 import { formatList, formatNumber } from '../../../../lib/i18n';
@@ -276,23 +276,14 @@ function scaleOf(timeline: Timeline, width: number) {
 /** A press on the lane moves to that frame, and a drag scrubs */
 function scrubber(timeline: Timeline, toTime: (x: number) => number) {
   return {
-    onPointerDown: (e: PointerEvent) => {
-      if (e.button !== 0 || !(e.currentTarget instanceof HTMLElement)) return;
-      const el = e.currentTarget;
-      el.setPointerCapture(e.pointerId);
+    onPointerDown: pointerDrag((down, el) => {
+      if (down.button !== 0) return null;
+      el.setPointerCapture(down.pointerId);
       timeline.pause();
-      const at = (ev: PointerEvent) => timeline.editor.store.seek(toTime(ev.clientX - el.getBoundingClientRect().left));
-      at(e);
-      const move = (ev: PointerEvent) => at(ev);
-      const up = () => {
-        el.removeEventListener('pointermove', move);
-        el.removeEventListener('pointerup', up);
-        el.removeEventListener('pointercancel', up);
-      };
-      el.addEventListener('pointermove', move);
-      el.addEventListener('pointerup', up);
-      el.addEventListener('pointercancel', up);
-    }
+      const move = (e: PointerEvent) => timeline.editor.store.seek(toTime(e.clientX - el.getBoundingClientRect().left));
+      move(down);
+      return { move, end: () => {} };
+    })
   };
 }
 
@@ -308,46 +299,41 @@ function KeyDiamond({ timeline, refs, x, perFrame, label, strong }: { timeline: 
       aria-pressed={on}
       class="absolute top-1/2 grid size-6 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-line-strong"
       style={{ left: `${x}px` }}
-      onPointerDown={(e) => {
-        if (e.button !== 0) return;
-        e.stopPropagation();
-        const el = e.currentTarget;
-        el.setPointerCapture(e.pointerId);
+      onPointerDown={pointerDrag((down, el, stop) => {
+        if (down.button !== 0) return null;
+        down.stopPropagation();
+        el.setPointerCapture(down.pointerId);
         timeline.pause();
         const { editor } = timeline;
         const now = timeline.selected.value;
-        const chosen = e.shiftKey ? (on ? now.filter((r) => !isSelected(refs, r)) : [...now, ...refs]) : on ? now : refs;
+        const chosen = down.shiftKey ? (on ? now.filter((r) => !isSelected(refs, r)) : [...now, ...refs]) : on ? now : refs;
         timeline.selected.value = chosen;
-        if (e.shiftKey) return;
+        if (down.shiftKey) return null;
         // A drag of the selected keys: one step of undo, taken back by Esc
         const from = editor.store.base.value.animation;
-        const start = e.clientX;
+        const start = down.clientX;
         let frames = 0;
         let moved = chosen;
-        const key = `keys:${start}:${e.timeStamp}`;
-        const move = (ev: PointerEvent) => {
-          const by = Math.round((ev.clientX - start) / perFrame);
+        const key = `keys:${start}:${down.timeStamp}`;
+        const move = (e: PointerEvent) => {
+          const by = Math.round((e.clientX - start) / perFrame);
           if (by === frames) return;
           frames = by;
           moved = timeline.moveSelected(from, chosen, by, key);
         };
         const end = () => {
-          el.removeEventListener('pointermove', move);
-          el.removeEventListener('pointerup', end);
-          el.removeEventListener('pointercancel', cancel);
           editor.drag.value = null;
           timeline.selected.value = moved;
         };
         const cancel = () => {
+          stop();
           end();
           editor.store.cancel();
           timeline.selected.value = chosen;
         };
         editor.drag.value = { cancel };
-        el.addEventListener('pointermove', move);
-        el.addEventListener('pointerup', end);
-        el.addEventListener('pointercancel', cancel);
-      }}
+        return { move, end: (e) => (e.type === 'pointercancel' ? cancel() : end()) };
+      })}
     >
       <span aria-hidden="true" class={cx('size-2.5 rotate-45 rounded-[2px] border', on ? 'border-ink-strong bg-ink-strong' : strong ? 'border-ink bg-ink/70' : 'border-muted bg-muted/60')} />
     </button>

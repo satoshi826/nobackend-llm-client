@@ -9,7 +9,7 @@ export { Checkbox, ChoiceField, ChoiceList, ChoiceOption, SearchChoice, SearchFi
 export { Collapse, Disclosure } from './disclosure';
 export { CautionDot, LineTabs, RowHighlight, Segmented, SideTabs, useSelectedBox } from './tabs';
 export { MoreMark, ScrollArea, useBatches } from './lists';
-export { useDebounced, useFocusWhen, useHeld, useInPlace, useMediaQuery, useSwipeStep } from './hooks';
+export { pointerDrag, useDebounced, useFocusWhen, useHeld, useInPlace, useMediaQuery, useSwipeStep } from './hooks';
 export { DialogPlaceholder, Modal } from './modal';
 export { Bone, BoneLines, Later, Placeholder, PLACEHOLDER_MS } from './placeholder';
 export { Badge, Dots, EmptyState, Mark, Shimmer, Spinner, type Live } from './feedback';

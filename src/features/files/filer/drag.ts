@@ -51,12 +51,11 @@ const SPEED = 14;
 const START = 8;
 
 /**
- * Carry entries with the finger that long-pressed one of them, from where it is (x, y), until it lifts; `el` is what it
- * pressed. The page does not scroll meanwhile; near the list's ends, the list does
+ * Carry entries with the finger that long-pressed one of them, from where it was put down, until it lifts; `el` is what
+ * it pressed. The page does not scroll meanwhile; near the list's ends, the list does. Other pointers move nothing
  */
-export function carry(el: HTMLElement, x: number, y: number, keys: () => string[], dropInto: DropInto) {
+export function carry(el: HTMLElement, down: PointerEvent, keys: () => string[], dropInto: DropInto) {
   const area = el.closest<HTMLElement>('[data-reflow-frame]');
-  const from = { x, y };
   let frame = 0;
   const hold = (e: TouchEvent) => e.preventDefault();
   const look = () => {
@@ -78,14 +77,16 @@ export function carry(el: HTMLElement, x: number, y: number, keys: () => string[
     frame = requestAnimationFrame(step);
   };
   const move = (e: PointerEvent) => {
+    if (e.pointerId !== down.pointerId) return;
     if (!carried.peek()) {
-      if (Math.hypot(e.clientX - from.x, e.clientY - from.y) < START) return;
+      if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < START) return;
       frame = requestAnimationFrame(step);
     }
     carried.value = { keys: carried.peek()?.keys ?? keys(), x: e.clientX, y: e.clientY };
     look();
   };
   const end = (e: PointerEvent) => {
+    if (e.pointerId !== down.pointerId) return;
     el.removeEventListener('touchmove', hold);
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', end);

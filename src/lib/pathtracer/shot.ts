@@ -27,7 +27,8 @@ export interface ShotHooks {
   signal?: AbortSignal;
   /**
    * Takes the noise out of the picture the shot ends with (its time is not counted in the shot's). Where that fails
-   * (the denoiser, or the guides made for it), the picture stays as it was gathered
+   * (the denoiser, or the guides made for it), the picture stays as it was gathered, and the shot says why
+   * (Shot.denoiseFailed)
    */
   denoise?: Denoise;
 }
@@ -43,6 +44,8 @@ export interface Shot {
   pixels: Float32Array;
   samples: number;
   of: number;
+  /** Why the noise is still in the picture, where taking it out was asked for and failed */
+  denoiseFailed?: string;
 }
 
 /** What a shot uses of a renderer */
@@ -99,6 +102,6 @@ export async function renderShot(renderer: Tracing, scene: Scene, camera: Camera
     return { ...shot, pixels: await alive(renderer.guides(scene, camera, options).then((guides) => denoise({ width: picture.width, height: picture.height, pixels: shot.pixels.slice(), ...guides }))) };
   } catch (e) {
     if (e instanceof GpuLost) throw e;
-    return shot;
+    return { ...shot, denoiseFailed: e instanceof Error ? e.message : String(e) };
   }
 }

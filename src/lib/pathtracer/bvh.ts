@@ -508,9 +508,12 @@ export function refitBvh(nodes: Uint32Array, boxes: Float64Array): void {
   for (let node = nodes.length / NODE_WORDS - 1; node >= 0; node--) {
     const [link, count] = [nodes[node * NODE_WORDS + NODE.link] ?? 0, nodes[node * NODE_WORDS + NODE.count] ?? 0];
     empty(box, 0);
-    if (count > 0) for (const item of leafItems(link, count)) grow(box, 0, boxes, item * 6);
-    else
-      for (const child of [link, link + 1])
+    if (count > 0) {
+      // (a leaf's one item or two: leafItems, without its array)
+      grow(box, 0, boxes, link * 6);
+      if (count > 1) grow(box, 0, boxes, (count - 2) * 6);
+    } else
+      for (let child = link; child < link + 2; child++)
         for (let k = 0; k < 3; k++) {
           box[k] = Math.min(box[k] ?? 0, floats[child * NODE_WORDS + NODE.lo + k] ?? 0);
           box[3 + k] = Math.max(box[3 + k] ?? 0, floats[child * NODE_WORDS + NODE.hi + k] ?? 0);

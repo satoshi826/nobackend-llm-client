@@ -82,7 +82,7 @@ describe('a shot', () => {
     expect(await taken(true)).toBeGreaterThan(all - 110);
   });
 
-  it('takes the noise out of the picture it ends with, given the first surfaces under the pixels', async () => {
+  it('takes the noise out of the picture it ends with, given the first surfaces under the pixels, and says why where that failed', async () => {
     const tracer = renderer(100, 10);
     const given: unknown[] = [];
     const shot = await ended(
@@ -96,7 +96,7 @@ describe('a shot', () => {
     expect(given).toEqual([{ width: 8, height: 6, pixels: new Float32Array([64]), albedo: new Float32Array([0.5]), normal: new Float32Array([1]) }]);
     expect(shot).toEqual({ pixels: new Float32Array([7]), samples: 64, of: 64 });
     const kept = await ended(renderShot(renderer(100, 10), scene, camera, picture, { denoise: () => Promise.reject(new Error('no room')) }));
-    expect(kept).toEqual({ pixels: new Float32Array([64]), samples: 64, of: 64 });
+    expect(kept).toEqual({ pixels: new Float32Array([64]), samples: 64, of: 64, denoiseFailed: 'no room' });
   });
 
   it('fails where its time allows no first sample, and where the device is lost', async () => {

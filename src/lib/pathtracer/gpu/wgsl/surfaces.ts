@@ -41,7 +41,7 @@ fn surfaces(@builtin(global_invocation_id) id: vec3u) {
     let sp = surfaceAt(hit, direction);
     let listed = ${u32('instanceAt(hit.instance)', INSTANCE.listed)};
     let share = shareThere(sp);
-    var on = Beyond(false, direction, vec3f(1.0), false);
+    var on = Beyond(false, direction, vec3f(1.0), false, 0.0, direction);
     if (share >= 1.0) { on = beyond(sp, direction); }
     // A surface that is partly there is the one seen where it is there for half the rays or more
     if (!on.goes && share >= 0.5) {

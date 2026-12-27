@@ -3,6 +3,8 @@
 // (fetch_file) ask here; the FetchDialog shows the page for the current request. Each fetch is logged (lib/fetch-log.ts).
 import { signal } from '@preact/signals';
 import { FETCH_KEEPS, type Fetched, type FetchMode, type FromFetcher } from '../lib/fetcher/protocol';
+import { FETCH_ORIGIN } from '../lib/fetcher/config';
+import { forgetOnFetchPage } from '../lib/fetcher/forget';
 import { missError, type FetchMiss } from '../lib/fetcher/miss';
 import type { FetchLogEntry, FetchOutcome } from '../lib/fetch-log';
 import * as repo from '../lib/db/repo';
@@ -10,9 +12,10 @@ import * as repo from '../lib/db/repo';
 /** The fetch page's own settings are open (over the app's settings; the FetchDialog shows them) */
 export const fetchSettingsOpen = signal(false);
 
-/** All data is being deleted: so is what the fetch page keeps, when it is on the app's origin (the app reaches no other's) */
-export function forgetFetchPage() {
+/** All data is being deleted: so is what the fetch page keeps. Fails when one on another origin, which alone can delete it there, does not say that it did */
+export async function forgetFetchPage() {
   for (const key of Object.values(FETCH_KEEPS)) localStorage.removeItem(key);
+  if (FETCH_ORIGIN !== location.origin) await forgetOnFetchPage();
 }
 
 /** What the fetch page gave: the file, with whether the user was asked about it, or why nothing came */

@@ -102,7 +102,9 @@ export type FromFetcher =
    */
   | { type: 'fetch-failed'; failure: FetchFailure; asked: boolean }
   /** Cancelled, closed after a failure, or the settings view closed: nothing was fetched */
-  | { type: 'fetch-close' };
+  | { type: 'fetch-close' }
+  /** view=clear: what it kept is gone */
+  | { type: 'fetch-forgotten' };
 
 function parseFetched(v: Record<string, unknown>): Fetched | undefined {
   const { name, mime, data, url, via } = v;
@@ -135,6 +137,7 @@ export function parseFromFetcher(raw: unknown): FromFetcher | undefined {
       return failure && typeof asked === 'boolean' ? { type, failure, asked } : undefined;
     }
     case 'fetch-close':
+    case 'fetch-forgotten':
       return { type };
   }
   return undefined;

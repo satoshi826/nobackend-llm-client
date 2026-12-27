@@ -1,4 +1,5 @@
 // Key state. The keys themselves live only in the key vault (a separate page); the main app only knows whether each is set.
+import { inTime } from '../lib/in-time';
 import { messageOf } from '../lib/parse';
 import { signal } from '@preact/signals';
 import { clearDatabase, isStored } from '../lib/db/place';
@@ -81,11 +82,10 @@ const CLEAR_MS = 3000;
  * @returns whether they are gone, as far as can be told
  */
 export async function clearAllKeys(): Promise<boolean> {
-  const asked = vault.clearAll().then(
+  const cleared = await inTime(vault.clearAll(), CLEAR_MS).then(
     () => true,
     () => false
   );
-  const cleared = await Promise.race([asked, new Promise<false>((r) => setTimeout(() => r(false), CLEAR_MS))]);
   const gone = await clearLocalKeys();
   return vaultIsolated ? cleared : gone;
 }

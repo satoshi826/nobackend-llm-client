@@ -77,9 +77,9 @@ export async function wipeEverything() {
   const keys = await went(clearAllKeys());
   const rows = await went(repo.wipeAll());
   const shared = await went(dropShared());
-  forgetFetchPage();
+  const fetchPage = await went(forgetFetchPage());
   // Last: the deletes above are noted in them
   clearLogs(databaseName());
-  tellLeft({ data: !(copies && rows && shared), keys: !keys, copy });
+  tellLeft({ data: !(copies && rows && shared && fetchPage), keys: !keys, copy });
   location.reload();
 }

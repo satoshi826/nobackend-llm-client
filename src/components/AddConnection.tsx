@@ -6,13 +6,13 @@ import { getPreset } from '../lib/providers/registry';
 import { accountById } from '../lib/keys/accounts';
 import { keyStatus } from '../state/keys';
 import { connections, hostOfProvider, providers, setProviderEnabled } from '../state/models';
-import { KeyPanel } from './KeyPanel';
+import { KeyPanel, MakeKey } from './KeyPanel';
 import { AddressField } from './AddressField';
 import { Button, Icon } from './ui';
 import { t } from './messages';
 
 /**
- * compact: inside a card of the settings (the key's rows are recessed, and where keys are kept is told there already).
+ * compact: inside a card of the settings (as KeyPanel's).
  * onChoose: told the provider chosen, and null on going back to the list
  */
 export function AddConnection({ onAdded, onChoose, heading = true, compact }: { onAdded(id: string): void; onChoose?(id: string | null): void; heading?: boolean; compact?: boolean }) {
@@ -47,23 +47,15 @@ export function AddConnection({ onAdded, onChoose, heading = true, compact }: { 
         {back}
       </div>
     );
-  if (chosen && !saved) {
-    const keyUrl = getPreset(chosen).keyUrl;
+  if (chosen && !saved)
     return (
       <div class="space-y-3">
         <p class="text-xs text-muted">{t('conn.keyNote')}</p>
-        {keyUrl && (
-          <p class="text-sm">
-            <a href={keyUrl} target="_blank" rel="noopener noreferrer" class="text-accent-text underline">
-              {t('conn.makeKey', { host: new URL(keyUrl).host })}
-            </a>
-          </p>
-        )}
+        <MakeKey providerId={chosen} />
         <KeyPanel accountId={chosen} compact={compact} />
         {back}
       </div>
     );
-  }
   const added = new Set(connections.value.map((p) => p.id));
   const available = providers.value.filter((p) => !added.has(p.id));
   // Providers with a free tier first, each group A–Z; the groups are named only when there are two

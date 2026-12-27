@@ -106,11 +106,11 @@ export const PYTHON_VERSION = '3.14.2';
  */
 export const PYODIDE_FILES = 'pyodide-files:/';
 /**
- * What the app ships for bpy, as a Python asks for it when its code imports bpy: Manifold's module and its WebAssembly
- * (the package manifold-3d), for the Boolean modifier, and the letters of text objects (src/lib/sandbox/bpy-letters.json);
+ * What the app ships for bpy, as a Python asks for it when its code imports bpy: bpy itself (bpy.ts), Manifold's module
+ * and its WebAssembly (the package manifold-3d), for the Boolean modifier, and the letters of text objects (src/lib/sandbox/bpy-letters.json);
  * and, when it names a .blend file, what reads and writes those (bpy-blend.ts)
  */
-export const BPY_FILES = { mjs: 'bpy/manifold.js', wasm: 'bpy/manifold.wasm', letters: 'bpy/letters.json', blend: 'bpy/blend.js' } as const;
+export const BPY_FILES = { bpy: 'bpy/bpy.js', mjs: 'bpy/manifold.js', wasm: 'bpy/manifold.wasm', letters: 'bpy/letters.json', blend: 'bpy/blend.js' } as const;
 /** The global through which that last one takes the code it shares with bpy (vite.config.ts leaves it out of the script) */
 export const BPY_CORE = 'BPY_CORE';
 /**

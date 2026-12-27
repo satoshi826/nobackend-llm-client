@@ -4,7 +4,7 @@ import { updateConversation } from '../../state/conversations';
 import { currentConv } from '../../state/screen/open';
 import { providerById } from '../../state/models';
 import { composerFocus, openSettings, type SettingsTab } from '../../state/screen/ui';
-import { KeyPanel } from '../KeyPanel';
+import { KeyPanel, MakeKey } from '../KeyPanel';
 import { AddConnection } from '../AddConnection';
 import { accountById } from '../../lib/keys/accounts';
 import { newChatEntries, textOf } from '../extensions';
@@ -130,8 +130,9 @@ export function KeySetup({ providerId }: { providerId: string }) {
         </div>
         <h1 class="text-2xl font-semibold">{t('onb.welcome')}</h1>
         <p class="mt-2 text-sm leading-6 text-muted">{t('onb.introProvider', { name: p?.name ?? '' })}</p>
-        <div class="mt-6">
-          <KeyPanel accountId={providerId} showGuide />
+        <div class="mt-6 space-y-3">
+          <MakeKey providerId={providerId} />
+          <KeyPanel accountId={providerId} />
         </div>
         <p class="mt-4 text-xs text-muted">
           <WithSettingsLink text={t('onb.otherProvider')} label={t('onb.settingsLink')} tab="connections" />

@@ -19,23 +19,41 @@ export const ENVIRONMENT = { width: 0, height: 1 } as const;
 const LARGEST = (511 / 512) * 65536;
 
 /** A colour as one word: three mantissas of 9 bits and a shared exponent of 5 (the GPU texture format rgb9e5) */
+/** What a mantissa counts for each exponent a packed colour can have */
+const SCALES = Float64Array.from({ length: 33 }, (_, exponent) => 2 ** (exponent - 24));
+/** What a colour is multiplied by to give its mantissa, for each exponent (powers of two: exact) */
+const MANTISSAS = Float64Array.from(SCALES, (scale) => 1 / scale);
+const ONE = new Float32Array(1);
+const BITS = new Uint32Array(ONE.buffer);
+const clamped = (x: number): number => (x > 0 ? Math.min(x, LARGEST) : 0);
+/** The nearest whole number to one that is not negative and far below 2^31 */
+const nearest = (x: number): number => (x + 0.5) | 0;
+
 export function packColor(r: number, g: number, b: number): number {
-  const clamp = (x: number): number => (x > 0 ? Math.min(x, LARGEST) : 0);
-  const [cr, cg, cb] = [clamp(r), clamp(g), clamp(b)];
-  const largest = Math.max(cr, cg, cb);
-  let exponent = Math.max(-16, Math.floor(Math.log2(Math.max(largest, 1e-30)))) + 16;
+  const cr = clamped(r);
+  const cg = clamped(g);
+  const cb = clamped(b);
+  const largest = cr > cg ? (cr > cb ? cr : cb) : cg > cb ? cg : cb;
+  // The power of two at or below the largest: read off the number itself, as 32 bits hold it (no more than a
+  // picture's own floats; one that rounds up to the next power there has the mantissa 256 of that exponent)
+  ONE[0] = largest;
+  let exponent = Math.max(-16, ((at(BITS, 0) >>> 23) & 0xff) - 127) + 16;
   // The largest mantissa may round up to 512: one exponent more then
-  if (Math.round(largest / 2 ** (exponent - 24)) === 512) exponent++;
-  const scale = 2 ** (exponent - 24);
-  return ((exponent << 27) | (Math.round(cb / scale) << 18) | (Math.round(cg / scale) << 9) | Math.round(cr / scale)) >>> 0;
+  if (nearest(largest * at(MANTISSAS, exponent)) === 512) exponent++;
+  const times = at(MANTISSAS, exponent);
+  return ((exponent << 27) | (nearest(cb * times) << 18) | (nearest(cg * times) << 9) | nearest(cr * times)) >>> 0;
 }
 
 export function unpackColor(word: number): Vec3 {
-  const scale = 2 ** ((word >>> 27) - 24);
+  const scale = at(SCALES, word >>> 27);
   return [(word & 0x1ff) * scale, ((word >>> 9) & 0x1ff) * scale, ((word >>> 18) & 0x1ff) * scale];
 }
 
-const luminance = (c: Vec3): number => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+/** How bright a packed colour is (a sky's table is made each time its picture changes: nothing is made per texel) */
+const brightness = (word: number): number => {
+  const scale = at(SCALES, word >>> 27);
+  return 0.2126 * ((word & 0x1ff) * scale) + 0.7152 * (((word >>> 9) & 0x1ff) * scale) + 0.0722 * (((word >>> 18) & 0x1ff) * scale);
+};
 
 /**
  * The table for a picture, and the mean over the sphere of what directions are picked by. A direction's chance
@@ -60,14 +78,19 @@ export function environmentTable(map: EnvironmentMap): { table: ArrayBuffer; pic
   for (let i = 0; i < width * height; i++) {
     const word = packColor(at(data, i * 3), at(data, i * 3 + 1), at(data, i * 3 + 2));
     words[texelsAt + i] = word;
-    bright[i] = luminance(unpackColor(word));
+    bright[i] = brightness(word);
   }
   // What the weighing from four texels gives over a texel's square: an eighth of each neighbour along an axis
+  const [SIDE, MIDDLE] = [0.125, 0.75];
   const spread = (x: number, y: number): number => {
+    const [left, right] = [x === 0 ? width - 1 : x - 1, x === width - 1 ? 0 : x + 1];
     let sum = 0;
     for (let dy = -1; dy <= 1; dy++) {
-      const row = Math.min(Math.max(y + dy, 0), height - 1);
-      for (let dx = -1; dx <= 1; dx++) sum += (dx === 0 ? 0.75 : 0.125) * (dy === 0 ? 0.75 : 0.125) * at(bright, row * width + ((x + dx + width) % width));
+      const row = Math.min(Math.max(y + dy, 0), height - 1) * width;
+      const weight = dy === 0 ? MIDDLE : SIDE;
+      sum += SIDE * weight * at(bright, row + left);
+      sum += MIDDLE * weight * at(bright, row + x);
+      sum += SIDE * weight * at(bright, row + right);
     }
     return sum;
   };
@@ -78,26 +101,32 @@ export function environmentTable(map: EnvironmentMap): { table: ArrayBuffer; pic
   let solid = 0;
   let brightest = 0;
   for (let y = 0; y < height; y++) {
+    const share = band(y);
     for (let x = 0; x < width; x++) {
-      read[y * width + x] = spread(x, y);
-      light += at(read, y * width + x) * band(y);
-      brightest = Math.max(brightest, at(read, y * width + x));
+      const here = spread(x, y);
+      read[y * width + x] = here;
+      light += here * share;
+      if (here > brightest) brightest = here;
     }
-    solid += width * band(y);
+    solid += width * share;
   }
   const mean = light / solid;
+  const least = mean * 1e-6;
   const rows = new Float64Array(height);
   let total = 0;
   for (let y = 0; y < height; y++) {
+    const row = floats.subarray(columnsAt + y * width, columnsAt + (y + 1) * width);
     let sum = 0;
     for (let x = 0; x < width; x++) {
       // Above the mean by more than the numbers' own error, or not at all
       const above = at(read, y * width + x) - mean;
-      sum += above > mean * 1e-6 ? above : 0;
-      floats[columnsAt + y * width + x] = sum;
+      if (above > least) sum += above;
+      row[x] = sum;
     }
     // The running sums become chances; the last is exactly 1, so a random number below 1 always finds a column
-    for (let x = 0; x < width; x++) floats[columnsAt + y * width + x] = x === width - 1 || !(sum > 0) ? 1 : at(floats, columnsAt + y * width + x) / sum;
+    if (sum > 0) for (let x = 0; x < width - 1; x++) row[x] = at(row, x) / sum;
+    else row.fill(1);
+    row[width - 1] = 1;
     total += sum * band(y);
     rows[y] = total;
   }
@@ -116,6 +145,17 @@ export function pictureTable(map: EnvironmentMap): ArrayBuffer {
   words[ENVIRONMENT.width] = width;
   words[ENVIRONMENT.height] = height;
   for (let i = 0; i < width * height; i++) words[ENVIRONMENT_HEADER + i] = packColor(at(data, i * 3), at(data, i * 3 + 1), at(data, i * 3 + 2));
+  return words.buffer;
+}
+
+/** The picture alone of a map whose table is at hand: its texels are the table's */
+export function pictureOf(table: ArrayBuffer): ArrayBuffer {
+  const from = new Uint32Array(table);
+  const [width, height] = [at(from, ENVIRONMENT.width), at(from, ENVIRONMENT.height)];
+  const words = new Uint32Array(ENVIRONMENT_HEADER + width * height);
+  words[ENVIRONMENT.width] = width;
+  words[ENVIRONMENT.height] = height;
+  words.set(from.subarray(ENVIRONMENT_HEADER + height + width * height, ENVIRONMENT_HEADER + height + 2 * width * height), ENVIRONMENT_HEADER);
   return words.buffer;
 }
 

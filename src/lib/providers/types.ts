@@ -354,8 +354,6 @@ export interface ProviderPreset {
   label: string;
   /** One-liner shown on the provider picker */
   tagline?: string;
-  /** Guide on creating a key and configuring it safely */
-  keyGuide?: string;
   /** The provider's page where a key is made */
   keyUrl?: string;
   /** The provider's page where credit is added (offered when a request fails for want of it) */

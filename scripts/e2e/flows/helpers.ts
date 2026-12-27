@@ -103,6 +103,17 @@ export const sentMessages = (r: Request) =>
 
 export const vault = (page: Page, title: string) => page.frameLocator(`iframe[title="${title}"]`);
 
+/**
+ * Opens a connection in Settings → Connections and keys, where all are folded at first: its key, and its own settings.
+ * Waits until it has unfolded: Playwright takes a button in the key vault's frame for at rest while the frame moves, and
+ * a press whose button moves away before it is let go is no click
+ */
+export async function openConnection(page: Page, name: string) {
+  await openSettings(page, 'Connections and keys');
+  await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: new RegExp(`^${name}`), expanded: false }).click();
+  await moved(page);
+}
+
 /** First run: choose Venice and save the mock key in the key vault; a11y, when given, checks each step */
 export const addVenice = (page: Page, a11y?: FlowContext['a11y']) => addFirstProvider(page, /Venice\.ai/, 'mock-key', a11y);
 
@@ -264,6 +275,17 @@ export async function pickFiles(page: Page, open: () => Promise<void>, files: Pa
   chooser.catch(() => {});
   await open();
   await (await chooser).setFiles(files);
+}
+
+/** Opens the dialog of a new folder where the Files tab is: from the end of what is there, or from the buttons of an empty folder */
+export async function askNewFolder(page: Page) {
+  const main = page.getByRole('main');
+  const first = main.getByRole('button', { name: 'New folder', exact: true });
+  const add = main.getByRole('button', { name: 'Add here' });
+  await first.or(add).waitFor();
+  if (await first.count()) return first.click();
+  await add.click();
+  await page.getByRole('menuitem', { name: 'New folder' }).click();
 }
 
 /** Imports a backup in Settings → Privacy and data */

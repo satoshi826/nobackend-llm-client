@@ -1420,7 +1420,7 @@ export class Blend {
     }
   }
 
-  /** Has all that points at an ID (sockets, modifiers, constraints, slots, objects, the scene) point at another of its kind, or at nothing */
+  /** Has all that points at an ID (sockets, modifiers, constraints, drivers, slots, objects, the scene) point at another of its kind, or at nothing */
   remap(id: ID, to: ID | null): void {
     const swap = <X extends ID>(kind: new (...a: never[]) => X, x: X | null): X | null => (x !== id ? x : to instanceof kind ? to : null);
     const inMap = (m: Map<unknown, unknown>) => {

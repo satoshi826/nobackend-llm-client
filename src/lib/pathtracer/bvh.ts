@@ -496,6 +496,32 @@ export function buildBvh(boxes: Float64Array, clip?: Clip): Bvh {
   return { nodes: words.buffer.slice(0, nodeCount * NODE_WORDS * 4), nodeCount, order };
 }
 
+/**
+ * A tree's boxes put around its items where they are now (boxes: as buildBvh takes them, for the same items): the
+ * tree itself stays, so it is as good as the items are near where it was built for. `nodes`: its nodes' words,
+ * written over.
+ */
+export function refitBvh(nodes: Uint32Array, boxes: Float64Array): void {
+  const floats = new Float32Array(nodes.buffer, nodes.byteOffset, nodes.length);
+  const box = new Float64Array(6);
+  // A node's children come after it
+  for (let node = nodes.length / NODE_WORDS - 1; node >= 0; node--) {
+    const [link, count] = [nodes[node * NODE_WORDS + NODE.link] ?? 0, nodes[node * NODE_WORDS + NODE.count] ?? 0];
+    empty(box, 0);
+    if (count > 0) for (const item of leafItems(link, count)) grow(box, 0, boxes, item * 6);
+    else
+      for (const child of [link, link + 1])
+        for (let k = 0; k < 3; k++) {
+          box[k] = Math.min(box[k] ?? 0, floats[child * NODE_WORDS + NODE.lo + k] ?? 0);
+          box[3 + k] = Math.max(box[3 + k] ?? 0, floats[child * NODE_WORDS + NODE.hi + k] ?? 0);
+        }
+    for (let k = 0; k < 3; k++) {
+      floats[node * NODE_WORDS + NODE.lo + k] = roundDown(box[k] ?? 0);
+      floats[node * NODE_WORDS + NODE.hi + k] = roundUp(box[3 + k] ?? 0);
+    }
+  }
+}
+
 /** The items of a leaf: one or two */
 export function leafItems(link: number, count: number): number[] {
   return count === 1 ? [link] : [link, count - 2];

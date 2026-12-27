@@ -43,15 +43,20 @@ export class Pace {
   slicePaths = 65536;
   listPasses = 1;
   samplePasses = 0;
+  /** The paths of the pool the passes were timed over (0: none yet) */
+  pool = 0;
 
   /**
    * What a pass with work took, in milliseconds, keeps a list of commands near the time budget: so many passes to a
-   * list, and where a pass alone is longer, so many paths to a dispatch (unless the schedule sets them)
+   * list, and where a pass alone is longer, so many paths to a dispatch (unless the schedule sets them). A list grows
+   * to twice its passes at most: the passes timed may be lighter than the next ones (another scene, the end of a
+   * step), and one list much over the budget can lose the device.
    */
   fit(took: number, slice: number, pool: number, schedule: Schedule): void {
     const budget = schedule.budgetMs ?? 30;
     const pass = Math.max(took, 0.05);
-    this.listPasses = Math.max(1, Math.floor(budget / pass));
+    this.listPasses = Math.max(1, Math.min(Math.floor(budget / pass), this.listPasses * 2));
+    this.pool = pool;
     if (schedule.slicePaths === undefined) {
       const dispatch = Math.max((pass * slice) / pool, 0.5);
       this.slicePaths = Math.max(4096, Math.min(GROUP * 65535, Math.round((slice * Math.min(4, Math.max(0.25, budget / dispatch))) / GROUP) * GROUP));
@@ -129,6 +134,11 @@ export class Pool {
     this.kernels.device.queue.writeBuffer(this.paths, STEP_OFFSET, new Uint32Array(STEP_WORDS));
   }
 
+  /** The passes of a list of commands over this pool: fewer than timed where the pool timed was smaller */
+  private listPasses(pace: Pace): number {
+    return Math.max(1, Math.floor(pace.listPasses * Math.min(1, pace.pool / this.size || 1)));
+  }
+
   /**
    * Passes over the pool until every block has the step's samples (`samples` more than before it), or until the
    * schedule's passes are used up: whether the step is done. The passes go in batches, and the counters are read back
@@ -145,12 +155,13 @@ export class Pool {
       // What is left of them, a batch at a time. Where they were too few: an eighth more (a step's passes differ
       // by a few from the last step's), or with nothing measured yet as many again
       const more = pace.samplePasses > 0 ? (done >> 3) + 1 : done + 1;
-      let count = Math.min(Math.max(expected - done, more), BATCH_LISTS * pace.listPasses);
+      const listPasses = this.listPasses(pace);
+      let count = Math.min(Math.max(expected - done, more), BATCH_LISTS * listPasses);
       if (schedule.maxPasses !== undefined) count = Math.min(count, schedule.maxPasses - counts.passes);
       if (count <= 0) return false;
       const slice = Math.min(schedule.slicePaths ?? pace.slicePaths, this.size);
       const start = performance.now();
-      const dispatches = this.passes(block, count, slice, pace.listPasses);
+      const dispatches = this.passes(block, count, slice, listPasses);
       const counters = await this.readCounters();
       const took = performance.now() - start;
       counts.passes += count;

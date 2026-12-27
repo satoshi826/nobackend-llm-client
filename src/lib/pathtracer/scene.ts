@@ -69,6 +69,8 @@ export interface Material {
   side?: 'front' | 'back';
   /** Emission leaves the back as well, where the surface has that side */
   emitsBothWays?: boolean;
+  /** Emission is multiplied by the colours of the mesh's vertices (an unlit surface with them) */
+  emissionColored?: boolean;
   /** How strong the dielectric's shiny layer is (glTF's specular factor): 1 without it, 0 for a plain diffuse surface */
   specular?: number;
   /** The texture whose alpha multiplies specular */
@@ -253,6 +255,8 @@ export type PunctualLight =
       intensity: Vec3;
       /** Where its light ends, fading towards it (three.js's distance); without one it never ends */
       range?: number;
+      /** Its size: light leaves a ball of this radius, which softens its shadows (none or 0: a point). Rays do not see the ball. */
+      radius?: number;
     }
   | {
       kind: 'spot';
@@ -264,6 +268,8 @@ export type PunctualLight =
       cosOuter: number;
       cosInner: number;
       range?: number;
+      /** As a point light's */
+      radius?: number;
     }
   | {
       kind: 'directional';
@@ -376,14 +382,31 @@ export interface RenderOptions {
    */
   caustics?: boolean | number;
   /**
+   * false: the eye's paths go through glass that bends colours apart with all their colours, by its middle index;
+   * the light's own paths still part them, so thrown light keeps its colours (a live picture's frames that move:
+   * live.ts: a path's one colour is grain in colours where samples are few)
+   */
+  dispersion?: false;
+  /**
+   * 'both' (GPU renderer): a sample whose path meets a pane (thin, clear, flat glass: a window) before any other
+   * surface is two paths, one that crosses it and one that it reflects, each with all it carries. Without it one
+   * path, which the pane reflects with the chance of what it reflects, about one in twenty: where samples are few
+   * (a live picture's frames that move: live.ts) a window then shows nothing of the room at night. The mean is the
+   * same; the pixels behind a pane take up to twice the paths.
+   */
+  panes?: 'both';
+  /**
    * The cache of light (GPU renderer): the light that leaves rough surfaces is kept in cells of space, and a path
    * that has scattered widely and meets such a surface ends there with the cell's light. Where light comes by many
    * bounces between rough surfaces (a room) the same image takes about half the time; light is blurred within a
    * cell (scripts/pathtracer/scoreboard.md). Without it, or 'auto': the render starts with it and, when every pixel
    * has 16 samples, goes on with it only if the samples so far say it pays in this scene (the same choice run to
    * run: it is made from counts of the samples themselves). true: all the way. false: never, for the exact image.
+   * 'live': the cells are the renderer's and go on from render to render, whatever the camera (a live picture's
+   * frames: live.ts); what they hold of older frames counts for less, and the image then depends on the renders
+   * before it.
    */
-  cache?: boolean | 'auto';
+  cache?: boolean | 'auto' | 'live';
 }
 
 /**

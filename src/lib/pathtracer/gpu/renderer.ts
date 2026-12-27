@@ -25,8 +25,8 @@ import { CacheWork, chooses, CHOSEN_AT, nextMerge, type CacheChoice, type CacheS
 import { builtFor, Kernels, paramsBlock, type Built } from './kernels.ts';
 import { chooseLight, gatherStart, halfMean, judgedAt, judgedLight, judgedRows, LIGHT_CHOSEN_AT, LIGHT_HALF, LightWork, type LightChoice, type LightSaved } from './light.ts';
 import { Pace, Pool, type Schedule } from './pool.ts';
-import { uploadScene, type GpuScene } from './scene.ts';
-import { PRESENT, SIZE } from './wgsl/present.ts';
+import { moveScene, uploadScene, type GpuScene } from './scene.ts';
+import { LOOK, MEAN, PRESENT, SHOWN, SIZE } from './wgsl/present.ts';
 import { KEPT_HEADER_BYTES, PARAMS, PATH_BYTES, PATH_HEADER_BYTES, RENDER } from './wgsl/storage.ts';
 
 export type { Schedule };
@@ -109,11 +109,16 @@ export class Renderer {
   // For the device and each set of features: the kernels
   private readonly kernels: Kernels;
   // The canvas the image is shown on (present), where the renderer was made with one
-  private canvas: { context: GPUCanvasContext; pipeline: GPURenderPipeline } | null = null;
+  private canvas: { context: GPUCanvasContext; pipeline: GPURenderPipeline; format: GPUTextureFormat; shown?: GPURenderPipeline } | null = null;
+  // What puts the image so far into a buffer (light), once asked for
+  private mean: GPUComputePipeline | null = null;
+  private lit: GPUBuffer | null = null;
+  // The cache of light's cells that go on from render to render (RenderOptions.cache 'live'), once there are
+  private cells: GPUBuffer | null = null;
 
-  // The scene on the device: the last one given, and whose it is
-  private readonly scenes = new WeakMap<Scene, GpuScene>();
+  // The scene on the device: the last one given, and whose it is (not held here: a page may let go of its scene)
   private held: GpuScene | null = null;
+  private shown: WeakRef<Scene> | null = null;
 
   // The render in progress, until another begins
   private current: Render | null = null;
@@ -146,7 +151,7 @@ export class Renderer {
         vertex: { module: present, entryPoint: 'corner' },
         fragment: { module: present, entryPoint: 'show', targets: [{ format }] }
       });
-      renderer.canvas = { context, pipeline };
+      renderer.canvas = { context, pipeline, format };
     }
     return renderer;
   }
@@ -157,19 +162,32 @@ export class Renderer {
 
   /** What is on the device of a scene, where it is the one held */
   private uploaded(scene: Scene): GpuScene | undefined {
-    const known = this.scenes.get(scene);
-    return known && known === this.held ? known : undefined;
+    return this.held && this.shown?.deref() === scene ? this.held : undefined;
   }
 
-  /** The scene on the device: made ready and uploaded where it is not the one held, in whose place it then is */
+  /**
+   * The scene on the device: made ready and uploaded where it is not the one held, in whose place it then is. One
+   * that differs from the scene held only by where its things are, its lights or its materials (preparing.ts) is
+   * written over that one.
+   */
   private async upload(scene: Scene): Promise<GpuScene> {
     const known = this.uploaded(scene);
     if (known) return known;
-    const prepared = await makeReady(scene);
+    const shown = this.held ? this.shown?.deref() : undefined;
+    const prepared = await makeReady(scene, this.held && shown ? { scene: shown, tables: this.held.placed } : undefined);
+    if (!('triangles' in prepared)) {
+      if (!this.held) throw new Error('A scene was made ready in part, and the rest is not held');
+      moveScene(this.device, this.held, prepared);
+      // No render of the scene as it was goes on
+      if (this.current) this.release(this.current);
+      this.current = null;
+      this.shown = new WeakRef(scene);
+      return this.held;
+    }
     this.held?.destroy();
     this.held = null;
     this.held = await uploadScene(this.device, prepared);
-    this.scenes.set(scene, this.held);
+    this.shown = new WeakRef(scene);
     return this.held;
   }
 
@@ -195,6 +213,8 @@ export class Renderer {
     const { pool } = current;
     const block = paramsBlock(current.scene, camera, options);
     const words = new Uint32Array(block);
+    // Cells that go on from render to render take in after every sample: a frame has few
+    const live = options.cache === 'live';
 
     const result: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: pool.dropped, cutoff: pool.cutoff, ...(current.choice ? { cache: current.choice } : {}), ...(current.caustics ? { caustics: current.caustics } : {}) };
     // A render that chooses whether the light's kernel stays, until it has
@@ -216,14 +236,14 @@ export class Renderer {
       if (light) result.dispatches += await light.before(current.step === null && current.reached >= light.rounds, pool, block, schedule.slicePaths ?? this.pace.slicePaths);
       if (current.step === null) {
         pool.beginStep();
-        current.step = Math.min(options.samples, light?.rounds ?? Infinity, current.cache ? nextMerge(current.cache.merged) : Infinity, choosing() ? judgedAt(current.reached) : Infinity);
+        current.step = Math.min(options.samples, light?.rounds ?? Infinity, current.cache ? (live ? current.reached + 1 : nextMerge(current.cache.merged)) : Infinity, choosing() ? judgedAt(current.reached) : Infinity);
       }
       words[PARAMS.samples] = current.step;
       if (!(await pool.step(current.step - current.reached, block, schedule, this.pace, result))) return result;
       current.reached = current.step;
       current.step = null;
       const { cache } = current;
-      if (cache && current.reached === nextMerge(cache.merged)) {
+      if (cache && (live || current.reached === nextMerge(cache.merged))) {
         cache.takeIn(pool, current.reached);
         if (chooses(options.cache) && current.reached === CHOSEN_AT) result.cache = await this.chooseCache(current, cache);
       }
@@ -247,7 +267,9 @@ export class Renderer {
       if (merge && chooses(options.cache) && !from?.choice) void kernels.eye({ ...built, render: built.render & ~RENDER.cache });
       // A render taken up has the light's kernel where the one that was stopped still had it
       const light = (built.features & FEATURE_CAUSTICS) !== 0 && from?.caustics?.kept !== false ? await LightWork.begin(kernels, options, built, gatherStart(scene.links, camera, options), from?.light) : null;
-      const cache = merge ? new CacheWork(this.device, pool.size, merge, from?.cache) : null;
+      const live = (built.render & RENDER.live) !== 0;
+      if (live) this.cells = CacheWork.kept(this.device, pool.size, this.cells);
+      const cache = merge ? new CacheWork(this.device, pool.size, merge, from?.cache, live && this.cells ? this.cells : undefined) : null;
       pool.bind(pipelines, light?.photons, cache?.cells);
       return { scene, key, pool, built, light, cache, reached: from?.reached ?? 0, step: from?.step ?? null, choice: from?.choice ?? null, caustics: from?.caustics ?? null, judged: from?.judged ?? null };
     } catch (error) {
@@ -359,21 +381,86 @@ export class Renderer {
    * same scene, camera, options and samples.
    */
   async guides(scene: Scene, camera: Camera, options: RenderOptions, samples = 16): Promise<{ albedo: Float32Array; normal: Float32Array }> {
+    const out = await this.guidesBoth(scene, camera, options, samples);
+    const both = new Float32Array(await readBuffer(this.device, out));
+    out.destroy();
+    const pixels = options.width * options.height;
+    return { albedo: both.slice(0, pixels * 4), normal: both.slice(pixels * 4, pixels * 8) };
+  }
+
+  /** The same, left on the device: the colours and the normals, each a buffer of the caller's to destroy */
+  async guidesOn(scene: Scene, camera: Camera, options: RenderOptions, samples = 16): Promise<{ albedo: GPUBuffer; normal: GPUBuffer }> {
+    const { device } = this;
+    const both = await this.guidesBoth(scene, camera, options, samples);
+    const bytes = options.width * options.height * 16;
+    const [albedo, normal] = [storageBuffer(device, 'the first colours', bytes), storageBuffer(device, 'the first normals', bytes)];
+    const encoder = device.createCommandEncoder();
+    encoder.copyBufferToBuffer(both, 0, albedo, 0, bytes);
+    encoder.copyBufferToBuffer(both, bytes, normal, 0, bytes);
+    device.queue.submit([encoder.finish()]);
+    both.destroy();
+    return { albedo, normal };
+  }
+
+  /**
+   * As guidesOn, a part at a time: `more` takes the next share of the pixels and says whether all are done; the
+   * guides are there then, once. `drop` lets go of a work that is not taken to its end.
+   */
+  async guidesIn(scene: Scene, camera: Camera, options: RenderOptions, samples = 16): Promise<{ more(share: number): Promise<boolean>; guides(): { albedo: GPUBuffer; normal: GPUBuffer }; drop(): void }> {
+    const { device } = this;
+    const work = await this.guidesWork(scene, camera, options, samples);
+    const bytes = options.width * options.height * 16;
+    return {
+      more: (share) => work.more(share),
+      guides: () => {
+        const [albedo, normal] = [storageBuffer(device, 'the first colours', bytes), storageBuffer(device, 'the first normals', bytes)];
+        const encoder = device.createCommandEncoder();
+        encoder.copyBufferToBuffer(work.both, 0, albedo, 0, bytes);
+        encoder.copyBufferToBuffer(work.both, bytes, normal, 0, bytes);
+        device.queue.submit([encoder.finish()]);
+        work.end();
+        work.both.destroy();
+        return { albedo, normal };
+      },
+      drop: () => {
+        work.end();
+        work.both.destroy();
+      }
+    };
+  }
+
+  /** The guides in one buffer, the colours and then the normals: the caller's to destroy */
+  private async guidesBoth(scene: Scene, camera: Camera, options: RenderOptions, samples: number): Promise<GPUBuffer> {
+    const work = await this.guidesWork(scene, camera, options, samples);
+    await work.more(1);
+    work.end();
+    return work.both;
+  }
+
+  /** The guides' buffer (guidesBoth) and what fills it, a share of the pixels at a call; `end` once no more is asked */
+  private async guidesWork(scene: Scene, camera: Camera, options: RenderOptions, samples: number): Promise<{ both: GPUBuffer; more(share: number): Promise<boolean>; end(): void }> {
     const { device, kernels } = this;
     const pixels = options.width * options.height;
     const uploaded = await this.upload(scene);
     const built = builtFor(uploaded.features, camera, options);
     // (the first surface has nothing of the light's kernel's nor of the cache of light's: one kernel with or without them)
-    const pipeline = await kernels.guides({ ...built, features: built.features & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS | FEATURE_AIMS), render: built.render & ~RENDER.cache });
-    const out = storageBuffer(device, 'the guides', pixels * 32);
+    const pipeline = await kernels.guides({ ...built, features: built.features & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS | FEATURE_AIMS), render: built.render & ~(RENDER.cache | RENDER.live | RENDER.twice) });
+    const both = storageBuffer(device, 'the guides', pixels * 32);
     // The layout's path buffer: the guides keep no paths, only its counters
     const paths = storageBuffer(device, 'the counters', PATH_HEADER_BYTES + PATH_BYTES);
-    const bindings = kernels.sceneBindings(uploaded, paths, out);
-    await kernels.inSlices(pipeline, [bindings], paramsBlock(uploaded, camera, { ...options, samples }), pixels, this.pace.slicePaths);
-    const both = new Float32Array(await readBuffer(device, out));
-    out.destroy();
-    paths.destroy();
-    return { albedo: both.slice(0, pixels * 4), normal: both.slice(pixels * 4, pixels * 8) };
+    const bindings = kernels.sceneBindings(uploaded, paths, both);
+    const block = paramsBlock(uploaded, camera, { ...options, samples });
+    let next = 0;
+    return {
+      both,
+      more: async (share) => {
+        const count = Math.min(pixels - next, Math.max(Math.ceil(pixels * share), 1));
+        await kernels.inSlices(pipeline, [bindings], block, count, this.pace.slicePaths, next);
+        next += count;
+        return next >= pixels;
+      },
+      end: () => paths.destroy()
+    };
   }
 
   /**
@@ -385,7 +472,7 @@ export class Renderer {
     const pixels = options.width * options.height;
     const uploaded = await this.upload(scene);
     const built = builtFor(uploaded.features, camera, options);
-    const pipeline = await kernels.surfaces({ ...built, features: built.features & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS), render: built.render & ~(RENDER.cache | RENDER.lens) });
+    const pipeline = await kernels.surfaces({ ...built, features: built.features & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS), render: built.render & ~(RENDER.cache | RENDER.live | RENDER.lens | RENDER.twice) });
     const out = storageBuffer(device, 'the surfaces', pixels * 16);
     const paths = storageBuffer(device, 'the counters', PATH_HEADER_BYTES + PATH_BYTES);
     await kernels.inSlices(pipeline, [kernels.sceneBindings(uploaded, paths, out), kernels.restBindings(uploaded)], paramsBlock(uploaded, camera, options), pixels, this.pace.slicePaths);
@@ -408,6 +495,63 @@ export class Renderer {
     const { light } = current;
     if (light && light.rounds > 0) await light.addTo(image, light.unit);
     return image;
+  }
+
+  /**
+   * The image so far, as read gives it, in a buffer on the device (r, g, b, 1 for each pixel): the renderer's own,
+   * written anew by the next call
+   */
+  light(width: number, height: number): GPUBuffer {
+    const { device, current } = this;
+    if (!current) throw new Error('Nothing has been rendered');
+    if (this.lit?.size !== width * height * 16) {
+      this.lit?.destroy();
+      this.lit = storageBuffer(device, 'the image so far', width * height * 16);
+    }
+    const into = this.lit;
+    this.mean ??= device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: MEAN }), entryPoint: 'mean' } });
+    const { light, pool } = current;
+    const size = device.createBuffer({ size: 16, usage: UNIFORM | COPY_DST });
+    const block = new ArrayBuffer(16);
+    put(new Uint32Array(block), 0, SIZE, { width, height });
+    new Float32Array(block)[SIZE.perUnit] = light && light.rounds > 0 ? light.unit : 0;
+    device.queue.writeBuffer(size, 0, block);
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(this.mean);
+    const buffers = [size, pool.accum, light?.sums ?? pool.accum, into];
+    pass.setBindGroup(0, device.createBindGroup({ layout: this.mean.getBindGroupLayout(0), entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } })) }));
+    pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8));
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+    size.destroy();
+    return into;
+  }
+
+  /**
+   * Shows a picture held on the device (r, g, b, 1 for each pixel, linear) on the canvas the renderer was made with,
+   * whatever the canvas's size: its light times `exposure`, tone mapped (Khronos PBR Neutral) where asked, as sRGB
+   */
+  show(picture: GPUBuffer, width: number, height: number, look: { exposure: number; neutral: boolean }): void {
+    const { device, canvas } = this;
+    if (!canvas) throw new Error('show needs a canvas');
+    if (!canvas.shown) {
+      const module = device.createShaderModule({ code: SHOWN });
+      canvas.shown = device.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'corner' }, fragment: { module, entryPoint: 'show', targets: [{ format: canvas.format }] } });
+    }
+    const block = new ArrayBuffer(16);
+    put(new Uint32Array(block), 0, LOOK, { width, height, neutral: look.neutral ? 1 : 0 });
+    new Float32Array(block)[LOOK.exposure] = look.exposure;
+    const uniform = device.createBuffer({ size: 16, usage: UNIFORM | COPY_DST });
+    device.queue.writeBuffer(uniform, 0, block);
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({ colorAttachments: [{ view: canvas.context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] });
+    pass.setPipeline(canvas.shown);
+    pass.setBindGroup(0, device.createBindGroup({ layout: canvas.shown.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uniform } }, { binding: 1, resource: { buffer: picture } }] }));
+    pass.draw(3);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+    uniform.destroy();
   }
 
   /** The render as it stands, to take up again with render(…, from) */

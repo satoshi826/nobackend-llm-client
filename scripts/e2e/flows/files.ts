@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import type { Page } from 'playwright';
 import { drawerOpen, sidebar } from './back.ts';
-import { addVenice, answer, ask, entryName, type Flow, found, openFilesTab, openSettings, pickFiles, pickModel, previewLayer, samplePdf, samplePng, send, settled, toolResult, until } from './helpers.ts';
+import { swipe } from './drawer.ts';
+import { addVenice, answer, ask, askNewFolder, entryName, type Flow, found, openFilesTab, openSettings, pickFiles, pickModel, previewLayer, samplePdf, samplePng, send, settled, toolResult, until } from './helpers.ts';
+import { calm } from './nav.ts';
 
 declare global {
   interface Window {
@@ -211,8 +213,7 @@ export const workingFolder: Flow = {
     await addVenice(page);
     await openFilesTab(page);
     const main = page.getByRole('main');
-    await page.getByRole('button', { name: 'Add here' }).click();
-    await page.getByRole('menuitem', { name: 'New folder' }).click();
+    await askNewFolder(page);
     // Sent from the field: the dialog's Save button may still be rising into place
     await page.getByLabel('Folder name').fill('travel-notes');
     await page.getByLabel('Folder name').press('Enter');
@@ -233,7 +234,8 @@ export const workingFolder: Flow = {
     await shot('header-no-folder');
     await none.click();
     const chooser = page.getByRole('dialog', { name: 'Choose a working folder' });
-    await chooser.getByRole('button', { name: /^travel-notes/ }).waitFor();
+    // Among the folders used last, and among those of the top
+    await chooser.getByRole('button', { name: 'travel-notes', exact: true }).last().waitFor();
     await a11y('folder chooser');
     await focus('folder chooser');
     await shot('folder-chooser');
@@ -242,7 +244,8 @@ export const workingFolder: Flow = {
     await chooser.waitFor({ state: 'detached' });
     await until('the focus to go back to the folder control', () => none.evaluate((e) => e === document.activeElement));
     await none.click();
-    await chooser.getByRole('button', { name: /^travel-notes/ }).click();
+    await chooser.getByRole('button', { name: 'travel-notes', exact: true }).last().click();
+    await chooser.getByRole('button', { name: 'Use "travel-notes"' }).click();
     await header.getByRole('button', { name: 'Working folder: travel-notes', exact: true }).waitFor();
     await shot('header-folder');
     // Renamed in the Files tab, the folder stays the chat's working folder
@@ -266,6 +269,7 @@ export const workingFolder: Flow = {
     await chooser.getByRole('button', { name: 'New folder', exact: true }).click();
     await chooser.getByRole('textbox', { name: 'Folder name' }).fill('trip-plan');
     await chooser.getByRole('textbox', { name: 'Folder name' }).press('Enter');
+    await chooser.getByRole('button', { name: 'Use "trip-plan"' }).click();
     await header.getByRole('button', { name: 'Working folder: trip-plan', exact: true }).waitFor();
     await send(page, '旅の計画');
     await settled(page);
@@ -287,7 +291,7 @@ export const workingFolder: Flow = {
     await page.getByRole('tab', { name: 'Chats' }).click();
     const deleted = header.getByRole('button', { name: 'Working folder deleted', exact: true });
     await deleted.click();
-    await chooser.getByRole('button', { name: /^travel-journal/ }).waitFor();
+    await chooser.getByRole('button', { name: 'travel-journal', exact: true }).last().waitFor();
     await page.keyboard.press('Escape');
     await chooser.waitFor({ state: 'detached' });
     await shot('header-deleted');
@@ -304,6 +308,89 @@ export const workingFolder: Flow = {
     await chats.getByRole('button', { name: 'こんにちは' }).click();
     await header.getByRole('button', { name: 'Working folder: travel-journal', exact: true }).waitFor();
     await main.getByText('こんにちは', { exact: true }).first().waitFor();
+  }
+};
+
+export const filesMove: Flow = {
+  name: 'files-move',
+  label:
+    'files picked in the Files tab are moved from the bar at the bottom, in a folder browser: into a folder opened there, and into one made there → a file dragged with the mouse moves onto a folder, and onto one inside another opened in the sidebar → on a phone, a long press picks a file, and the finger carries it onto a folder without lifting',
+  async run({ page, url, newContext, a11y, focus, shot }) {
+    const text = (name: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(name) });
+    const names = ['a.txt', 'b.txt', 'c.txt', 'd.txt'];
+    /** The Files tab with the files above beside a folder, "notes" */
+    const start = async (p: Page) => {
+      await p.goto(url);
+      await addVenice(p);
+      await p.evaluate(() => (location.hash = '#/files'));
+      await askNewFolder(p);
+      await p.getByLabel('Folder name').fill('notes');
+      await p.getByLabel('Folder name').press('Enter');
+      const main = p.getByRole('main');
+      await main.getByRole('button', { name: 'Add here' }).click();
+      await pickFiles(p, () => p.getByRole('menuitem', { name: 'Upload files' }).click(), names.map(text));
+      // Every file in, and at its place: a finger is put down where an entry is
+      await main.getByText('5 items', { exact: true }).waitFor();
+      await calm(p);
+    };
+    const entry = (p: Page, name: string) => p.getByRole('main').locator('[data-entry]').filter({ hasText: name });
+    const gone = (p: Page, name: string) => entry(p, name).waitFor({ state: 'detached' });
+    /** What a folder holds, by its address */
+    const holds = async (p: Page, folder: string, name: string) => {
+      await p.evaluate((f) => (location.hash = `#/files/${f}`), folder);
+      await entry(p, name).waitFor();
+      await p.evaluate(() => (location.hash = '#/files'));
+    };
+
+    await start(page);
+    const bar = page.getByRole('toolbar', { name: 'Actions for selected items' });
+    const browser = page.getByRole('dialog');
+    await entry(page, 'a.txt').getByRole('checkbox').check();
+    await bar.getByText('1 selected').waitFor();
+    await a11y('entries selected');
+    await shot('entries-selected');
+    await bar.getByRole('button', { name: 'Move', exact: true }).click();
+    // Where they are is no choice
+    if (await browser.getByRole('button', { name: 'Open the folder to move to' }).isEnabled()) throw new Error('A file can be moved to where it is');
+    await a11y('folder to move to');
+    await focus('folder to move to');
+    await browser.getByRole('button', { name: 'notes', exact: true }).click();
+    await browser.getByRole('button', { name: 'Move here' }).click();
+    await gone(page, 'a.txt');
+    await bar.waitFor({ state: 'detached' });
+    await holds(page, 'notes/', 'a.txt');
+
+    await entry(page, 'b.txt').getByRole('checkbox').check();
+    await bar.getByRole('button', { name: 'Move', exact: true }).click();
+    await browser.getByRole('button', { name: 'notes', exact: true }).click();
+    await browser.getByRole('button', { name: 'New folder', exact: true }).click();
+    await browser.getByLabel('Folder name').fill('deep');
+    await browser.getByLabel('Folder name').press('Enter');
+    await browser.getByRole('button', { name: 'Move here' }).click();
+    await gone(page, 'b.txt');
+    await holds(page, 'notes/deep/', 'b.txt');
+
+    await entry(page, 'c.txt').dragTo(entry(page, 'notes'));
+    await gone(page, 'c.txt');
+    await holds(page, 'notes/', 'c.txt');
+    const views = page.getByRole('navigation', { name: 'File views' });
+    await views.getByRole('button', { name: 'Folders in notes' }).click();
+    await entry(page, 'd.txt').dragTo(views.getByRole('button', { name: /^deep/ }));
+    await gone(page, 'd.txt');
+    await holds(page, 'notes/deep/', 'd.txt');
+
+    const phone = await (await newContext({ phone: true })).newPage();
+    await start(phone);
+    const middle = async (name: string) => {
+      const box = found(await entry(phone, name).boundingBox(), `${name}'s box`);
+      return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + Math.min(box.height / 2, 60)) };
+    };
+    const from = await middle('a.txt');
+    await swipe(phone, from, from, { ms: 700, steps: 1, lift: false });
+    await phone.getByRole('toolbar', { name: 'Actions for selected items' }).getByText('1 selected').waitFor();
+    await swipe(phone, from, await middle('notes'), { ms: 400, down: false });
+    await gone(phone, 'a.txt');
+    await holds(phone, 'notes/', 'a.txt');
   }
 };
 

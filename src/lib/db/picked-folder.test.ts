@@ -381,6 +381,14 @@ describe('the copy of the data in the folder', () => {
     await restoreCopy(asHandle(root), (await readCopy(asHandle(root)))!, 'files');
     expect(await db().tasks.toArray()).toEqual([task('paid')]);
   });
+
+  it("does not say of a page that it has a picture, which the copy leaves out: one is taken when it is next shown", async () => {
+    const root = new FakeDir('notes');
+    await db().nodes.put({ id: 'page', parent: null, name: 'a.html', kind: 'file', mime: 'text/html', bytes: 1, createdAt: 1, updatedAt: 1, current: { at: 5, by: 'model' }, attrs: { conversationId: 'c1', thumbOf: 5 } });
+    await writeCopy(asHandle(root), 'all');
+    await restoreCopy(asHandle(root), (await readCopy(asHandle(root)))!, 'files');
+    expect((await db().nodes.get('page'))?.attrs).toEqual({ conversationId: 'c1' });
+  });
 });
 
 describe('backing up to a folder, where the browser forgets its leave', () => {

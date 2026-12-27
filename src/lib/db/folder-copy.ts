@@ -267,9 +267,16 @@ export async function readCopy(root: FileSystemDirectoryHandle, onProgress?: (do
   return { info, rows, backup };
 }
 
+/** A file's row, no longer saying that a picture of its view was taken: the copy holds none, and one is taken when it is next shown */
+function unpictured(row: StoredRow): StoredRow {
+  if (!isRecord(row.attrs)) return row;
+  const { thumbOf: _, ...attrs } = row.attrs;
+  return { ...row, attrs };
+}
+
 /**
  * Puts a copy in place of what the database holds (but the models' list), its rows as they
- * are. Then the folder it came from is the files' place, or the backup folder (as of the copy's last backup), and
+ * are (but unpictured). Then the folder it came from is the files' place, or the backup folder (as of the copy's last backup), and
  * this database writes its copy from now on
  */
 export async function restoreCopy(root: FileSystemDirectoryHandle, copy: Copy, place: 'files' | 'backup') {
@@ -277,7 +284,7 @@ export async function restoreCopy(root: FileSystemDirectoryHandle, copy: Copy, p
   const tables = TABLES.map((name) => d.table(name));
   await d.transaction('rw', tables, async () => {
     for (const table of tables) await table.clear();
-    for (const [name, rows] of Object.entries(copy.rows)) await d.table(name).bulkPut(rows);
+    for (const [name, rows] of Object.entries(copy.rows)) await d.table(name).bulkPut(name === 'nodes' ? rows.map(unpictured) : rows);
     await d.settings.put(place === 'files' ? { key: FOLDER_SETTING, value: root } : { key: BACKUP_SETTING, value: { folder: root, at: copy.info.at } });
   });
   await writeCopy(root, 'all', true);

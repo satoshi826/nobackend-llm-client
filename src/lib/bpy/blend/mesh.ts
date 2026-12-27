@@ -47,11 +47,14 @@ export function writeMesh(w: BlendWriter, m: Mesh, id: Fields): Rec {
   put('.corner_edge', 'INT', 'CORNER', cornerEdges(me));
   if (marked('sharp_face', me.sharpFace)) put('sharp_face', 'BOOLEAN', 'FACE', me.sharpFace);
   if (marked('sharp_edge', me.sharpEdge)) put('sharp_edge', 'BOOLEAN', 'EDGE', me.sharpEdge);
+  if (marked('uv_seam', me.seam)) put('uv_seam', 'BOOLEAN', 'EDGE', me.seam);
   if (marked('crease_edge', me.crease)) put('crease_edge', 'FLOAT', 'EDGE', me.crease);
   if (marked('material_index', me.materialIndex)) put('material_index', 'INT', 'FACE', me.materialIndex);
   for (const [part, domain, n] of [['vert', 'POINT', me.vertCount], ['edge', 'EDGE', me.edges.length / 2], ['poly', 'FACE', me.faceCount]] as const) {
     const on = me.select?.[part === 'poly' ? 'face' : part];
     if (!on || on.some(Boolean)) put(`.select_${part}`, 'BOOLEAN', domain, Array.from({ length: n }, (_, i) => Number(on?.[i] ?? !on)));
+    const hide = me.hide?.[part === 'poly' ? 'face' : part];
+    if (hide?.includes(true)) put(`.hide_${part}`, 'BOOLEAN', domain, hide.map(Number));
   }
   for (const { name, uv } of me.uvLayers) put(name, 'FLOAT2', 'CORNER', uv);
   for (const { name, type, domain, v } of me.colors) put(name, type, domain, type === 'BYTE_COLOR' ? v.map((x, i) => Math.round((i % 4 === 3 ? x : toSrgb(x)) * 255)) : v);
@@ -132,6 +135,7 @@ export function readMesh(r: Rec, m: Mesh): string[] {
   const storage = r.inner('attribute_storage');
   for (const n of Object.values(count)) r.spend(n / NUMBERS_A_READ);
   const select = { vert: allOf(count.POINT, false), edge: allOf(count.EDGE, false), face: allOf(count.FACE, false) };
+  const hide = { vert: allOf(count.POINT, false), edge: allOf(count.EDGE, false), face: allOf(count.FACE, false) };
   let encoded: ArrayLike<number> | undefined;
   for (const a of storage.many('dna_attributes')) {
     const name = a.line('name');
@@ -153,11 +157,15 @@ export function readMesh(r: Rec, m: Mesh): string[] {
     else if (name === '.corner_vert') me.loopVert = v;
     else if (name === 'sharp_face') me.sharpFace = v;
     else if (name === 'sharp_edge') me.sharpEdge = v;
+    else if (name === 'uv_seam' && type === 'BOOLEAN' && domain === 'EDGE') me.seam = v;
     else if (name === 'crease_edge' && type === 'FLOAT' && domain === 'EDGE') me.crease = v;
     else if (name === 'material_index') me.materialIndex = v;
     else if (name === '.select_vert') select.vert = Array.from(v, Boolean);
     else if (name === '.select_edge') select.edge = Array.from(v, Boolean);
     else if (name === '.select_poly') select.face = Array.from(v, Boolean);
+    else if (name === '.hide_vert') hide.vert = Array.from(v, Boolean);
+    else if (name === '.hide_edge') hide.edge = Array.from(v, Boolean);
+    else if (name === '.hide_poly') hide.face = Array.from(v, Boolean);
     else if (name === 'custom_normal' && domain === 'CORNER') {
       if (type === 'FLOAT_VECTOR') me.customNormals = Array.from(v);
       else encoded = v;
@@ -176,8 +184,10 @@ export function readMesh(r: Rec, m: Mesh): string[] {
   me.columns.sharpFace.fit(count.FACE);
   me.columns.materialIndex.fit(count.FACE);
   me.columns.sharpEdge.fit(count.EDGE);
+  me.columns.seam.fit(count.EDGE);
   me.columns.crease.fit(count.EDGE);
   if (![select.vert, select.edge, select.face].every((x) => x.every(Boolean))) me.select = select;
+  if ([hide.vert, hide.edge, hide.face].some((x) => x.includes(true))) me.hide = hide;
   if (encoded) me.customNormals = fromShares(me, encoded).flat();
   if (me.customNormals.length) me.customCo = [...me.co];
   const onePer = (all: Rec[]): Rec[] => {

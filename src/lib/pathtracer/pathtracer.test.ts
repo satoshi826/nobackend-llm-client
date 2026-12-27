@@ -11,6 +11,7 @@ import { ATTRIBUTE_WORDS, EMITTER, LIGHT_WORDS, MATERIAL, MATERIAL_WORDS, PUNCTU
 import { chooseLight, halfMean, judgedAt, judgedLight, judgedRows, LIGHT_CHOSEN_AT, LIGHT_HALF } from './gpu/light.ts';
 import { EYE_GROUP, layoutEntries, LIGHT_GROUP, SCENE_GROUP } from './gpu/wgsl/bindings.ts';
 import { aimShares } from './gpu/aims.ts';
+import { Renderer } from './gpu/renderer.ts';
 import { ballsAround, CAUSTIC_BALLS, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, placeScene, prepareScene, skyParts, readTables, sceneParts, SKY_LAMP_PEAK } from './prepare.ts';
 import { makeReady } from './preparing.ts';
 import { punctualAt, spotShare } from './punctual.ts';
@@ -825,6 +826,24 @@ describe('taking a scene from three.js', () => {
     expect(camera).toEqual({ position: [1, 2, 3], target: [2, 2, 3], up: [0, 1, 0], fovY: 40 });
     // bokehSize: the lens' diameter in mm, as metres
     expect(extractCamera({ fov: 40, matrixWorld, bokehSize: 20, focusDistance: 3 })).toMatchObject({ lensRadius: 0.01, focusDistance: 3 });
+  });
+
+  it('reads a camera that is zoomed with the narrower view three.js shows, and refuses one without a field of view', () => {
+    const zoomed = new PerspectiveCamera(90, 1, 0.1, 10);
+    zoomed.zoom = 2;
+    // (three.js halves the picture's height at the same distance: tan(45°) / 2)
+    expect(Math.tan((extractCamera(zoomed).fovY * Math.PI) / 360)).toBeCloseTo(0.5, 12);
+    expect(extractCamera(new PerspectiveCamera(90, 1, 0.1, 10)).fovY).toBe(90);
+    // An OrthographicCamera, as a page without types hands it over
+    const orthographic = { fov: 0, matrixWorld: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }, zoom: 1 };
+    Reflect.deleteProperty(orthographic, 'fov');
+    expect(() => extractCamera(orthographic)).toThrow('only a perspective camera');
+  });
+
+  it('says that WebGPU is not there where the browser has none, as where it gives no adapter', async () => {
+    // (node's navigator has no gpu, as a browser without WebGPU or a page not served securely)
+    expect('gpu' in navigator).toBe(false);
+    await expect(Renderer.create()).rejects.toThrow('WebGPU is not available here');
   });
 });
 

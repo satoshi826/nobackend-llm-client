@@ -4,6 +4,7 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { VAULT_PROTOCOL } from '../src/lib/vault/protocol';
 import { fakeStorage } from '../src/test-fakes';
 
 const KEY = 'tvly-SECRET';
@@ -144,4 +145,15 @@ it('says so as it opens when the keys cannot be read, with the form there', asyn
   await refusedIn('Check and save');
   expect(document.querySelectorAll('.err')).toHaveLength(1);
   expect(field().value).toBe(KEY);
+});
+
+it('tells the app that the keys cannot be read, instead of leaving it without an answer', async () => {
+  refuse('get', 'getAll');
+  await open('view=transport&start=1');
+  const { port1, port2 } = new MessageChannel();
+  const answer = new Promise((resolve) => (port1.onmessage = (e) => resolve(e.data)));
+  const e = new MessageEvent('message', { data: { type: 'connect', protocol: VAULT_PROTOCOL }, origin: location.origin, ports: [port2] });
+  dispatchEvent(e);
+  expect(await answer).toEqual({ type: 'unreadable' });
+  port1.close();
 });

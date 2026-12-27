@@ -91,9 +91,10 @@ export function solidify(me: MeshData, s: Settings, ctx: EvalContext, _o: Obj, {
   const doubled = Array.from({ length: edges }, (_, e) => e).filter((e) => !rimOnly || uses.get(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)))?.count === 1);
   out.edges = [...me.edges, ...doubled.flatMap((e) => [copy(at(me.edges, e * 2)), copy(at(me.edges, e * 2 + 1))])];
   out.sharpEdge = [...me.sharpEdge, ...doubled.map((e) => at(me.sharpEdge, e))];
+  out.seam = [...me.seam, ...doubled.map((e) => at(me.seam, e))];
   out.crease = [...me.crease, ...doubled.map((e) => at(me.crease, e))];
   if (rim) {
-    for (let v = 0; v < n; v++) if (rimVerts.has(v)) out.addEdge(v, copy(v), false, s.num('edge_crease_rim'));
+    for (let v = 0; v < n; v++) if (rimVerts.has(v)) out.addEdge(v, copy(v), { sharp: 0, seam: 0, crease: s.num('edge_crease_rim') });
     const outer = s.num('edge_crease_outer');
     const inner = s.num('edge_crease_inner');
     if (outer || inner) doubled.forEach((e, i) => {

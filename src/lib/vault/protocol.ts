@@ -35,6 +35,8 @@ export interface KeysPlace {
 /** Vault → app (via MessagePort) */
 export type FromVault =
   | { type: 'status'; providers: Record<string, KeyStatus>; restored?: KeysRestored; place?: KeysPlace }
+  /** Instead of the status: the browser's storage refuses to be read */
+  | { type: 'unreadable' }
   | { type: 'ack'; id: string }
   | { type: 'head'; id: string; status: number; statusText: string; headers: [string, string][] }
   | { type: 'chunk'; id: string; chunk: Uint8Array }
@@ -94,6 +96,7 @@ export function parseFromVault(raw: unknown): FromVault | undefined {
   if (!isRecord(raw)) return undefined;
   const { type, id } = raw;
   if (type === 'mismatch') return typeof raw.protocol === 'string' ? { type, protocol: raw.protocol } : undefined;
+  if (type === 'unreadable') return { type };
   if (type === 'status') {
     if (!isRecord(raw.providers)) return undefined;
     const providers: Record<string, KeyStatus> = {};

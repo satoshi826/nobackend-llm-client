@@ -1,13 +1,22 @@
 // bpy.ops.uv
-import type { BMesh } from '../bmesh';
-import { at, type Vec3 } from '../math';
+import type { BMesh, BMFace } from '../bmesh';
+import type { Session } from '../api';
+import { at, f32, length, sub, transformDir, type Vec3 } from '../math';
 import type { MeshData } from '../mesh';
-import { Image, type Material, type Mesh } from '../scene';
+import { Image, unsupported, type Material, type Mesh, type Obj } from '../scene';
 import { smartProject } from '../uv-smart';
+import { unwrap } from '../uv-unwrap';
+import type { OpArgs } from './args';
 import { editedMeshes, FINISHED, type OpFn } from './operator';
+
+/** The first UV map a mesh gets is its active one */
+function readyForUvs(me: Mesh, bm: BMesh): void {
+  if (!bm.uvLayers.length) me.data.activeUv = me.data.renderUv = 0;
+}
 
 /** What works on the UVs of a whole mesh, on one that is edited */
 function onMesh(me: Mesh, bm: BMesh, run: (m: MeshData) => void): void {
+  readyForUvs(me, bm);
   const m = Object.assign(bm.toMesh(), { activeUv: me.data.activeUv });
   run(m);
   bm.uvLayers = m.uvLayers.map((l) => l.name);
@@ -31,37 +40,111 @@ const facing = (n: Vec3): number => {
   return z >= x && z >= y ? 2 : y >= x ? 1 : 0;
 };
 
+/** The layouts are our own, and have none of these */
+const ignored = (s: Session, op: string, names: (string | false)[]): void => {
+  const given = names.filter(Boolean);
+  if (given.length) s.messages.push(`Warning: ${op.replace('bpy.ops.', '')} ignored ${given.join(', ')}: it lays the islands out in its own way.`);
+};
+
+interface Box {
+  /** The least and greatest along each axis */
+  box: [number, number][];
+  middle: Vec3;
+}
+
+/** Lays the selected faces out by where they are: `place` gives the UVs of each, in the square from 0 to 1 */
+function project(s: Session, a: OpArgs, place: (faces: BMFace[], box: Box, o: Obj, first: boolean) => number[][]): string[] {
+  const correct = a.bool('correct_aspect', true);
+  const clip = a.bool('clip_to_bounds', false);
+  const fit = a.bool('scale_to_bounds', false);
+  editedMeshes(s, a.op).forEach(({ o, me, bm }, i) => {
+    const faces = bm.faces.all.filter((f) => f.select);
+    if (!faces.length) return;
+    readyForUvs(me, bm);
+    const layer = bm.uvLayers[me.data.activeUv] ?? bm.uvLayers[0] ?? 'UVMap';
+    if (!bm.uvLayers.length) bm.uvLayers.push(layer);
+    const cos = faces.flatMap((f) => f.verts.map((v) => v.co));
+    const [x, y, z] = [range(cos.map((c) => c[0])), range(cos.map((c) => c[1])), range(cos.map((c) => c[2]))];
+    const middle: Vec3 = [(x[0] + x[1]) / 2, (y[0] + y[1]) / 2, (z[0] + z[1]) / 2];
+    const uvs = place(faces, { box: [x, y, z], middle }, o, !i).map((uv, n) => {
+      const wide = correct ? aspect(o.slotMaterialAt(faces[n]?.materialIndex ?? 0)) : 1;
+      return uv.map((c, k) => (c - 0.5) * Math.min(1, k % 2 ? wide : 1 / wide) + 0.5);
+    });
+    const bounds = [0, 1].map((k) => range(uvs.flat().filter((_, n) => n % 2 === k)));
+    const kept = (c: number, n: number): number => {
+      const [l, h] = bounds[n % 2] ?? [0, 1];
+      if (fit) return (c - l) / (h - l || 1);
+      return clip ? Math.min(1, Math.max(0, c)) : c;
+    };
+    faces.forEach((f, n) => f.uv.set(layer, (uvs[n] ?? []).map(kept)));
+  });
+  return FINISHED;
+}
+
+/** Projects from the axis of a sphere or cylinder: across by the turn about it, up as `height` says of a place seen from the middle */
+function around(s: Session, a: OpArgs, height: (p: Vec3) => number): string[] {
+  const direction = a.enum('direction', ['VIEW_ON_EQUATOR', 'VIEW_ON_POLES', 'ALIGN_TO_OBJECT'], 'VIEW_ON_EQUATOR');
+  const zy = a.enum('align', ['POLAR_ZX', 'POLAR_ZY'], 'POLAR_ZX') === 'POLAR_ZY';
+  const fan = a.enum('pole', ['PINCH', 'FAN'], 'PINCH') === 'FAN';
+  if (a.bool('seam', false)) throw unsupported(`${a.op}(seam=True)`, 'Leave it out: without it, too, a face that crosses the back is kept whole.');
+  const start = (direction === 'ALIGN_TO_OBJECT' ? 0.25 : 0.5) + (zy && direction !== 'VIEW_ON_EQUATOR' ? 0.25 : 0);
+  return project(s, a, (faces, { middle }, o) => {
+    // Without a window the view looks down the world's z
+    const seen = (co: Vec3): Vec3 => {
+      const p = sub(co, middle);
+      if (direction === 'ALIGN_TO_OBJECT') return p;
+      const [x, y, z] = transformDir(o.matrixWorld, p);
+      return direction === 'VIEW_ON_POLES' ? [x, y, z] : zy ? [z, y, -x] : [z, x, y];
+    };
+    return faces.map((f) => {
+      const ps = f.verts.map((v) => seen(v.co));
+      const poles = ps.map((p) => Math.hypot(p[0], p[1]) <= 4e-6 * length(p));
+      const turns = ps.map(([x, y], i) => {
+        const u = f32(start + f32(Math.atan2(y, x) / 2 / Math.PI));
+        return poles[i] ? 0.5 : f32(u - Math.floor(u));
+      });
+      const us = joined(turns);
+      // Fanned, a corner on the axis is between those beside it
+      if (fan) {
+        const n = us.length;
+        poles.forEach((pole, i) => {
+          const beside = pole ? [(i + n - 1) % n, (i + 1) % n].filter((j) => !poles[j]).map((j) => at(us, j)) : [];
+          if (beside.length) us[i] = beside.reduce((sum, u) => sum + u) / beside.length;
+        });
+      }
+      return ps.flatMap((p, i) => [at(us, i), height(p)]);
+    });
+  });
+}
+
+/**
+ * The turns of a face's corners, from 0 to 1, where it crosses the end of the turn: those more than half a turn before
+ * the greatest go on past 1, where that leaves them nearer to the rest
+ */
+function joined(turns: number[]): number[] {
+  const last = Math.max(...turns);
+  const first = Math.min(...turns.filter((u) => last - u <= 0.5));
+  return turns.map((u) => (u < (last + first) / 2 - 0.5 ? u + 1 : u));
+}
+
 export const UV_OPS: Record<string, OpFn> = {
   'uv.cube_project': (s, a) => {
     const given = a.num('cube_size', 1, 0);
-    const correct = a.bool('correct_aspect', true);
-    const clip = a.bool('clip_to_bounds', false);
-    const fit = a.bool('scale_to_bounds', false);
-    editedMeshes(s, a.op).forEach(({ o, me, bm }, i) => {
-      const faces = bm.faces.all.filter((f) => f.select);
-      if (!faces.length) return;
-      const layer = bm.uvLayers[me.data.activeUv] ?? bm.uvLayers[0] ?? 'UVMap';
-      if (!bm.uvLayers.length) bm.uvLayers.push(layer);
-      const cos = faces.flatMap((f) => f.verts.map((v) => v.co));
-      const box = [0, 1, 2].map((x) => range(cos.map((c) => at(c, x))));
+    return project(s, a, (faces, { box, middle }, _, first) => {
       // Left out, it is the size of what is projected: only of the first mesh, as in Blender
-      const size = (a.kw.cube_size === undefined && !i ? Math.max(...box.map(([l, h]) => h - l)) : given) || 1;
-      const middle = box.map(([l, h]) => (l + h) / 2);
-      const uvs = faces.map((f) => {
+      const size = (a.kw.cube_size === undefined && first ? Math.max(...box.map(([l, h]) => h - l)) : given) || 1;
+      const place = (co: Vec3, x: number): number => (at(co, x) - at(middle, x)) / size + 0.5;
+      return faces.map((f) => {
         const axis = facing(f.normal);
-        const wide = correct ? aspect(o.slotMaterialAt(f.materialIndex)) : 1;
-        const place = (co: Vec3, x: number, by: number): number => ((at(co, x) - at(middle, x)) / size) * by + 0.5;
-        return f.verts.flatMap(({ co }) => [place(co, axis === 0 ? 1 : 0, Math.min(1, 1 / wide)), place(co, axis === 2 ? 1 : 2, Math.min(1, wide))]);
+        return f.verts.flatMap(({ co }) => [place(co, axis === 0 ? 1 : 0), place(co, axis === 2 ? 1 : 2)]);
       });
-      const bounds = [0, 1].map((k) => range(uvs.flat().filter((_, n) => n % 2 === k)));
-      const kept = (c: number, n: number): number => {
-        const [l, h] = bounds[n % 2] ?? [0, 1];
-        if (fit) return (c - l) / (h - l || 1);
-        return clip ? Math.min(1, Math.max(0, c)) : c;
-      };
-      faces.forEach((f, n) => f.uv.set(layer, (uvs[n] ?? []).map(kept)));
     });
-    return FINISHED;
+  },
+  'uv.sphere_project': (s, a) => around(s, a, ([x, y, z]) => 1 - Math.acos(Math.max(-1, Math.min(1, z / (Math.hypot(x, y, z) || 1)))) / Math.PI),
+  'uv.cylinder_project': (s, a) => {
+    // As in Blender, along the object's own axis no radius has an effect
+    const radius = a.num('radius', 1, 0) && a.kw.direction !== 'ALIGN_TO_OBJECT' ? a.num('radius', 1, 0) : 1;
+    return around(s, a, ([, , z]) => (z / radius + 1) / 2);
   },
   'uv.smart_project': (s, a) => {
     const all = editedMeshes(s, a.op);
@@ -72,11 +155,30 @@ export const UV_OPS: Record<string, OpFn> = {
       a.num('area_weight', 0, 0, 1) > 0 && 'area_weight',
       !a.bool('correct_aspect', true) && 'correct_aspect',
       a.bool('scale_to_bounds', false) && 'scale_to_bounds'
-    ].filter(Boolean);
-    // Not Blender's: the layout is our own, and has none of these
-    if (other.length) s.messages.push(`Warning: uv.smart_project ignored ${other.join(', ')}: it lays the islands out in its own way.`);
+    ];
+    ignored(s, a.op, other);
     const margin = a.num('island_margin', 0, 0, 1);
     for (const { me, bm } of all) onMesh(me, bm, (m) => smartProject(m, { angleLimit, margin }));
+    return FINISHED;
+  },
+  'uv.unwrap': (s, a) => {
+    const all = editedMeshes(s, a.op);
+    const kind = a.enum('margin_method', ['SCALED', 'ADD', 'FRACTION'], 'SCALED');
+    const other = [
+      a.enum('method', ['ANGLE_BASED', 'CONFORMAL', 'MINIMUM_STRETCH'], 'ANGLE_BASED') === 'MINIMUM_STRETCH' && "method='MINIMUM_STRETCH'",
+      kind === 'ADD' && "margin_method='ADD'",
+      !a.bool('correct_aspect', true) && 'correct_aspect',
+      a.bool('use_subsurf_data', false) && 'use_subsurf_data',
+      a.bool('use_original_bounds', false) && 'use_original_bounds',
+      a.bool('no_flip', false) && 'no_flip',
+      a.bool('use_weights', false) && 'use_weights'
+    ];
+    ignored(s, a.op, other);
+    // Scaled, a margin comes out about a fifth as wide in Blender
+    const margin = a.num('margin', 0.001, 0, 1) * (kind === 'FRACTION' ? 1 : 0.2);
+    let cut = 0;
+    for (const { me, bm } of all) onMesh(me, bm, (m) => (cut += unwrap(m, margin)));
+    if (cut) s.messages.push(`Warning: uv.unwrap cut ${cut} ${cut === 1 ? 'piece that does' : 'pieces that do'} not lie flat into patches. Mark seams (bpy.ops.mesh.mark_seam) to say where to cut.`);
     return FINISHED;
   }
 };

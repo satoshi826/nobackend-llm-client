@@ -268,6 +268,34 @@ except NotImplementedError as e: result.append('three faces or more' in str(e))`
     expect(r).toEqual([[[0, 0, 0], [0.75, 0, 0], [1, 0.25, 0], [1, 1, 0]], 3, true]);
   });
 
+  test('what is set on mesh data in edit mode is told once as lost, and what a script reads or sets elsewhere is not', () => {
+    const r = run(`import bpy, bmesh, io, contextlib
+said = io.StringIO()
+mode = lambda m: bpy.ops.object.mode_set(mode=m)
+bpy.ops.wm.read_factory_settings()
+with contextlib.redirect_stdout(said):
+    me = bpy.context.object.data
+    mode('EDIT')
+    bpy.ops.mesh.select_all(action='DESELECT')
+    bm = bmesh.from_edit_mesh(me)
+    for v in bm.verts: v.co.z += 1
+    bm.verts.ensure_lookup_table()
+    bm.verts[0].select = True
+    where = [v.co.x for v in me.vertices]
+    mode('OBJECT')
+    me.vertices[1].select = True
+    me.vertices[1].co.x = 5
+    quiet = said.getvalue()
+    for _ in range(2):
+        mode('EDIT')
+        for p in me.polygons: p.select = False
+        me.vertices[0].co.x = 9
+        me.polygons[0].select = True
+        mode('OBJECT')
+result = [quiet, me.vertices[0].co.x, said.getvalue().splitlines()]`);
+    expect(r).toEqual(['', 1, ['Warning: co and select set on the mesh data of "Cube" in edit mode are lost, as in Blender: edit mode works on a copy. Set them through bmesh.from_edit_mesh(mesh), or in object mode.']]);
+  });
+
   test('the active face is one from the mesh to edit mode and back', () => {
     const r = run(`import bpy, bmesh
 bpy.ops.mesh.primitive_cube_add()
@@ -412,6 +440,26 @@ result = [beveled(0, False, 1), beveled(0.5, False, 1), beveled(0.5, True, 1), b
       [[[46.21, 1.36], [46.36, 1.48], [46.22, 1.41]], [[2.8, -0.38], [2.7, -0.3], [2.8, 1.18], [2.6, 1.3]]],
       [[[46.35, 1.43], [46.45, 1.5], [46.33, 1.44]], [[2.9, -0.44], [2.83, -0.42], [2.9, -0.34], [2.8, -0.31]]],
     ]);
+  });
+
+  test('a bevel on a sheet leaves its border edges and cuts the ends open, and its UVs stay in place at the end of an edge inside', () => {
+    const r = run(`
+import bpy, bmesh
+def beveled(ends, **settings):
+    bm = bmesh.new()
+    vs = [bm.verts.new((x, y, 0)) for y in range(4) for x in range(4)]
+    uv = bm.loops.layers.uv.new("UVMap")
+    for i in (0, 1, 2, 4, 5, 6, 8, 9, 10):
+        for l in bm.faces.new((vs[i], vs[i + 1], vs[i + 5], vs[i + 4])).loops: l[uv].uv = l.vert.co.xy
+    bm.verts.index_update()
+    edges = [e for e in bm.edges if ends is None or {v.index for v in e.verts} in ends]
+    bmesh.ops.bevel(bm, geom=edges, offset=0.25, affect="EDGES", profile=0.5, **settings)
+    return [len(bm.verts), len(bm.faces), max((l[uv].uv - l.vert.co.xy).length for f in bm.faces for l in f.loops) < 1e-5]
+def refused(**settings):
+    try: beveled([{5, 9}, {5, 6}], **settings)
+    except Exception as e: return str(e)[:60]
+result = [beveled(None, segments=1), beveled([{0, 1}], segments=2), beveled([{5, 9}], segments=2), beveled([{1, 5}, {5, 9}, {9, 13}], segments=2), refused(offset_type="DEPTH")]`);
+    expect(r).toEqual([[36, 25, true], [16, 9, true], [22, 15, true], [24, 15, true], expect.stringContaining('DEPTH')]);
   });
 
   test('the strips of a beveled rim share their points, also where an edge meets the rim, and its sharp edges stay sharp', () => {
@@ -3030,6 +3078,123 @@ result = '; '.join(map(str, [export('a.glb'), export('a.glb'), export('b.glb')])
     expect(refused).toMatch(/^True; True; Error: Cannot write "\/tmp\/b\.glb": b\.glb 0 MB, with 0 MB written before; the files one command line writes may hold 0 MB together\. Nothing was written\. Make the scene lighter: .*False$/);
   });
 
+
+  test('a path of edges becomes a curve and a pipe, and a closed mesh stays a mesh', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+me = bpy.data.meshes.new("Path")
+me.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0)], [(0, 1), (1, 2)], [])
+ob = bpy.data.objects.new("Pipe", me)
+bpy.context.scene.collection.objects.link(ob)
+bpy.context.view_layer.objects.active = ob
+ob.select_set(True)
+bpy.ops.object.convert(target="CURVE")
+spline = ob.data.splines[0]
+result = [ob.type, ob.data.name, spline.type, spline.use_cyclic_u, [tuple(p.co)[:3] for p in spline.points]]
+ob.data.bevel_depth = 0.1
+bpy.ops.object.convert(target="MESH")
+result += [ob.type, len(ob.data.polygons) > 0]
+bpy.ops.mesh.primitive_cube_add()
+bpy.ops.object.convert(target="CURVE")
+result.append(bpy.context.object.type)`);
+    expect(r).toEqual(['CURVE', 'Pipe', 'POLY', false, [[0, 0, 0], [1, 0, 0], [1, 1, 0]], 'MESH', true, 'MESH']);
+  });
+
+  test('dissolve_degenerate joins the ends of short edges, and a corner with the edge it lies on', () => {
+    const r = run(`import bpy, bmesh
+def left(verts, faces):
+    bm = bmesh.new()
+    vs = [bm.verts.new(v) for v in verts]
+    for f in faces:
+        bm.faces.new([vs[i] for i in f])
+    bmesh.ops.dissolve_degenerate(bm, dist=0.05, edges=bm.edges)
+    bm.verts.index_update()
+    return [[[round(c, 3) for c in v.co] for v in bm.verts], [[v.index for v in f.verts] for f in bm.faces]]
+result = [left([(0, 0, 0), (1, 0, 0), (1, 0.01, 0), (0, 1, 0)], [(0, 1, 2, 3)]),
+    left([(0, 0, 0), (2, 0, 0), (1, 0.01, 0), (1, 1, 0)], [(0, 1, 2), (1, 3, 2)])]`);
+    expect(r).toEqual([
+      [[[0, 0, 0], [1, 0.005, 0], [0, 1, 0]], [[0, 1, 2]]],
+      [[[0, 0, 0], [2, 0, 0], [1, 0.005, 0], [1, 1, 0]], [[1, 3, 2]]]
+    ]);
+  });
+
+  test('seams stay with the mesh, and unwrap rolls the pieces between them out flat, each at its true size', () => {
+    const r = run(`import bpy, contextlib, io
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cylinder_add(vertices=16)
+me = bpy.context.object.data
+def cut(back):
+    for e in me.edges:
+        a, b = (me.vertices[v].co for v in e.vertices)
+        e.use_seam = a.z == b.z or (back and a.y > 0.999 and b.y > 0.999)
+def unwrap():
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.unwrap(margin=0.01)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    uv = [d.uv for d in me.uv_layers.active.data]
+    def sides(p):
+        ls = list(p.loop_indices)
+        return [(uv[a] - uv[b]).length / (me.vertices[me.loops[a].vertex_index].co - me.vertices[me.loops[b].vertex_index].co).length for a, b in zip(ls, ls[1:] + ls[:1])]
+    scales = [x for p in me.polygons for x in sides(p)]
+    return [sum(e.use_seam for e in me.edges), round(max(scales) / min(scales), 3), min(min(c) for c in uv) >= 0, max(max(c) for c in uv) <= 1]
+cut(True)
+result = [unwrap()]
+cut(False)
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    result.append(unwrap()[:1])
+result.append(said.getvalue())`);
+    expect(r).toEqual([[33, 1, true, true], [32], expect.stringMatching(/^Warning: uv\.unwrap cut 1 piece that does not lie flat into patches\./)]);
+  });
+
+  test('seams go through modifiers, geometry nodes and the main file as the edges do', () => {
+    const r = run(`import bpy
+bpy.ops.mesh.primitive_grid_add(x_subdivisions=2, y_subdivisions=2, size=2)
+ob = bpy.context.object
+for e in ob.data.edges:
+    e.use_seam = all(abs(ob.data.vertices[v].co.x) < 1e-4 for v in e.vertices)
+group = bpy.data.node_groups.new("Same", "GeometryNodeTree")
+group.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+group.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+group.links.new(group.nodes.new("NodeGroupInput").outputs[0], group.nodes.new("NodeGroupOutput").inputs[0])
+seams = lambda: sum(e.use_seam for e in bpy.context.object.data.edges)
+result = [seams()]
+for t, kw in (("NODES", {"node_group": group}), ("SUBSURF", {"levels": 1}), ("ARRAY", {"count": 3})):
+    m = ob.modifiers.new(t, t)
+    for k, v in kw.items():
+        setattr(m, k, v)
+    bpy.ops.object.modifier_apply(modifier=t)
+    result.append(seams())
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/seams.blend")
+bpy.ops.wm.open_mainfile(filepath="/tmp/seams.blend")
+result.append(seams())
+result.append("uv_seam" in bpy.context.object.data.attributes)
+bpy.context.object.data.attributes.remove(bpy.context.object.data.attributes["uv_seam"])
+result.append(seams())`);
+    expect(r).toEqual([2, 2, 4, 12, 12, true, 0]);
+  });
+
+  test('what is hidden in edit mode is not selected or edited, and stays hidden until it is revealed', () => {
+    const r = run(`import bpy
+bpy.ops.mesh.primitive_grid_add(x_subdivisions=2, y_subdivisions=1, size=2)
+me = bpy.context.object.data
+me.polygons.foreach_set("select", [True, False])
+me.edges.foreach_set("select", [False] * 7)
+me.vertices.foreach_set("select", [False] * 6)
+hidden = lambda: [[x.index for x in s if x.hide] for s in (me.vertices, me.edges, me.polygons)]
+bpy.ops.object.mode_set(mode="EDIT")
+bpy.ops.mesh.hide()
+bpy.ops.mesh.select_all(action="SELECT")
+bpy.ops.transform.translate(value=(0, 0, 1))
+bpy.ops.object.mode_set(mode="OBJECT")
+result = [hidden(), [v.co.z for v in me.vertices]]
+bpy.ops.object.mode_set(mode="EDIT")
+bpy.ops.mesh.reveal(select=False)
+bpy.ops.object.mode_set(mode="OBJECT")
+result.append([hidden(), sum(p.select for p in me.polygons)])`);
+    expect(r).toEqual([[[0, 1, 3, 4], [0, 1, 2, 3, 4, 6], [0, 1]], [0, 0, 1, 0, 0, 1], [[[], [], []], 0]]);
+  });
 
   test('what objects show beside themselves is in the main file, and no object of its own when it opens again', () => {
     const r = run(`import bpy

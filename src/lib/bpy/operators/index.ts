@@ -49,7 +49,7 @@ function opHint(op: string): string {
   if (op.startsWith('pose.')) return 'Set the pose on the bones: rig.pose.bones[name].rotation_euler, location and scale.';
   if (op.startsWith('armature.')) return 'Make and change the bones in edit mode: bones = rig.data.edit_bones; b = bones.new(name); b.head, b.tail, b.parent.';
   if (op.startsWith('object.vertex_group_')) return "Fill the groups yourself: g = obj.vertex_groups.new(name='…'); g.add([v.index for v in obj.data.vertices if …], 1.0, 'REPLACE').";
-  if (op.startsWith('uv.')) return "Use bpy.ops.uv.smart_project in edit mode, keep the primitive's own UVs, or set them per corner through bmesh (bm.loops.layers.uv).";
+  if (op.startsWith('uv.')) return "Use bpy.ops.uv.unwrap or uv.smart_project in edit mode, keep the primitive's own UVs, or set them per corner through bmesh (bm.loops.layers.uv).";
   if (op.startsWith('transform.')) return 'Set obj.location, obj.rotation_euler and obj.scale instead, or move vertices with bmesh.ops.translate.';
   if (op === 'object.quadriflow_remesh') return 'Use bpy.ops.object.voxel_remesh() with obj.data.remesh_voxel_size.';
   return 'Use bpy.data and bmesh to do the same.';

@@ -1,7 +1,7 @@
 import { BoxGeometry, Mesh, MeshStandardMaterial, PointLight, Scene as ThreeScene } from 'three';
 import { describe, expect, it } from 'vitest';
 import { extractScene } from './extract.ts';
-import { CARRIED_MOST, CHANGING_MOST, finished, FRAME_MS, liveWith, STARTING, STILL_AT } from './live.ts';
+import { CARRIED_MOST, CHANGING_MOST, finished, FRAME_MS, inTurn, liveWith, STARTING, STILL_AT } from './live.ts';
 import type { Camera, RenderOptions, Scene } from './scene.ts';
 import { cornell } from './test-scenes.ts';
 
@@ -188,5 +188,47 @@ describe('a live picture', () => {
     // (one small frame; 33 frames for a picture after each of the first 16 renders and the shot's first surfaces;
     // 24 for 8 pictures, one every two renders, three frames each; then one every four renders, five frames each)
     expect(shown.length).toBe(1 + 16 + 8 + Math.floor((120 - 1 - 33 - 24) / 5));
+  });
+
+  it('draws frames asked for while one draws one at a time, and of those that wait only the newest, for all of them', async () => {
+    const drawing: string[] = [];
+    const ends: (() => void)[] = [];
+    const frame = inTurn(async (view: string) => {
+      drawing.push(view);
+      await new Promise<void>((end) => ends.push(end));
+      return `${view} drawn`;
+    });
+    const first = frame('a');
+    await Promise.resolve();
+    const [second, third] = [frame('b'), frame('c')];
+    await Promise.resolve();
+    // (the first draws alone; the two asked for meanwhile wait)
+    expect(drawing).toEqual(['a']);
+    ends[0]?.();
+    expect(await first).toBe('a drawn');
+    await Promise.resolve();
+    expect(drawing).toEqual(['a', 'c']);
+    const fourth = frame('d');
+    ends[1]?.();
+    expect(await Promise.all([second, third])).toEqual(['c drawn', 'c drawn']);
+    await Promise.resolve();
+    ends[2]?.();
+    expect(await fourth).toBe('d drawn');
+    // One that fails fails for those who asked for it, and the next is drawn all the same
+    const failing = inTurn(async (fails: boolean) => {
+      if (fails) throw new Error('lost');
+      return 'drawn';
+    });
+    const [lost, after] = [failing(true), (await Promise.resolve(), failing(false))];
+    await expect(lost).rejects.toThrow('lost');
+    expect(await after).toBe('drawn');
+  });
+
+  it('takes a frame asked for while another is drawn without drawing both at once', async () => {
+    const { made, asked } = parts();
+    const all = await Promise.all([made.frame(scene, camera), made.frame(scene, { ...camera, fovY: 50 }), made.frame(scene, { ...camera, fovY: 60 })]);
+    // (the three were asked for in one turn: the newest view is drawn, once, for all three)
+    expect(all).toEqual([all[0], all[0], all[0]]);
+    expect(asked.length).toBe(1);
   });
 });

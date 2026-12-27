@@ -1,5 +1,6 @@
 // App startup: settings, models, keys, then the stored data (conversations and features' data).
 // UI code imports from the specific state module (or a feature's index.ts), not from here.
+import { inTime } from '../../lib/in-time';
 import { messageOf } from '../../lib/parse';
 import { effect, signal } from '@preact/signals';
 import { placeDatabase } from '../../lib/db/place';
@@ -93,6 +94,9 @@ function watchLaunches() {
   });
 }
 
+/** The longest the first screen waits to know which keys there are */
+const KEYS_MS = 3000;
+
 async function start(survey: Awaited<ReturnType<typeof surveyStart>>) {
   // The first start of a new build: its worker's cache is written before the database is opened (worker-update.ts)
   step('updating');
@@ -108,7 +112,7 @@ async function start(survey: Awaited<ReturnType<typeof surveyStart>>) {
   watchFolderCopy();
   watchFolderBackup();
   // The vault page loads in its frame while the stored data is read (it is awaited before the first screen,
-  // which depends on whether keys are set)
+  // which depends on whether keys are set, for a while)
   const keys = connectKeys();
   // Whether the browser keeps the data: asked of it only once there is something to keep (state/keep-data.ts)
   void checkDataKept();
@@ -127,7 +131,8 @@ async function start(survey: Awaited<ReturnType<typeof surveyStart>>) {
   followInAddress();
   await restoreRoute(openHash);
   void loadLaterData();
-  await keys;
+  // A vault that takes long does not hold the app up: what needs a key follows it (components/KeyPanel.tsx KeysNotRead)
+  await inTime(keys, KEYS_MS).catch(() => undefined);
   ready.value = true;
   // Once a key is set, fetch the model lists that require a key
   effect(() => {

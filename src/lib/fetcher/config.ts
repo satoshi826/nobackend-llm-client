@@ -17,10 +17,11 @@ export const SANDBOX_REFETCH = !!FETCH_ROUTES.relay;
 export const FETCH_ORIGIN = typeof location !== 'undefined' ? new URL(FETCH_URL, location.origin).origin : '';
 
 /**
- * The fetch page for one address, or with view=settings its own settings (the Jina Reader key, the remembered sites).
+ * The fetch page for one address, or with view=settings its own settings (the Jina Reader key, the remembered sites),
+ * or with view=clear to forget those.
  * Told which app opened it (it answers only to allowed app origins), in the app's language and theme
  */
-export function fetchPageUrl(params: { url: string; mode: 'read' | 'save' } | { mode: 'page' } | { view: 'settings' }): string {
+export function fetchPageUrl(params: { url: string; mode: 'read' | 'save' } | { mode: 'page' } | { view: 'settings' | 'clear' }): string {
   // In the fragment: the address the model asked for must not reach the host's request logs
   const u = new URL(FETCH_URL);
   const theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';

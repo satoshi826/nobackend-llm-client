@@ -181,7 +181,7 @@ function collapsed(co: Vec3[], triangles: Triangle[], want: number, me: MeshData
     if (marks.size) for (const v of next2(b)) {
       const [was, is] = [marks.get(edgeKey(b, v)), marks.get(edgeKey(a, v))];
       marks.delete(edgeKey(b, v));
-      if (was && v !== a) marks.set(edgeKey(a, v), is ? { sharp: Math.max(is.sharp, was.sharp), crease: Math.max(is.crease, was.crease) } : was);
+      if (was && v !== a) marks.set(edgeKey(a, v), is ? { sharp: Math.max(is.sharp, was.sharp), seam: Math.max(is.seam, was.seam), crease: Math.max(is.crease, was.crease) } : was);
     }
     for (const t of gone) for (const v of t.verts) around[v]?.delete(t);
     for (const t of of(b)) {

@@ -1,9 +1,9 @@
 // Edit mode: the mesh as a BMesh while an operator works on it, and what is selected
 import { BMesh, type BMEdge, type BMFace, type BMVert, type SelectMode } from './bmesh';
 import { cross, cross32, dot, f32, normalize, square, sub32, sum32, type Vec3 } from './math';
-import type { MeshData, VertexGroup } from './mesh';
+import type { MeshData, Standing, VertexGroup } from './mesh';
 import { unsupported, type Mesh } from './scene';
-import { flushMode, setSelect } from './select';
+import { flushMode } from './select';
 import { openedAt, settleShapes } from './shapes';
 
 /**
@@ -17,25 +17,39 @@ export function openMesh(me: Mesh, mode: SelectMode[], active: number): void {
   const key = me.data.shapes[active];
   bm.openedAt = key?.name;
   bm.fromMesh(openedAt(me.data, key));
-  for (const x of [...bm.edges.all, ...bm.faces.all]) if (x.select) setSelect(x, true);
   flushMode(bm);
+  bm.opened = standing(me.data);
   me.edit = bm;
 }
 
-/** Gives a mesh what was edited of it so far */
-export function settleMesh({ data, edit }: Mesh): void {
-  if (!edit) return;
+const standing = ({ co, select }: MeshData): Standing => ({ co: co.slice(), select: select && structuredClone(select) });
+/** What a script set on a mesh's own data since it was opened, by the names it has there */
+function setBeside({ data, edit }: Mesh): string[] {
+  const { co, select } = edit?.opened ?? {};
+  const kinds = ['vert', 'edge', 'face'] as const;
+  const chosen = kinds.some((k) => data.select?.[k].some((on, i) => on !== (select?.[k][i] ?? true)));
+  return [...(co?.some((x, i) => x !== data.co[i]) ? ['co'] : []), ...(chosen ? ['select'] : [])];
+}
+
+/** Gives a mesh what was edited of it so far. What a script had set on it beside is lost: this names it */
+export function settleMesh(me: Mesh): string[] {
+  const { data, edit } = me;
+  if (!edit) return [];
+  const lost = setBeside(me);
   const m = edit.toMesh();
   settleShapes(m, data.shapes, edit.openedAt);
   const { activeUv, renderUv, activeColor, renderColor, activeGroup } = data;
   Object.assign(data, m, { activeUv, renderUv, activeColor, renderColor, activeGroup, groups: settledGroups(m, data.groups) });
+  edit.opened = standing(data);
+  return lost;
 }
 
-/** Ends the editing of a mesh, which gets what it made */
-export function closeMesh(me: Mesh): void {
-  settleMesh(me);
+/** Ends the editing of a mesh, which gets what it made; what is lost, as settleMesh names it */
+export function closeMesh(me: Mesh): string[] {
+  const lost = settleMesh(me);
   if (me.edit) freeBMesh(me.edit);
   me.edit = null;
+  return lost;
 }
 
 export function freeBMesh(bm: BMesh): void {

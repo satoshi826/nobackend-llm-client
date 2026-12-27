@@ -2,11 +2,12 @@
 // - KeyPanel: the key for one provider
 // - MakeKey: where to make one
 // - ClearKeysPanel: deleting all keys
+// - KeysNotRead: why the keys set before are not known
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { VAULT_ORIGIN, vaultViewUrl } from '../lib/vault/client';
 import { parseFromVaultView } from '../lib/vault/protocol';
 import { getPreset } from '../lib/providers/registry';
-import { connectKeys } from '../state/keys';
+import { connectKeys, keysUnread, vaultStatusKnown } from '../state/keys';
 import { modal } from '../state/screen/ui';
 import { t } from './messages';
 
@@ -71,4 +72,20 @@ export function MakeKey({ providerId }: { providerId: string }) {
 /** Deleting all keys */
 export function ClearKeysPanel() {
   return <VaultFrame params={{ view: 'clear' }} title={t('keys.frameClear')} />;
+}
+
+/** While the vault has not said which keys there are: that they are being read, or why they could not be. Nothing once it has */
+export function KeysNotRead() {
+  if (vaultStatusKnown.value) return null;
+  if (!keysUnread.value)
+    return (
+      <p role="status" class="px-1 text-xs leading-5 text-muted">
+        {t('keys.reading')}
+      </p>
+    );
+  return (
+    <p role="alert" class="rounded-lg border border-danger/40 bg-danger-soft px-3 py-2 text-sm text-danger">
+      {keysUnread.value}
+    </p>
+  );
 }

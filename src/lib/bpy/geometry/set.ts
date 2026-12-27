@@ -202,8 +202,9 @@ export function meshIn(from: MeshData, slots: (Material | null)[]): GeoMesh {
     attrs.set(l.name, { t: 'VECTOR', domain: 'CORNER', a, as: 'FLOAT2' });
   }
   for (const c of from.colors) attrs.set(c.name, { t: 'RGBA', domain: c.domain, a: Float32Array.from(c.v), ...(c.type === 'BYTE_COLOR' ? { as: 'BYTE_COLOR' } : {}) });
+  if (from.seam.includes(1)) attrs.set('uv_seam', { t: 'BOOLEAN', domain: 'EDGE', a: from.seam.slice() });
   for (const a of from.attributes) {
-    if (a.name in OWN) continue;
+    if (a.name in OWN || attrs.has(a.name)) continue;
     if (a.type === 'FLOAT') attrs.set(a.name, { t: 'VALUE', domain: a.domain, a: Float32Array.from(a.v) });
     else if (a.type === 'INT' || a.type === 'INT8') attrs.set(a.name, { t: 'INT', domain: a.domain, a: Int32Array.from(a.v), ...(a.type === 'INT8' ? { as: 'INT8' } : {}) });
     else if (a.type === 'BOOLEAN') attrs.set(a.name, { t: 'BOOLEAN', domain: a.domain, a: Uint8Array.from(a.v) });
@@ -242,6 +243,7 @@ export function meshOut(g: GeoMesh): MeshData {
     else if (t === 'VALUE' && at.as === 'GROUP' && domain === 'POINT') me.addGroup(name).w = Array.from(a);
     else if (t === 'VALUE') me.attributes.push({ name, type: 'FLOAT', domain, v: Array.from(a) });
     else if (t === 'INT') me.attributes.push({ name, type: at.as === 'INT8' ? 'INT8' : 'INT', domain, v: Array.from(a) });
+    else if (t === 'BOOLEAN' && name === 'uv_seam' && domain === 'EDGE') me.seam = a;
     else if (t === 'BOOLEAN') me.attributes.push({ name, type: 'BOOLEAN', domain, v: Array.from(a) });
     else if (t === 'VECTOR' && at.as === 'FLOAT2') me.attributes.push({ name, type: 'FLOAT2', domain, v: Array.from({ length: (a.length / 3) * 2 }, (_, i) => a[Math.floor(i / 2) * 3 + (i % 2)] ?? 0) });
     else if (t === 'VECTOR') me.attributes.push({ name, type: 'FLOAT_VECTOR', domain, v: Array.from(a) });

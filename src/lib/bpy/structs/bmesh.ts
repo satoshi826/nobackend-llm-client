@@ -6,7 +6,7 @@ import { evaluatedMesh } from '../modifiers';
 import { cutFace } from '../polyfill';
 import { BpyError, Mesh, Obj, unsupported } from '../scene';
 import { bend, faceAngle, isManifold } from '../meeting';
-import { flushMode, flushSelect, setSelect } from '../select';
+import { flushMode, flushSelect, setHide, setSelect } from '../select';
 import { openedAt, settleShapes } from '../shapes';
 import { ASSIGN, bool, decimal, int, mathValue, matrix, pyType, str, vec3 } from '../values';
 import { deformMethods, edgeValueMethods, layerMethods, skinMethods, valueMethods } from './bmesh-layers';
@@ -26,7 +26,8 @@ const elemProps = {
   is_valid: { get: (o) => o.alive }
 } satisfies Props<BMElem>;
 const elemMethods = {
-  select_set: (o, a, kw) => setSelect(o, bool(a[0] ?? kw.select, 'select'))
+  select_set: (o, a, kw) => setSelect(o, bool(a[0] ?? kw.select, 'select')),
+  hide_set: (o, a, kw) => setHide(o, bool(a[0] ?? kw.hide, 'hide'))
 } satisfies Record<string, Method<BMElem>>;
 
 

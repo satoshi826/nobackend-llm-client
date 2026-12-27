@@ -4,7 +4,7 @@ import { updateConversation } from '../../state/conversations';
 import { currentConv } from '../../state/screen/open';
 import { providerById } from '../../state/models';
 import { composerFocus, openSettings, type SettingsTab } from '../../state/screen/ui';
-import { KeyPanel, MakeKey } from '../KeyPanel';
+import { KeyPanel, KeysNotRead, MakeKey } from '../KeyPanel';
 import { AddConnection } from '../AddConnection';
 import { accountById } from '../../lib/keys/accounts';
 import { newChatEntries, textOf } from '../extensions';
@@ -88,6 +88,9 @@ export function ProviderChooser() {
         <p class="mt-2 text-sm leading-6 text-muted">
           {t('onb.introAny')}
         </p>
+        <div class="mt-4 empty:hidden">
+          <KeysNotRead />
+        </div>
         <ol class="mt-5 space-y-2">
           {steps.map((step, i) => (
             <li key={i} class="flex gap-3 text-sm leading-6">

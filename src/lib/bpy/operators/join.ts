@@ -1,5 +1,6 @@
 // bpy.ops.mesh: the operators of edit mode that take vertices, edges and faces out, join them and part them
 import { weldVerts, type BMesh, type BMFace, type BMVert } from '../bmesh';
+import { dissolveDegenerate } from '../degenerate';
 import { dissolveEdges, dissolveFaces, dissolveVerts, splitEdges } from '../dissolve';
 import { dissolveLimited, type Delimit } from '../dissolve-limit';
 import { add, f32v, invert, scale, transformPoint, type Vec3 } from '../math';
@@ -73,6 +74,9 @@ export const JOIN_OPS: Record<string, OpFn> = {
     const region = dissolveLimited(bm, chosen(bm.verts).filter((v) => inside(v.faces)), chosen(bm.edges).filter((e) => inside(bm.facesOfEdge(e))), a.num('angle_limit', Math.PI / 36, 0, Math.PI), a.bool('use_dissolve_boundaries', false), delimit);
     selectOnly(bm, [...selection(bm), ...region].filter((x) => x.alive));
   }, 'verts'),
+  'mesh.dissolve_degenerate': edit((bm, a) => {
+    dissolveDegenerate(bm, chosen(bm.edges), a.num('threshold', 1e-4, 1e-6, 50));
+  }, 'edges'),
   'mesh.edge_split': edit((bm, a) => {
     const byVerts = a.enum('type', ['EDGE', 'VERT'], 'EDGE') === 'VERT';
     const cut = byVerts ? bm.edges.all.filter((e) => e.v1.select || e.v2.select) : chosen(bm.edges);

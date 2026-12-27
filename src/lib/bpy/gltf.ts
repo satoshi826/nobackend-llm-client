@@ -18,7 +18,7 @@ import { spots, spotted } from './instances';
 import type { MeshData } from './mesh';
 import { metaMesh } from './metaball';
 import { instancedBeside, type Instanced } from './mod-nodes';
-import { evaluatedCurve, evaluatedMesh, materialSlots } from './modifiers';
+import { evaluatedSurface, materialSlots } from './modifiers';
 import { triangulate } from './polyfill';
 import { Rows } from './rows';
 import { Armature, BpyError, Camera, copyInto, Curve, ID, Light, Material, Mesh, MetaBall, Obj, type Blend, type Image } from './scene';
@@ -121,7 +121,7 @@ export interface ExportedFile {
 }
 
 /** Exports the scene; the main file's name is given for the separate buffer's URI, and what evaluates an object's modifiers */
-export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, evaluate = evaluatedMesh, drawn = new Map<Image, number>()): ExportedFile[] {
+export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, evaluate = evaluatedSurface, drawn = new Map<Image, number>()): ExportedFile[] {
   const w = new Writer();
   // A camera or light is left out when cameras or lights are not exported, as Blender's exporter does: its children
   // become roots
@@ -363,7 +363,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
       const { data } = o;
       const mi = once(o, () => {
         // The geometry nodes of a curve or text object come with its modifiers, as a mesh's do
-        const made = data instanceof Curve ? (opt.applyModifiers ? evaluatedCurve(o, data) : curveToMesh(data)) : metaMesh(o, blend);
+        const made = data instanceof Curve ? (opt.applyModifiers ? evaluate(o, data) : curveToMesh(data)) : metaMesh(o, blend);
         const beside = instancedBeside(made);
         if (beside) instanced.set(o, beside);
         const prims = primitives(made, materialSlots(o, made), opt, w, material);

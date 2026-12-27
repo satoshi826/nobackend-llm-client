@@ -139,6 +139,9 @@ export class Curve extends Movable {
   /** Which sides are filled (2D), or bevelled without the half behind them (3D) */
   fillFront = false;
   fillBack = false;
+  /** What fills a flat curve, and what counts as inside where outlines cross or lie in each other: Sweep Line takes no notice of the rule */
+  fillSolver: 'SWEEP_LINE' | 'CDT' = 'SWEEP_LINE';
+  fillRule: 'EVEN_ODD' | 'NONZERO' = 'EVEN_ODD';
   splines: Spline[] = [];
   materials: (Material | null)[] = [];
   /** How a 3D spline is turned along its length, and how much that is smoothed */
@@ -246,6 +249,8 @@ export const ALIGN_Y = ['TOP', 'TOP_BASELINE', 'CENTER', 'BOTTOM_BASELINE', 'BOT
 export class TextCurve extends Curve {
   override fillFront = true;
   override fillBack = true;
+  override fillSolver: Curve['fillSolver'] = 'CDT';
+  override fillRule: Curve['fillRule'] = 'NONZERO';
   body = 'Text';
   size = 1;
   alignX: (typeof ALIGN_X)[number] = 'LEFT';
@@ -761,6 +766,8 @@ export interface Modifier {
   type: string;
   showViewport: boolean;
   showRender: boolean;
+  /** On a curve: it moves the curve's points, not its surface */
+  onSpline: boolean;
   /** Its settings, by Blender's property names */
   settings: Map<string, unknown>;
   /** Read from a .blend file: it may be set to what bpy cannot work out */

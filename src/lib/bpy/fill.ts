@@ -1,5 +1,5 @@
 // Fills outlines with triangles: a Delaunay triangulation that keeps the outlines' edges, and of its triangles those
-// the outlines wind around (the nonzero rule), as Blender's CDT solver fills a 2D curve and a letter
+// the outlines wind around (the nonzero rule) or in turns inside and out (the even-odd rule), as Blender's CDT solver fills a 2D curve and a letter
 import { at } from './math';
 
 export type Vec2 = [number, number];
@@ -8,7 +8,7 @@ export type Vec2 = [number, number];
  * turned: which outlines count as running the other way. Outlines that cross get a point where they do: those follow
  * the outlines' own points, which keep their places
  */
-export function fill(loops: Vec2[][], turned: boolean[] = []): { points: Vec2[]; tris: [number, number, number][] } {
+export function fill(loops: Vec2[][], turned: boolean[] = [], evenOdd = false): { points: Vec2[]; tris: [number, number, number][] } {
   const points = loops.flat();
   const own = points.length;
   if (own < 3) return { points, tris: [] };
@@ -45,7 +45,7 @@ export function fill(loops: Vec2[][], turned: boolean[] = []): { points: Vec2[];
     net.set(mesh.key(b, a), (net.get(mesh.key(b, a)) ?? 0) - 1);
   }
   mesh.relax();
-  return { points, tris: mesh.inside(net) };
+  return { points, tris: mesh.inside(net, evenOdd ? (wind) => wind % 2 !== 0 : (wind) => wind !== 0) };
 }
 
 const cross = (a: Vec2, b: Vec2, c: Vec2) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
@@ -238,7 +238,7 @@ class Delaunay {
   }
 
   /** The triangles the outlines wind around */
-  inside(net: Map<number, number>): [number, number, number][] {
+  inside(net: Map<number, number>, takes: (wind: number) => boolean): [number, number, number][] {
     const tris: [number, number, number][] = [];
     const seen = new Set<number>();
     const stack: { a: number; b: number; wind: number }[] = [{ a: this.n + 1, b: this.n, wind: 0 }];
@@ -253,7 +253,7 @@ class Delaunay {
         seen.add(this.key(p, q));
         stack.push({ a: q, b: p, wind: wind - (net.get(this.key(p, q)) ?? 0) });
       }
-      if (wind) tris.push([a, b, c]);
+      if (takes(wind)) tris.push([a, b, c]);
     }
     return tris;
   }

@@ -75,7 +75,12 @@ export function screw(me: MeshData, s: Settings, _: unknown, o: Obj): MeshData {
   const step = s.bool('use_stretch_u') ? 1 / steps : angle / steps / (2 * Math.PI);
   // The last corner at each vertex
   const loops = new Map(Array.from(me.loopVert, (v, i) => [v, i]));
-  out.uvLayers = me.faceCount ? me.uvLayers.map(({ name }) => new UvLayer(name)) : [];
+  out.uvLayers = me.uvLayers.map(({ name }) => new UvLayer(name));
+  // An edge without a face has no texture of its own: along the axis it goes as far as the profile does
+  const height = profile.map((p) => dot(p, along));
+  const low = Math.min(...height);
+  const rise = s.bool('use_stretch_v') ? Math.max(...height) - low : undefined;
+  const up = (v: number) => (rise === undefined ? at(height, v) : rise && (at(height, v) - low) / rise);
   for (const [v1, v2] of edges) {
     if (onAxis[v1] && onAxis[v2]) continue;
     // Its faces look as the face it came from does; the texture goes on around the axis
@@ -89,8 +94,10 @@ export function screw(me: MeshData, s: Settings, _: unknown, o: Obj): MeshData {
       out.addFace(face, from ? me.sharpFace[from.face] : !s.bool('use_smooth_shade'), from ? at(me.materialIndex, from.face) : 0);
       me.uvLayers.forEach(({ uv }, layer) => {
         const corner = (v: number, turn: number) => {
+          const across = (onAxis[v] ? k + 0.5 : turn) * step;
+          if (!from) return [f32(across), f32(up(v))];
           const loop = loops.get(v);
-          return loop === undefined ? [0, 0] : [f32(at(uv, loop * 2) + (onAxis[v] ? k + 0.5 : turn) * step), at(uv, loop * 2 + 1)];
+          return loop === undefined ? [0, 0] : [f32(at(uv, loop * 2) + across), at(uv, loop * 2 + 1)];
         };
         out.uvLayers[layer]?.add(...face.flatMap((x) => corner(x === p1 || x === q1 ? v1 : v2, x === p1 || x === p2 ? k : k + 1)));
       });

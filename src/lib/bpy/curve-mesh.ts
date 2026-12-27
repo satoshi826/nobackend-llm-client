@@ -6,7 +6,7 @@ import { fill, type Vec2 } from './fill';
 import { add, scale, slerp, sub } from './math';
 import { MeshData } from './mesh';
 import { outlineMesh } from './outline';
-import { Curve, TextCurve, unsupported, type FactorMapping } from './scene';
+import { Curve, TextCurve, unsupported, type FactorMapping, type Spline } from './scene';
 import { distinct, frames, len, rotate, samples, tangents, type Sample } from './spline';
 import { letters } from './text';
 
@@ -19,14 +19,16 @@ interface Profile {
   caps: () => [number, number, number][];
 }
 
-export function curveToMesh(c: Curve): MeshData {
+export const shapesOf = (c: Curve): Spline[][] => (c instanceof TextCurve ? letters(c) : [c.splines]);
+
+/** shapes: the splines filled together where it is flat, of a text each letter on its own */
+export function curveToMesh(c: Curve, shapes = shapesOf(c)): MeshData {
   if (c instanceof TextCurve || c.dimensions === '2D') {
     if (c.taperObject) throw unsupported('taper_object on a flat curve', "Use dimensions = '3D', or the points' radius.");
     if (c.bevelMode === 'OBJECT' && c.bevelObject) throw unsupported('bevel_object on a flat curve', "Use dimensions = '3D', or extrude and bevel_depth.");
     if (c.bevelFactorStart !== 0 || c.bevelFactorEnd !== 1) throw unsupported('bevel_factor_start and bevel_factor_end on a flat curve', "Use dimensions = '3D'.");
   }
-  if (c instanceof TextCurve) return outlineMesh(c, letters(c));
-  if (c.dimensions === '2D') return outlineMesh(c, [c.splines]);
+  if (c instanceof TextCurve || c.dimensions === '2D') return outlineMesh(c, shapes);
   const me = new MeshData();
   const uv: number[] = [];
   if (c.fillFront || c.fillBack) throw unsupported(`fill_mode = '${c.fillMode}' on a 3D curve`, "Use fill_mode = 'FULL', or dimensions = '2D' for a filled shape.");
@@ -34,7 +36,7 @@ export function curveToMesh(c: Curve): MeshData {
   if (c.extrude !== 0) throw unsupported('curve.extrude', 'Use bevel_depth for a round tube, or build the shape as a mesh.');
   const profiles = profilesOf(c);
   const taper = c.taperObject?.data instanceof Curve ? taperOf(c.taperObject.data) : undefined;
-  for (const s of c.splines) {
+  for (const s of shapes.flat()) {
     const cyclic = s.useCyclicU;
     const { pts: all, first, last } = samples(s);
     const pts = profiles.length ? distinct(all, cyclic) : all;

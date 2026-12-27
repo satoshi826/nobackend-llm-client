@@ -23,6 +23,7 @@ export function modifierProps(type: string): Props<Modifier> {
     type: { get: (o) => o.type },
     show_viewport: flag('showViewport'),
     show_render: flag('showRender'),
+    use_apply_on_spline: flag('onSpline'),
     show_in_editmode: kept(true),
     show_on_cage: kept(false),
     show_expanded: kept(true),

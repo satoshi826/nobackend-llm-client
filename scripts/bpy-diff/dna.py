@@ -520,7 +520,7 @@ rna = {
     "Lattice": mapped("Lattice", lattice, "points_u points_v points_w interpolation_type_u interpolation_type_v interpolation_type_w use_outside vertex_group".split(), Memory(lattice.as_pointer(), "Lattice")),
     "Driver": mapped("Driver", driver, "type expression use_self".split(), Memory(driver.as_pointer(), "ChannelDriver")),
     "DriverVariable": mapped("DriverVariable", variable, "type name".split(), Memory(variable.as_pointer(), "DriverVar")),
-    "Curve": mapped("Curve", curve, "dimensions bevel_depth bevel_resolution bevel_mode bevel_object taper_object taper_radius_mode use_map_taper bevel_factor_start bevel_factor_end bevel_factor_mapping_start bevel_factor_mapping_end use_fill_caps resolution_u extrude offset fill_mode twist_mode twist_smooth use_radius use_stretch use_deform_bounds use_path use_path_follow path_duration eval_time".split(), Memory(curve.as_pointer(), "Curve")),
+    "Curve": mapped("Curve", curve, "dimensions bevel_depth bevel_resolution bevel_mode bevel_object taper_object taper_radius_mode use_map_taper bevel_factor_start bevel_factor_end bevel_factor_mapping_start bevel_factor_mapping_end use_fill_caps resolution_u extrude offset fill_mode fill_solver fill_rule twist_mode twist_smooth use_radius use_stretch use_deform_bounds use_path use_path_follow path_duration eval_time".split(), Memory(curve.as_pointer(), "Curve")),
     "TextCurve": mapped("TextCurve", text, "size align_x align_y space_character space_word space_line offset_x offset_y shear fill_mode".split(), Memory(text.as_pointer(), "Curve")),
     "Spline": mapped("Spline", spline, "resolution_u use_cyclic_u use_smooth material_index".split(), Memory(spline.as_pointer(), "Nurb")),
     "Nurbs": mapped("Nurbs", poly, "order_u use_endpoint_u use_bezier_u".split(), Memory(poly.as_pointer(), "Nurb")),
@@ -657,7 +657,7 @@ for t, c in constraints.items():
     # Off until it has a target
     own["flag"] &= ~(4 | 16)
     constraint_table[t] = {"struct": file.name(data), "new": own, "data": holds(dna, file.name(data), data[4], 0, follow), "props": row}
-rna["Modifier"] = mapped("Modifier", modifiers["SUBSURF"], "show_viewport show_render".split(), Memory(modifiers["SUBSURF"].as_pointer(), "ModifierData"))
+rna["Modifier"] = mapped("Modifier", modifiers["SUBSURF"], "show_viewport show_render use_apply_on_spline".split(), Memory(modifiers["SUBSURF"].as_pointer(), "ModifierData"))
 rna["Constraint"] = mapped("Constraint", constraints["COPY_LOCATION"], "mute influence owner_space target_space".split(), Memory(constraints["COPY_LOCATION"].as_pointer(), "bConstraint"))
 bone_spaces = mapped("BoneConstraint", bone_constraint, "owner_space target_space".split(), Memory(bone_constraint.as_pointer(), "bConstraint"))
 for k, v in bone_spaces.items():

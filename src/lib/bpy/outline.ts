@@ -12,6 +12,8 @@ import { distinct, samples } from './spline';
 interface Line {
   s: Spline;
   points: Vec2[];
+  /** How far each is above the plane, where a modifier or a script moved it off */
+  heights: number[];
   /** How many times larger the wall is at each point */
   radii: number[];
   /** The way it leaves its first point and arrives at its last, when its handles say so */
@@ -34,42 +36,54 @@ export function outlineMesh(c: Curve, shapes: Spline[][]): MeshData {
     me.addFace(vs, sharp, material);
     uv.push(...uvs);
   };
-  for (const splines of shapes) {
+  const plain = !profile && !c.offset;
+  const sweeps = c.fillSolver === 'SWEEP_LINE';
+  const filled = c.dimensions === '2D' && (c.fillFront || c.fillBack);
+  const drawn = shapes.map((splines) => {
     const lines = splines.map((s): Line => {
       const { pts: all, first, last } = samples(s);
       const pts = profile ? distinct(all, s.useCyclicU) : all;
-      return { s, points: pts.map((p) => [p.co[0], p.co[1]]), radii: pts.map((p) => (profile ? p.radius : 1)), ends: [first && [first[0], first[1]], last && [last[0], last[1]]] };
+      return { s, points: pts.map((p) => [p.co[0], p.co[1]]), heights: pts.map((p) => p.co[2]), radii: pts.map((p) => (profile ? p.radius : 1)), ends: [first && [first[0], first[1]], last && [last[0], last[1]]] };
     }).filter((l) => l.points.length > 1);
-    // Blender numbers a curve's outlines from the one that reaches furthest right, and so its fill's UVs
-    if (!(c instanceof TextCurve)) lines.sort((a, b) => right(b.points) - right(a.points));
     const closed = lines.filter((l) => l.s.useCyclicU);
+    // Sweep Line numbers the outlines from the one that reaches furthest right, and so the fill's UVs
+    if (sweeps && !(c instanceof TextCurve)) closed.sort((a, b) => right(b.points) - right(a.points));
     // The outer outlines run clockwise and the holes in them the other way, so left of an outline is out of the shape
-    const turned = closed.map((l) => clockwise(l.points) !== (closed.filter((o) => o !== l && inside(at2(l.points, 0), o.points)).length % 2 === 0));
+    const turned = closed.map((l) => clockwise(l.points) !== (closed.filter((o) => o !== l && l.points.every((p) => inside(p, o.points))).length % 2 === 0));
     // A fill alone keeps the points in the order they were given
-    const plain = !profile && !c.offset;
     closed.forEach((l, i) => {
       if (!plain && turned[i]) {
         l.points.reverse();
+        l.heights.reverse();
         l.radii.reverse();
       }
       const start = l.s.bezierPoints[0]?.co;
-      if (plain && start) l.points.push(...l.points.splice(0, l.points.findIndex((p) => p[0] === start[0] && p[1] === start[1])));
+      const from = plain && start ? l.points.findIndex((p) => p[0] === start[0] && p[1] === start[1]) : -1;
+      if (from > 0) {
+        turn(l.points, from);
+        turn(l.heights, from);
+      }
     });
-    if (c.dimensions === '2D' && (c.fillFront || c.fillBack)) {
-      const { points, tris } = fill(closed.map((l) => (c.offset ? moved(l, c.offset) : l.points)), plain ? turned : []);
-      const radii = closed.flatMap((l) => l.radii);
-      const material = closed[0]?.s.materialIndex ?? 0;
-      const height = profile ? c.extrude + c.bevelDepth : 0;
-      const sides = profile ? [...(c.fillFront ? [1] : []), ...(c.fillBack ? [-1] : [])] : [1];
-      for (const side of tris.length ? sides : []) {
-        const base = me.vertCount;
-        points.forEach(([x, y], i) => me.addVert(x, y, side * height * (radii[i] ?? 1)));
-        for (const t of tris) {
-          const vs = side > 0 ? t : [t[2], t[1], t[0]];
-          face(vs.map((v) => base + v), vs.flatMap((v) => [v / (points.length - 1), 0]), !!profile || plain, material);
-        }
+    if (!filled) return { lines };
+    // By the rule an outline runs the way it was given; without one, the way it was turned to
+    const { points, tris } = fill(closed.map((l) => (c.offset ? moved(l, c.offset) : l.points)), sweeps === plain ? turned : [], !sweeps && c.fillRule === 'EVEN_ODD');
+    return { lines, cover: { points, tris, radii: closed.flatMap((l) => l.radii), heights: closed.flatMap((l) => l.heights), material: closed[0]?.s.materialIndex ?? 0 } };
+  });
+  // The fronts of all shapes from the last to the first, their backs likewise, and then the walls from the first on
+  const height = profile ? c.extrude + c.bevelDepth : 0;
+  for (const side of profile ? [...(c.fillFront ? [1] : []), ...(c.fillBack ? [-1] : [])] : [1]) {
+    for (const { cover } of [...drawn].reverse()) {
+      if (!cover?.tris.length) continue;
+      const { points, tris, radii, heights, material } = cover;
+      const base = me.vertCount;
+      points.forEach(([x, y], i) => me.addVert(x, y, (heights[i] ?? 0) + side * height * (radii[i] ?? 1)));
+      for (const t of tris) {
+        const vs = side > 0 ? t : [t[2], t[1], t[0]];
+        face(vs.map((v) => base + v), vs.flatMap((v) => [v / (points.length - 1), 0]), !!profile || plain, material);
       }
     }
+  }
+  for (const { lines } of drawn) {
     for (const l of lines) {
       const { s, points } = l;
       if (profile) {
@@ -77,9 +91,9 @@ export function outlineMesh(c: Curve, shapes: Spline[][]): MeshData {
         continue;
       }
       // Without a wall, what is not filled is a line
-      if (c.dimensions === '2D' && (c.fillFront || c.fillBack) && s.useCyclicU) continue;
+      if (filled && s.useCyclicU) continue;
       const base = me.vertCount;
-      for (const p of moved(l, c.offset)) me.addVert(p[0], p[1], 0);
+      moved(l, c.offset).forEach(([x, y], i) => me.addVert(x, y, at(l.heights, i)));
       for (let i = 0; i < points.length - (s.useCyclicU ? 0 : 1); i++) me.addEdge(base + i, base + ((i + 1) % points.length));
     }
   }
@@ -88,6 +102,8 @@ export function outlineMesh(c: Curve, shapes: Spline[][]): MeshData {
   return me;
 }
 
+/** Starts a list from another of its places */
+const turn = (list: unknown[], from: number): void => void list.push(...list.splice(0, from));
 const right = (points: Vec2[]): number => Math.max(...points.map((p) => p[0]));
 const at2 = (points: Vec2[], i: number): Vec2 => points[(i + points.length) % points.length] ?? [0, 0];
 
@@ -135,14 +151,14 @@ type AddFace = (vs: number[], uvs: number[], sharp: boolean, material: number) =
 
 /** The profile carried along an outline */
 function sweep(me: MeshData, face: AddFace, l: Line, c: Curve, { points: across, closed }: Profile): void {
-  const { s, points, radii } = l;
+  const { s, points, heights, radii } = l;
   const ways = outward(l, c.dimensions === '2D');
   const base = me.vertCount;
   const [n, m] = [points.length, across.length];
   points.forEach((p, i) => {
     const way = at2(ways, i);
     const radius = at(radii, i);
-    for (const q of across) me.addVert(p[0] + way[0] * (c.offset + q.out) * radius, p[1] + way[1] * (c.offset + q.out) * radius, q.z * radius);
+    for (const q of across) me.addVert(p[0] + way[0] * (c.offset + q.out) * radius, p[1] + way[1] * (c.offset + q.out) * radius, at(heights, i) + q.z * radius);
   });
   const steps = s.useCyclicU ? n : n - 1;
   for (let i = 0; i < steps; i++) {

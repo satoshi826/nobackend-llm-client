@@ -65,7 +65,7 @@ function writeModifier(w: BlendWriter, m: Modifier, uid: number, left: Set<strin
 }
 function named(rec: Rec, m: Modifier, uid: number): Rec {
   const head = rec.inner('modifier').set({ name: m.name, persistent_uid: uid });
-  setProps([head], rnaPlaces('Modifier'), [['show_viewport', m.showViewport], ['show_render', m.showRender]]);
+  setProps([head], rnaPlaces('Modifier'), [['show_viewport', m.showViewport], ['show_render', m.showRender], ['use_apply_on_spline', m.onSpline]]);
   return rec;
 }
 /** The flag of a constraint that cannot do its work */
@@ -153,7 +153,7 @@ function settingsOf(rna: Record<string, PropRna> = {}, read: Map<string, unknown
 function readModifier(m: Rec, idOf: (r: Rec | undefined) => ID | null, left: Set<string>, o: Obj): Modifier[] {
   const head = m.has('modifier') ? m.inner('modifier') : m;
   const shows = getProps([head], rnaPlaces('Modifier'));
-  const common = { fromFile: true, name: head.text('name'), showViewport: shows.get('show_viewport') === true, showRender: shows.get('show_render') === true };
+  const common = { fromFile: true, name: head.text('name'), showViewport: shows.get('show_viewport') === true, showRender: shows.get('show_render') === true, onSpline: shows.get('use_apply_on_spline') === true };
   const angle = m.has('node_group') ? readSmooth(m) : undefined;
   if (angle !== undefined) return [{ ...common, type: NODES, settings: new Map([['angle', angle]]) }];
   if (m.has('node_group')) return [{ ...common, type: NODES, settings: readNodes(m, idOf) }];

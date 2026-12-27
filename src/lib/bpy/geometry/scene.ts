@@ -74,8 +74,7 @@ export function curvesIn(c: Curve): Curves {
 }
 
 /** An object's own geometry: mesh gives a mesh object's evaluated mesh, slots its materials */
-export function objectGeo(o: Obj, mesh: (o: Obj, me: Mesh) => MeshData, slots: (o: Obj, me: MeshData) => (Material | null)[]): Geo {
-  const d = o.data;
+export function objectGeo(o: Obj, mesh: (o: Obj, me: Mesh) => MeshData, slots: (o: Obj, me: MeshData) => (Material | null)[], d = o.data): Geo {
   if (d instanceof Mesh) {
     const me = mesh(o, d);
     const made = meshIn(me, slots(o, me));

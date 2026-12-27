@@ -19,7 +19,7 @@ import { at, cross, dot, transformPoint } from './math';
 import type { MeshData } from './mesh';
 import { Edges } from './rows';
 import { settleEdits, switchMode } from './mode';
-import { evaluatedMesh, evaluatedShapes, materialSlots } from './modifiers';
+import { evaluatedShapes, evaluatedSurface, materialSlots } from './modifiers';
 import { placeOf } from './placed';
 import { type Animated, Armature, Curve, type FCurve, type Image, Material, Mesh, type Modifier, Movable, nodesOf, Obj, OwnNodes, Scene, unsupported, World } from './scene';
 import { skinBones } from './skin';
@@ -166,10 +166,10 @@ export function exportOp(s: Session, a: OpArgs): string[] {
   if (ignored.length) s.messages.push(`Warning: export_scene.gltf ignored ${ignored.join(', ')}; the file is written without them.`);
   // Each object's modifiers are evaluated once, for the file and for the warnings
   const evaluated = new Map<Obj, MeshData>();
-  const evaluate = (o: Obj, me: Mesh, posed = !opt.skin.on): MeshData => {
+  const evaluate = (o: Obj, d: Mesh | Curve, posed = !opt.skin.on): MeshData => {
     // Without export_current_frame Blender evaluates the modifiers at frame 0
     // Not Blender's, whose file has the mesh once: shape keys go on moving where the modifiers leave each the same faces
-    const work = () => (opt.morph.on && me.data.shapes.length > 1 ? evaluatedShapes(o, me, posed) : undefined) ?? evaluatedMesh(o, me, posed);
+    const work = () => (opt.morph.on && d instanceof Mesh && d.data.shapes.length > 1 ? evaluatedShapes(o, d, posed) : undefined) ?? evaluatedSurface(o, d, posed);
     const data = evaluated.get(o) ?? (opt.currentFrame ? work() : atFrame(0, work));
     evaluated.set(o, data);
     return data;
@@ -353,7 +353,7 @@ export function sceneSummary(s: Session, written: string[]): string {
   let faces = 0;
   for (const o of objects) {
     if (!(o.data instanceof Mesh)) continue;
-    const me = evaluatedMesh(o, o.data);
+    const me = evaluatedSurface(o, o.data);
     const world = o.matrixWorld;
     faces += me.faceCount;
     for (let i = 0; i < me.vertCount; i++) {
@@ -382,10 +382,10 @@ export function saveMain(s: Session, path: string): void {
   // Saving leaves the objects as the script has them
   const drawn = new Map<Image, number>();
   const restore = keepValues(s.blend.animated.filter((o) => everyCurve(o).length));
-  const out = exportGltf(s.blend, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, metaballs: true, cameras: true, lights: true, extras: true, copies: true, currentFrame: true, skin: { ...DEFAULT_EXPORT.skin, rest: false }, morph: { ...DEFAULT_EXPORT.morph, whole: true } }, `${base}.bin`, (o, me, posed) => {
-    const data = evaluatedShapes(o, me, posed);
+  const out = exportGltf(s.blend, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, metaballs: true, cameras: true, lights: true, extras: true, copies: true, currentFrame: true, skin: { ...DEFAULT_EXPORT.skin, rest: false }, morph: { ...DEFAULT_EXPORT.morph, whole: true } }, `${base}.bin`, (o, d, posed) => {
+    const data = d instanceof Mesh ? evaluatedShapes(o, d, posed) : evaluatedSurface(o, d);
     if (!data) s.messages.push(`Warning: the shape keys of ${o.name} do not move in the saved file: its modifiers make another number of faces from some of them. Apply the modifiers before adding shape keys.`);
-    return data ?? evaluatedMesh(o, me, posed);
+    return data ?? evaluatedSurface(o, d, posed);
   }, drawn);
   restore();
   s.messages.push(...drawnByNodes(s.blend.sceneObjects()));

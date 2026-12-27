@@ -3148,6 +3148,33 @@ result.append(said.getvalue())`);
     expect(r).toEqual([[33, 1, true, true], [32], expect.stringMatching(/^Warning: uv\.unwrap cut 1 piece that does not lie flat into patches\./)]);
   });
 
+  test('seams go through modifiers, geometry nodes and the main file as the edges do', () => {
+    const r = run(`import bpy
+bpy.ops.mesh.primitive_grid_add(x_subdivisions=2, y_subdivisions=2, size=2)
+ob = bpy.context.object
+for e in ob.data.edges:
+    e.use_seam = all(abs(ob.data.vertices[v].co.x) < 1e-4 for v in e.vertices)
+group = bpy.data.node_groups.new("Same", "GeometryNodeTree")
+group.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+group.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+group.links.new(group.nodes.new("NodeGroupInput").outputs[0], group.nodes.new("NodeGroupOutput").inputs[0])
+seams = lambda: sum(e.use_seam for e in bpy.context.object.data.edges)
+result = [seams()]
+for t, kw in (("NODES", {"node_group": group}), ("SUBSURF", {"levels": 1}), ("ARRAY", {"count": 3})):
+    m = ob.modifiers.new(t, t)
+    for k, v in kw.items():
+        setattr(m, k, v)
+    bpy.ops.object.modifier_apply(modifier=t)
+    result.append(seams())
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/seams.blend")
+bpy.ops.wm.open_mainfile(filepath="/tmp/seams.blend")
+result.append(seams())
+result.append("uv_seam" in bpy.context.object.data.attributes)
+bpy.context.object.data.attributes.remove(bpy.context.object.data.attributes["uv_seam"])
+result.append(seams())`);
+    expect(r).toEqual([2, 2, 4, 12, 12, true, 0]);
+  });
+
   test('what objects show beside themselves is in the main file, and no object of its own when it opens again', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)

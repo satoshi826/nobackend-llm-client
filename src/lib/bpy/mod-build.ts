@@ -29,7 +29,7 @@ export function build(me: MeshData, s: Settings): MeshData {
     const sides = new Set(faces.flatMap((f) => me.faceVerts(f).map((v, i, vs) => edgeKey(v, at(vs, (i + 1) % vs.length)))));
     edges = Array.from({ length: edgeCount }, (_, e) => e).filter((e) => sides.has(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1))));
   } else if (!edges.length) due(me.vertCount).forEach(place);
-  for (const e of edges) out.addEdge(place(at(me.edges, e * 2)), place(at(me.edges, e * 2 + 1)), me.sharpEdge[e], me.crease[e]);
+  for (const e of edges) out.addEdge(place(at(me.edges, e * 2)), place(at(me.edges, e * 2 + 1)), me.markOf(e));
   faces.forEach((f, i) => out.addFace(corners[i] ?? [], me.sharpFace[f], me.materialIndex[f]));
   out.calcEdges();
   const loops = faces.flatMap((f) => me.faceVerts(f).map((_, i) => at(me.loopStart, f) + i));

@@ -2,7 +2,7 @@
 // Blender's memory pools reuse them, so the order to_mesh writes follows the same rule as Blender's. Each vertex knows
 // the edges and faces that use it, so what meets at an element is found without going through the whole mesh, and is
 // given in the order of the slots
-import { addAttribute, attributesOf, CREASE_EDGE, isOwn, isSeam, SEAM, SIZES, type Attribute } from './attributes';
+import { addAttribute, attributesOf, CREASE_EDGE, isOwn, SIZES, type Attribute } from './attributes';
 import { attributeLayers, carriedAttributes, carriedLayers, carriedValues, groupLayer, layersOf, restoreCarried, type Carried, type CarriedLayer } from './carry';
 import { meanValue } from './bevel-uv';
 import { UvLayer } from './columns';
@@ -429,7 +429,7 @@ export class BMesh {
     if (this.skinned) m.skin = vs.map((v) => (v.skin ? copySkin(v.skin) : { radius: [0, 0], root: false }));
     m.select = { vert: vs.map((v) => v.select), edge: this.edges.all.map((e) => e.select), face: this.faces.all.map((f) => f.select) };
     m.activeFace = this.active?.alive ? this.active.index : -1;
-    for (const e of this.edges.all) m.addEdge(e.v1.index, e.v2.index, !e.smooth, e.crease);
+    for (const e of this.edges.all) m.addEdge(e.v1.index, e.v2.index, { sharp: Number(!e.smooth), seam: Number(e.seam), crease: e.crease });
     m.uvLayers = this.cornerLayers.map((name) => new UvLayer(name));
     for (const f of this.faces.all) {
       f.loopStart = m.loopCount;
@@ -448,8 +448,6 @@ export class BMesh {
     });
     if (this.creased) addAttribute(m, CREASE_EDGE, 'FLOAT', 'EDGE');
     for (const a of this.edgeAttributes) m.attributes.push({ ...a, v: this.edges.all.flatMap((e) => e.held?.get(a.name) ?? Array.from({ length: SIZES[a.type] }, () => 0)) });
-    const seams = this.edges.all.map((e) => Number(e.seam));
-    if (seams.includes(1)) m.attributes.push({ name: SEAM, type: 'BOOLEAN', domain: 'EDGE', v: seams });
     return m;
   }
 
@@ -469,8 +467,7 @@ export class BMesh {
     });
     for (const l of m.uvLayers) if (!this.uvLayers.includes(l.name)) this.uvLayers.push(l.name);
     const { colors, groups, shapes, attributes } = this.carried;
-    const ofEdges = m.attributes.filter((a) => isOwn(a) && a.domain === 'EDGE' && !isSeam(a));
-    const seams = m.attributes.find(isSeam)?.v;
+    const ofEdges = m.attributes.filter((a) => isOwn(a) && a.domain === 'EDGE');
     for (const { name, type, domain } of ofEdges) if (!this.edgeAttributes.some((a) => a.name === name)) this.edgeAttributes.push({ name, type, domain });
     for (const { name, type, domain } of carriedAttributes(m)) if (!attributes.some((a) => a.name === name)) attributes.push({ name, type, domain });
     for (const { name, type, domain } of m.colors) if (!colors.some((c) => c.name === name)) colors.push({ name, type, domain });
@@ -488,7 +485,7 @@ export class BMesh {
       const edge = this.newEdge(a, b, false);
       edge.index = e;
       edge.smooth = !m.sharpEdge[e];
-      edge.seam = !!seams?.[e];
+      edge.seam = m.seam[e] === 1;
       edge.crease = at(m.crease, e);
       edge.select = m.select?.edge[e] ?? true;
       if (ofEdges.length) edge.held = new Map(ofEdges.map(({ name, type, v }) => [name, v.slice(e * SIZES[type], (e + 1) * SIZES[type])]));

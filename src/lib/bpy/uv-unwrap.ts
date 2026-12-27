@@ -1,7 +1,6 @@
 // UV unwrap, our own: the selected faces, cut along their seams, each piece rolled out flat with its angles kept as well
 // as they can be (a least-squares conformal map), at the mesh's own scale, and packed. A piece that does not lie flat, as
 // one without a border, is cut into patches as smart_project cuts them.
-import { isSeam } from './attributes';
 import { at, cross, dot, length, normalize, sub, type Vec3 } from './math';
 import { edgeKey, type MeshData } from './mesh';
 import { layOut, type FlatIsland } from './uv-pack';
@@ -33,9 +32,8 @@ const CUT_ANGLE = (66 * Math.PI) / 180;
 
 /** The faces that hang together other than across seams, and for each corner the first corner of the point it is at: a vertex on a seam is a point on each side */
 function cutAtSeams(me: MeshData, faces: number[]): { pieces: number[][]; point: (corner: number) => number } {
-  const seams = me.attributes.find(isSeam)?.v;
   const marked = new Set<number>();
-  seams?.forEach((s, e) => s && marked.add(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1))));
+  me.seam.forEach((s, e) => s && marked.add(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1))));
   // Along each edge, the corner at the start of its side of each face, and the one after
   const sides = new Map<number, { face: number; from: number; to: number }[]>();
   for (const face of faces) {

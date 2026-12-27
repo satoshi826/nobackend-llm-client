@@ -12,7 +12,7 @@ import { bevelUvs, facesInOrder, uvJoined, type UvSource } from './bevel-uv';
 import { bevelVertices } from './bevel-vertex';
 import { influence } from './influence';
 import { add, angle, at, cross, dot, f32, length, normalize, scale, sub, UP, type Vec3 } from './math';
-import { edgeEnds, edgeKey, MeshData, type EdgeMark } from './mesh';
+import { edgeEnds, edgeKey, MeshData, UNMARKED, type EdgeMark } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { unsupported, type Obj } from './scene';
 
@@ -63,7 +63,7 @@ export function bevelModifier(me: MeshData, s: Settings, ctx: EvalContext, _o: O
   }
   if (kind === 'ABSOLUTE') throw unsupported("BevelModifier.offset_type 'ABSOLUTE'", 'Use OFFSET, WIDTH, DEPTH or PERCENT.');
   if (!edges.length || width <= 0) return me;
-  const made = bevel(me, edges, width, segments, { kind, profile, slide: s.bool('loop_slide'), clamp, markSharp: s.bool('mark_sharp'), material });
+  const made = bevel(me, edges, width, segments, { kind, profile, slide: s.bool('loop_slide'), clamp, across: marksAcross(s.bool('mark_sharp'), s.bool('mark_seam')), material });
   return s.bool('harden_normals') ? hardenNormals(made) : made.mesh;
 }
 
@@ -136,6 +136,16 @@ interface BevVert {
   legs: Map<number, number[]>;
 }
 
+export type Mark = 'sharp' | 'seam';
+export const marksAcross = (sharp: boolean, seam: boolean): Mark[] => [...(sharp ? (['sharp'] as const) : []), ...(seam ? (['seam'] as const) : [])];
+interface BevelOptions {
+  kind?: string;
+  profile?: number;
+  slide?: boolean;
+  clamp?: boolean;
+  across?: Mark[];
+  material?: number;
+}
 /**
  * Bevels the edges. The profile is 0.5 (a quarter circle) or 0 (straight in to the corner's center, with 2 segments
  * at most): there the three strips of a corner like a box's meet at one point and the corner needs no patch. slide: where an edge
@@ -144,9 +154,9 @@ interface BevVert {
  * material: the slot of the new faces; -1 gives each that of a face beside it
  * kind: what `asked` measures: the offset on each face, the width of the strip, how deep the strip lies under the
  * edge, or how far along the edges beside, in percent of their lengths
- * markSharp: where two or more sharp edges meet, the strips of the other edges end sharp
+ * across: the marks that go on across the end of a strip where two or more edges with them meet
  */
-export function bevel(me: MeshData, edgeList: number[], asked: number, segments: number, { kind = 'OFFSET', profile = 0.5, slide = false, clamp = false, markSharp = false, material = -1 } = {}): BevelResult {
+export function bevel(me: MeshData, edgeList: number[], asked: number, segments: number, { kind = 'OFFSET', profile = 0.5, slide = false, clamp = false, across = [], material = -1 }: BevelOptions = {}): BevelResult {
   const n = segments;
   const squareIn = profile === 0;
   const half = Math.floor(n / 2);
@@ -514,31 +524,36 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
     }
     if (n % 2) newFaces.push(faceWithUv(sectors.map((k) => point(k, half, half)), look, sectors.map(middle)));
   }
-  // Strips, in edge order. A sharp edge leaves both borders of its strip sharp, and sharp edges that arrive from both
-  // sides are joined across it
+  // What the edges around a beveled vertex are marked as goes on along the ends of its strips
   const patches = newFaces.length;
   const marks = new Map<number, EdgeMark>();
   const marksBefore = me.edgeMarks();
+  const more = (pts: number[], mark: Partial<EdgeMark>) => pts.slice(1).forEach((v, i) => {
+    const k = edgeKey(at(pts, i), v);
+    marks.set(k, { ...UNMARKED, ...marks.get(k), ...mark });
+  });
   for (const b of marksBefore.size ? bvs.values() : []) {
-    if (b.beveled.length > 2) continue;
-    const sharp = b.bounds.every((x) => x.edges.some((w) => marksBefore.get(edgeKey(b.v, w))?.sharp));
+    const markOf = (w: number) => marksBefore.get(edgeKey(b.v, w)) ?? UNMARKED;
+    const line = b.profiles.get(at(b.beveled, 0))?.pts ?? [];
+    const single = b.beveled.length === 1;
+    const open = b.faces.includes(OPEN);
     // The profile a strip ends in is creased as the edge next to it
-    const crease = b.beveled.length === 1 ? (marksBefore.get(edgeKey(b.v, at(b.bounds[0]?.edges ?? [], 0)))?.crease ?? 0) : 0;
-    if (!sharp && !crease) continue;
-    const { pts = [] } = b.profiles.get(at(b.beveled, 0)) ?? {};
-    for (let j = 0; j < n; j++) marks.set(edgeKey(at(pts, j), at(pts, j + 1)), { sharp: Number(sharp), crease });
-  }
-  for (const b of markSharp ? bvs.values() : []) {
-    if (b.ring.filter((w) => marksBefore.get(edgeKey(b.v, w))?.sharp).length < 2) continue;
-    for (const w of b.beveled) {
-      if (marksBefore.get(edgeKey(b.v, w))?.sharp) continue;
-      const { pts = [] } = b.profiles.get(w) ?? {};
-      for (let j = 0; j + 1 < pts.length; j++) {
-        const k = edgeKey(at(pts, j), at(pts, j + 1));
-        marks.set(k, { sharp: 1, crease: marks.get(k)?.crease ?? 0 });
-      }
+    const { crease } = single ? markOf(at(b.bounds[0]?.edges ?? [], 0)) : UNMARKED;
+    if (crease) more(line, { crease });
+    for (const mark of ['sharp', 'seam'] as const) {
+      const marked = (w: number) => markOf(w)[mark] === 1;
+      // Beside a lone strip, two edges next to each other are joined; two that a strip runs between, across it
+      if (single) b.ring.forEach((w, k) => {
+        const next = at(b.ring, (k + 1) % b.ring.length);
+        if (at(b.faces, k) === OPEN || [w, next].some((x) => b.beveled.includes(x) || !marked(x))) return;
+        const ends = [w, next].map((x) => b.bounds.find(({ edges }) => edges.includes(x))?.index ?? -1);
+        more(b.bounds.length === 2 ? line : ends, { [mark]: 1 });
+      });
+      else if (b.ring.length === 4 && !open && b.beveled.length === 2 && b.bounds.every((x) => x.edges.some(marked))) more(line, { [mark]: 1 });
+      if (across.includes(mark) && !single && b.ring.filter(marked).length > 1) for (const w of b.beveled) if (!marked(w)) more(b.profiles.get(w)?.pts ?? [], { [mark]: 1 });
     }
   }
+  // Strips, in edge order. A marked edge leaves both borders of its strip marked
   for (let e = 0; e < me.edges.length / 2; e++) {
     const a = at(me.edges, e * 2);
     const c = at(me.edges, e * 2 + 1);

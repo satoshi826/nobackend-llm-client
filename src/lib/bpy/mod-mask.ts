@@ -87,7 +87,7 @@ export function mask(me: MeshData, s: Settings): MeshData {
     const along = (k: number) => f32(mixed(mix, (v) => at(me.co, v * 3 + k)));
     out.addVert(along(0), along(1), along(2));
   }
-  for (const { a, b, from } of [...edges, ...cuts]) out.addEdge(a, b, me.sharpEdge[from], me.crease[from]);
+  for (const { a, b, from } of [...edges, ...cuts]) out.addEdge(a, b, me.markOf(from));
   for (const face of faces) out.addFace(face.verts, me.sharpFace[face.from], me.materialIndex[face.from]);
   out.calcEdges();
 

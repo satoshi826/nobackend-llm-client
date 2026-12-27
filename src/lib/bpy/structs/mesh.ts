@@ -11,7 +11,7 @@ import { missing } from '../rna';
 import { BpyError, copyInto, cut, Material, numbered, unsupported, type Mesh } from '../scene';
 import type { ShapeKey } from '../shapes';
 import { ASSIGN, bool, decimal, enumOf, floats, int, matrix, num, pyType, refOf, sequence, str, vec3 } from '../values';
-import { CREASE_EDGE, CREASE_VERT, isSeam, removeAttribute, seamsOf } from '../attributes';
+import { CREASE_EDGE, CREASE_VERT, removeAttribute } from '../attributes';
 import { attributeList, attributeName, colorAttributes, creases, notEdited, removeUv } from './attribute';
 import { materials } from './material';
 import { always, animationData, datablock, fixed, flag, float, index, itemOf, nothing, objects, ofItem, onlyAs, places, text, uv, type List, type Place, type Prop, type Struct } from './struct';
@@ -44,8 +44,8 @@ const elements = (p: Place, o: Mesh, name: keyof typeof COLUMNS, size: number, t
       foreach_set: (a) => {
         const attr = str(a[0], 'attr');
         if (name === 'edges' && attr === 'use_seam') {
-          const seams = seamsOf(o.data);
-          sequence(a[1], seams.length, 'use_seam').forEach((x, e) => (seams[e] = Number(bool(x, 'use_seam'))));
+          const { seam } = o.data;
+          sequence(a[1], seam.length, 'use_seam').forEach((x, e) => (seam[e] = Number(bool(x, 'use_seam'))));
           return;
         }
         if (!settable.includes(attr)) throw unsupported(`${name}.foreach_set("${attr}")`, `Supported: ${settable.join(', ') || 'none'}. Use from_pydata to make faces.`);
@@ -178,7 +178,7 @@ const ofTriangles =
 /** What foreach_get reaches of a mesh, and foreach_set */
 const COLUMNS = {
   vertices: { index: (me) => counting(me.vertCount), normal: normals('vertexNormals'), co: (me) => me.co },
-  edges: { index: (me) => counting(me.sharpEdge.length), vertices: (me) => me.edges, use_edge_sharp: (me) => me.sharpEdge, use_seam: (me) => Uint8Array.from(me.attributes.find(isSeam)?.v ?? new Uint8Array(me.sharpEdge.length)) },
+  edges: { index: (me) => counting(me.sharpEdge.length), vertices: (me) => me.edges, use_edge_sharp: (me) => me.sharpEdge, use_seam: (me) => me.seam },
   polygons: {
     index: (me) => counting(me.faceCount),
     normal: (me) => row(faces(me).map((f) => normalOf(me, f)), 3),
@@ -521,8 +521,8 @@ export const meshStructs = {
         set: (o, v, p) => (o.data.sharpEdge[p.i] = Number(bool(v, p.what, p.float)))
       },
       use_seam: {
-        get: (o, p) => !!o.data.attributes.find(isSeam)?.v[p.i],
-        set: (o, v, p) => (seamsOf(o.data)[p.i] = Number(bool(v, p.what, p.float)))
+        get: (o, p) => !!o.data.seam[p.i],
+        set: (o, v, p) => (o.data.seam[p.i] = Number(bool(v, p.what, p.float)))
       },
       select: selected('edge')
     }

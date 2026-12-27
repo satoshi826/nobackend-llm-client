@@ -1,6 +1,7 @@
 // bmesh.ops
 import type { Session } from '../api';
 import { beautifyFill, type BeautifyMethod } from '../beautify';
+import { marksAcross } from '../bevel';
 import { bevelEdges, bevelVerts } from '../edit-bevel';
 import { bisectPlane } from '../bisect';
 import { BMEdge, BMesh, BMFace, BMVert, deleteGeom, recalcFaceNormals, removeDoubles, weldVerts, type BMElem, type DeleteContext } from '../bmesh';
@@ -179,7 +180,6 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     const segments = a.int('segments', 1, 1, 1000);
     const profile = a.num('profile', 0, 0, 1);
     const material = a.int('material', 0, -1, 32767);
-    a.onlyDefault('mark_seam', false, 'Leave mark_seam out.');
     a.onlyDefault('harden_normals', false, 'Leave harden_normals out.');
     a.enum('face_strength_mode', ['NONE', 'NEW', 'AFFECTED', 'ALL'], 'NONE', ['NONE']);
     a.enum('miter_outer', ['SHARP', 'PATCH', 'ARC'], 'SHARP', ['SHARP']);
@@ -187,7 +187,7 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     a.num('spread', 0.1);
     a.enum('vmesh_method', ['ADJ', 'CUTOFF'], 'ADJ', ['ADJ']);
     a.any('custom_profile');
-    const o = { kind, profile, slide: a.bool('loop_slide', false), clamp: a.bool('clamp_overlap', false), markSharp: a.bool('mark_sharp', false), material };
+    const o = { kind, profile, slide: a.bool('loop_slide', false), clamp: a.bool('clamp_overlap', false), across: marksAcross(a.bool('mark_sharp', false), a.bool('mark_seam', false)), material };
     const r = ofVerts ? bevelVerts(bm, geom.filter((x) => x instanceof BMVert), offset, segments, o) : bevelEdges(bm, geom.filter((x) => x instanceof BMEdge), offset, segments, o);
     return { faces: out(s, r.faces), edges: out(s, r.edges), verts: out(s, r.verts) };
   },

@@ -96,7 +96,7 @@ export const SELECT_OPS: Record<string, OpFn> = {
   }),
   'mesh.select_linked': edit((bm, a) => {
     const delimit = a.kw.delimit === undefined ? new Set<string>(['SEAM']) : a.flags('delimit', DELIMIT);
-    if (delimit.has('UV')) throw unsupported(`${a.op}(delimit={'UV'})`, "Mark the seams first: bpy.ops.uv.seams_from_islands().");
+    if (delimit.has('UV')) throw unsupported(`${a.op}(delimit={'UV'})`, "Mark the seams with bpy.ops.mesh.mark_seam(), and give delimit={'SEAM'}.");
     const stops = (e: BMEdge): boolean => {
       if (delimit.has('SEAM') && e.seam) return true;
       if (delimit.has('SHARP') && !e.smooth) return true;

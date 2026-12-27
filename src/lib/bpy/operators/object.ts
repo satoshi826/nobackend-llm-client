@@ -1,6 +1,7 @@
 // bpy.ops.object
 import type { Session } from '../api';
 import { hang, skinTo } from '../armature';
+import { isSeam } from '../attributes';
 import { moveBone, newBone } from '../bones';
 import { at, det3, f32, f32v, identity, invert, mul, scaling, translation, type Mat4, type Vec3 } from '../math';
 import { shownBy } from '../instances';
@@ -257,7 +258,9 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     if (!single && s.blend.users(o.data) > 1) throw new BpyError('RuntimeError', 'Error: Modifiers cannot be applied to multi-user data');
     const me = ownMesh(s, o, o.data);
     if (o.modifiers[0] !== m) s.messages.push('Info: Applied modifier was not first, result may not be as expected');
+    const seamed = me.data.attributes.some((x) => isSeam(x) && x.v.includes(1));
     bake(me, selecting(me.data.copy(), DESELECTS.has(m.type), (data) => applyModifier(data, m, o, evalContext(o))));
+    if (seamed && !me.data.attributes.some(isSeam)) s.messages.push(`Warning: the seams of "${me.name}" are gone with the modifier "${m.name}", which Blender keeps: mark seams after modifiers are applied.`);
     o.modifiers = o.modifiers.filter((x) => x !== m);
     return FINISHED;
   },

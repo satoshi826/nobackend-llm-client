@@ -3035,6 +3035,36 @@ result = [left([(0, 0, 0), (1, 0, 0), (1, 0.01, 0), (0, 1, 0)], [(0, 1, 2, 3)]),
     ]);
   });
 
+  test('seams stay with the mesh, and unwrap rolls the pieces between them out flat, each at its true size', () => {
+    const r = run(`import bpy, contextlib, io
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cylinder_add(vertices=16)
+me = bpy.context.object.data
+def cut(back):
+    for e in me.edges:
+        a, b = (me.vertices[v].co for v in e.vertices)
+        e.use_seam = a.z == b.z or (back and a.y > 0.999 and b.y > 0.999)
+def unwrap():
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.unwrap(margin=0.01)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    uv = [d.uv for d in me.uv_layers.active.data]
+    def sides(p):
+        ls = list(p.loop_indices)
+        return [(uv[a] - uv[b]).length / (me.vertices[me.loops[a].vertex_index].co - me.vertices[me.loops[b].vertex_index].co).length for a, b in zip(ls, ls[1:] + ls[:1])]
+    scales = [x for p in me.polygons for x in sides(p)]
+    return [sum(e.use_seam for e in me.edges), round(max(scales) / min(scales), 3), min(min(c) for c in uv) >= 0, max(max(c) for c in uv) <= 1]
+cut(True)
+result = [unwrap()]
+cut(False)
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    result.append(unwrap()[:1])
+result.append(said.getvalue())`);
+    expect(r).toEqual([[33, 1, true, true], [32], expect.stringMatching(/^Warning: uv\.unwrap cut 1 piece that does not lie flat into patches\./)]);
+  });
+
   test('what objects show beside themselves is in the main file, and no object of its own when it opens again', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)

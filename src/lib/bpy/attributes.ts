@@ -30,6 +30,15 @@ export const domainSize = (me: MeshData, domain: Domain): number => ({ POINT: me
 export const CREASE_EDGE = 'crease_edge';
 export const CREASE_VERT = 'crease_vert';
 
+/** The name by which a mesh has the seams of its edges; one without seams has none of that name */
+export const SEAM = 'uv_seam';
+export const isSeam = ({ name, type, domain }: Omit<Attribute, 'v'>): boolean => name === SEAM && type === 'BOOLEAN' && domain === 'EDGE';
+/** Whether each edge is a seam, to write in too */
+export function seamsOf(me: MeshData): number[] {
+  if (!me.attributes.some(isSeam)) addAttribute(me, SEAM, 'BOOLEAN', 'EDGE');
+  return me.attributes.find(isSeam)?.v ?? [];
+}
+
 /** Those that are the mesh itself; one of flags or slots that are all off is not listed until it is made or set */
 const BUILT_IN: (Omit<Held, 'v'> & { required?: true; of: (me: MeshData) => Values })[] = [
   { name: 'position', type: 'FLOAT_VECTOR', domain: 'POINT', required: true, of: (me) => me.co },

@@ -1,7 +1,7 @@
 {
   "about": "Written by `npm run sizes -- --write`; npm run sizes (and, for the app's numbers, npm run e2e) fails when one moves by more than its margin (a size 1 KB, a count at all)",
   "precacheGzipBytes": {
-    "value": 1771669,
+    "value": 1771620,
     "what": "The Service Worker's install list (precache in sw.js): its files gzipped (level 9), summed"
   },
   "precacheFiles": {
@@ -9,15 +9,15 @@
     "what": "How many files that list holds"
   },
   "firstScreenJsGzipBytesJa": {
-    "value": 383619,
+    "value": 383579,
     "what": "The JS loaded before the first screen, UI in Japanese (scripts/perf/size.ts), gzipped"
   },
   "firstScreenJsGzipBytesEn": {
-    "value": 344240,
+    "value": 344200,
     "what": "The same, UI in English"
   },
   "firstScreenJsGzipBytesZh": {
-    "value": 381256,
+    "value": 381216,
     "what": "The same, UI in Chinese"
   },
   "editorOpenedGzipBytes": {

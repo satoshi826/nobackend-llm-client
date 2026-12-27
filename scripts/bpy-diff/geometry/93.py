@@ -398,3 +398,14 @@ case("compare text", lambda n: shown(n, n("FunctionNodeCompare", {"A": split(n, 
 case("matrix", lambda n: shown(n, n("FunctionNodeCombineTransform", {0: fields(n, 3, a=("VECTOR", rand(n, (0, 0, 0), (1, 1, 1)))).outputs["a"]}).outputs[0], "MATRIX"))
 case("ramp", lambda n: shown(n, n("ShaderNodeValToRGB", {0: fields(n, 3, a=("FLOAT", n("ShaderNodeMath", {0: I(n), 1: 0.3}, operation="MULTIPLY"))).outputs["a"]}).outputs[0], "RGBA"))
 case("large", lambda n: stored(n, n("Points", {"Count": 3000}), {"x": item(n, fields(n, 3000, a=("FLOAT", rand(n, 0, 1, 1, "FLOAT"))).outputs["a"], I(n), "FLOAT")}))
+
+
+def input_menu(n):
+    """An Input Menu node's choice, which a .blend file must keep"""
+    chosen = n("FunctionNodeInputMenu")
+    m = menu(n, chosen.outputs[0])
+    chosen.value = "B"
+    return stored(n, n("Points"), {"chosen": m})
+
+
+case("input menu", input_menu)

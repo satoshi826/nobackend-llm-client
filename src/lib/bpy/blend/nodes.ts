@@ -29,6 +29,8 @@ function valueOf(w: BlendWriter, idname: string, v: SocketValue | undefined, ran
   const { struct, own } = socketKind(idname);
   if (!struct) return 0n;
   if (idname === 'NodeSocketRotation') return w.data(struct, { value_euler: Array.isArray(v) ? v : [0, 0, 0] });
+  // A font socket holds the font Blender comes with: bpy has no other
+  if (idname === 'NodeSocketFont') return w.data(struct, { value: w.font });
   // Blender gives the range of a node's sockets again as it opens the file
   const [min, max] = struct.endsWith('Float') || struct.endsWith('Vector') ? [-WIDEST, WIDEST] : struct.endsWith('Int') ? [-0x80000000, 0x7fffffff] : [];
   return w.data(struct, { value: v instanceof ID || v === null ? w.of(v) : v, ...(min !== undefined && { min: range.min ?? min, max: range.max ?? max }), ...own });

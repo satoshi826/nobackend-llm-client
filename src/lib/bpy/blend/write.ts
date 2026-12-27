@@ -68,7 +68,7 @@ export function writeBlendFile(b: Blend, known?: Known): Written {
   put(b.meshes, (m, id) => writeMesh(w, m, id).set(slots(w, m)));
   for (const m of b.meshes.filter((x) => x.data.shapes.length)) w.id('KE', writeKeys(w, m, { name: `KE${m.keyName}` }, writeAnimation(w, m.animation, 'KE')), w.keysOf(m));
   put(b.curves, (c, id) => writeCurve(w, c, id).set(slots(w, c)));
-  if (b.curves.some((c) => c instanceof TextCurve)) w.id('VF', writeFont(w), w.font);
+  if (b.curves.some((c) => c instanceof TextCurve) || b.node_groups.some((g) => g.nodes.some((n) => n.kind.inputs.some((s) => s.t === 'FONT') || n.kind.outputs.some((s) => s.t === 'FONT')))) w.id('VF', writeFont(w), w.font);
   put(b.metaballs, (m, id) => writeMetaBall(w, m, id).set(slots(w, m)));
   put(b.lattices, (l, id) => writeLattice(w, l, id));
   put(b.armatures, (a, id) => writeArmature(w, a, id));

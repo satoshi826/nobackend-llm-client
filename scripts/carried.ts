@@ -157,16 +157,25 @@ export function carriedParts({ files, names }: OwnFiles): CarriedPart[] {
   return [...libraries, { id: 'gltf-transform', name: 'glTF-Transform', version: installedVersion('@gltf-transform/core'), files: [own(names.gltfTransform), own(names.gltfLibrary), own(names.gltfApp)] }, { id: 'pictures', name: 'canvas, rsvg-convert', files: [own(names.canvas), own(names.svg)] }];
 }
 
+/** What the denoiser holds of Intel's, as the licenses name it above the Apache-2.0 text */
+export const INTEL_PARTS =
+  'Intel Open Image Denoise: the reader of its weights in oidn-webgpu (lib/tza.js, Copyright 2018 Intel Corporation, Apache-2.0), and its weights (rt_hdr_alb_nrm_small.tza, unchanged from RenderKit/oidn-weights 28883d17, Copyright Intel Corporation, Apache-2.0)';
+
 /** The licenses of what is carried, as one text */
 export function carriedLicenses(): string {
   const parts = LIBRARIES.map((l) => `${l.name} ${l.version}\n\n${readFileSync(resolve(root, 'node_modules', l.name, l.license), 'utf8').trim()}`);
   // What the app's own files hold (gltf-transform; the pictures' deflate, in three.js's copy), with their license files
   for (const [p, file] of [['@gltf-transform/core', 'LICENSE.md'], ['@gltf-transform/extensions', 'LICENSE.md'], ['property-graph', 'LICENSE'], ['ktx-parse', 'LICENSE'], ['fflate', 'LICENSE']] as const)
     parts.push(`${p} ${installedVersion(p)}\n\n${readFileSync(resolve(root, 'node_modules', p, file), 'utf8').trim()}`);
+  // The path tracer (src/lib/pathtracer): what it has written after three.js and three-gpu-pathtracer
+  parts.push(`The path tracer\n\n${readFileSync(resolve(root, 'src/lib/pathtracer/NOTICE.txt'), 'utf8').trim()}`);
   // The denoiser (sandbox/denoiser.ts): oidn-webgpu, what it is built with, and the weights of Open Image Denoise
   for (const [p, file] of [['oidn-webgpu', 'LICENSE'], ['@petamoriken/float16', 'LICENSE']] as const)
     parts.push(`${p} ${installedVersion(p)}\n\n${readFileSync(resolve(root, 'node_modules', p, file), 'utf8').trim()}`);
-  parts.push(`Intel Open Image Denoise weights (rt_hdr_alb_nrm_small, RenderKit/oidn-weights 28883d17)\n\n${readFileSync(resolve(root, 'sandbox/denoiser/LICENSE.txt'), 'utf8').trim()}`);
+  // Two things of Intel's under Apache-2.0, whose text upstream gives without a copyright line of its own
+  // (RenderKit/oidn-weights' LICENSE.txt, which sandbox/denoiser/LICENSE.txt is): the reader of the weights' file
+  // inside oidn-webgpu (lib/tza.js, headed "Copyright 2018 Intel Corporation"), and the weights, unchanged
+  parts.push(`${INTEL_PARTS}\n\n${readFileSync(resolve(root, 'sandbox/denoiser/LICENSE.txt'), 'utf8').trim()}`);
   // Which bpy's reader of OpenEXR pictures follows (src/lib/bpy/pictures)
   parts.push(`OpenEXR\n\n${readFileSync(resolve(root, 'src/lib/bpy/pictures/LICENSE-OpenEXR.txt'), 'utf8').trim()}`);
   return `${parts.join('\n\n---\n\n')}\n`;

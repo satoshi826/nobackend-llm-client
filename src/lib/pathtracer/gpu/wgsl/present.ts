@@ -71,7 +71,8 @@ export const LOOK = offsets(LOOK_FIELDS);
 
 /**
  * Shows a picture held in a buffer (r, g, b, 1 a pixel, linear) on a canvas of any size: exposed, tone mapped
- * (Khronos PBR Neutral) where asked, as sRGB
+ * (Khronos PBR Neutral, after three.js's tonemapping_pars_fragment.glsl.js; MIT, ../../NOTICE.txt) where asked, as
+ * sRGB
  */
 export const SHOWN = /* wgsl */ `
 struct Look { ${members(LOOK_FIELDS)} }

@@ -1,7 +1,10 @@
 // Random numbers as pure functions of (seed, frame, pixel, sample, dimension): whatever order the work is done in,
 // a sample gets the same numbers. Integers only, so the WGSL copy (gpu/wgsl/random.ts) gives the same bits.
 
-/** A 32-bit mix (lowbias32) */
+/**
+ * A 32-bit mix: lowbias32 with the constants found by TheIronBorn (Chris Wellons's hash-prospector, issue 19; in
+ * the public domain by the Unlicense)
+ */
 export function hash32(value: number): number {
   let x = value >>> 0;
   x ^= x >>> 16;

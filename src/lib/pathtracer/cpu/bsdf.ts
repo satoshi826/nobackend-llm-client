@@ -61,7 +61,9 @@ export interface Surface {
 
 /**
  * The α of the facets with which a thin wall of glass lets light through: the two refractions nearly undo each
- * other, so it blurs less than it does in reflection (Kulla & Conty 2017, on α as Cycles has it)
+ * other, so it blurs less than it does in reflection. Kulla & Conty 2017 give the fit for a thin wall (their
+ * slides, page 40, where 3.7 is a misprint for 3.4, as three-gpu-pathtracer notes); it is taken on α here, which is
+ * what agrees with Cycles' pictures
  */
 export const thinAlpha = (alpha: number, ior: number): number => Math.min(Math.max((alpha * 3.4 * (ior - 1) * (ior - 0.5) * (ior - 0.5)) / (ior * ior * ior), LEAST_ALPHA), 1);
 
@@ -79,7 +81,9 @@ export function smoothFacets(alpha: number, cosine: number): number {
 }
 
 /**
- * A thin wall of glass: a slab of two boundaries, with all the bounces between them (Cycles' thin wall). Of the light
+ * A thin wall of glass: a slab of two boundaries, with all the bounces between them summed (the series of a plate:
+ * with f reflected at a boundary and t left by a way through, f + f·t²·(1-f)² / (1 - f²·t²) comes back and
+ * t·(1-f)² / (1 - f²·t²) goes through; Cycles' pictures of a thin wall are those of such a slab). Of the light
  * that meets it at `cosine`, each boundary reflecting Fresnel's share and each way through the inside leaving
  * baseColor at its slant there: what it reflects and what it lets through, for r, g and b, and the chance with which
  * a path is reflected, what the slab reflects without a colour.
@@ -105,8 +109,9 @@ export function layerF0(specular: number, ior = 1.5, color: Vec3 = [1, 1, 1]): V
 
 /**
  * What gives back the light that meets a second facet: the single reflection times this, for facets that reflect f0
- * head-on. Each further facet the light meets takes its share again (Kulla & Conty 2017, as Cycles has it): of the
- * light that did not leave after one facet, `again` does in the end. Facets that reflect everything send back
+ * head-on. Each further facet the light meets takes its share again (Kulla & Conty 2017: with F the facets' mean
+ * reflection, f0 + (1 - f0) / 21, and E the mean of what leaves after one facet, F·E / (1 - F·(1 - E)); Cycles'
+ * pictures agree with it): of the light that did not leave after one facet, `again` does in the end. Facets that reflect everything send back
  * everything.
  */
 const regain = (s: Surface, f0: number): number => {

@@ -116,7 +116,9 @@ function onOut(e: PointerEvent) {
 function onFocus(e: FocusEvent) {
   const el = e.target;
   if (!(el instanceof Element) || !el.matches(':focus-visible')) return;
-  const t = tipFor(el);
+  // The keyboard reaches the control, not a text cut off inside it
+  const cut = el.matches(CONTROL) ? [...el.querySelectorAll<HTMLElement>('*')].find(cutOff) : undefined;
+  const t = tipFor(el) ?? (cut ? { el: cut, text: cut.innerText.trim(), cut: true } : null);
   hide();
   if (!t) return;
   anchor = t.el;

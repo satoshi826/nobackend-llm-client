@@ -95,9 +95,16 @@ function deleteButton(label: string, onclick?: () => void): HTMLButtonElement {
 }
 
 const root = pageRoot();
-let message: { ok: boolean; text: string } | null = null;
-/** Action awaiting the second confirmation step (no confirm()) */
+/** What the last action did, under the groups */
+let done: string | null = null;
+/** A row with actions: the saved key's, that of the form for a key, and that of deleting all keys */
+type ActionRow = 'saved' | 'form' | 'clear';
+/** Why the last action failed, in the row it was started from */
+let failure: { row: ActionRow; text: string } | null = null;
+/** Action awaiting the second confirmation step (no confirm()); it stays open when the action fails */
 let confirming: 'clear-all' | 'delete-key' | null = null;
+/** The key typed and not saved yet: the form is drawn anew after every action */
+let typed = '';
 /** The saved key, shown in full */
 let shown: string | null = null;
 
@@ -111,18 +118,19 @@ function postHeight() {
   toApp({ type: 'vault-resize', height });
 }
 
-function show(m: { ok: boolean; text: string }) {
-  message = m;
-  void render();
-}
-
-/** Run a button's action: the button keeps its label and shows a spinner over it (aria-busy) until it is done */
-async function run(btn: HTMLButtonElement, fn: () => Promise<{ ok: boolean; message: string }>) {
-  message = null;
+/**
+ * Run a button's action: the button keeps its label and shows a spinner over it (aria-busy) until it is done. One that
+ * the browser's storage refuses is told in the app's words only (what was thrown is not shown or logged). fn gives what
+ * to say after it, null for nothing
+ */
+async function run(btn: HTMLButtonElement, row: ActionRow, fn: () => Promise<{ ok: boolean; message: string } | null>) {
+  done = failure = null;
   btn.disabled = true;
   btn.setAttribute('aria-busy', 'true');
-  const r = await fn();
-  show({ ok: r.ok, text: r.message });
+  const r = await fn().catch(() => ({ ok: false, message: t('store.unavailable') }));
+  if (r?.ok) done = r.message;
+  else if (r) failure = { row, text: r.message };
+  void render();
 }
 
 /**
@@ -150,6 +158,11 @@ function item(o: { label?: Child; hint?: Child; control?: Child; below?: Child }
   );
 }
 
+/** What stands under a row, and below it why the row's last action failed */
+function under(row: ActionRow, what: Child, text = failure?.row === row && failure.text): Child {
+  return text ? h('div', { class: 'stack' }, what, h('p', { class: 'err', role: 'alert' }, text)) : what;
+}
+
 /** A translated sentence with one placeholder shown as <code> (one template per sentence, so word order can differ) */
 function withCode(text: string, placeholder: string, code: string): Child[] {
   const i = text.indexOf(placeholder);
@@ -158,18 +171,21 @@ function withCode(text: string, placeholder: string, code: string): Child[] {
 }
 
 /** The second step of a destructive action, under its row: what will happen, then the action or cancel */
-function confirmCard(warning: string, label: string, action: () => Promise<{ ok: boolean; message: string }>): HTMLElement {
+function confirmCard(row: ActionRow, warning: string, label: string, action: () => Promise<{ ok: boolean; message: string }>): HTMLElement {
   const yes = deleteButton(label);
   yes.addEventListener('click', () => {
-    confirming = null;
-    void run(yes, action);
+    void run(yes, row, async () => {
+      const r = await action();
+      confirming = null;
+      return r;
+    });
   });
   return h(
     'div',
     { class: 'inset stack', role: 'alert' },
     h('p', {}, warning),
     h('div', { class: 'btns' }, yes, h('button', { type: 'button', class: 'btn outline', onclick: () => {
-      confirming = null;
+      confirming = failure = null;
       void render();
     } }, t('common.cancel')))
   );
@@ -178,7 +194,9 @@ function confirmCard(warning: string, label: string, action: () => Promise<{ ok:
 /** Key of one provider (show, delete, add or replace) */
 async function renderKey(id: string): Promise<Node[]> {
   if (!PROVIDER_IDS.includes(id)) return [h('p', { class: 'muted' }, t('common.unsupportedProvider'))];
-  const [st, last4] = await Promise.all([status(id), lastFour(id)]);
+  // Not read: the form is there all the same, to try again with
+  const read = await Promise.all([status(id), lastFour(id)]).catch(() => null);
+  const [st, last4] = read ?? [{ present: false }, ''];
   const name = providerLabel(id);
   const account = accountById(id);
   // A provider that needs a key is a connection only while it has one
@@ -186,19 +204,21 @@ async function renderKey(id: string): Promise<Node[]> {
   const where = compact ? null : isolated ? h('span', {}, ...withCode(t('key.isolated'), '{host}', location.host)) : t('key.sameOrigin');
   const rows: Node[] = [];
   if (st.present) {
-    const toggle = shown
-      ? h('button', { type: 'button', class: 'btn outline', onclick: () => {
-          shown = null;
-          void render();
-        } }, t('key.hide'))
-      : h('button', { type: 'button', class: 'btn outline', onclick: async () => {
+    const toggle: HTMLButtonElement = h('button', { type: 'button', class: 'btn outline', onclick: () => {
+      if (shown) {
+        shown = null;
+        void render();
+      } else
+        void run(toggle, 'saved', async () => {
           const r = await revealKey(id);
-          if (!r.ok) return show({ ok: false, text: r.message });
+          if (!r.ok) return r;
           shown = r.key;
-          void render();
-        } }, t('key.show'));
+          return null;
+        });
+    } }, shown ? t('key.hide') : t('key.show'));
     const del = deleteButton(t('common.delete'), () => {
       confirming = 'delete-key';
+      failure = null;
       void render();
     });
     rows.push(
@@ -206,30 +226,41 @@ async function renderKey(id: string): Promise<Node[]> {
         label: h('span', { class: 'strong' }, last4 ? t('key.registeredLast4', { last4 }) : t('key.registered')),
         hint: t('key.hosts', { hosts: formatList(allowedHosts(id)) }),
         control: h('div', { class: 'btns' }, toggle, confirming !== 'delete-key' && del),
-        below:
+        below: under(
+          'saved',
           confirming === 'delete-key'
-            ? confirmCard(deleteWarning, t('common.delete'), async () => {
+            ? confirmCard('saved', deleteWarning, t('common.delete'), async () => {
                 await remove(id);
                 return { ok: true, message: t('key.deleted') };
               })
             : shown && h('div', { class: 'mono secret' }, shown)
+        )
       })
     );
   }
-  const key = h('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: t('key.placeholder', { name }), class: 'mono', 'aria-label': t('key.label', { name }) });
+  const key = h('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: t('key.placeholder', { name }), class: 'mono', 'aria-label': t('key.label', { name }), oninput: () => (typed = key.value) });
+  key.value = typed;
   const submit = h('button', { type: 'submit', class: 'btn primary' }, t('key.save'));
   rows.push(
     item({
       label: st.present ? t('key.replace') : t('key.label', { name }),
       hint: isolated ? t('key.plainNoteVault') : t('key.plainNoteBrowser'),
-      below: h(
+      below: under(
         'form',
-        { class: 'inline', onsubmit: (e: Event) => {
-          e.preventDefault();
-          void run(submit, () => saveKey(id, key.value));
-        } },
-        key,
-        submit
+        h(
+          'form',
+          { class: 'inline', onsubmit: (e: Event) => {
+            e.preventDefault();
+            void run(submit, 'form', async () => {
+              const r = await saveKey(id, key.value);
+              if (r.ok) typed = '';
+              return r;
+            });
+          } },
+          key,
+          submit
+        ),
+        failure?.row === 'form' ? failure.text : !read && t('store.unavailable')
       )
     })
   );
@@ -247,13 +278,15 @@ function renderClear(): Node[] {
     group(
       { title: t('clear.title'), note: t('clear.note') },
       item({
-        below:
+        below: under(
+          'clear',
           confirming === 'clear-all'
-            ? confirmCard(t('clear.warning'), t('clear.title'), clear)
+            ? confirmCard('clear', t('clear.warning'), t('clear.title'), clear)
             : h('div', { class: 'btns' }, deleteButton(t('clear.title'), () => {
                 confirming = 'clear-all';
                 void render();
               }))
+        )
       })
     )
   ];
@@ -261,7 +294,7 @@ function renderClear(): Node[] {
 
 async function render() {
   const nodes = view === 'clear' ? renderClear() : await renderKey(params.get('provider') ?? '');
-  if (message) nodes.push(h('p', { class: message.ok ? 'ok' : 'err', role: 'status' }, message.text));
+  if (done) nodes.push(h('p', { class: 'ok', role: 'status' }, done));
   root.replaceChildren(...nodes);
   postHeight();
 }

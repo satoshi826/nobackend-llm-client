@@ -965,6 +965,27 @@ lifted.properties.inputs.Socket_2.attribute_name = "h"
 lifted.properties.outputs.Socket_3.attribute_name = "moved"
 me = hill.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
 result.append([[v.co.z for v in me.vertices], [list(x.vector) for x in me.attributes["moved"].data], lifted.properties.inputs.Socket_2.type])
+# A bare curve comes to its nodes as a curve, a text as its mesh
+tube = bpy.data.node_groups.new("Tube", "GeometryNodeTree")
+tube.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+tube.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+tin, tout, sweep, profile = [tube.nodes.new(t) for t in ("NodeGroupInput", "NodeGroupOutput", "GeometryNodeCurveToMesh", "GeometryNodeCurvePrimitiveCircle")]
+profile.inputs["Resolution"].default_value = 8
+profile.inputs["Radius"].default_value = 0.1
+for a, b in ((tin.outputs[0], sweep.inputs["Curve"]), (profile.outputs["Curve"], sweep.inputs["Profile Curve"]), (sweep.outputs[0], tout.inputs[0])):
+    tube.links.new(a, b)
+bpy.ops.curve.primitive_bezier_circle_add()
+ring = bpy.context.object
+ring.modifiers.new("Tube", "NODES").node_group = tube
+bpy.ops.object.text_add()
+word = bpy.context.object
+raised = word.modifiers.new("Lift", "NODES")
+raised.node_group = lift
+raised.properties.inputs.Socket_2.value = 1.0
+def made(o):
+    me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+    return [len(me.polygons), min(v.co.z for v in me.vertices)]
+result.append([made(ring)[0], made(word)[1], len(word.to_mesh().polygons) == made(word)[0]])
 bpy.context.view_layer.objects.active = ob
 bpy.ops.node.new_geometry_nodes_modifier()
 new = ob.modifiers[-1]
@@ -980,6 +1001,7 @@ result.append([new.name, new.node_group.name, new.node_group.is_modifier, [n.nam
       [1, 1, 0, [0]],
       1,
       [[1, 2, 3, 4], [[0, 0, 2.5]], 'ATTRIBUTE'],
+      [384, 1, true],
       ['GeometryNodes', 'Geometry Nodes', true, ['Group Input', 'Group Output'], ['Socket_1', 'Socket_0'], 2]
     ]);
   });

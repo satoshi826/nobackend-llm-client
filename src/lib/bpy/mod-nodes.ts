@@ -50,7 +50,7 @@ export function nodesModifier(me: MeshData, s: Settings, ctx: EvalContext): Mesh
     else if (v !== undefined) values.set(socket.id, socketValue(socket.t, v));
   }
   const kept = new Map(group.outputs.flatMap((o): [string, string][] => (named.get(o.id)?.name ? [[o.id, named.get(o.id)?.name ?? '']] : [])));
-  const out = evaluateTree(group, (ctx.beside ?? new Geo()).with({ mesh: meshIn(me, ctx.slotsOf(me)) }), values, ctx.env, kept);
+  const out = evaluateTree(group, (ctx.beside ?? new Geo()).with(me.vertCount || !ctx.beside ? { mesh: meshIn(me, ctx.slotsOf(me)) } : {}), values, ctx.env, kept);
   ctx.beside = out.points || out.curves || out.instances ? out.with({ mesh: undefined }) : undefined;
   return out.mesh ? meshOut(out.mesh) : new MeshData();
 }

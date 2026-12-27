@@ -3,14 +3,15 @@
 // is a function from a mesh to a mesh; its settings are Blender's (modifier-rna.json, read from Blender 5.3), and a
 // setting it does not support fails when it is set to anything but Blender's default
 import { carry } from './carry';
+import { curveToMesh } from './curve-mesh';
 import { objectGeo } from './geometry/scene';
-import type { Geo } from './geometry/set';
+import { Geo, meshIn } from './geometry/set';
 import type { Env } from './geometry/tree';
 import RNA from './modifier-rna.json';
 import { MeshData } from './mesh';
 import { doing } from './doing';
 import { det3, invert, mul } from './math';
-import { BpyError, Mesh as MeshID, numbered, unsupported, type Material, type Mesh, type Modifier, type Obj } from './scene';
+import { BpyError, Curve, Mesh as MeshID, numbered, unsupported, type Material, type Mesh, type Modifier, type Obj } from './scene';
 import { isBlenderModifier } from './rna';
 import { mirror } from './mod-mirror';
 import { besideOf, keepBeside, nodesModifier } from './mod-nodes';
@@ -175,6 +176,9 @@ export function evalContext(self: Obj, busy = new Set<Obj>()): EvalContext {
     env: {
       self,
       geometryOf(other) {
+        // A curve that makes a surface, and a text, are their mesh; a bare curve is a curve
+        const made = other.data instanceof Curve ? evaluatedCurve(other, other.data, new Set([...busy, self])) : undefined;
+        if (made && (made.vertCount || besideOf(made))) return (besideOf(made) ?? new Geo()).with(made.vertCount ? { mesh: meshIn(made, materialSlots(other, made)) } : {});
         let whole: MeshData | undefined;
         const geo = objectGeo(other, (x) => (whole = ctx.ownMeshOf(x) ?? new MeshData()), materialSlots);
         const beside = whole && besideOf(whole);
@@ -200,6 +204,20 @@ export function evalContext(self: Obj, busy = new Set<Obj>()): EvalContext {
     }
   };
   return ctx;
+}
+
+/** The mesh a curve or text object shows: what the curve makes, then the object's geometry nodes. They are given the mesh where the curve makes a surface, as in Blender, and the curve itself where it makes none */
+export function evaluatedCurve(o: Obj, c: Curve, busy = new Set<Obj>()): MeshData {
+  const made = curveToMesh(c);
+  const mods = o.modifiers.filter((m) => m.showViewport && m.type === NODES && !isSmoothByAngle(m));
+  if (!mods.length) return made;
+  if (busy.has(o)) throw new BpyError('RuntimeError', `Modifier dependency cycle through "${o.name}"`);
+  const ctx = evalContext(o, busy);
+  if (!made.faceCount) ctx.beside = objectGeo(o, () => new MeshData(), materialSlots);
+  let data = made.faceCount ? made : new MeshData();
+  for (const mod of mods) data = applyModifier(data, mod, o, ctx);
+  if (ctx.beside) keepBeside(data, ctx.beside, ctx.env);
+  return data;
 }
 
 /** The object's mesh with its stack applied (the viewport's modifiers, as the exporter evaluates them), posed by its armature or not */

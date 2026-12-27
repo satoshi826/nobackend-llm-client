@@ -1,5 +1,6 @@
 // Modifiers: the switches all have, and the settings of each type (modifier-rna.json)
 import { f32 } from '../math';
+import { LAYERS } from '../mod-data-transfer';
 import { hookMatrix, hookVertices, resetHook } from '../mod-hook';
 import { attributesOf, inputsOf, type SocketAttribute } from '../mod-nodes';
 import { firstOr, menuOf } from '../menus';
@@ -9,7 +10,7 @@ import { BpyError, Collection, Curve, ID, Mesh, NodeGroup, numbered, Obj, Textur
 import type { PropRna } from '../settings';
 import { ASSIGN, bool, decimal, enumOf, floats, int, num, pyType, sequence, str } from '../values';
 import { shownValue, socketValue } from './material';
-import { flag, matrixProp, type Prop, type Props, type Struct } from './struct';
+import { flag, matrixProp, type Place, type Prop, type Props, type Struct } from './struct';
 
 /** Blender's class of a modifier type */
 export const modifierClass = (type: string): string => `${{ SUBSURF: 'Subsurf', LAPLACIANSMOOTH: 'LaplacianSmooth', UV_WARP: 'UVWarp' }[type] ?? type.split('_').map(titled).join('')}Modifier`;
@@ -56,8 +57,35 @@ export function modifierProps(type: string): Props<Modifier> {
     };
   }
   if (type === 'HOOK') Object.assign(props, HOOK_PROPS);
+  if (type === 'DATA_TRANSFER') Object.assign(props, LAYER_PROPS);
   return props;
 }
+
+/** Which layers a Data Transfer takes and fills: all of them, or one by its name, which is kept as its number */
+const LAYER_PROPS: Props<Modifier> = Object.fromEntries(
+  Object.values(LAYERS).flatMap((kind) =>
+    (['src', 'dst'] as const).map((end): [string, Prop<Modifier>] => {
+      const k = `layers_${kind}_select_${end}`;
+      const names = (o: Modifier, p: Place): string[] => {
+        const of = end === 'src' ? o.settings.get('object') : p.s.blend.objects.find((x) => x.modifiers.includes(o));
+        const me = of instanceof Obj && of.data instanceof Mesh ? of.data.data : undefined;
+        return me && kind === 'vgroup' ? me.groups.flatMap((g) => g.name ?? []) : me && kind === 'uv' ? me.uvLayers.map((l) => l.name) : [];
+      };
+      return [k, {
+        get: (o, p) => {
+          const v = o.settings.get(k);
+          return typeof v === 'number' ? (names(o, p)[v] ?? '') : v;
+        },
+        set: (o, v, p) => {
+          const all = end === 'src' ? ['ALL'] : ['NAME', 'INDEX'];
+          const layers = names(o, p);
+          const to = enumOf(v, [...all, ...layers], ASSIGN);
+          o.settings.set(k, all.includes(to) ? to : layers.indexOf(to));
+        }
+      }];
+    })
+  )
+);
 
 /** What a hook has beside its settings in modifier-rna.json: the target's place when it was given, and the vertices */
 const HOOK_PROPS: Props<Modifier> = {

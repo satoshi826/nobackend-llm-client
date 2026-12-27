@@ -1302,6 +1302,35 @@ bpy.ops.wm.read_factory_settings()`);
     ]);
   });
 
+  test('Data Transfer gives clothes the weights of what is under them, by the modifier and the operator', () => {
+    const r = run(`import bpy
+body = bpy.context.object
+g = body.vertex_groups.new(name="Up")
+g.add([v.index for v in body.data.vertices if v.co.z > 0], 1, "REPLACE")
+def cloth():
+    bpy.ops.mesh.primitive_plane_add(size=1, rotation=(1.5707963, 0, 0), location=(0, -1.2, 0))
+    return bpy.context.object
+weights = lambda me: [[(e.group, round(e.weight, 3)) for e in v.groups] for v in me.vertices]
+a = cloth()
+m = a.modifiers.new("Take", "DATA_TRANSFER")
+m.object = body
+m.use_vert_data = True
+m.data_types_verts = {"VGROUP_WEIGHTS"}
+m.vert_mapping = "POLYINTERP_NEAREST"
+evaluated = lambda: a.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+result = [weights(evaluated())]
+bpy.ops.object.datalayout_transfer(modifier="Take")
+result += [[x.name for x in a.vertex_groups], weights(evaluated()), weights(a.data)]
+b = cloth()
+body.select_set(True)
+bpy.context.view_layer.objects.active = body
+bpy.ops.object.data_transfer(data_type="VGROUP_WEIGHTS", vert_mapping="NEAREST", layers_select_src="ALL", layers_select_dst="NAME")
+result += [[x.name for x in b.vertex_groups], weights(b.data)]
+bpy.ops.wm.read_factory_settings()`);
+    const none = [[], [], [], []];
+    expect(r).toEqual([none, ['Up'], [[[0, 0.25]], [[0, 0.25]], [[0, 0.75]], [[0, 0.75]]], none, ['Up'], [[], [], [[0, 1]], [[0, 1]]]]);
+  });
+
   test('a text has its own fonts, looks per character, boxes and a curve it follows, laid out as in Blender', () => {
     fsOf(py).writeFile('/tmp/inter.otf', interFont);
     const r = run(`import bpy

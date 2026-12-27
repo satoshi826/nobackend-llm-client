@@ -38,6 +38,7 @@ import { subsurf } from './mod-subsurf';
 import { multires } from './mod-multires';
 import { displace, edgeSplit, simpleDeform, smooth, triangulateModifier, weldModifier } from './mod-other';
 import { build } from './mod-build';
+import { dataTransfer } from './mod-data-transfer';
 import { uvWarp } from './mod-uv-warp';
 import { normalEdit } from './mod-normal-edit';
 import { weightEdit, weightMix, weightProximity } from './mod-weight';
@@ -151,6 +152,7 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['VERTEX_WEIGHT_EDIT', { fixed: { mask_texture: 'Mask with mask_vertex_group.' }, whole: true, apply: weightEdit }],
   ['VERTEX_WEIGHT_MIX', { fixed: { mask_texture: 'Mask with mask_vertex_group.' }, whole: true, apply: weightMix }],
   ['VERTEX_WEIGHT_PROXIMITY', { fixed: { mask_texture: 'Mask with mask_vertex_group.' }, whole: true, apply: weightProximity }],
+  ['DATA_TRANSFER', { fixed: { use_edge_data: 'Leave it off, and mark the edges of the mesh itself.', use_poly_data: 'Leave it off, and shade the faces of the mesh itself.', islands_precision: 'Leave it 0.', ray_radius: 'Leave it 0.' }, whole: true, apply: dataTransfer }],
   ['UV_WARP', { fixed: { bone_from: 'Leave it empty, and use an object.', bone_to: 'Leave it empty, and use an object.' }, whole: true, apply: uvWarp }],
   ['BUILD', { fixed: { use_random_order: 'Leave it off: the faces come in the order of the mesh.' }, apply: build }],
   ['NORMAL_EDIT', { fixed: {}, whole: true, apply: normalEdit }]

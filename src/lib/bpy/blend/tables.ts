@@ -127,7 +127,7 @@ export function setProps(recs: Rec[], table: Places, values: Iterable<[string, u
       }
       case 'enum at': {
         const all = r.nums(field);
-        all[p.bits] = Number(of[String(v)] ?? all[p.bits]);
+        all[p.bits] = typeof v === 'number' ? v : Number(of[String(v)] ?? all[p.bits]);
         r.set({ [field]: all });
         break;
       }
@@ -181,7 +181,8 @@ export function getProps(recs: Rec[], table: Places, id: (r: Rec, field: string)
         out.set(name, r.num(field, Number(p.values)));
         break;
       case 'enum at':
-        out.set(name, choice(r.num(field, p.bits)));
+        // A number for one of a list, such as a UV map
+        out.set(name, choice(r.num(field, p.bits)) ?? r.num(field, p.bits));
         break;
       case 'enum':
         out.set(name, choice(r.num(field)));

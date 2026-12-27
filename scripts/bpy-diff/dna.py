@@ -441,6 +441,11 @@ KNOWN = {
     "OCEAN": {"size": ["size"], "time": ["time"]},
     "MULTIRES": {"levels": ["lvl"], "sculpt_levels": ["sculptlvl"], "render_levels": ["renderlvl"]},
     "TRANSFORM": {f"map_to_{x}_from": ["1:map", "enum at", {"X": 0, "Y": 1, "Z": 2}, i] for i, x in enumerate("xyz")},
+    # The place in the list is the kind's; a number from 0 is one of the layers
+    "DATA_TRANSFER": {
+        **{f"layers_{kind}_select_{end}": [f"layers_select_{end}", "enum at", {"ACTIVE": -1, **more}, i] for i, kind in ((0, "vgroup"), (2, "vcol_loop"), (3, "uv"), (4, "vcol_vert")) for end, more in (("src", {"ALL": -2, "BONE_SELECT": -3, "BONE_DEFORM": -4}), ("dst", {"NAME": -2, "INDEX": -3}))},
+        "mix_mode": ["mix_mode", "enum", {"REPLACE": 0, "ABOVE_THRESHOLD": 1, "BELOW_THRESHOLD": 2, "MIX": 16, "ADD": 17, "SUB": 18, "MUL": 19}],
+    },
     "ACTION": {"action_slot_handle": ["1:action_slot_handle"]},
     # A text the storage points at, and an array of which another field says how long it is
     "FunctionNodeInputString": {"string": ["1:string", "text"]},

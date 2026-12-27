@@ -162,7 +162,9 @@ export class MeshData {
     return this.columns.sharpFace.data;
   }
   set sharpFace(v: ArrayLike<number | boolean>) {
-    this.columns.sharpFace.set(Uint8Array.from(v, Number));
+    const flags = new Uint8Array(v.length);
+    for (let f = 0; f < flags.length; f++) flags[f] = Number(v[f]);
+    this.columns.sharpFace.set(flags);
   }
   /** Per edge, 1 for one marked sharp */
   get sharpEdge(): Uint8Array {

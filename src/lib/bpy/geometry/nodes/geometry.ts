@@ -183,7 +183,8 @@ export const GEOMETRY_NODES: Record<string, NodeFn> = {
           if (comp.k !== 'MESH') return;
           const me = comp.mesh.me;
           const which = selected(sel, comp, 'FACE');
-          const slots = [...(me.slots ?? [])];
+          // The faces of a mesh without slots have no material: they keep none, in a slot of its own
+          const slots = me.slots?.length || !me.faceCount ? [...(me.slots ?? [])] : [null];
           let slot = slots.indexOf(material);
           if (slot < 0) slot = slots.push(material) - 1;
           me.slots = slots;

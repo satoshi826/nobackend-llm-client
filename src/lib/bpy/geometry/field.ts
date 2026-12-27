@@ -127,7 +127,8 @@ export const attributeField = (name: string, t: Kind): Field =>
 export const INDEX = reading('INT', (ctx) => Int32Array.from({ length: ctx.n }, (_, i) => i));
 /** Each element's id: the attribute id, or its number */
 export const ID = new Field('INT', (ctx) => {
-  const a = attrOn(ctx, 'id');
+  // Only points and instances have ids of their own
+  const a = ctx.domain === 'POINT' || ctx.domain === 'INSTANCE' ? attrOn(ctx, 'id') : undefined;
   return { t: 'INT', n: ctx.n, a: a?.t === 'INT' ? a.a : Int32Array.from({ length: ctx.n }, (_, i) => i) };
 });
 /** Where each element is: a point's place, the middle of an edge or a face, an instance's origin */

@@ -432,6 +432,21 @@ describe('taking a scene from three.js', () => {
     expect(read(5).meshes[0]).not.toBe(first.meshes[0]);
   });
 
+  it('makes a scene with a thing more ready whole: the meshes\' trees come after the tree over the things, which is longer', async () => {
+    const shape = { attributes: { position: { ...attribute([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], 3), version: 0 } }, index: { ...attribute([0, 1, 2, 0, 2, 3], 1), version: 0 } };
+    const material = { color: { r: 1, g: 1, b: 1 } };
+    const along = (x: number): { elements: number[] } => ({ elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1] });
+    const read = (places: number[]): Scene => extractScene({ matrixWorld: identity, children: places.map((to) => ({ isMesh: true, geometry: shape, material, matrixWorld: along(to), children: [] })) }, [1, 1, 1], { instances: true });
+    const [first, moved, more] = [read([0, 2]), read([0, 3]), read([0, 3, 6])];
+    expect(more.meshes[0]).toBe(first.meshes[0]);
+    const before = await makeReady(first);
+    const held = { scene: first, tables: { bytes: before.tables.byteLength, head: before.head } };
+    expect('triangles' in (await makeReady(moved, held))).toBe(false);
+    const whole = await makeReady(more, { scene: moved, tables: held.tables });
+    expect('triangles' in whole).toBe(true);
+    expect(whole.nodes.byteLength).toBeGreaterThan(before.nodes.byteLength);
+  });
+
   it('makes a scene with another sky ready over the meshes it had', async () => {
     const skyOf = (red: number): NonNullable<Scene['environmentMap']> => ({ width: 4, height: 2, data: new Float32Array(4 * 2 * 3).map((_, i) => (i % 3 === 0 ? red : 1)) });
     // (the second sky is the background too: its picture is the table's texels)

@@ -36,12 +36,20 @@ let last: WeakRef<Scene> | undefined;
 const posedAs = (a: Mesh, b: Mesh): boolean =>
   a.rest !== undefined && a.rest === b.rest && a.indices === b.indices && a.uvs === b.uvs && a.uvs2 === b.uvs2 && a.colors === b.colors && a.materials === b.materials && a.positions.length === b.positions.length && !a.normals === !b.normals;
 
+/** How many of a scene's instances have triangles: the tree over them is as long, and the meshes' trees follow it */
+const placedCount = (scene: Scene): number =>
+  scene.instances.filter(({ mesh }) => {
+    const { indices, positions } = scene.meshes[mesh] ?? {};
+    return (indices?.length ?? positions?.length ?? 0) > 0;
+  }).length;
+
 /**
- * Where two scenes have the same meshes and textures, the very objects, but for meshes posed otherwise: the numbers
- * of those
+ * Where two scenes have the same meshes and textures, the very objects, but for meshes posed otherwise, and as many
+ * things (so that the meshes' trees stay where they are): the numbers of those meshes
  */
 function sameParts(a: Scene, b: Scene): number[] | undefined {
   if (a.meshes.length !== b.meshes.length || (a.textures?.length ?? 0) !== (b.textures?.length ?? 0) || !(a.textures ?? []).every((texture, i) => texture === b.textures?.[i])) return undefined;
+  if (placedCount(a) !== placedCount(b)) return undefined;
   const posed: number[] = [];
   for (const [i, mesh] of a.meshes.entries()) {
     const other = b.meshes[i];

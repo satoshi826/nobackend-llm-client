@@ -3,7 +3,7 @@ import { BMesh, type BMEdge, type BMFace, type BMVert, type SelectMode } from '.
 import { cross, cross32, dot, f32, normalize, square, sub32, sum32, type Vec3 } from './math';
 import type { MeshData, Standing, VertexGroup } from './mesh';
 import { unsupported, type Mesh } from './scene';
-import { flushMode, setSelect } from './select';
+import { flushMode } from './select';
 import { openedAt, settleShapes } from './shapes';
 
 /**
@@ -17,7 +17,6 @@ export function openMesh(me: Mesh, mode: SelectMode[], active: number): void {
   const key = me.data.shapes[active];
   bm.openedAt = key?.name;
   bm.fromMesh(openedAt(me.data, key));
-  for (const x of [...bm.edges.all, ...bm.faces.all]) if (x.select) setSelect(x, true);
   flushMode(bm);
   bm.opened = standing(me.data);
   me.edit = bm;

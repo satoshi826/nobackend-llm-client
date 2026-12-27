@@ -5,7 +5,7 @@ import { partsOf, shapePath } from '../held';
 import { keptColor, toSrgb } from '../colors';
 import { UvLayer, type Row } from '../columns';
 import { at, f32, polygonArea, polygonCenter, polygonNormal, type Vec3, scale } from '../math';
-import { MeshData, type VertexGroup } from '../mesh';
+import { MeshData, type VertexGroup, type Flags } from '../mesh';
 import { giveNormals } from '../normals';
 import { missing } from '../rna';
 import { BpyError, copyInto, cut, Material, numbered, unsupported, type Mesh } from '../scene';
@@ -29,6 +29,13 @@ const setNone = (seq: unknown): void => {
   if (!Array.isArray(seq)) throw new BpyError('TypeError', "couldn't access the py sequence");
   if (seq.length) throw new BpyError('RuntimeError', `internal error setting the array, size mismatch: ${seq.length} != 0`);
 };
+const KIND_OF: Partial<Record<keyof typeof COLUMNS, keyof Flags>> = { vertices: 'vert', edges: 'edge', polygons: 'face' };
+/** What is selected or hidden of the elements, to write in too */
+function flagsOf(me: MeshData, name: keyof typeof COLUMNS, attr: string): boolean[] | undefined {
+  const kind = KIND_OF[name];
+  if (!kind) return undefined;
+  return attr === 'select' ? (me.select ??= me.flags(true))[kind] : attr === 'hide' ? (me.hide ??= me.flags(false))[kind] : undefined;
+}
 /** Vertices, edges, polygons or loops of a mesh, with foreach_get and foreach_set on their columns */
 const elements = (p: Place, o: Mesh, name: keyof typeof COLUMNS, size: number, t: string, ops: List['ops'] = {}): List => {
   const columns: Record<string, Column | undefined> = COLUMNS[name];
@@ -37,18 +44,24 @@ const elements = (p: Place, o: Mesh, name: keyof typeof COLUMNS, size: number, t
     ops: {
       foreach_get: (a) => {
         const attr = str(a[0], 'attr');
+        const flags = flagsOf(o.data, name, attr);
+        if (flags) return [...flags];
         const c = columns[attr];
-        if (!c) throw unsupported(`${name}.foreach_get("${attr}")`, `Supported: ${Object.keys(columns).join(', ')}.`);
+        if (!c) throw unsupported(`${name}.foreach_get("${attr}")`, `Supported: ${[...Object.keys(columns), ...(KIND_OF[name] ? ['select', 'hide'] : [])].join(', ')}.`);
         return [...c(o.data, p.s)];
       },
       foreach_set: (a) => {
         const attr = str(a[0], 'attr');
-        if (name === 'edges' && attr === 'use_seam') {
-          const { seam } = o.data;
-          sequence(a[1], seam.length, 'use_seam').forEach((x, e) => (seam[e] = Number(bool(x, 'use_seam'))));
+        const flags = flagsOf(o.data, name, attr);
+        const { seam } = o.data;
+        if (flags || (name === 'edges' && attr === 'use_seam')) {
+          sequence(a[1], (flags ?? seam).length, attr).forEach((x, i) => {
+            if (flags) flags[i] = bool(x, attr);
+            else seam[i] = Number(bool(x, attr));
+          });
           return;
         }
-        if (!settable.includes(attr)) throw unsupported(`${name}.foreach_set("${attr}")`, `Supported: ${settable.join(', ') || 'none'}. Use from_pydata to make faces.`);
+        if (!settable.includes(attr)) throw unsupported(`${name}.foreach_set("${attr}")`, `Supported: ${[...settable, ...(KIND_OF[name] ? ['select', 'hide'] : []), ...(name === 'edges' ? ['use_seam'] : [])].join(', ') || 'none'}. Use from_pydata to make faces.`);
         setNone(a[1]);
       },
       ...ops
@@ -145,17 +158,15 @@ const triangleLoops = (o: Mesh, p: Place): number[] => (p.s.workedOut(o.data, 't
 const trianglePoints = (o: Mesh, p: Place): Vec3[] => triangleLoops(o, p).map((l) => o.data.vert(at(o.data.loopVert, l)));
 
 /** select of a mesh's vertex, edge or face */
-function selected(kind: 'vert' | 'edge' | 'face'): Prop<Mesh> {
-  return {
-    get: (o, p) => o.data.select?.[kind][p.i] ?? true,
-    set: (o, v, p) => {
-      const d = o.data;
-      const all = (n: number) => Array.from({ length: n }, () => true);
-      d.select ??= { vert: all(d.vertCount), edge: all(d.edges.length / 2), face: all(d.faceCount) };
-      d.select[kind][p.i] = bool(v, p.what, p.float);
-    }
-  };
-}
+const selected = (kind: 'vert' | 'edge' | 'face'): Prop<Mesh> => ({
+  get: (o, p) => o.data.select?.[kind][p.i] ?? true,
+  set: (o, v, p) => ((o.data.select ??= o.data.flags(true))[kind][p.i] = bool(v, p.what, p.float))
+});
+/** hide of one: what it hides with it in edit mode it hides only there */
+const hidden = (kind: 'vert' | 'edge' | 'face'): Prop<Mesh> => ({
+  get: (o, p) => o.data.hide?.[kind][p.i] ?? false,
+  set: (o, v, p) => ((o.data.hide ??= o.data.flags(false))[kind][p.i] = bool(v, p.what, p.float))
+});
 
 type Column = (me: MeshData, s: Session) => Row;
 const faces = (me: MeshData): number[] => Array.from({ length: me.faceCount }, (_, f) => f);
@@ -453,7 +464,7 @@ export const meshStructs = {
       index,
       normal: vertexNormal,
       select: selected('vert'),
-      hide: onlyAs('hide', false, 'Delete the elements instead (bmesh.ops.delete).')
+      hide: hidden('vert')
     },
     lists: { groups: (o, p) => objects(o.data.groups.filter((g) => at(g.w, p.i) >= 0), (g) => p.s.ref(o, 'VertexGroupElement', p.i, g.id), undefined, {}) }
   } satisfies Struct<Mesh>,
@@ -524,7 +535,8 @@ export const meshStructs = {
         get: (o, p) => !!o.data.seam[p.i],
         set: (o, v, p) => (o.data.seam[p.i] = Number(bool(v, p.what, p.float)))
       },
-      select: selected('edge')
+      select: selected('edge'),
+      hide: hidden('edge')
     }
   } satisfies Struct<Mesh>,
 
@@ -556,7 +568,7 @@ export const meshStructs = {
       center: { get: (o, p) => p.bound('Vector', o.data.faceCenter(p.i).map(f32)) },
       area: { get: (o, p) => f32(polygonArea(o.data.facePoints(p.i))) },
       select: selected('face'),
-      hide: onlyAs('hide', false, 'Delete the elements instead (bmesh.ops.delete).')
+      hide: hidden('face')
     }
   } satisfies Struct<Mesh>,
 

@@ -3175,6 +3175,27 @@ result.append(seams())`);
     expect(r).toEqual([2, 2, 4, 12, 12, true, 0]);
   });
 
+  test('what is hidden in edit mode is not selected or edited, and stays hidden until it is revealed', () => {
+    const r = run(`import bpy
+bpy.ops.mesh.primitive_grid_add(x_subdivisions=2, y_subdivisions=1, size=2)
+me = bpy.context.object.data
+me.polygons.foreach_set("select", [True, False])
+me.edges.foreach_set("select", [False] * 7)
+me.vertices.foreach_set("select", [False] * 6)
+hidden = lambda: [[x.index for x in s if x.hide] for s in (me.vertices, me.edges, me.polygons)]
+bpy.ops.object.mode_set(mode="EDIT")
+bpy.ops.mesh.hide()
+bpy.ops.mesh.select_all(action="SELECT")
+bpy.ops.transform.translate(value=(0, 0, 1))
+bpy.ops.object.mode_set(mode="OBJECT")
+result = [hidden(), [v.co.z for v in me.vertices]]
+bpy.ops.object.mode_set(mode="EDIT")
+bpy.ops.mesh.reveal(select=False)
+bpy.ops.object.mode_set(mode="OBJECT")
+result.append([hidden(), sum(p.select for p in me.polygons)])`);
+    expect(r).toEqual([[[0, 1, 3, 4], [0, 1, 2, 3, 4, 6], [0, 1]], [0, 0, 1, 0, 0, 1], [[[], [], []], 0]]);
+  });
+
   test('what objects show beside themselves is in the main file, and no object of its own when it opens again', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)

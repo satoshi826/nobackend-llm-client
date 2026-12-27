@@ -71,7 +71,7 @@ class _BMElem(_Element):
 
 class BMVert(_BMElem):
     __slots__ = ()
-    _methods = ("select_set", "calc_edge_angle", "calc_shell_factor", "copy_from")
+    _methods = ("select_set", "hide_set", "calc_edge_angle", "calc_shell_factor", "copy_from")
     index = _Quick(int, sets=True)
     co = _Quick("vector", sets=True)
     normal = _Quick("vector", sets=True)
@@ -90,7 +90,7 @@ class BMVert(_BMElem):
 
 class BMEdge(_BMElem):
     __slots__ = ()
-    _methods = ("select_set", "calc_face_angle", "calc_face_angle_signed")
+    _methods = ("select_set", "hide_set", "calc_face_angle", "calc_face_angle_signed")
     index = _Quick(int, sets=True)
     verts = _Quick("BMVert*")
     select = _Quick(bool, sets=True)
@@ -115,7 +115,7 @@ class BMEdge(_BMElem):
 
 class BMFace(_BMElem):
     __slots__ = ()
-    _methods = ("select_set", "calc_tangent_edge", "normal_update", "normal_flip", "copy_from")
+    _methods = ("select_set", "hide_set", "calc_tangent_edge", "normal_update", "normal_flip", "copy_from")
     index = _Quick(int, sets=True)
     verts = _Quick("BMVert*")
     edges = _Quick("BMEdge*", call=True)

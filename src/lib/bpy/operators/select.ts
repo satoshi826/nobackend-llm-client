@@ -4,7 +4,7 @@ import { groupLayer, layersOf } from '../carry';
 import { at, length, sub, type Vec3 } from '../math';
 import { faceAngle, isManifold } from '../meeting';
 import { unsupported } from '../scene';
-import { changeMode, finest, flushMode, ofMode, selectOnly, setSelect } from '../select';
+import { changeMode, finest, flushMode, ofMode, selectOnly, setHide, setSelect } from '../select';
 import type { OpArgs } from './args';
 import { chosen, edit, everything } from './mesh';
 import { CANCELLED, editedMeshes, FINISHED, pollFailed, type OpFn } from './operator';
@@ -39,7 +39,7 @@ const compared = (a: OpArgs, count: number, initial: keyof typeof COMPARE): ((n:
 const DELIMIT = ['NORMAL', 'MATERIAL', 'SEAM', 'SHARP', 'UV'] as const;
 
 /** The faces across a face's edges, but for those edges that are no way through */
-const across = (bm: BMesh, stops: (e: BMEdge) => boolean = () => false) => (f: BMFace): BMFace[] => bm.faceEdges(f).flatMap((e) => (stops(e) ? [] : bm.facesOfEdge(e)));
+const across = (bm: BMesh, stops: (e: BMEdge) => boolean = () => false) => (f: BMFace): BMFace[] => bm.faceEdges(f).flatMap((e) => (stops(e) ? [] : bm.facesOfEdge(e).filter((g) => !g.hide)));
 const regions = (bm: BMesh, stops: (e: BMEdge) => boolean): Map<BMFace, Set<BMFace>> => {
   const of = new Map<BMFace, Set<BMFace>>();
   for (const f of bm.faces.all) if (!of.has(f)) {
@@ -57,7 +57,7 @@ export const SELECT_OPS: Record<string, OpFn> = {
       return;
     }
     const on = action === 'TOGGLE' ? !bm.verts.all.some((v) => v.select) : action === 'SELECT';
-    for (const x of everything(bm)) x.select = on;
+    for (const x of everything(bm)) x.select = on && !x.hide;
   }),
   'mesh.select_mode': (s, a) => {
     const all = editedMeshes(s, a.op);
@@ -107,7 +107,7 @@ export const SELECT_OPS: Record<string, OpFn> = {
     const mode = finest(bm);
     const faces = mode === 'FACE' ? chosen(bm.faces) : bm.edges.all.some(stops) ? bm.faces.all.filter((f) => (mode === 'VERT' ? f.verts : bm.faceEdges(f)).some((x) => x.select)) : [];
     const linked = reach(faces, across(bm, stops));
-    const alone = mode === 'FACE' ? [] : reach(chosen(bm.verts).filter((v) => ![...v.faces].some((f) => linked.has(f))), (v) => v.edges.map((e) => e.other(v)));
+    const alone = mode === 'FACE' ? [] : reach(chosen(bm.verts).filter((v) => ![...v.faces].some((f) => linked.has(f))), (v) => v.edges.filter((e) => !e.hide).map((e) => e.other(v)));
     select(bm, [...linked, ...alone, ...[...alone].flatMap((v) => v.edges)]);
   }),
   'mesh.select_more': edit((bm, a) => {
@@ -116,7 +116,8 @@ export const SELECT_OPS: Record<string, OpFn> = {
     if (finest(bm) === 'FACE') select(bm, byFace ? verts.flatMap((v) => v.faces) : chosen(bm.faces).flatMap(across(bm)));
     else {
       const faces = verts.flatMap((v) => v.faces);
-      select(bm, byFace ? [...faces, ...verts.flatMap((v) => v.edges)] : verts.flatMap((v) => v.edges));
+      const edges = verts.flatMap((v) => v.edges);
+      select(bm, byFace ? [...faces, ...edges.filter((e) => !bm.facesOfEdge(e).length)] : edges);
     }
   }),
   'mesh.select_less': edit((bm, a) => {
@@ -210,8 +211,16 @@ export const SELECT_OPS: Record<string, OpFn> = {
     const layers = layersOf(bm.carried).filter((l) => names.includes(l.name));
     select(bm, bm.verts.all.filter((v) => !layers.some((l) => at(bm.ofVert(v, l), 1))), a.bool('extend', false));
   }),
-  // Nothing is ever hidden: there is no mesh.hide
-  'mesh.reveal': edit((_bm, a) => {
-    a.bool('select', true);
+  'mesh.hide': edit((bm, a) => {
+    const rest = a.bool('unselected', false);
+    for (const x of ofMode(bm).filter((y) => y.select !== rest)) setHide(x, true);
+    flushMode(bm);
+  }),
+  'mesh.reveal': edit((bm, a) => {
+    const on = a.bool('select', true);
+    const shown = everything(bm).filter((x) => x.hide);
+    for (const x of shown) x.hide = false;
+    for (const x of on ? shown : []) setSelect(x, true);
+    flushMode(bm);
   })
 };

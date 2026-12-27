@@ -59,6 +59,13 @@ export const UNMARKED: EdgeMark = { sharp: 0, seam: 0, crease: 0 };
 /** Where the vertices of a mesh stand and what is selected of it, at one time */
 export type Standing = { co: Float32Array } & Pick<MeshData, 'select'>;
 
+/** What is so of the vertices, edges and faces of a mesh, one by one */
+export interface Flags {
+  vert: boolean[];
+  edge: boolean[];
+  face: boolean[];
+}
+const copyFlags = ({ vert, edge, face }: Flags): Flags => ({ vert: [...vert], edge: [...edge], face: [...face] });
 export class MeshData {
   readonly columns = {
     co: new Column(FLOATS),
@@ -96,7 +103,9 @@ export class MeshData {
   /** The material slots a modifier gave the evaluated mesh, in place of the object's */
   slots: (Material | null)[] | undefined;
   /** What is selected, per vertex, edge and face; none: all of it, as a new primitive has it */
-  select: { vert: boolean[]; edge: boolean[]; face: boolean[] } | undefined;
+  select: Flags | undefined;
+  /** What is hidden in edit mode, in the same way; none: nothing */
+  hide: Flags | undefined;
   /** The index of the active face, -1 for none */
   activeFace = -1;
 
@@ -251,13 +260,19 @@ export class MeshData {
     m.customNormals = [...this.customNormals];
     m.customCo = [...this.customCo];
     m.activeFace = this.activeFace;
-    if (this.select) m.select = { vert: [...this.select.vert], edge: [...this.select.edge], face: [...this.select.face] };
+    m.select = this.select && copyFlags(this.select);
+    m.hide = this.hide && copyFlags(this.hide);
     return m;
   }
 
+  /** The same said of every vertex, edge and face */
+  flags(on: boolean): Flags {
+    const all = (length: number) => Array.from({ length }, () => on);
+    return { vert: all(this.vertCount), edge: all(this.edges.length / 2), face: all(this.faceCount) };
+  }
+
   deselect(): void {
-    const none = (n: number) => Array.from({ length: n }, () => false);
-    this.select = { vert: none(this.vertCount), edge: none(this.edges.length / 2), face: none(this.faceCount) };
+    this.select = this.flags(false);
   }
 
   /** Adds faces, each a list of vertex indices; their attributes start as Blender's (smooth, material 0) */
@@ -521,6 +536,10 @@ export class MeshData {
         k.relative ||= this.shapes.find((x) => x.name === from)?.id ?? k.id;
         k.co = together(k.co, src?.co ?? moved.shapes[0]?.co ?? moved.co);
       }
+    }
+    if (this.hide || other.hide) {
+      const [a, b] = [this.hide ?? this.flags(false), other.hide ?? other.flags(false)];
+      this.hide = { vert: [...a.vert, ...b.vert], edge: [...a.edge, ...b.edge], face: [...a.face, ...b.face] };
     }
     const base = this.vertCount;
     const loopBase = this.loopCount;

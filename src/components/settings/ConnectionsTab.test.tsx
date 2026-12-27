@@ -15,19 +15,22 @@ afterEach(() => {
 });
 
 describe('the Connections and keys tab', () => {
-  it('lists the connections, then the deletion of every key', async () => {
+  it('lists the connections, folded, then the deletion of every key', async () => {
     setLang('en');
     keyInfos.value = { venice: { ...EMPTY_KEY_STATUS, present: true } };
     settings.value = { ...DEFAULT_SETTINGS, enabledProviders: ['venice'] };
     const box = document.createElement('div');
     document.body.append(box);
     await act(() => render(<ConnectionsTab />, box));
+    // Folded until one is pressed: the page starts as the list of the connections
+    expect(box.querySelectorAll('[aria-expanded="true"]')).toHaveLength(0);
+    expect(box.querySelector('iframe[title="Key settings"]')).toBeNull();
     const parts = [...box.firstElementChild!.children];
     const at = (find: (el: Element) => boolean) => parts.findIndex(find);
     const providers = at((el) => el.textContent.startsWith('Providers'));
     const clear = at((el) => el.matches('iframe[title="Delete all keys"]') || !!el.querySelector('iframe[title="Delete all keys"]'));
-    expect(providers).toBe(1);
-    expect(clear).toBe(2);
+    expect(providers).toBe(0);
+    expect(clear).toBe(1);
     render(null, box);
   });
 });

@@ -20,6 +20,7 @@ export const t = defineMessages(
     'key.hosts': '送信先: {hosts}',
     'key.deleted': 'キーを削除しました。',
     'key.deleteWarning': '{name} の API キーを削除します。元に戻せません。',
+    'key.deleteProviderWarning': '{name} の API キーを削除し、接続先からも外します。元に戻せません。',
     'key.show': '表示',
     'key.hide': '隠す',
     'key.placeholder': '{name} の API キーを貼り付け',
@@ -28,12 +29,11 @@ export const t = defineMessages(
     'key.save': '確認して保存',
     'key.plainNoteBrowser': 'このブラウザに保存します。',
     'key.plainNoteVault': 'この金庫に保存します。',
-    'key.scope': 'キーは {hosts} への通信にだけ付けて送られます。',
-    'key.scopeIsolated': 'キーは {hosts} への通信にだけ付けて送られます。アプリ本体が乗っ取られても、キーそのものは読み出せません。',
 
     // ---- Deleting all keys ----
     'clear.title': 'すべてのキーを削除',
-    'clear.warning': '保存されているすべての API キーを削除します。元に戻せません。',
+    'clear.note': '保存されているすべての API キーを削除します。元に戻せません。',
+    'clear.warning': 'すべての API キーを削除し、キーが必要な接続先も外します。元に戻せません。',
     'clear.done': 'すべてのキーを削除しました。',
 
     // ---- Store results and errors ----
@@ -60,6 +60,7 @@ export const t = defineMessages(
       'key.hosts': 'Sent to: {hosts}',
       'key.deleted': 'Key deleted.',
       'key.deleteWarning': 'This deletes the {name} API key. This can’t be undone.',
+      'key.deleteProviderWarning': 'This deletes the {name} API key and removes {name} from your providers. This can’t be undone.',
       'key.show': 'Show',
       'key.hide': 'Hide',
       'key.placeholder': 'Paste your {name} API key',
@@ -68,11 +69,10 @@ export const t = defineMessages(
       'key.save': 'Check and save',
       'key.plainNoteBrowser': 'The key is saved in this browser.',
       'key.plainNoteVault': 'The key is saved in this vault.',
-      'key.scope': 'The key is attached only to requests to {hosts}.',
-      'key.scopeIsolated': 'The key is attached only to requests to {hosts}. Even if the app itself is compromised, the key cannot be read out.',
 
       'clear.title': 'Delete all keys',
-      'clear.warning': 'This deletes every saved API key. This can’t be undone.',
+      'clear.note': 'This deletes every saved API key. This can’t be undone.',
+      'clear.warning': 'This deletes every API key and removes the providers that need one. This can’t be undone.',
       'clear.done': 'Deleted all keys.',
 
       'store.enterKey': 'Enter a key.',
@@ -97,6 +97,7 @@ export const t = defineMessages(
       'key.hosts': '发送到：{hosts}',
       'key.deleted': '已删除密钥。',
       'key.deleteWarning': '将删除 {name} 的 API 密钥。此操作无法撤销。',
+      'key.deleteProviderWarning': '将删除 {name} 的 API 密钥，并移除该服务商。此操作无法撤销。',
       'key.show': '显示',
       'key.hide': '隐藏',
       'key.placeholder': '粘贴 {name} 的 API 密钥',
@@ -105,11 +106,10 @@ export const t = defineMessages(
       'key.save': '验证并保存',
       'key.plainNoteBrowser': '将保存在此浏览器中。',
       'key.plainNoteVault': '将保存在此保险库中。',
-      'key.scope': '密钥只会附加在发往 {hosts} 的请求上。',
-      'key.scopeIsolated': '密钥只会附加在发往 {hosts} 的请求上。即使应用本身被攻破，也无法读出密钥。',
 
       'clear.title': '删除所有密钥',
-      'clear.warning': '将删除所有已保存的 API 密钥。此操作无法撤销。',
+      'clear.note': '将删除所有已保存的 API 密钥。此操作无法撤销。',
+      'clear.warning': '将删除所有 API 密钥，并移除需要密钥的服务商。此操作无法撤销。',
       'clear.done': '已删除所有密钥。',
 
       'store.enterKey': '请输入密钥。',

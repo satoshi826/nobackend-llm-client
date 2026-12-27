@@ -11,6 +11,7 @@ import { BPY_FILES, PYODIDE_VERSION } from '../../../sandbox/shell-protocol';
 import { installedPython, installPython, keepPythonPackage, PYODIDE_CORE, pyodideFiles, PYTHON_SIZE, pythonFile, removePython } from './python';
 
 vi.mock('../../../sandbox/python-worker.ts?sandbox-worker', () => ({ default: 'the worker' }));
+vi.mock('../../../sandbox/bpy.ts?sandbox-part', () => ({ default: 'bpy' }));
 
 const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const disk = (name: string) => readFileSync(`node_modules/pyodide/${name}`);
@@ -67,7 +68,8 @@ describe('Python', () => {
     expect(await db().python.count()).toBe(0);
   });
 
-  it('gives a Python the files of bpy as it asks for them: Manifold and the letters of text', async () => {
+  it('gives a Python the files of bpy as it asks for them: its script, Manifold and the letters of text', async () => {
+    expect(await (await pythonFile(BPY_FILES.bpy))?.text()).toBe('bpy');
     expect((await pythonFile(BPY_FILES.wasm))?.size).toBe(readFileSync('node_modules/manifold-3d/manifold.wasm').length);
     expect((await pythonFile(BPY_FILES.mjs))?.type).toBe('text/javascript');
     expect(await (await pythonFile(BPY_FILES.letters))?.text()).toBe(inter);

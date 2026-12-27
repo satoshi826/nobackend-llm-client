@@ -3,19 +3,18 @@
 // instructions; for a chat with none (yet, or since its folder was deleted), a control that opens the chooser of a
 // folder to give it, or a new one to make. A temporary chat shows only a folder its model made: it is never given an
 // existing one
-import { useContext, useState } from 'preact/hooks';
+import { createPortal } from 'preact/compat';
+import { useState } from 'preact/hooks';
 import type { Conversation } from '../../../lib/db/schema';
-import { Chooser, ChooserList, ChooserRow } from '../../../components/Chooser';
-import { Button, EmptyState, Icon, IconButton, MoreMark, ScrollArea, TextField, useBatches } from '../../../components/ui';
+import { lazyComponent } from '../../../components/lazy';
+import { Bone, Button, DialogPlaceholder, Icon, IconButton } from '../../../components/ui';
 import { atPath } from '../../../lib/db/catalog';
 import { AGENTS_MD } from '../../../lib/model-path';
-import { pathKey } from '../../../lib/paths';
-import { formatChanged } from '../../../lib/i18n';
+import { baseName } from '../../../lib/paths';
 import { currentInstructions } from '../../../state/screen/context';
 import { openPane } from '../../../state/screen/pane';
-import { createFolder, dropWorkDir, giveWorkDir, openFolder, shownWorkDir, unsent, workDirChoices } from '../state';
+import { dropWorkDir, giveWorkDir, openFolder, shownWorkDir, unsent, workDirChoices } from '../state';
 import { t } from '../messages';
-import { t as tc } from '../../../components/messages';
 
 /** Whether the header shows the conversation's working folder control */
 export const showsWorkDir = (conv: Conversation): boolean => !conv.temporary || shownWorkDir(conv)?.kind === 'folder';
@@ -85,79 +84,44 @@ function Folder({ conv, path }: { conv: Conversation; path: string }) {
   );
 }
 
-/** Folders drawn at first, and added as the list scrolls near its end */
-const BATCH = 100;
+const FolderBrowser = lazyComponent(() => import('./FolderBrowser').then((m) => m.FolderBrowser), { placeholder: FolderBrowserPlaceholder, overlay: true });
+
+/** The folder browser while its code loads: the search, and folders two to a row */
+function FolderBrowserPlaceholder({ title, onClose }: { title: string; onClose(): void }) {
+  return createPortal(
+    <DialogPlaceholder title={title} onClose={onClose} fixed>
+      <div class="min-h-0 flex-1 overflow-hidden p-5">
+        <Bone class="h-9 w-full rounded-xl" />
+        <div class="mt-4 grid grid-cols-2 gap-2">
+          {Array.from({ length: 8 }, (_, i) => (
+            <Bone key={i} class="h-10 rounded-xl" />
+          ))}
+        </div>
+      </div>
+    </DialogPlaceholder>,
+    document.body
+  );
+}
+
+/** Folders used last that the choice starts with */
+const RECENT = 4;
 
 /**
- * Choosing the working folder of a chat that has none: a new one first (made at the top of the Files tab), then the
- * Files tab's folders by their paths, the most recently used first. A choice is the chat's; the chooser closes, and the
- * chat stays where it is (a new chat not saved yet keeps its draft)
+ * Choosing the working folder of a chat that has none. A choice is the chat's; the chooser closes, and the chat stays
+ * where it is (a new chat not saved yet keeps its draft)
  */
 export function FolderChooser({ conv, onClose }: { conv: Conversation; onClose(): void }) {
-  const give = (path: string) => {
-    onClose();
-    void giveWorkDir(conv, path);
-  };
   return (
-    <Chooser
+    <FolderBrowser
       title={t('workDir.choose')}
-      search={{ label: t('workDir.search'), placeholder: t('workDir.search') }}
+      recent={workDirChoices.value.slice(0, RECENT).map((f) => f.path)}
+      none={t('browse.none')}
+      take={(folder) => (folder ? t('browse.use', { name: baseName(folder.slice(0, -1)) }) : undefined)}
+      onPick={(folder) => {
+        onClose();
+        void giveWorkDir(conv, folder);
+      }}
       onClose={onClose}
-      rows={(q) => (
-        <FolderRows
-          query={q}
-          onPick={give}
-          onMake={async (name) => {
-            // Refused as the Files tab refuses it (a name in use, or one a disk does not take), with its message
-            const path = await createFolder('', name);
-            if (path) give(path);
-          }}
-        />
-      )}
     />
-  );
-}
-
-function FolderRows({ query, onPick, onMake }: { query: string; onPick(path: string): void; onMake(name: string): Promise<void> }) {
-  const q = pathKey(query.trim());
-  const all = workDirChoices.value;
-  const shown = q ? all.filter((f) => pathKey(f.path).includes(q)) : all;
-  const area = useContext(ScrollArea);
-  const batches = useBatches(shown.length, BATCH, area, [q]);
-  return (
-    <>
-      <ChooserList>
-        {/* Not filtered by the search: what is typed there is the new folder's name to start from */}
-        <NewFolder initial={query.trim()} onMake={onMake} />
-        {shown.slice(0, batches.limit).map((f) => (
-          <ChooserRow key={f.path} icon="folder" label={f.path.slice(0, -1)} end={formatChanged(f.used)} onPick={() => onPick(f.path)} />
-        ))}
-      </ChooserList>
-      <MoreMark batches={batches} />
-      {!shown.length && q && <EmptyState icon="search">{tc('side.notFound')}</EmptyState>}
-    </>
-  );
-}
-
-/** "New folder": pressed, a field for its name in its place */
-function NewFolder({ initial, onMake }: { initial: string; onMake(name: string): Promise<void> }) {
-  const [name, setName] = useState<string | null>(null);
-  if (name === null) return <ChooserRow icon="folder-plus" label={t('folder.new')} onPick={() => setName(initial)} />;
-  return (
-    <li>
-      <form
-        class="flex items-center gap-2 py-1 pl-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (name.trim()) void onMake(name);
-        }}
-      >
-        <Icon name="folder-plus" class="size-4 shrink-0 text-muted" />
-        <TextField class="min-w-0 flex-1" value={name} autoFocus aria-label={t('folder.newLabel')} placeholder={t('folder.newLabel')} onInput={(e) => setName(e.currentTarget.value)} />
-        <Button variant="primary" type="submit" disabled={!name.trim()}>
-          {t('workDir.make')}
-        </Button>
-      </form>
-    </li>
   );
 }

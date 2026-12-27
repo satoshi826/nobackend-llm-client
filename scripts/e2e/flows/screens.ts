@@ -120,7 +120,7 @@ export const keyboardSettingsFirst: Flow = {
 
 export const keyboardSettingsSecond: Flow = {
   name: 'keyboard-settings-second',
-  label: `The second half of the Settings tabs and a new skill ${SETTINGS}, ${KEYBOARD}; the fetch page (its own page and CSP) opens from Settings → Web, its Jina key deletes show the trash icon, and it closes; a skill's form and adding a provider take the focus as they open in place of their button, and give it back to that button as they close; the vault's deletes show the trash icon`,
+  label: `The second half of the Settings tabs and a new skill ${SETTINGS}, ${KEYBOARD}; the fetch page (its own page and CSP) opens from Settings → Web, its Jina key deletes show the trash icon, and it closes; a skill's form and adding a provider take the focus as they open in place of their button, and give it back to that button as they close; the vault's deletes show the trash icon, and deleting a provider's key says the provider goes with it`,
   async run({ page, url, a11y, focus }) {
     const dialog = await settingsHalf(page, url, a11y, focus, 1);
     // What opens in place of its button takes the keyboard (the first field), and gives it back to the button on close
@@ -160,12 +160,17 @@ export const keyboardSettingsSecond: Flow = {
     await dialog.getByRole('group', { name: 'Add provider' }).getByRole('button', { name: 'Cancel' }).focus();
     await page.keyboard.press('Enter');
     await focusOn('Cancel', 'button Add provider');
-    // The vault's deletes carry the trash icon, drawn in its DOM (its CSP loads no images)
+    // The vault's deletes carry the trash icon, drawn in its DOM (its CSP loads no images); the key is under its connection
+    await dialog.getByRole('button', { name: /^Venice/, expanded: false }).click();
     for (const frame of ['Key settings', 'Delete all keys']) {
       const icon = vault(page, frame).getByRole('button', { name: /^Delete/ }).first().locator('svg.icon');
       await icon.waitFor();
       if (!(await icon.boundingBox())?.width) throw new Error(`The delete button in "${frame}" shows no trash icon`);
     }
+    // Only where the key is deleted does it say that the provider goes with it
+    const keys = vault(page, 'Key settings');
+    await keys.getByRole('button', { name: 'Delete' }).click();
+    await keys.getByRole('alert').getByText('removes Venice.ai from your providers').waitFor();
   }
 };
 

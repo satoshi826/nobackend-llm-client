@@ -90,12 +90,12 @@ function sandboxPagePlugin(base: string): Plugin {
  * A sandbox worker's script imported with ?sandbox-worker: as its text, with all it imports bundled into one classic
  * script (the sandbox page has no origin to load modules from, so the app hands it the text to start the worker from).
  * Minified in a build; the app loads it in a chunk of its own when it first needs it. With ?sandbox-part, a part that
- * a worker loads by itself: a module without the code it shares with the worker's bpy, which it takes from a global, as
- * the classes of both have to be the same ones
+ * a worker loads by itself, as a module: bpy, and what reads and writes .blend files for it, which is without the code
+ * it shares with bpy and takes that from a global, as the classes of both have to be the same ones
  */
 function sandboxWorkerPlugin(minify: boolean): Plugin {
   const QUERY = /\?sandbox-(worker|part)$/;
-  const PART = { preserveEntrySignatures: 'strict', external: (id: string) => /(^|\/)core(\.ts)?$/.test(id), output: { format: 'iife', name: 'part', globals: () => BPY_CORE } } as const;
+  const PART = { preserveEntrySignatures: 'strict', external: (id: string, by?: string) => /(^|\/)core(\.ts)?$/.test(id) && !!by && /\/bpy\/blend\//.test(by), output: { format: 'iife', name: 'part', globals: () => BPY_CORE } } as const;
   return {
     name: 'sandbox-worker',
     // Vitest keeps what it transformed by the file's own text: a change of what the script imports would not show
@@ -459,7 +459,7 @@ export default defineConfig(({ mode, command }) => {
       // included), and all of them for these, which no import names; src/test-setup.ts refuses a test's read of any other file by path
       forceRerunTriggers: ['**/package.json', '**/package-lock.json', '**/tsconfig*.json', '**/{vitest,vite}.config.*'],
       // Not scripts/shell-diff, which holds only on one system's programs (npm run shell-diff runs it there)
-      include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'vault/**/*.test.ts', 'fetch/**/*.test.ts', 'relay/**/*.test.ts', 'sandbox/**/*.test.ts', 'cli/*.test.ts', 'scripts/ax/**/*.test.ts', 'scripts/variants.test.ts', 'scripts/sw-lists.test.ts', 'scripts/sizes.test.ts', 'scripts/e2e/covers.test.ts']
+      include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'vault/**/*.test.ts', 'fetch/**/*.test.ts', 'relay/**/*.test.ts', 'sandbox/**/*.test.ts', 'cli/*.test.ts', 'scripts/ax/**/*.test.ts', 'scripts/playground/**/*.test.ts', 'scripts/variants.test.ts', 'scripts/sw-lists.test.ts', 'scripts/sizes.test.ts', 'scripts/e2e/covers.test.ts']
     }
   };
 });

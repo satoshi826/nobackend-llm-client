@@ -4,7 +4,7 @@
 // ../cache.ts.
 import { members, offsets } from '../../layout.ts';
 import { declared, EYE_GROUP } from './bindings.ts';
-import { GROUP } from './storage.ts';
+import { GROUP, RENDER, renders } from './storage.ts';
 
 /** A cell of the cache of light: its fields, each with its type in the shader (unused: a path's, keptOf), and the word each starts at */
 const CELL_FIELDS = { high: 'atomic<u32>', low: 'atomic<u32>', count: 'atomic<u32>', owner: 'u32', red: 'atomic<u32>', green: 'atomic<u32>', blue: 'atomic<u32>', unused: 'u32', sum: 'vec4f' } as const;
@@ -15,8 +15,11 @@ export const CELL_BYTES = 48;
 export const CACHE_CELLS = 1 << 20;
 /** The side of a cell over its distance from the camera, before it is rounded down to a power of two */
 const CACHE_CELL = 1 / 32;
-/** Samples a cell has before a path ends in it */
+/** Samples a cell has before a path ends in it; where the cells go on from render to render (RENDER.live) */
 const CACHE_MIN = 32;
+const CACHE_LIVE_MIN = 8;
+/** The most samples a cell counts as where the cells go on from render to render: what is older counts for less */
+const CACHE_LIVE_MOST = 256;
 /** A path ends in a cell after a ray at least this many cell sides long */
 const CACHE_REACH = 2;
 /** ... and after a scattering no narrower than this (the density of the direction taken, per steradian) */
@@ -70,7 +73,9 @@ fn cellAt(pos: vec3f, n: vec3f, bounce: u32) -> CellAt {
   let size = abs(n);
   var face = select(4u, 5u, n.z < 0.0);
   if (size.x >= size.y && size.x >= size.z) { face = select(0u, 1u, n.x < 0.0); } else if (size.y >= size.z) { face = select(2u, 3u, n.y < 0.0); }
-  let tag = (bitcast<u32>(i32(level)) * 8u + face) * 256u + bounce;
+  // (cells that go on from render to render are of every count of bounces: they fill sooner, and hold a little
+  // more light than the limit of bounces leaves)
+  let tag = (bitcast<u32>(i32(level)) * 8u + face) * 256u + select(bounce, 0u, ${renders(RENDER.live)});
   let cell = hash32(at.x ^ hash32(at.y ^ hash32(at.z ^ hash32(tag))));
   let mark = hash32(at.z + 0x9e3779b9u * hash32(at.x + 0x85ebca6bu * hash32(tag + 0xc2b2ae35u * hash32(at.y))));
   return CellAt(cell % ${CACHE_CELLS}u, (mark >> 1u) | 1u, side);
@@ -115,7 +120,13 @@ fn keep(cell: u32, mark: u32, light: vec3f, chance: u32) {
 
 // One sample in ${CACHE_LEAVES} leaves light in the cells and ends in none (what the cells hold is then no cell's
 // light passed on, which would add up what a cell is off by); the others end in a cell and leave nothing
-fn leavesLight(index: u32) -> bool { return index % ${CACHE_LEAVES}u == ${CACHE_LEAVES - 2}u; }
+// (RENDER.live: a frame has few samples, so the pixels take turns, one of each 2 × 2 in a frame: cacheTurn)
+var<private> cacheTurn: u32 = 0u;
+fn cacheTurnOf(pixel: u32) -> u32 {
+  if (!(${renders(RENDER.live)})) { return 0u; }
+  return params.frame + ((pixel % params.width) & 1u) + 2u * ((pixel / params.width) & 1u);
+}
+fn leavesLight(index: u32) -> bool { return (index + cacheTurn) % ${CACHE_LEAVES}u == ${CACHE_LEAVES - 2}u; }
 
 // advance's part, at the surface a path's ray of length t met (at, facing ng; plain: no metal, glass, lamp or clear
 // coat, whose light is not the same in every direction). A path may end at a surface after the first where it has
@@ -137,7 +148,7 @@ fn cacheEnds(path: ptr<function, Path>, kept: ptr<function, Kept>, index: u32, b
     return false;
   }
   let light = cells[found.cell].sum;
-  if (cells[found.cell].owner != found.mark || light.w < ${CACHE_MIN}.0) { return false; }
+  if (cells[found.cell].owner != found.mark || light.w < select(${CACHE_MIN}.0, ${CACHE_LIVE_MIN}.0, ${renders(RENDER.live)})) { return false; }
   (*path).radiance += (*path).throughput * light.xyz / light.w;
   return true;
 }
@@ -200,7 +211,9 @@ fn merge(@builtin(global_invocation_id) id: vec3u) {
     cells[cell].owner = MIXED;
   } else {
     cells[cell].owner = mark;
-    cells[cell].sum += vec4f(vec3f(f32(atomicLoad(&cells[cell].red)), f32(atomicLoad(&cells[cell].green)), f32(atomicLoad(&cells[cell].blue))) * ${1 / CACHE_UNIT}, f32(count));
+    var sum = cells[cell].sum + vec4f(vec3f(f32(atomicLoad(&cells[cell].red)), f32(atomicLoad(&cells[cell].green)), f32(atomicLoad(&cells[cell].blue))) * ${1 / CACHE_UNIT}, f32(count));
+    if (${renders(RENDER.live)} && sum.w > ${CACHE_LIVE_MOST}.0) { sum *= ${CACHE_LIVE_MOST}.0 / sum.w; }
+    cells[cell].sum = sum;
   }
   atomicStore(&cells[cell].high, 0u);
   atomicStore(&cells[cell].low, 0u);

@@ -1,7 +1,7 @@
 // The scene's surfaces as both renderers trace them, for prepare.ts: the trees' nodes, the triangles and what shading
-// reads of them. A mesh's own part is made once for the mesh (prepareMeshes); buildGeometry puts the meshes' parts
-// one after the other under a tree over the instances.
-import { buildBvh, type Clip, NODE, NODE_WORDS } from './bvh.ts';
+// reads of them. A mesh's own part is made once for the mesh (prepareMeshes); placeMeshes puts the instances
+// over them, and joinMeshes the meshes' parts one after the other under the instances' tree.
+import { buildBvh, type Clip, NODE, NODE_WORDS, refitBvh } from './bvh.ts';
 import { ATTRIBUTE, ATTRIBUTE_WORDS, EXTRA, EXTRA_WORDS, TRIANGLE, TRIANGLE_WORDS } from './layout.ts';
 import type { Instance, Mesh } from './scene.ts';
 import { at, cross, dot, length, type Vec3 } from './vec.ts';
@@ -27,6 +27,8 @@ export interface PreparedMesh {
   /** EXTRA_WORDS for each triangle, where the mesh has second uvs or colours */
   extras?: Float32Array;
   colored: boolean;
+  /** The three vertices of each triangle, as `triangles` has them, where the mesh says where it is at rest: it may come posed otherwise (reposeMesh) */
+  vertices?: Uint32Array;
 }
 
 // A mesh is prepared once, so that only what moves is made again: for the object it is, and for what it holds. By
@@ -103,6 +105,7 @@ function prepareMesh(mesh: Mesh): PreparedMesh {
   const rest = resting ? new Float32Array(count * TRIANGLE_WORDS) : undefined;
   const attributes = new Float32Array(count * ATTRIBUTE_WORDS);
   const extras = uvs2 || colors ? new Float32Array(count * EXTRA_WORDS).fill(1) : undefined;
+  const vertices = resting ? new Uint32Array(count * 3) : undefined;
   let lastMaterial = 0;
   let smooth = false;
   for (let i = 0; i < count; i++) {
@@ -121,6 +124,7 @@ function prepareMesh(mesh: Mesh): PreparedMesh {
       const v = indices ? (indices[source * 3 + k] ?? 0) : source * 3 + k;
       const corner = i * TRIANGLE_WORDS + at(TRIANGLE.corners, k);
       const normal = i * ATTRIBUTE_WORDS + at(ATTRIBUTE.normals, k);
+      if (vertices) vertices[i * 3 + k] = v;
       for (let axis = 0; axis < 3; axis++) {
         triangles[corner + axis] = corners[c + k * 3 + axis] ?? 0;
         if (rest) rest[corner + axis] = resting?.[v * 3 + axis] ?? 0;
@@ -141,7 +145,42 @@ function prepareMesh(mesh: Mesh): PreparedMesh {
       }
     }
   }
-  return { count, box, nodes: new Uint32Array(bvh?.nodes ?? new ArrayBuffer(0)), triangles, rest, attributes, ownMaterials: !!materials, lastMaterial, smooth, extras, colored: !!colors };
+  return { count, box, nodes: new Uint32Array(bvh?.nodes ?? new ArrayBuffer(0)), triangles, rest, attributes, ownMaterials: !!materials, lastMaterial, smooth, extras, colored: !!colors, ...(vertices ? { vertices } : {}) };
+}
+
+/**
+ * A mesh's part where the mesh is posed otherwise: the same triangles of the same vertices, which are elsewhere and
+ * face otherwise (positions, normals: as Mesh has them). Its tree is the one it has, with its boxes around the
+ * triangles where they are now: in a time that grows with the triangles alone, a hundredth of a new tree's.
+ */
+export function reposeMesh(prepared: PreparedMesh, positions: Float32Array, normals?: Float32Array): PreparedMesh {
+  const { count, vertices } = prepared;
+  if (!vertices) throw new Error('A mesh that does not say where it is at rest cannot be posed otherwise');
+  const triangles = prepared.triangles.slice();
+  const attributes = prepared.attributes.slice();
+  const boxes = new Float64Array(count * 6);
+  const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  const p = new Float64Array(9);
+  for (let i = 0; i < count; i++) {
+    for (let k = 0; k < 3; k++) for (let axis = 0; axis < 3; axis++) p[k * 3 + axis] = positions[at(vertices, i * 3 + k) * 3 + axis] ?? 0;
+    const [ux, uy, uz, vx, vy, vz] = [at(p, 3) - at(p, 0), at(p, 4) - at(p, 1), at(p, 5) - at(p, 2), at(p, 6) - at(p, 0), at(p, 7) - at(p, 1), at(p, 8) - at(p, 2)];
+    const flat = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+    for (let axis = 0; axis < 3; axis++) {
+      const [a, b, c] = [at(p, axis), at(p, 3 + axis), at(p, 6 + axis)];
+      const [lo, hi] = [Math.min(a, b, c), Math.max(a, b, c)];
+      boxes[i * 6 + axis] = lo;
+      boxes[i * 6 + 3 + axis] = hi;
+      box[axis] = Math.min(at(box, axis), lo);
+      box[3 + axis] = Math.max(at(box, 3 + axis), hi);
+      for (let k = 0; k < 3; k++) {
+        triangles[i * TRIANGLE_WORDS + at(TRIANGLE.corners, k) + axis] = at(p, k * 3 + axis);
+        attributes[i * ATTRIBUTE_WORDS + at(ATTRIBUTE.normals, k) + axis] = normals ? (normals[at(vertices, i * 3 + k) * 3 + axis] ?? 0) : at(flat, axis);
+      }
+    }
+  }
+  const nodes = prepared.nodes.slice();
+  refitBvh(nodes, boxes);
+  return { ...prepared, box, nodes, triangles, attributes };
 }
 
 /** For the tree's builder: the box of the part of a triangle (nine numbers each in `corners`) between two planes */
@@ -201,29 +240,42 @@ export interface Placed {
   /** Where its mesh is in the scene's buffers: the node its tree starts at, and the number of its first triangle */
   root: number;
   firstTriangle: number;
+  /** Its number among the instances that have triangles, as the scene lists them */
+  listed: number;
 }
 
-export interface Geometry {
-  /** The tree over the instances (root: node 0), then each mesh's tree */
-  nodes: ArrayBuffer;
-  /** Each mesh's triangles and their attributes, the meshes one after the other */
-  triangles: Float32Array;
-  /** The triangles at rest, where a mesh has them */
-  rest?: Float32Array;
-  attributes: Float32Array;
+/** The meshes of a scene where its instances have them */
+export interface Placing {
+  /**
+   * The tree over the instances (root: node 0), in the room the largest tree over as many takes: the meshes' trees
+   * come after it, so they stay where they are when the instances move
+   */
+  top: ArrayBuffer;
   /** The instances in the order their tree holds them, and the same in the order the scene lists them */
   instances: Placed[];
   asListed: Placed[];
   /** For each mesh with second uvs or colours: EXTRA_WORDS for each of its triangles, and the number of its first triangle */
   extras: { values: Float32Array; firstTriangle: number }[];
+  /** The triangles of all the meshes */
+  triangleCount: number;
   /** What the instances fill in world space: min x y z, max x y z */
   box: number[];
 }
 
+/** The meshes' parts as the scene's buffers have them, one mesh after the other */
+export interface Joined {
+  /** The tree over the instances, then each mesh's tree */
+  nodes: ArrayBuffer;
+  triangles: Float32Array;
+  /** The triangles at rest, where a mesh has them */
+  rest?: Float32Array;
+  attributes: Float32Array;
+}
+
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
 
-export function buildGeometry(meshes: PreparedMesh[], instances: Instance[]): Geometry {
-  // Where each mesh's nodes and triangles go among the meshes': one mesh after the other
+/** Where each mesh's nodes and triangles are among the meshes': its first node, counted from the first mesh's, and its first triangle */
+function placesOf(meshes: PreparedMesh[]): { places: { mesh: PreparedMesh; firstNode: number; firstTriangle: number }[]; meshNodes: number; triangleCount: number } {
   let meshNodes = 0;
   let triangleCount = 0;
   const places = meshes.map((mesh) => {
@@ -232,6 +284,12 @@ export function buildGeometry(meshes: PreparedMesh[], instances: Instance[]): Ge
     triangleCount += mesh.count;
     return place;
   });
+  return { places, meshNodes, triangleCount };
+}
+
+/** The instances over the meshes: what changes when one moves, and nothing that takes long */
+export function placeMeshes(meshes: PreparedMesh[], instances: Instance[]): Placing {
+  const { places, triangleCount } = placesOf(meshes);
   // An instance of a mesh without triangles is left out
   const used = instances.flatMap((instance) => {
     const place = places[instance.mesh];
@@ -263,40 +321,73 @@ export function buildGeometry(meshes: PreparedMesh[], instances: Instance[]): Ge
     }
   });
   const tree = buildBvh(worldBoxes);
+  // A tree over n things has 2n - 1 nodes at most
+  const firstMeshNode = 2 * used.length - 1;
+  const top = new ArrayBuffer(firstMeshNode * NODE_WORDS * 4);
+  new Uint32Array(top).set(new Uint32Array(tree.nodes, 0, tree.nodeCount * NODE_WORDS));
 
+  const asListed = used.map(({ mesh, firstNode, firstTriangle, material, toWorld }, listed): Placed => ({ mesh, material, toWorld, toObject: invert(toWorld), root: firstMeshNode + firstNode, firstTriangle, listed }));
+  return {
+    top,
+    instances: Array.from(tree.order).flatMap((listed) => asListed[listed] ?? []),
+    asListed,
+    extras: places.flatMap(({ mesh, firstTriangle }) => (mesh.extras ? [{ values: mesh.extras, firstTriangle }] : [])),
+    triangleCount,
+    box: sceneBox
+  };
+}
+
+/** The scene's buffers of the meshes' parts, under the instances' tree `top` (placeMeshes) */
+export function joinMeshes(meshes: PreparedMesh[], top: ArrayBuffer): Joined {
+  const { places, meshNodes, triangleCount } = placesOf(meshes);
   // Nodes: the instances' tree first, then each mesh's, their links moved to where they land
-  const firstMeshNode = tree.nodeCount;
+  const firstMeshNode = top.byteLength / (NODE_WORDS * 4);
   const nodes = new ArrayBuffer((firstMeshNode + meshNodes) * NODE_WORDS * 4);
   const nodeWords = new Uint32Array(nodes);
-  nodeWords.set(new Uint32Array(tree.nodes), 0);
+  nodeWords.set(new Uint32Array(top), 0);
   const triangles = new Float32Array(triangleCount * TRIANGLE_WORDS);
   const rest = meshes.some((mesh) => mesh.rest) ? new Float32Array(triangleCount * TRIANGLE_WORDS) : undefined;
   const attributes = new Float32Array(triangleCount * ATTRIBUTE_WORDS);
   for (const { mesh, firstNode, firstTriangle } of places) {
-    const root = firstMeshNode + firstNode;
-    nodeWords.set(mesh.nodes, root * NODE_WORDS);
-    for (let node = root; node < root + mesh.nodes.length / NODE_WORDS; node++) {
-      // A leaf names one triangle or two (bvh.ts), a node its children
-      const count = at(nodeWords, node * NODE_WORDS + NODE.count);
-      nodeWords[node * NODE_WORDS + NODE.link] = at(nodeWords, node * NODE_WORDS + NODE.link) + (count > 0 ? firstTriangle : root);
-      if (count > 1) nodeWords[node * NODE_WORDS + NODE.count] = count + firstTriangle;
-    }
+    nodeWords.set(nodesAt(mesh, firstMeshNode + firstNode, firstTriangle), (firstMeshNode + firstNode) * NODE_WORDS);
     triangles.set(mesh.triangles, firstTriangle * TRIANGLE_WORDS);
     rest?.set(mesh.rest ?? mesh.triangles, firstTriangle * TRIANGLE_WORDS);
     attributes.set(mesh.attributes, firstTriangle * ATTRIBUTE_WORDS);
   }
+  return { nodes, triangles, ...(rest ? { rest } : {}), attributes };
+}
 
-  const asListed = used.map(({ mesh, firstNode, firstTriangle, material, toWorld }): Placed => ({ mesh, material, toWorld, toObject: invert(toWorld), root: firstMeshNode + firstNode, firstTriangle }));
-  return {
-    nodes,
-    triangles,
-    rest,
-    attributes,
-    instances: Array.from(tree.order).flatMap((listed) => asListed[listed] ?? []),
-    asListed,
-    extras: places.flatMap(({ mesh, firstTriangle }) => (mesh.extras ? [{ values: mesh.extras, firstTriangle }] : [])),
-    box: sceneBox
-  };
+/** A mesh's tree as the scene's buffers have it: its links moved to where its nodes (from `root` on) and its triangles land */
+function nodesAt(mesh: PreparedMesh, root: number, firstTriangle: number): Uint32Array {
+  const nodes = mesh.nodes.slice();
+  for (let node = 0; node < nodes.length / NODE_WORDS; node++) {
+    // A leaf names one triangle or two (bvh.ts), a node its children
+    const count = at(nodes, node * NODE_WORDS + NODE.count);
+    nodes[node * NODE_WORDS + NODE.link] = at(nodes, node * NODE_WORDS + NODE.link) + (count > 0 ? firstTriangle : root);
+    if (count > 1) nodes[node * NODE_WORDS + NODE.count] = count + firstTriangle;
+  }
+  return nodes;
+}
+
+/** A mesh's part of the scene's buffers (Joined), and where it is written there: its first node and its first triangle */
+export interface MeshPart {
+  node: number;
+  triangle: number;
+  nodes: Uint32Array;
+  triangles: Float32Array;
+  attributes: Float32Array;
+}
+
+/** The parts of the scene's buffers that the meshes of those numbers have, under the instances' tree `top` */
+export function meshParts(meshes: PreparedMesh[], top: ArrayBuffer, which: number[]): MeshPart[] {
+  const { places } = placesOf(meshes);
+  const firstMeshNode = top.byteLength / (NODE_WORDS * 4);
+  return which.flatMap((number) => {
+    const place = places[number];
+    if (!place) return [];
+    const { mesh, firstNode, firstTriangle } = place;
+    return [{ node: firstMeshNode + firstNode, triangle: firstTriangle, nodes: nodesAt(mesh, firstMeshNode + firstNode, firstTriangle), triangles: mesh.triangles, attributes: mesh.attributes }];
+  });
 }
 
 /** m (3 rows of 4) applied to a point */

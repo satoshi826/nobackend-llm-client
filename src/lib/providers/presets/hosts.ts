@@ -205,6 +205,7 @@ export const novitaPreset = host('novita', {
 
 // ---- Chutes: decentralized inference; some models run in confidential computing (TEE) ----
 export const chutesPreset = host('chutes', {
+  keyUrl: 'https://chutes.ai/account/access/',
   defaultModels: ['deepseek-ai/DeepSeek-V4.1-Flash-1017'],
   hasPrivateModels: true,
   params: {

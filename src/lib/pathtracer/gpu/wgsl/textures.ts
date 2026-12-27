@@ -85,7 +85,15 @@ fn uvFor(texture: u32, triangle: u32, u: f32, v: f32) -> vec2f {
 
 // What a material emits at a point of a triangle
 fn emissionAt(material: u32, triangle: u32, u: f32, v: f32) -> vec3f {
-  let emission = ${vec3f('material', MATERIAL.emission)};
+  var emission = ${vec3f('material', MATERIAL.emission)};
+  if (${has(FEATURE_COLORS)}) {
+    // An unlit surface's colour times its corners' (no extras: as baseColorAt)
+    let extras = tableWord(${HEADER.extras}u) >> 2u;
+    if (extras != 0u && (${u32('material', MATERIAL.emittingSides)} & 4u) != 0u) {
+      let eb = extras + triangle * ${EXTRA_WORDS / 4}u;
+      emission *= (${vec4f('eb', EXTRA.colors[0])} * (1.0 - u - v) + ${vec4f('eb', EXTRA.colors[1])} * u + ${vec4f('eb', EXTRA.colors[2])} * v).rgb;
+    }
+  }
   if (${has(FEATURE_MAPS)}) {
     let texture = ${u32('material', MATERIAL.emissiveTexture)};
     if (texture != 0u) { return emission * sampleTexture(texture - 1u, uvFor(texture - 1u, triangle, u, v), false).rgb; }

@@ -114,11 +114,6 @@ export const t = defineMessages(
     'chat.cacheNote': 'プロンプトキャッシュ: 対応する接続先には会話ごとのキャッシュキーを送ります。回答の下の「キャッシュ」は通常より安く課金されたトークン数です。',
 
     // ConnectionsTab
-    'conn.vaultIsolated': 'キー金庫: 別オリジン（{host}）',
-    'conn.vaultSameOrigin': 'キー金庫: このサイトと同じオリジン',
-    'conn.vaultIsolatedText': 'API キーはアプリ本体とは別のオリジンに保管されます。アプリ本体で問題が起きても、キーそのものは読み出せません。',
-    'conn.vaultSameOriginText':
-      'API キーはこのブラウザ内のキー保管ページに保存され、アプリ本体の画面には渡りません。キー金庫を別オリジンに置くとさらに安全です（README の「キー金庫」）。',
     'conn.providers': '接続先',
     'conn.none': 'まだ接続先がありません。',
     'conn.add': '接続先を追加',
@@ -126,8 +121,6 @@ export const t = defineMessages(
     'conn.onLabel': '{name} を使う',
     'conn.offers': 'この接続先で使えるもの',
     'conn.chat': '会話',
-    'conn.removeHint': 'オフにしてもキーは残ります。キーを削除すると、接続先から外れます。',
-    'conn.removeKeyless': 'オフにすると、接続先から外れます。',
 
     // PrivacyTab
     'privacy.importItemConversations': '会話 {n} 件',
@@ -152,6 +145,9 @@ export const t = defineMessages(
     'privacy.copy': '会話 {total} 件のうち {n} 件の写しがあります',
     'privacy.copyLeft': '写しのない {left} 件は、データが消えるとバックアップからしか戻せません。',
     'privacy.copyHelp': 'ブラウザがデータを消しても残りやすい場所（localStorage）に、会話の写しを新しいものから順に置きます。入る量に限りがあるため、古い会話や大きな会話は入らないことがあります。画像やファイルは含みません。',
+    'privacy.keys': 'API キー',
+    'privacy.keysSameSite': 'このブラウザの中の、アプリと同じサイトのキー金庫に保存しています。',
+    'privacy.keysOwnSite': 'このブラウザの中の、アプリとは別のサイト（{host}）のキー金庫に保存していて、アプリからは読み出せません。',
     'privacy.backup': 'バックアップ',
     'privacy.usage': '保存容量 {used} / 上限 {quota}',
     'privacy.breakdown': '内訳を見る',
@@ -358,11 +354,6 @@ export const t = defineMessages(
       'chat.notifyHelp': "Tells you when an answer ends or a tool waits for your approval, while the app is open, in a background tab or a minimized window too. A notification says what happened and the conversation's title, never what was written. For temporary chats, the title is left out too. The installed app also shows the number of conversations you have not seen on its icon.",
       'chat.cacheNote': 'Prompt caching: providers that support it receive a cache key per conversation. "Cached" under an answer is the number of tokens billed at the lower rate.',
 
-      'conn.vaultIsolated': 'Key vault: separate origin ({host})',
-      'conn.vaultSameOrigin': 'Key vault: same origin as this site',
-      'conn.vaultIsolatedText': "Your API keys are stored on a different origin from the app. Even if something goes wrong in the app, the keys themselves can't be read.",
-      'conn.vaultSameOriginText':
-        'Your API keys are stored in a key storage page in this browser and never reach the app\'s screens. Putting the key vault on a separate origin is even safer (see "Key vault" in the README).',
       'conn.providers': 'Providers',
       'conn.none': 'No providers yet.',
       'conn.add': 'Add provider',
@@ -370,8 +361,6 @@ export const t = defineMessages(
       'conn.onLabel': 'Use {name}',
       'conn.offers': 'What it offers',
       'conn.chat': 'Chat',
-      'conn.removeHint': 'Turned off, it keeps its key. Deleting the key removes the provider.',
-      'conn.removeKeyless': 'Turned off, it is removed from your providers.',
 
       'privacy.importItemConversations': 'conversations: {n}',
       'privacy.importItemSkills': 'skills: {n}',
@@ -394,6 +383,9 @@ export const t = defineMessages(
       'privacy.copy': 'Conversations copied: {n} of {total}',
       'privacy.copyLeft': 'The ones without a copy ({left}) come back only from a backup if the data is deleted.',
       'privacy.copyHelp': "Conversations are also copied, newest first, to a place that is more likely to stay when the browser deletes the data (localStorage). It is small, so old or large conversations may not fit. Images and files are not copied.",
+      'privacy.keys': 'API keys',
+      'privacy.keysSameSite': 'Kept in this browser, in a key vault on the same site as the app.',
+      'privacy.keysOwnSite': 'Kept in this browser, in a key vault on a site of its own ({host}), where the app cannot read them.',
       'privacy.backup': 'Backups',
       'privacy.usage': 'Stored {used} of {quota}',
       'privacy.breakdown': 'Show breakdown',
@@ -598,10 +590,6 @@ export const t = defineMessages(
       'chat.notifyHelp': '在回答结束或工具等待你批准时提醒你。只要应用开着，即使在后台标签页或最小化的窗口中也会提醒。通知只显示发生了什么和对话标题，不显示消息内容。临时对话也不显示标题。安装后的应用还会在图标上显示尚未查看的对话数。',
       'chat.cacheNote': '提示词缓存：对支持的服务商，会按对话发送缓存键。回答下方的“缓存”是以较低价格计费的 token 数。',
 
-      'conn.vaultIsolated': '密钥保险库：独立源（{host}）',
-      'conn.vaultSameOrigin': '密钥保险库：与本网站同源',
-      'conn.vaultIsolatedText': 'API 密钥保存在与应用本体不同的源中。即使应用本体出现问题，也无法读取密钥本身。',
-      'conn.vaultSameOriginText': 'API 密钥保存在此浏览器内的密钥存储页面中，不会传给应用本体的界面。将密钥保险库放在独立源上会更安全（参见 README 中的“密钥保险库”）。',
       'conn.providers': '服务商',
       'conn.none': '还没有服务商。',
       'conn.add': '添加服务商',
@@ -609,8 +597,6 @@ export const t = defineMessages(
       'conn.onLabel': '使用 {name}',
       'conn.offers': '可用功能',
       'conn.chat': '对话',
-      'conn.removeHint': '关闭后会保留密钥。删除密钥后，该服务商会被移除。',
-      'conn.removeKeyless': '关闭后，该服务商会被移除。',
 
       'privacy.importItemConversations': '对话 {n} 个',
       'privacy.importItemSkills': '技能 {n} 个',
@@ -633,6 +619,9 @@ export const t = defineMessages(
       'privacy.copy': '{total} 个对话中有 {n} 个留有副本',
       'privacy.copyLeft': '没有副本的 {left} 个对话，数据被删除后只能从备份恢复。',
       'privacy.copyHelp': '对话会从新到旧另存一份到浏览器删除数据时较可能保留的位置（localStorage）。该位置容量有限，较早或较大的对话可能放不下。不包含图像和文件。',
+      'privacy.keys': 'API 密钥',
+      'privacy.keysSameSite': '保存在此浏览器中，位于与本应用同一网站的密钥保险库。',
+      'privacy.keysOwnSite': '保存在此浏览器中，位于另一个网站（{host}）的密钥保险库，应用无法读取。',
       'privacy.backup': '备份',
       'privacy.usage': '已存储 {used} / 上限 {quota}',
       'privacy.breakdown': '查看明细',

@@ -1,6 +1,8 @@
 // A scene on the device: what the shader reads of a prepared scene (prepare.ts). It serves every render of the
 // scene, whatever the camera, the options and the size of the image.
-import type { PreparedScene } from '../prepare.ts';
+import { NODE_WORDS } from '../bvh.ts';
+import { ATTRIBUTE_WORDS, TRIANGLE_WORDS } from '../layout.ts';
+import type { PlacedScene, PreparedScene } from '../prepare.ts';
 import { storageBuffer } from './buffers.ts';
 
 // GPUTextureUsage, by its values in the specification (as in buffers.ts)
@@ -18,6 +20,8 @@ export interface GpuScene {
   rest: GPUBuffer;
   tables: GPUBuffer;
   attributes: number;
+  /** The tables' bytes, and those of their head (PreparedScene.head) */
+  placed: { bytes: number; head: number };
   textures: GPUTextureView;
   features: number;
   links: PreparedScene['links'];
@@ -67,7 +71,9 @@ export async function uploadScene(device: GPUDevice, prepared: PreparedScene): P
     const rest = prepared.rest ? buffer('the triangles at rest', prepared.rest.byteLength, prepared.rest) : triangles;
     const texture = uploadTextures(device, prepared.textures);
     made.push(texture);
-    scene = { nodes, triangles, rest, tables, attributes, textures: texture.createView({ dimension: '2d-array' }), features: prepared.features, links: prepared.links, tried: prepared.tried, ...(prepared.solids ? { solids: prepared.solids } : {}), destroy };
+    // (what it holds when it is let go: the tables may be others by then, moveScene)
+    const held: GpuScene = { nodes, triangles, rest, tables, attributes, placed: { bytes: prepared.tables.byteLength, head: prepared.head }, textures: texture.createView({ dimension: '2d-array' }), features: prepared.features, links: prepared.links, tried: prepared.tried, ...(prepared.solids ? { solids: prepared.solids } : {}), destroy: () => [held.nodes, held.triangles, held.rest, held.tables, texture].forEach((one) => one.destroy()) };
+    scene = held;
   } catch (error) {
     destroy();
     void device.popErrorScope();
@@ -78,4 +84,40 @@ export async function uploadScene(device: GPUDevice, prepared: PreparedScene): P
     throw new Error('Too large for this device: its memory has no room left for the scene');
   }
   return scene;
+}
+
+/**
+ * A scene on the device made the one whose things have moved (prepare.ts placeScene, with the scene's `placed` as
+ * what is kept): the tree over the instances and the tables written over, or their head alone where the rest is as
+ * it was; the rest as it is, but the trees, triangles and attributes of the meshes posed otherwise, written over
+ * where they are. Tables of another length (a light more, another count of the links' balls) go into a buffer of
+ * their own, with the attributes copied after them on the device.
+ */
+export function moveScene(device: GPUDevice, scene: GpuScene, placed: PlacedScene): void {
+  if (placed.tables.byteLength > placed.head) {
+    const attributes = Math.ceil(placed.tables.byteLength / 16);
+    if (attributes !== scene.attributes) {
+      const after = scene.tables.size - scene.attributes * 16;
+      const tables = storageBuffer(device, "the instances, materials and lights, and the triangles' attributes", attributes * 16 + after);
+      const encoder = device.createCommandEncoder();
+      encoder.copyBufferToBuffer(scene.tables, scene.attributes * 16, tables, attributes * 16, after);
+      device.queue.submit([encoder.finish()]);
+      scene.tables.destroy();
+      scene.tables = tables;
+      scene.attributes = attributes;
+    }
+    scene.placed = { bytes: placed.tables.byteLength, head: placed.head };
+  }
+  device.queue.writeBuffer(scene.nodes, 0, placed.nodes);
+  device.queue.writeBuffer(scene.tables, 0, placed.tables);
+  for (const part of placed.posed ?? []) {
+    device.queue.writeBuffer(scene.nodes, part.node * NODE_WORDS * 4, part.nodes);
+    device.queue.writeBuffer(scene.triangles, part.triangle * TRIANGLE_WORDS * 4, part.triangles);
+    device.queue.writeBuffer(scene.tables, scene.attributes * 16 + part.triangle * ATTRIBUTE_WORDS * 4, part.attributes);
+  }
+  scene.features = placed.features;
+  scene.links = placed.links;
+  scene.tried = placed.tried;
+  if (placed.solids) scene.solids = placed.solids;
+  else delete scene.solids;
 }

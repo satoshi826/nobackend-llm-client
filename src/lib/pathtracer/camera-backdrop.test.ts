@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cameraRay } from './cpu/render.ts';
 import { ENVIRONMENT, ENVIRONMENT_HEADER } from './environment.ts';
-import { BACKDROP, BACKDROP_WORDS, HEADER, MATERIAL } from './layout.ts';
+import { BACKDROP, HEADER, MATERIAL } from './layout.ts';
 import { FEATURE_BACKGROUND, FEATURE_COAT_NORMAL, FEATURE_SKY_TURN, prepareScene, readTables } from './prepare.ts';
 import { cameraBasis, type Camera, type Material, type RenderOptions, type Rotation, type Scene } from './scene.ts';
 import { cornell } from './test-scenes.ts';
@@ -51,8 +51,9 @@ describe('what camera rays see and how the skies are turned', () => {
     expect(rows).toEqual([0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0]);
     expect(Array.from(floats.subarray(at + BACKDROP.backgroundTurn[0], at + BACKDROP.backgroundTurn[0] + 12))).toEqual(rows);
     expect(Array.from(floats.subarray(at + BACKDROP.color, at + BACKDROP.color + 3))).toEqual([0.5, 0.25, 2]);
-    const picture = at + BACKDROP_WORDS;
-    expect(words[at + BACKDROP.picture]).toBe(picture);
+    // The picture is the last of the tables, after all that a thing's moving changes
+    const picture = words[at + BACKDROP.picture] ?? 0;
+    expect(picture).toBeGreaterThan(prepared.head / 4);
     expect([words[picture + ENVIRONMENT.width], words[picture + ENVIRONMENT.height]]).toEqual([4, 2]);
     expect(prepared.tables.byteLength).toBe((picture + ENVIRONMENT_HEADER + 8) * 4);
   });

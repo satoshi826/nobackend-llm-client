@@ -1,13 +1,11 @@
-// Settings → 接続とキー: where keys are kept, the connections the user added (on or off), and deleting all keys (last)
+// Settings → 接続とキー: the connections the user added (on or off), and deleting all keys (last)
 import { useState } from 'preact/hooks';
-import { currentConv } from '../../state/screen/open';
 import { connections, enabledProviders, hostOfProvider, providers, setProviderEnabled } from '../../state/models';
 import { providerSettingsOf, setProviderSetting } from '../../state/settings';
-import { vaultIsolated, VAULT_ORIGIN } from '../../lib/vault/client';
 import { getPreset } from '../../lib/providers/registry';
 import { accountById } from '../../lib/keys/accounts';
 import { ClearKeysPanel, KeyPanel } from '../KeyPanel';
-import { Badge, Button, HelpTip, Icon, cx, useInPlace } from '../ui';
+import { Badge, Button, Icon, useInPlace } from '../ui';
 import { Group, Row, Switch, ToggleRow } from './settings-ui';
 import { AccountRow } from './AccountRow';
 import { AddConnection } from '../AddConnection';
@@ -37,25 +35,19 @@ function ConnectionDetails({ id }: { id: string }) {
           ))}
         </div>
       )}
-      <p class="text-xs text-muted">{accountById(id)?.keyOptional ? t('conn.removeKeyless') : t('conn.removeHint')}</p>
     </div>
   );
 }
 
 export function ConnectionsTab() {
   const list = connections.value;
-  const [open, setOpen] = useState<string>(() => (list.some((p) => p.id === currentConv.value.providerId) ? currentConv.value.providerId : (list[0]?.id ?? '')));
+  // One just added opens: its key and settings come next
+  const [open, setOpen] = useState('');
   // Adding opens in place of its button; the keyboard comes back to it
   const add = useInPlace<HTMLButtonElement>();
   const enabled = new Set(enabledProviders.value.map((p) => p.id));
-  const vault = vaultIsolated ? t('conn.vaultIsolated', { host: new URL(VAULT_ORIGIN).host }) : t('conn.vaultSameOrigin');
   return (
     <div class="space-y-8">
-      <div data-tip-around class={cx('flex items-center gap-1 rounded-2xl px-4 py-3 text-xs leading-5 font-semibold', vaultIsolated ? 'bg-ok-soft text-ok' : 'bg-glass-strong text-ink')}>
-        <Icon name={vaultIsolated ? 'shield' : 'key'} class="size-3.5 shrink-0" />
-        {vault}
-        <HelpTip label={vault} text={vaultIsolated ? t('conn.vaultIsolatedText') : t('conn.vaultSameOriginText')} />
-      </div>
       <Group title={t('conn.providers')}>
         {list.map((p) => {
           const on = enabled.has(p.id);

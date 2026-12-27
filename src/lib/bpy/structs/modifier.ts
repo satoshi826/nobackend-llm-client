@@ -2,6 +2,7 @@
 import { f32 } from '../math';
 import { hookMatrix, hookVertices, resetHook } from '../mod-hook';
 import { attributesOf, inputsOf, type SocketAttribute } from '../mod-nodes';
+import { menuOf } from '../menus';
 import { isSmoothByAngle, MODIFIER_RNA, MODIFIERS, NODES } from '../modifiers';
 import { missing, titled } from '../rna';
 import { BpyError, Collection, Curve, ID, Mesh, NodeGroup, numbered, Obj, Texture, unsupported, type GroupSocket, type Modifier } from '../scene';
@@ -22,6 +23,7 @@ export function modifierProps(type: string): Props<Modifier> {
     type: { get: (o) => o.type },
     show_viewport: flag('showViewport'),
     show_render: flag('showRender'),
+    use_apply_on_spline: flag('onSpline'),
     show_in_editmode: kept(true),
     show_on_cage: kept(false),
     show_expanded: kept(true),
@@ -167,6 +169,10 @@ const socketAt = (o: Modifier, i: number): GroupSocket => {
   if (!s) throw new BpyError('ReferenceError', 'StructRNA of type GeometryNodesModifierInterface has been removed');
   return s;
 };
+const menuAt = (o: Modifier, s: GroupSocket) => {
+  const group = s.t === 'MENU' ? groupOf(o) : undefined;
+  return group && menuOf(group, s.id);
+};
 /** The types of socket whose values attributes can hold */
 const BY_ATTRIBUTE = new Set(['VALUE', 'INT', 'BOOLEAN', 'VECTOR', 'RGBA', 'ROTATION']);
 const attributeAt = (o: Modifier, i: number): SocketAttribute => attributesOf(o.settings).get(socketAt(o, i).id) ?? { name: '', on: false };
@@ -201,14 +207,14 @@ export const nodesModifierStructs: Record<string, Struct<Modifier>> = {
           const s = socketAt(o, p.i);
           const v = inputsOf(o.settings).get(s.id) ?? s.d;
           if (v === undefined) throw missing(s.id, 'value');
-          return shownValue(s, v, p);
+          return shownValue(s, v, p, menuAt(o, s));
         },
         set: (o, v, p) => {
           const s = socketAt(o, p.i);
           const inputs = inputsOf(o.settings);
           const old = inputs.get(s.id) ?? s.d;
           if (old === undefined) throw missing(s.id, 'value');
-          o.settings.set('inputs', inputs.set(s.id, socketValue(s, old, v, p)));
+          o.settings.set('inputs', inputs.set(s.id, socketValue(s, old, v, p, menuAt(o, s))));
         }
       },
       attribute_name: attributeName

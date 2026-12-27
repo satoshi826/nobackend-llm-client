@@ -35,6 +35,14 @@ export function placeAt(p: Placed, m: Mat4): void {
   }
 }
 
+/** Gives it the rotation alone of a matrix: its angles are those of the matrix's axes, also where they are out of right angles */
+export function turnTo(p: Placed, m: Mat4): void {
+  const { location, scale } = p;
+  if (p.rotationMode.length === 3) p.rotationEuler = f32v(compatibleEuler(matToEuler(m, p.rotationMode), p.rotationEuler));
+  else placeAt(p, m);
+  Object.assign(p, { location, scale });
+}
+
 function axisAngle([w, x, y, z]: Quat): Placed['rotationAxisAngle'] {
   const a = 2 * Math.acos(Math.max(-1, Math.min(1, w)));
   const sn = Math.sqrt(1 - w * w);
@@ -56,7 +64,7 @@ export function turnMode(p: Placed, mode: string): void {
 }
 
 /** An Euler of a matrix, turned by whole turns to lie next to the old one, as Blender keeps rotations continuous */
-function compatibleEuler(e: Vec3, old: Vec3): Vec3 {
+export function compatibleEuler(e: Vec3, old: Vec3): Vec3 {
   // Blender's mat3_normalized_to_compatible_eul picks, of the two solutions, the one closer to the old angles
   const out: Vec3 = [...e];
   for (let i = 0; i < 3; i++) {

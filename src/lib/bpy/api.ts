@@ -11,6 +11,7 @@ import { doing } from './doing';
 import { at } from './math';
 import { edgeKey, type MeshData } from './mesh';
 import type { BlendPart } from './blend/index';
+import { objectsInMode, settleEdits } from './mode';
 import { givePictures, picturesBeside, type OpenBlend } from './operators/blend-file';
 import { filesOf } from './operators/file';
 import { runBmeshOp, runOperator } from './operators/index';
@@ -22,8 +23,12 @@ import { sceneSummary } from './roundtrip';
 import { Armature, BpyError, ID, ID_TYPES, isIdKind, Mesh, Obj, unsupported, type Blend } from './scene';
 import { factorySettings } from './startup';
 import { makeBvh } from './structs/bvhtree';
+import { driven } from './drivers';
+import { rna } from './reach';
+import { ANYWHERE } from './structs/animation';
 import { STRUCTS } from './structs/index';
 import { meshColumn } from './structs/mesh';
+import { reachFrom, rootOf } from './structs/reach';
 import { Place, type List, type Prop, type Struct } from './structs/struct';
 import { settleConstraints } from './stands';
 import { TriTree } from './tri-tree';
@@ -92,7 +97,30 @@ export class Session {
     this.writeMax = writeMax;
     this.blendPart = blendPart;
     clock.frame = () => this.blend.scene.frameCurrent + this.blend.scene.subframe;
+    rna.reach = (o, path) => {
+      const root = rootOf(this, o);
+      const of = root && reachFrom(this, root, path);
+      if (!of) return undefined;
+      const set = (i: number, v: number) => {
+        try {
+          of.set(i, v);
+        } catch (e) {
+          // A value this bpy does not take leaves the last, and is told once
+          if (!(e instanceof BpyError)) throw e;
+          this.tellOnce(`Warning: ${path} of ${o.name} does not move: ${e.message}`);
+        }
+      };
+      return { ...of, set };
+    };
   }
+
+  private readonly told = new Set<string>();
+  /** For what comes up again at each frame */
+  tellOnce = (message: string): void => {
+    if (this.told.has(message)) return;
+    this.told.add(message);
+    this.messages.push(message);
+  };
 
   // References -------------------------------------------------------------------------------------------------
   ref(o: object, t: string, i?: number, j?: number): { $r: Ref } {
@@ -210,6 +238,13 @@ export class Session {
         return doing(`bpy.ops.${str(a0, 'op')}()`, () => runOperator(this, str(a0, 'op'), isRecord(a1) ? a1 : {}));
       case 'bmesh_new':
         return this.ref(new BMesh(), 'BMesh');
+      // The mesh of edit mode, which update_edit_mesh takes too
+      case 'bmesh_edit': {
+        const me = pointer(this.arg(a0), Mesh, 'Mesh', `${str(a1, 'name')}(): argument 1`);
+        if (!me?.edit) throw new BpyError('ValueError', 'The mesh must be in editmode');
+        if (a2 === true) me.edit.normalUpdate();
+        return this.ref(me.edit, 'BMesh');
+      }
       case 'bmesh_op':
         return doing(`bmesh.ops.${str(a0, 'op')}()`, () => runBmeshOp(this, str(a0, 'op'), isRecord(a1) ? a1 : {}));
       case 'bmesh_util':
@@ -252,6 +287,9 @@ export class Session {
   }
 
   get(ref: Ref, name: string): unknown {
+    // What one asks of a mesh that may be freed
+    const held = name === 'is_valid' ? this.handles.get(ref.h) : undefined;
+    if (held instanceof BMesh) return !held.freed;
     const target = this.resolve(ref);
     const prop = this.prop(ref, target, name);
     const v = prop.get(target, this.place(ref, target, name));
@@ -264,9 +302,18 @@ export class Session {
     prop.set(target, this.arg(v), Object.assign(this.place(ref, target, name), { float, raw: v }));
     if (!ofBmesh(target)) this.touch(prop.moves === true);
   }
+  /** For a data path: a property where a reference leads, if there is one */
+  found(ref: Ref, name: string): { prop: Prop<unknown>; target: object; place: Place; type: string } | undefined {
+    const target = this.resolve(ref);
+    const { props, other } = this.struct(ref);
+    const prop = props?.[name] ?? other?.(target, name);
+    return prop && { prop, target, place: this.place(ref, target, name), type: this.type(ref, target) };
+  }
+  hasList = (ref: Ref, name: string): boolean => this.struct(ref).lists?.[name] !== undefined;
+  typeOf = (ref: Ref): string => this.type(ref, this.resolve(ref));
   method(ref: Ref, name: string, args: unknown[], kw: Record<string, unknown>): unknown {
     const target = this.resolve(ref);
-    const run = this.struct(ref).methods?.[name];
+    const run = this.struct(ref).methods?.[name] ?? ANYWHERE[name];
     if (!run) throw this.missing(ref, target, name);
     const out = run(target, args.map((a) => this.arg(a)), Object.fromEntries(Object.entries(kw).map(([k, v]) => [k, this.arg(v)])), Object.assign(this.place(ref, target, name), { raw: args[0] ?? Object.values(kw)[0] }));
     if (ofBmesh(target) ? name === 'to_mesh' : !READS.has(name) && !READS.has(`${ref.t}.${name}`)) this.touch();
@@ -359,7 +406,8 @@ export class Session {
   update(): void {
     const { blend } = this;
     const { scene } = blend;
-    if (blend.stale) animator(blend.animated)(scene.frameCurrent + scene.subframe);
+    if (blend.stale) animator(blend, this.tellOnce)(scene.frameCurrent + scene.subframe);
+    else driven(blend, this.tellOnce)(scene.frameCurrent + scene.subframe);
     blend.stale = false;
     settleConstraints(blend.objects);
   }
@@ -438,6 +486,8 @@ export class Session {
         return b.mode === 'EDIT' ? (b.viewLayer.active?.data instanceof Armature ? 'EDIT_ARMATURE' : 'EDIT_MESH') : b.mode;
       case 'edit_object':
         return b.mode === 'EDIT' ? this.id(b.viewLayer.active) : null;
+      case 'objects_in_mode':
+        return objectsInMode(b).map((o) => this.id(o));
       case 'pose_object':
         return b.mode === 'POSE' ? this.id(b.viewLayer.active) : null;
       case 'active_bone':
@@ -449,6 +499,8 @@ export class Session {
         return b.mode === 'POSE' ? this.ref(o, 'PoseBone', a?.active) : null;
       }
       case 'depsgraph':
+        // It shows what is edited as it is now
+        settleEdits(b);
         this.update();
         return this.ref(this.depsgraph, 'Depsgraph');
       default:

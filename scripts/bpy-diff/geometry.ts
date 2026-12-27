@@ -184,15 +184,19 @@ export function treesOf(dump: unknown, scene: ReturnType<typeof sceneOf>): Map<s
       for (const [k, v] of Object.entries(fieldsOf(n.props))) node.props.set(k, named(v));
       // Where the table of node types has other sockets than Blender gave this node, it has its own: a node with items
       const [inputs, outputs] = [listOf(n.inputs).map(socket), listOf(n.outputs).map(socket)];
-      if (!same(inputs, node.kind.inputs) || !same(outputs, node.kind.outputs)) node.sockets = { inputs, outputs };
+      if (!same(inputs, node.kind.inputs) || !same(outputs, node.kind.outputs) || typeof n.paired === 'string') node.sockets = { inputs, outputs };
       for (const s of inputs) if (s.d !== undefined) node.inputs.set(s.id, s.d);
       for (const s of outputs) if (s.d !== undefined) node.outputs.set(s.id, s.d);
-      if (typeof n.paired === 'string') node.props.set('paired_output', n.paired);
       node.mute = n.mute === true;
       const ramp = fieldsOf(n.ramp);
       if (n.ramp) node.ramp = { interpolation: String(ramp.interpolation), colorMode: String(ramp.colorMode), stops: listOf(ramp.stops).map((s) => ({ position: numberOf(fieldsOf(s).position) ?? 0, color: numbers(fieldsOf(s).color) })) };
       nodes.set(node.name, node);
       tree.nodes.push(node);
+    }
+    // A zone's start knows its end
+    for (const nv of listOf(f.nodes)) {
+      const [start, end] = [nodes.get(String(fieldsOf(nv).name)), nodes.get(String(fieldsOf(nv).paired))];
+      if (start && end) start.pair = end;
     }
     // The links into an input that takes several are in the order Blender counts them
     const links = listOf(f.links).map(fieldsOf).sort((x, y) => (numberOf(x.order) ?? 0) - (numberOf(y.order) ?? 0));

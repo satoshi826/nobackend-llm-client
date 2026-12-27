@@ -12,7 +12,7 @@ from . import ops  # noqa: F401
 _BLEND_DATA = ("objects", "meshes", "curves", "metaballs", "lattices", "armatures", "images", "actions", "materials", "cameras", "lights", "worlds", "textures", "node_groups", "collections", "scenes", "shape_keys")
 
 
-_CONTEXT = ("active_object", "object", "selected_objects", "scene", "collection", "view_layer", "mode", "visible_objects", "preferences", "edit_object", "pose_object", "active_bone", "active_pose_bone", "tool_settings")
+_CONTEXT = ("active_object", "object", "selected_objects", "scene", "collection", "view_layer", "mode", "visible_objects", "preferences", "edit_object", "objects_in_mode", "pose_object", "active_bone", "active_pose_bone", "tool_settings")
 
 
 class _BlendData:
@@ -35,8 +35,10 @@ class _Context:
             return _call("context", name)
         if name in ("selected_editable_objects",):
             return _call("context", "selected_objects")
-        if name in ("window", "screen", "area", "region", "space_data", "region_data", "window_manager", "workspace"):
+        if name in ("window", "screen", "area", "region", "space_data", "region_data", "workspace"):
             return None
+        if name == "window_manager":
+            return _import("bpy.types").WindowManager()
         if name == "evaluated_depsgraph_get":
             return lambda: _call("context", "depsgraph")
         if name.startswith("__"):

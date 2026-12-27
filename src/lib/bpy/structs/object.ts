@@ -2,6 +2,7 @@
 import type { Session } from '../api';
 import { boneLength } from '../bones';
 import { curveToMesh } from '../curve-mesh';
+import { settleMesh } from '../edit';
 import { add, at, f32, f32v, invert, mul, normalize, scale, transformPoint, type Vec3 } from '../math';
 import { MeshData, type VertexGroup } from '../mesh';
 import { metaMesh } from '../metaball';
@@ -10,11 +11,10 @@ import { Armature, BpyError, Collection, copyInto, Curve, cut, dataType, EMPTY_T
 import { addShape, removeShape } from '../shapes';
 import { parentPlace, posedAt } from '../stands';
 import { ASSIGN, bool, enumOf, int, mathValue, num, pointer, pyType, refOf, str, vec3, vec4 } from '../values';
-import { deleteKeys, insertKeys } from './animation';
 import { constraintList } from './constraint';
 import { groupAt, shapeAt } from './mesh';
 import { modifierClass } from './modifier';
-import { choice, color, datablock, fixed, flag, float, integer, matrixProp, nothing, objects, onlyAs, placed, places, text, vector, type Struct } from './struct';
+import { choice, color, fixed, flag, float, integer, matrixProp, nothing, objects, onlyAs, placed, places, text, vector, movable, type Struct } from './struct';
 
 // Evaluated objects (evaluated_get), each with the object it came from
 const originals = new WeakMap<Obj, Obj>();
@@ -93,7 +93,7 @@ function placesOf(c: Collection, seen = new Set<Obj>()): Set<Obj> {
 }
 
 export const objectStructs = {
-  Object: datablock<Obj>((b, name, o) => b.newObject(name, o.data), {
+  Object: movable<Obj>((b, name, o) => b.newObject(name, o.data), {
     props: {
       type: { get: (o) => o.type },
       is_evaluated: { get: (o) => originals.has(o) },
@@ -169,7 +169,6 @@ export const objectStructs = {
         (o, m) => (o.matrixBasis = o.parent ? mul(invert(o.matrixParentInverse), m) : m)
       ),
       matrix_parent_inverse: matrixProp((o) => o.matrixParentInverse, (o, m) => (o.matrixParentInverse = m.map(f32))),
-      animation_data: { get: (o, p) => (o.animation ? p.s.ref(o, 'AnimData') : null) },
       hide_viewport: { get: (o) => o.hideViewport, set: (o, v, p) => {
           o.hideViewport = bool(v, p.what, p.float);
           p.s.blend.dropHidden();
@@ -209,15 +208,6 @@ export const objectStructs = {
       mode: { get: (o) => o.mode }
     },
     methods: {
-      animation_data_create: (o, _a, _kw, p) => {
-        o.animation ??= { action: null, slot: 0 };
-        return p.s.ref(o, 'AnimData');
-      },
-      animation_data_clear: (o) => {
-        o.animation = null;
-      },
-      keyframe_insert: (o, a, kw, p) => insertKeys(p, o, a, kw),
-      keyframe_delete: (o, a, kw, p) => deleteKeys(p, o, a, kw),
       shape_key_add: (o, a, kw, p) => {
         const fn = 'Object.shape_key_add()';
         if (a.length) throw new BpyError('TypeError', `${fn}: required parameter "name" to be a keyword argument!`);
@@ -247,6 +237,11 @@ export const objectStructs = {
       },
       hide_get: (o) => o.hidden,
       visible_get: (o, _a, _kw, p) => p.s.blend.visibleObjects().includes(o),
+      update_from_editmode: (o) => {
+        if (!(o.data instanceof Mesh) || !o.data.edit) return false;
+        settleMesh(o.data);
+        return true;
+      },
       copy: (o, _a, _kw, p) => {
         const c = copyInto(o, p.s.blend.newObject(o.name, o.data));
         // A copy of a selected object is selected once it is linked, as in Blender
@@ -325,8 +320,7 @@ export const objectStructs = {
         const ref = (m: Modifier) => p.s.ref(m, modifierClass(m.type));
         return objects(o.modifiers, ref, (m) => m.name, {
           new: (a) => {
-            // A curve or a text takes geometry nodes, and no other modifier
-            if (!(o.data instanceof Mesh) && !(o.data instanceof Curve && a[1] === 'NODES')) throw unsupported(`Modifiers on a ${o.type} object`, isSurfaced(o.data) ? "Convert it to a mesh first: bpy.ops.object.convert(target='MESH'). A curve or a text takes a 'NODES' modifier as it is." : 'Add modifiers to mesh objects.');
+            if (!(o.data instanceof Mesh || o.data instanceof Curve)) throw unsupported(`Modifiers on a ${o.type} object`, isSurfaced(o.data) ? "Convert it to a mesh first: bpy.ops.object.convert(target='MESH')." : 'Add modifiers to mesh, curve and text objects.');
             return ref(newModifier(o, str(a[0], 'name'), str(a[1], 'type')));
           },
           remove: (a) => {

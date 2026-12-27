@@ -33,7 +33,7 @@ const held = (b: Block, at: number) => new DataView(b.data.buffer, b.data.byteOf
  * What Cycles hangs on what it sees; the F-curves again for the Blenders before layered actions; what a scene or a world
  * just made by a script is without; the name of a group of nodes as a tool; the window, which a file of bpy.data.libraries.write is without
  */
-const MAY_BE_EMPTY = /\.id\.system_properties$|^bAction\.curves\.|^Scene\.(ed|id\.properties)$|^World\.preview$|^FileGlobal\.curscreen$|\.node_tool_idname$/;
+const MAY_BE_EMPTY = /\.adt$|\.id\.system_properties$|^FCurve\.bezt$|^bAction\.curves\.|^Scene\.(ed|id\.properties)$|^World\.preview$|^FileGlobal\.curscreen$|\.node_tool_idname$/;
 
 /** The pointers that always lead somewhere in files of Blender's, by struct */
 export function neverEmpty(files: Uint8Array[]): Set<string> {
@@ -91,7 +91,7 @@ export function faults(bytes: Uint8Array, like: Uint8Array, full: Set<string>): 
       const to = at.get(v);
       const kind = to && sdna.structs[to.struct]?.name;
       if (!to || kind === undefined) out.add(`leads nowhere: ${name}`);
-      else if (to.code === 'DATA' && owner.get(to) !== owner.get(b) && !/^(CollectionObject|Base|LayerCollection|FileGlobal)\./.test(name)) out.add(`leads into another ID's data: ${name}`);
+      else if (to.code === 'DATA' && owner.get(to) !== owner.get(b) && !/^(CollectionObject|Base|LayerCollection|FileGlobal|DriverVar)\./.test(name)) out.add(`leads into another ID's data: ${name}`);
       else if (p.depth > 1 || NUMBERS.has(p.type) || !sdna.byName.has(p.type)) {
         if (p.type !== 'void' && to.struct !== 0) out.add(`leads to ${kind}: ${name}`);
       } else if (kind !== p.type && !ANY.has(p.type)) out.add(`leads to ${kind}, not ${p.type}: ${name}`);

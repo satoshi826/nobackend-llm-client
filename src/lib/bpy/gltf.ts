@@ -1,12 +1,15 @@
 // glTF export as Blender 5.3's exporter (io_scene_gltf2) writes it with the options the survey's scripts use: the
 // same nodes, transforms (+Z up to +Y up), meshes split by material, corner normals, UV maps, materials from the
 // Principled BSDF, skins, cameras, KHR_lights_punctual lights and extras from custom properties
-import { animator, everyCurve, partsOf } from './animation';
+import { animator, everyCurve } from './animation';
+import { partsOf } from './held';
+import { driversOf } from './drivers';
 import type { Bone } from './bones';
 import type { ColorAttribute } from './colors';
 import { curveToMesh } from './curve-mesh';
 import { animationsJson, DEFAULT_ANIMATION, type AnimationOptions, type Trs } from './gltf-animation';
 import { glb, range, Writer } from './gltf-buffer';
+import { flat } from './flat';
 import { materialJson, namesUvs, Textures, usedColors, type UvMaps } from './gltf-material';
 import { DEFAULT_SKIN, influences, Rig, rigOf, TO_GLTF, type SkinOptions } from './gltf-skin';
 import { arr, numOr, obj, type Json } from './gltfread';
@@ -15,7 +18,7 @@ import { spots, spotted } from './instances';
 import type { MeshData } from './mesh';
 import { metaMesh } from './metaball';
 import { instancedBeside, type Instanced } from './mod-nodes';
-import { evaluatedCurve, evaluatedMesh, materialSlots } from './modifiers';
+import { evaluatedSurface, materialSlots } from './modifiers';
 import { triangulate } from './polyfill';
 import { Rows } from './rows';
 import { Armature, BpyError, Camera, copyInto, Curve, ID, Light, Material, Mesh, MetaBall, Obj, type Blend, type Image } from './scene';
@@ -118,7 +121,7 @@ export interface ExportedFile {
 }
 
 /** Exports the scene; the main file's name is given for the separate buffer's URI, and what evaluates an object's modifiers */
-export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, evaluate = evaluatedMesh, drawn = new Map<Image, number>()): ExportedFile[] {
+export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, evaluate = evaluatedSurface, drawn = new Map<Image, number>()): ExportedFile[] {
   const w = new Writer();
   // A camera or light is left out when cameras or lights are not exported, as Blender's exporter does: its children
   // become roots
@@ -179,12 +182,13 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   };
 
   const material = (m: Material, uvs: UvMaps): number => {
-    const key = `${blend.materials.indexOf(m)}|${uvs.shown}${namesUvs(m) ? uvs.names.join('\0') : ''}`;
+    const key = `${blend.materials.indexOf(m)}|${uvs.shown}${namesUvs(flat(m)) ? uvs.names.join('\0') : ''}`;
     const have = materialIndex.get(key);
     if (have !== undefined) return have;
     const plain = opt.images.format === 'NONE';
-    const json = materialJson(plain ? withoutImages(m) : m, used, textures, uvs);
-    if (plain && m.links.some((l) => l.from.idname === 'ShaderNodeTexImage' && l.toSocket === 'Alpha' && l.to === m.surfaceBsdf())) json.alphaMode ??= 'BLEND';
+    const seen = flat(m);
+    const json = materialJson(plain ? withoutImages(seen) : seen, used, textures, uvs);
+    if (plain && seen.links.some((l) => l.from.idname === 'ShaderNodeTexImage' && l.toSocket === 'Alpha' && l.to === seen.surfaceBsdf())) json.alphaMode ??= 'BLEND';
     addExtras(json, m, opt);
     materials.push(json);
     materialIndex.set(key, materials.length - 1);
@@ -273,9 +277,9 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   };
 
   // Blender reads the nodes' places at frame 0, and leaves the objects as they are at the current frame
-  const animated = blend.actions.some((a) => a.slots.some((x) => x.curves?.length));
+  const animated = blend.actions.some((a) => a.slots.some((x) => x.curves?.length)) || blend.animated.some((o) => driversOf(o).length);
   const now = blend.scene.frameCurrent + blend.scene.subframe;
-  if (animated) animator(blend.animated)(opt.currentFrame ? now : 0);
+  if (animated) animator(blend)(opt.currentFrame ? now : 0);
 
   /** A node with its place, whose children come before it */
   const placed = (node: Json, { translation, rotation, scale }: Trs): Json => {
@@ -359,7 +363,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
       const { data } = o;
       const mi = once(o, () => {
         // The geometry nodes of a curve or text object come with its modifiers, as a mesh's do
-        const made = data instanceof Curve ? (opt.applyModifiers ? evaluatedCurve(o, data) : curveToMesh(data)) : metaMesh(o, blend);
+        const made = data instanceof Curve ? (opt.applyModifiers ? evaluate(o, data) : curveToMesh(data)) : metaMesh(o, blend);
         const beside = instancedBeside(made);
         if (beside) instanced.set(o, beside);
         const prims = primitives(made, materialSlots(o, made), opt, w, material);
@@ -403,12 +407,12 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     }
   }
 
-  /** Whether curves or constraints move an object's node: its own, or those of what the file has not above it. A skin's node stays */
+  /** Whether curves, drivers or constraints move an object's node: its own, or those of what the file has not above it. A skin's node stays */
   const moves = (o: Obj): boolean => {
     if (skinned.has(o)) return false;
     for (let x: Obj | null = o; x; x = x.parent) {
       if (x !== o && main.has.has(x) && !skinned.has(x)) return false;
-      if (x.constraints.some((c) => c.bone === undefined) || everyCurve(x).some((c) => partsOf(c.path).bone === undefined)) return true;
+      if (x.constraints.some((c) => c.bone === undefined) || [...everyCurve(x), ...driversOf(x)].some((c) => partsOf(c.path).bone === undefined)) return true;
     }
     return false;
   };
@@ -435,7 +439,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     };
     for (const a of animations) a.channels = arr(a.channels).flatMap((c) => [c, ...copies(numOr(obj(obj(c).target).node, -1)).map((node) => ({ ...obj(c), target: { ...obj(obj(c).target), node } }))]);
   }
-  if (animated) animator(blend.animated)(now);
+  if (animated) animator(blend)(now);
 
   const scene: Json = { name: blend.scene.name, nodes: roots };
   addExtras(scene, blend.scene, opt);
@@ -561,7 +565,7 @@ function shownColors(me: MeshData, m: Material | null, opt: ExportOptions): { li
   if (!me.colors.length || mode === 'NONE' || (!m && !bare)) return { list: [], first: 'any' };
   // Blender takes the one renders show, not the one being edited
   const active = me.colors[me.renderColor];
-  const uses = m && usedColors(m);
+  const uses = m && usedColors(flat(m));
   const named = (n: string | undefined) => me.colors.find((c) => c.name === n);
   const main = mode === 'ACTIVE' ? active : mode === 'NAME' ? (named(name) ?? (uses ? undefined : active)) : !uses || uses.color === '' ? active : named(uses.color);
   // A material that takes only its alpha from an attribute shows no color of one

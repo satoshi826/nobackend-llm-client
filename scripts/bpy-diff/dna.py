@@ -1,4 +1,4 @@
-# Writes src/lib/bpy/blend/dna.json from Blender: the structs that .blend files are made of, what a new one of each holds, and which field each property of Blender's interface is kept in. All is measured:
+# Writes src/lib/bpy/blend/dna.json, and beside it node-menus.json with the choices of nodes' menus, from Blender: the structs that .blend files are made of, what a new one of each holds, and which field each property of Blender's interface is kept in. All is measured:
 # the description of the structs and the values are in a file Blender saves, and a property's field is the one whose
 # bytes change when it is set. Run: Blender -b --factory-startup --python scripts/bpy-diff/dna.py
 import ctypes
@@ -22,7 +22,7 @@ def table(name):
 
 NODES, MODIFIERS, CONSTRAINTS, RENDER = table("shader-nodes.json"), table("modifier-rna.json"), table("constraint-rna.json"), table("render-rna.json")
 # Those that every kind of tree has: COMMON_NODES in scene.ts
-NODES.update({"NodeGroupInput": {"props": {}}, "NodeGroupOutput": {"props": {}}, "NodeReroute": {"props": {}}, "NodeFrame": {"props": {"shrink": {}, "label_size": {}}}})
+NODES.update({"NodeGroupInput": {"props": {}}, "NodeGroupOutput": {"props": {"is_active_output": {}}}, "NodeReroute": {"props": {}}, "NodeFrame": {"props": {"shrink": {}, "label_size": {}}}})
 
 # One that shader trees have with fewer choices, the Mix, is taken from here
 GEOMETRY = {k: v for k, v in table("geometry-nodes.json").items() if k not in NODES or v["props"] != NODES[k]["props"]}
@@ -200,8 +200,10 @@ ob.keyframe_insert("location", frame=1)
 action = ob.animation_data.action
 fcurve = action.layers[0].strips[0].channelbags[0].fcurves[0]
 cycles = fcurve.modifiers.new("CYCLES")
+curve_modifiers = {t: fcurve.modifiers.new(t) for t in ("NOISE", "GENERATOR", "FNGENERATOR", "LIMITS", "STEPPED", "ENVELOPE", "SMOOTH")}
 driver = other.driver_add("scale", 0).driver
 variable = driver.variables.new()
+variable.type = "TRANSFORMS"
 track = ob.animation_data.nla_tracks.new()
 strip = track.strips.new("N", 1, action)
 
@@ -306,6 +308,7 @@ class Memory:
     def __init__(self, address, name):
         self.address, self.name = address, name
         self.fields = list(flat(name))
+        self.pointers = {f for f, kind, *_ in self.fields if kind == "*"}
 
     def now(self):
         size = max(o + c * s for *_, c, o, s in self.fields)
@@ -330,6 +333,7 @@ DYNAMIC = {
 def probe(owner, prop, memories):
     """The field a property is kept in, as [struct's place, field, ...]: how its values are written there"""
     rna = owner.bl_rna.properties[prop]
+    kind = rna.type
     before = getattr(owner, prop)
     if hasattr(before, "__len__") and not isinstance(before, (str, set)):
         before = tuple(before)
@@ -350,9 +354,9 @@ def probe(owner, prop, memories):
         return seen
 
     def changed(a, b):
-        return [(i, f) for i in range(len(memories)) for f in a[i] if a[i][f] != b[i][f]]
+        # Setting a value may move what a pointer leads to: only a pointer is kept in one
+        return [(i, f) for i, m in enumerate(memories) for f in a[i] if a[i][f] != b[i][f] and (f in m.pointers) == (kind == "POINTER")]
 
-    kind = rna.type
     if kind == "BOOLEAN":
         many = getattr(rna, "is_array", False)
         n = rna.array_length if many else 1
@@ -439,6 +443,8 @@ KNOWN = {
     "ACTION": {"action_slot_handle": ["1:action_slot_handle"]},
     # A text the storage points at, and an array of which another field says how long it is
     "FunctionNodeInputString": {"string": ["1:string", "text"]},
+    # As a Material Output has it: a tree with one output keeps it on
+    "NodeGroupOutput": {"is_active_output": ["flag", "bits", 64, 0]},
     "NodeComment": {"text": ["1:text", "text"]},
     "FunctionNodeInputVector": {"vector": ["1:vector", "some", "dimensions"]},
     **{t: {"uv_layer": ["uvlayer_name"]} for t in ("DISPLACE", "WARP", "WAVE", "UV_WARP")},
@@ -514,19 +520,32 @@ rna = {
     "Lattice": mapped("Lattice", lattice, "points_u points_v points_w interpolation_type_u interpolation_type_v interpolation_type_w use_outside vertex_group".split(), Memory(lattice.as_pointer(), "Lattice")),
     "Driver": mapped("Driver", driver, "type expression use_self".split(), Memory(driver.as_pointer(), "ChannelDriver")),
     "DriverVariable": mapped("DriverVariable", variable, "type name".split(), Memory(variable.as_pointer(), "DriverVar")),
-    "Curve": mapped("Curve", curve, "dimensions bevel_depth bevel_resolution bevel_mode bevel_object taper_object taper_radius_mode use_map_taper bevel_factor_start bevel_factor_end bevel_factor_mapping_start bevel_factor_mapping_end use_fill_caps resolution_u extrude offset fill_mode twist_mode twist_smooth use_radius use_stretch use_deform_bounds use_path use_path_follow path_duration eval_time".split(), Memory(curve.as_pointer(), "Curve")),
+    "Curve": mapped("Curve", curve, "dimensions bevel_depth bevel_resolution bevel_mode bevel_object taper_object taper_radius_mode use_map_taper bevel_factor_start bevel_factor_end bevel_factor_mapping_start bevel_factor_mapping_end use_fill_caps resolution_u extrude offset fill_mode fill_solver fill_rule twist_mode twist_smooth use_radius use_stretch use_deform_bounds use_path use_path_follow path_duration eval_time".split(), Memory(curve.as_pointer(), "Curve")),
     "TextCurve": mapped("TextCurve", text, "size align_x align_y space_character space_word space_line offset_x offset_y shear fill_mode".split(), Memory(text.as_pointer(), "Curve")),
     "Spline": mapped("Spline", spline, "resolution_u use_cyclic_u use_smooth material_index".split(), Memory(spline.as_pointer(), "Nurb")),
     "Nurbs": mapped("Nurbs", poly, "order_u use_endpoint_u use_bezier_u".split(), Memory(poly.as_pointer(), "Nurb")),
     "BezierSplinePoint": mapped("BezierSplinePoint", spline.bezier_points[0], "handle_left_type handle_right_type radius tilt".split(), Memory(spline.bezier_points[0].as_pointer(), "BezTriple")),
-    "Keyframe": mapped("Keyframe", fcurve.keyframe_points[0], "interpolation handle_left_type handle_right_type".split(), Memory(fcurve.keyframe_points[0].as_pointer(), "BezTriple")),
+    "Keyframe": mapped("Keyframe", fcurve.keyframe_points[0], "interpolation handle_left_type handle_right_type easing back amplitude period".split(), Memory(fcurve.keyframe_points[0].as_pointer(), "BezTriple")),
     "Armature": mapped("Armature", armature, "pose_position display_type".split(), Memory(armature.as_pointer(), "bArmature")),
     "Bone": mapped("Bone", armature.bones[0], "use_deform head_radius tail_radius envelope_distance envelope_weight".split(), Memory(armature.bones[0].as_pointer(), "Bone")),
     "PoseBone": mapped("PoseBone", pose_bone, "rotation_mode location rotation_euler rotation_quaternion scale lock_ik_x lock_ik_y lock_ik_z use_ik_limit_x use_ik_limit_y use_ik_limit_z ik_min_x ik_min_y ik_min_z ik_max_x ik_max_y ik_max_z ik_stiffness_x ik_stiffness_y ik_stiffness_z".split(), Memory(pose_bone.as_pointer(), "bPoseChannel")),
     "ShapeKey": mapped("ShapeKey", ob.data.shape_keys.key_blocks[0], "value slider_min slider_max mute lock_shape vertex_group".split(), Memory(ob.data.shape_keys.key_blocks[0].as_pointer(), "KeyBlock")),
-    "Cycles": mapped("Cycles", cycles, "mode_before mode_after cycles_before cycles_after".split(), Memory(pointer_in(cycles.as_pointer(), "FModifier", "data"), "FMod_Cycles")),
+    "FCurve": mapped("FCurve", fcurve, "extrapolation mute auto_smoothing".split(), Memory(fcurve.as_pointer(), "FCurve")),
+    "FModifier": mapped("FModifier", curve_modifiers["NOISE"], "mute use_restricted_range frame_start frame_end blend_in blend_out use_influence influence".split(), Memory(curve_modifiers["NOISE"].as_pointer(), "FModifier")),
+    **{t: mapped(t, curve_modifiers[t], names.split(), Memory(pointer_in(curve_modifiers[t].as_pointer(), "FModifier", "data"), f"FMod_{struct}")) for t, struct, names in (
+        ("NOISE", "Noise", "blend_type scale strength phase offset depth lacunarity roughness use_legacy_noise"),
+        ("GENERATOR", "Generator", "mode poly_order use_additive"),
+        ("FNGENERATOR", "FunctionGenerator", "function_type amplitude phase_multiplier phase_offset value_offset use_additive"),
+        ("LIMITS", "Limits", "use_min_x use_max_x use_min_y use_max_y min_x max_x min_y max_y"),
+        ("STEPPED", "Stepped", "frame_step frame_offset use_frame_start frame_start use_frame_end frame_end"),
+        ("ENVELOPE", "Envelope", "reference_value default_min default_max"),
+        ("SMOOTH", "Smooth", "sigma filter_width"),
+    )},
+    "DriverTarget": mapped("DriverTarget", variable.targets[0], "transform_type transform_space rotation_mode data_path bone_target use_fallback_value fallback_value".split(), Memory(variable.targets[0].as_pointer(), "DriverTarget")),
+    "AnimData": mapped("AnimData", ob.animation_data, "use_nla action_blend_type action_extrapolation action_influence".split(), Memory(ob.animation_data.as_pointer(), "AnimData")),
+    "CYCLES": mapped("CYCLES", cycles, "mode_before mode_after cycles_before cycles_after".split(), Memory(pointer_in(cycles.as_pointer(), "FModifier", "data"), "FMod_Cycles")),
     "NlaTrack": mapped("NlaTrack", track, "mute is_solo lock".split(), Memory(track.as_pointer(), "NlaTrack")),
-    "NlaStrip": mapped("NlaStrip", strip, "extrapolation mute repeat scale".split(), Memory(strip.as_pointer(), "NlaStrip")),
+    "NlaStrip": mapped("NlaStrip", strip, "extrapolation mute repeat scale blend_type influence blend_in blend_out use_auto_blend use_reverse use_animated_time_cyclic use_sync_length".split(), Memory(strip.as_pointer(), "NlaStrip")),
     "Scene": mapped("Scene", scene, "frame_start frame_end frame_step".split(), Memory(scene.as_pointer(), "Scene")),
     "RenderSettings": mapped("RenderSettings", scene.render, "resolution_x resolution_y resolution_percentage pixel_aspect_x pixel_aspect_y fps fps_base".split(), Memory(scene.as_pointer(), "Scene")),
     "BakeSettings": mapped("BakeSettings", scene.render.bake, RENDER["BakeSettings"], Memory(scene.as_pointer(), "Scene")),
@@ -535,6 +554,7 @@ rna = {
     "Panel": mapped("Panel", face_panel, ["default_closed"], Memory(face_panel.as_pointer(), "bNodeTreeInterfacePanel")),
     "Image": mapped("Image", image, "alpha_mode filepath_raw".split(), Memory(image.as_pointer(), "Image")),
 }
+rna["FModifier"]["type"] = ["type", "enum", {m.type: Memory(m.as_pointer(), "FModifier").now()["type"][0] for m in (cycles, *curve_modifiers.values())}]
 
 # The flags of an object hold others besides how it shows copies
 instancer_table = rna.pop("Instancer")
@@ -584,7 +604,7 @@ def choices(socket):
     return out
 
 
-node_table = {}
+node_table, node_menus = {}, {}
 for idname, n in nodes.items():
     block = node_blocks[idname]
     own = holds(dna, "bNode", block[4], 0)
@@ -601,7 +621,7 @@ for idname, n in nodes.items():
         row["props"] = mapped(idname, n, props, *memories)
     menus = {s.identifier: choices(s) for s in n.inputs if s.type == "MENU"}
     if menus:
-        row["menus"] = menus
+        node_menus[idname] = menus
     node_table[idname] = row
 
 ramp = nodes["ShaderNodeValToRGB"]
@@ -637,7 +657,7 @@ for t, c in constraints.items():
     # Off until it has a target
     own["flag"] &= ~(4 | 16)
     constraint_table[t] = {"struct": file.name(data), "new": own, "data": holds(dna, file.name(data), data[4], 0, follow), "props": row}
-rna["Modifier"] = mapped("Modifier", modifiers["SUBSURF"], "show_viewport show_render".split(), Memory(modifiers["SUBSURF"].as_pointer(), "ModifierData"))
+rna["Modifier"] = mapped("Modifier", modifiers["SUBSURF"], "show_viewport show_render use_apply_on_spline".split(), Memory(modifiers["SUBSURF"].as_pointer(), "ModifierData"))
 rna["Constraint"] = mapped("Constraint", constraints["COPY_LOCATION"], "mute influence owner_space target_space".split(), Memory(constraints["COPY_LOCATION"].as_pointer(), "bConstraint"))
 bone_spaces = mapped("BoneConstraint", bone_constraint, "owner_space target_space".split(), Memory(bone_constraint.as_pointer(), "bConstraint"))
 for k, v in bone_spaces.items():
@@ -724,6 +744,9 @@ new, node_table = short(new), short(node_table)
 out = {"structs": structs, "version": bpy.app.version[0] * 100 + bpy.app.version[1], "new": new, "rna": rna, "nodes": node_table, "modifiers": modifier_table, "constraints": constraint_table, "sockets": socket_table, "cycles": cycles_table, "smooth": smooth_table}
 with open(OUT, "w") as f:
     json.dump(out, f, separators=(",", ":"))
+    f.write("\n")
+with open(os.path.join(os.path.dirname(OUT), "..", "node-menus.json"), "w") as f:
+    json.dump(node_menus, f, separators=(",", ":"))
     f.write("\n")
 print("FAILED", failed)
 print("dna.json", os.path.getsize(OUT))

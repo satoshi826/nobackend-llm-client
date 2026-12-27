@@ -1,6 +1,5 @@
 // The modifier of geometry nodes, with what it gives its group's inputs. Smooth by Angle, which has no group in bpy, is in smooth.ts
-import { attributesOf, ID, inputsOf, isRecord, isSocketValue, NodeGroup, plain, type GroupSocket, type Modifier, type SocketAttribute, type SocketValue } from './core';
-import { menuOf, nameIn } from './menus';
+import { menuOf, nameIn, attributesOf, ID, inputsOf, isRecord, isSocketValue, NodeGroup, plain, type GroupSocket, type Modifier, type SocketAttribute, type SocketValue } from './core';
 import { groupOf, readProps, stringOf, T } from './props';
 import type { Fields, Rec } from './rec';
 import { modifierKind } from './tables';

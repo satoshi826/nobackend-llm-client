@@ -1,5 +1,5 @@
 // The Solidify modifier, simple (EXTRUDE) mode: each vertex gets a copy along its normal, the original moved by
-// thickness·(offset+1)/2 and the copy by thickness·(offset−1)/2 (swapped when the normals flip; with even thickness,
+// thickness·(offset+1)/2 and the copy by thickness·(offset−1)/2 (swapped when the normals flip or the thickness is negative, not both; with even thickness,
 // each scaled by the mean of 1/cos from its faces to its normal, a face with a narrower corner there counting more). The
 // copies make a shell with the faces reversed, and each edge of a single face gets a rim face joining it to its copy. A
 // vertex group makes it thinner, down to the share of the thickness outside the group; the copies and the vertices of the
@@ -13,7 +13,7 @@ import { edgeEnds, edgeKey, MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { unsupported, type Obj } from './scene';
 
-export function solidify(me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, { groups }: MeshData): MeshData {
+export function solidify(me: MeshData, s: Settings, ctx: EvalContext, _o: Obj, { groups }: MeshData): MeshData {
   const n = me.vertCount;
   const t = s.num('thickness');
   const ofs = s.num('offset');
@@ -94,8 +94,8 @@ export function solidify(me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, 
   out.crease = [...me.crease, ...doubled.map((e) => at(me.crease, e))];
   if (rim) {
     for (let v = 0; v < n; v++) if (rimVerts.has(v)) out.addEdge(v, copy(v), false, s.num('edge_crease_rim'));
-    const sides = [s.num('edge_crease_outer'), s.num('edge_crease_inner')];
-    const [outer = 0, inner = 0] = t < 0 ? sides.reverse() : sides;
+    const outer = s.num('edge_crease_outer');
+    const inner = s.num('edge_crease_inner');
     if (outer || inner) doubled.forEach((e, i) => {
       if (uses.get(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)))?.count !== 1) return;
       out.crease[e] = Math.min(1, at(me.crease, e) + outer);
@@ -112,18 +112,18 @@ export function solidify(me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, 
   out.materialIndex = me.materialIndex;
   // The corners of the other side, by those they come from
   const turned: number[] = [];
-  const matOfs = Math.round(s.num('material_offset'));
-  const rimOfs = Math.round(s.num('material_offset_rim'));
+  const slots = Math.max(1, ctx.slotsOf(me).length);
+  const material = (f: number, offset: string) => Math.min(Math.max(at(me.materialIndex, f) + Math.round(s.num(offset)), 0), slots - 1);
   for (let f = 0; f < (rimOnly ? 0 : me.faceCount); f++) {
     const st = at(me.loopStart, f);
     const cnt = at(me.loopTotal, f);
     const order = [0, ...Array.from({ length: cnt - 1 }, (_, i) => cnt - 1 - i)];
-    out.addFace(order.map((i) => copy(at(me.loopVert, st + i))), me.sharpFace[f], at(me.materialIndex, f) + matOfs);
+    out.addFace(order.map((i) => copy(at(me.loopVert, st + i))), me.sharpFace[f], material(f, 'material_offset'));
     turned.push(...order.map((i) => st + i));
     me.uvLayers.forEach((l, i) => out.uvLayers[i]?.add(...order.flatMap((k) => [at(l.uv, (st + k) * 2), at(l.uv, (st + k) * 2 + 1)])));
   }
   if (rim) for (const x of boundary) {
-    out.addFace([x.b, x.a, copy(x.a), copy(x.b)], me.sharpFace[x.f], at(me.materialIndex, x.f) + rimOfs);
+    out.addFace([x.b, x.a, copy(x.a), copy(x.b)], me.sharpFace[x.f], material(x.f, 'material_offset_rim'));
     const st = at(me.loopStart, x.f);
     const cnt = at(me.loopTotal, x.f);
     const next = st + ((x.l - st + 1) % cnt);

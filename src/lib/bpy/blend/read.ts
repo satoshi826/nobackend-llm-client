@@ -1,9 +1,10 @@
 // A .blend file as bpy.data: the IDs bpy has kinds for, in the order of their names
-import { Action, Armature, Blend, Camera, Collection, Curve, f32v, Image, isWorkedOut, Lattice, Light, Material, Mesh, MetaBall, NodeGroup, Obj, Scene, SELECT_MODES, TextCurve, Texture, World, type ID } from './core';
+import { Action, Armature, Blend, Camera, Collection, Curve, f32v, Image, isWorkedOut, Lattice, Light, Material, Mesh, MetaBall, Movable, NodeGroup, nodesOf, Obj, Scene, SELECT_MODES, TextCurve, Texture, World, type ID } from './core';
 import { readAction, readAnimation } from './action';
 import { readArmature } from './armature';
+import { beyond, beyondMoves } from './beyond';
 import { BrokenFile } from './bytes';
-import { isText, readCurve } from './curve';
+import { isSurface, isText, readCurve } from './curve';
 import { readBlend } from './file';
 import { readPicture } from './image';
 import { readKeys, readMesh } from './mesh';
@@ -27,7 +28,7 @@ const FAKE_USER = 512;
 const RENDERED = 5;
 
 /** What bpy has no kind for and a person made: the rest of a file is Blender's window, its brushes and the like */
-const UNKNOWN: Record<string, string | undefined> = { NT: 'the group of nodes', ID: 'from another file,', GD: 'the drawing', GP: 'the drawing', CV: 'the hair', PT: 'the point cloud', VO: 'the volume', PA: 'the particles', SK: 'the speaker', LP: 'the light probe', TX: 'the text', SO: 'the sound', MC: 'the movie clip', MS: 'the mask' };
+const UNKNOWN: Record<string, string | undefined> = { NT: 'the group of nodes', ID: 'from another file,', GD: 'the drawing', CU: 'the surface', GP: 'the drawing', CV: 'the hair', PT: 'the point cloud', VO: 'the volume', PA: 'the particles', SK: 'the speaker', LP: 'the light probe', TX: 'the text', SO: 'the sound', MC: 'the movie clip', MS: 'the mask' };
 const newOf = (code: string, r: Rec): ID | undefined => {
   switch (code) {
     case 'OB': return new Obj(null);
@@ -36,7 +37,7 @@ const newOf = (code: string, r: Rec): ID | undefined => {
     case 'ME': return new Mesh();
     case 'MB': return new MetaBall();
     case 'LT': return new Lattice();
-    case 'CU': return isText(r) ? new TextCurve() : new Curve();
+    case 'CU': return isSurface(r) ? undefined : isText(r) ? new TextCurve() : new Curve();
     case 'AR': return new Armature();
     case 'MA': return new Material();
     case 'CA': return new Camera();
@@ -68,6 +69,8 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
   for (const r of records.ids) {
     const id = newOf(records.codeOf(r), r);
     if (!id) {
+      // The keys of a mesh are its own here
+      if (records.codeOf(r) === 'KE') for (const what of beyondMoves(r, 'KE')) left.add(what);
       const what = UNKNOWN[records.codeOf(r)];
       if (what && !isSmoothGroup(r)) left.add(`${what} ${nameOf(r)}`);
       continue;
@@ -78,6 +81,7 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
     id.props = readProps(head.to('properties'));
     ids.set(r.home, id);
     known.ids.set(id, r.home);
+    for (const what of [...beyond(r, records.codeOf(r)), ...beyondMoves(r, records.codeOf(r))]) left.add(what);
     of.set(id, r);
   }
   const idOf = (r: Rec | undefined): ID | null => (r && ids.get(r.home)) ?? null;
@@ -92,6 +96,7 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
   for (const [id, r] of [...of].sort(([a], [c]) => order(a) - order(c))) {
     if (id instanceof Scene) b.scenes.push(id);
     else b.place(id);
+    if (id instanceof Movable) id.animation = readAnimation(r.to('adt'), idOf);
     if (id instanceof Mesh) {
       for (const name of readMesh(r, id)) left.add(`${name} of the mesh ${id.name}`);
       id.materials = r.ids('mat').map((m) => materialOf(idOf(m)));
@@ -112,7 +117,10 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
     } else if (id instanceof Obj) readObject(r, id, idOf, left);
     else if (id instanceof Material || id instanceof World) {
       const tree = r.to('nodetree');
-      if (tree) Object.assign(id, readTree(tree, reading));
+      if (tree) {
+        known.ids.set(nodesOf(id), tree.home);
+        Object.assign(id, readTree(tree, reading), { nodesName: nameOf(tree), nodeAnimation: readAnimation(tree.to('adt'), idOf) });
+      }
       if (id instanceof Material) {
         assign(id, MATERIAL, getProps([r], rnaPlaces('Material')));
         id.diffuseColor = ['r', 'g', 'b', 'a'].map((c) => r.num(c));

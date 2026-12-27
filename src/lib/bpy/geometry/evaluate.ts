@@ -2,7 +2,7 @@
 // it reads them, so a Switch works out one side only
 import { doing } from '../doing';
 import { at } from '../math';
-import { BpyError, NodeGroup, unsupported, type GroupSocket, type NodeLink, type ShaderNode, type SocketType } from '../scene';
+import { BpyError, NodeGroup, outputIn, unsupported, type GroupSocket, type NodeLink, type ShaderNode, type SocketType } from '../scene';
 import { Closure, Thing, type NodeCall, type Out, type Value } from './node';
 import { attributeField, constant, convert, Field, ID as OWN_ID, INDEX, POSITION } from './field';
 import { OWN_TRANSFORM } from './nodes/change';
@@ -69,7 +69,7 @@ export class Run {
 
   /** What the group gives at one of its outputs */
   result(id: string): Value {
-    const out = this.tree.nodes.find((n) => n.idname === 'NodeGroupOutput' && n.props.get('is_active_output') !== false) ?? this.tree.nodes.find((n) => n.idname === 'NodeGroupOutput');
+    const out = outputIn(this.tree.nodes, 'NodeGroupOutput');
     const s = this.tree.outputs.find((x) => x.id === id);
     const socket = out?.kind.inputs.find((x) => x.id === id);
     if (!out || !socket) return socketValue(s?.t ?? 'GEOMETRY', s?.d);
@@ -143,7 +143,7 @@ export class Run {
 
   /** A Closure zone as a value: each call works out the nodes after its input with the values given by name */
   private closure(end: ShaderNode): Closure {
-    const start = this.tree.nodes.find((n) => n.idname === 'NodeClosureInput' && n.props.get('paired_output') === end.name);
+    const start = this.tree.nodes.find((n) => n.idname === 'NodeClosureInput' && n.pair === end);
     if (!start) throw unsupported(`The geometry node "${end.name}" (Closure Output) without its Closure Input`, 'Pair them with pair_with_output().');
     const within = this.after(start);
     return new Closure((given) => {
@@ -158,7 +158,7 @@ export class Run {
 
   /** A Repeat zone: what its output node gives after the rounds, each starting from what the one before left */
   private repeated(end: ShaderNode): Record<string, Out> {
-    const start = this.tree.nodes.find((n) => n.idname === 'GeometryNodeRepeatInput' && n.props.get('paired_output') === end.name);
+    const start = this.tree.nodes.find((n) => n.idname === 'GeometryNodeRepeatInput' && n.pair === end);
     if (!start) throw unsupported(`The geometry node "${end.name}" (Repeat Output) without its Repeat Input`, 'Pair them with pair_with_output().');
     const items = end.kind.inputs.filter((s) => s.id !== '__extend__');
     const within = this.after(start);

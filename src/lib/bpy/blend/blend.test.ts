@@ -125,7 +125,7 @@ describe('a .blend file', () => {
     expect(b.images.map((i) => [i.name, i.float, i.colorspace, [...floatsOf(i)]])).toEqual([['Baked', true, 'Linear Rec.709', [2.5, 0.25, 0, 1, 2.5, 0.25, 0, 1, 2.5, 0.25, 0, 1, 2.5, 0.25, 0, 1]]]);
     expect([now.passIndex, n.activeUv, n.renderUv]).toEqual([3, m.activeUv, 1]);
     expect([b.scene.cycles, b.scene.bake, b.scene.bakeCage]).toEqual([blend.scene.cycles, blend.scene.bake, now]);
-    expect(was.animation?.action?.slots).toMatchObject(now.animation?.action?.slots ?? []);
+    expect(now.animation?.action?.slots).toMatchObject(was.animation?.action?.slots ?? []);
     expect(b.curves.map((c) => (c instanceof TextCurve ? c.body : ''))).toEqual(['né']);
     expect(b.objects.flatMap((o) => (o.data instanceof Armature ? o.data.bones.map((x) => x.name) : []))).toEqual(['Bone']);
   });
@@ -336,6 +336,17 @@ describe('a script', () => {
     said('bpy.data.objects["Cube"].location.x = 9\nbpy.ops.wm.save_mainfile()\nbpy.data.objects.new("More", None)\nbpy.context.collection.objects.link(bpy.data.objects["More"])\nbpy.ops.wm.save_as_mainfile(filepath="/tmp/b/again.blend")');
     expect(said('bpy.ops.wm.open_mainfile(filepath="/tmp/b/again.blend")\nprint(bpy.data.objects["Cube"].location.x, "More" in bpy.data.objects)')).toMatch(/the modifier Fine of Cube.*\n9\.0 True\n$/);
     expect(said('bpy.ops.wm.save_as_mainfile(filepath="/tmp/b/x.gltf")')).toMatch(/^Warning: "x\.gltf" is without what this bpy did not take from "again\.blend": the modifier Fine of Cube\.$/m);
+  });
+
+  test('is told what shows of the things bpy does have and is lost', () => {
+    const file = readBlend(bytes.slice());
+    const all = new Records(file);
+    const by = (field: string) => all.ids.filter((r) => r.has(field));
+    by('restrictflag')[0]?.set({ restrictflag: 1024 });
+    by('view_settings')[0]?.inner('view_settings').set({ view_transform: 'Filmic', exposure: 0.5 });
+    by('dof')[0]?.inner('dof').set({ flag: 1 });
+    const { left } = openBlend('a.blend', writeBlend(file));
+    expect(left.map((x) => x.replace(/(Armature|Camera)$/, '…')).sort()).toEqual(['the depth of field of the camera …', 'the look (Filmic, exposure 0.5) of Scene', 'which rays see …']);
   });
 
   test('has geometry nodes and what their modifier gives them; those bpy cannot work out are named, and are kept', () => {

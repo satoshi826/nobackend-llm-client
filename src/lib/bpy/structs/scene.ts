@@ -6,12 +6,13 @@ import { f32 } from '../math';
 import { RENDER_RNA } from '../render-settings';
 import { titled } from '../rna';
 import { Blend, BpyError, Camera, Collection, ID, ID_TYPES, isIdKind, isObjectData, Obj, unsupported, World, type IdKind, type Light, type LightType, type Scene, type ViewLayer } from '../scene';
+import { changeMode } from '../select';
 import { argument, ASSIGN, bool, enumOf, fromBase64, int, num, pointer, pyType, refOf, sequence, str, vec3 } from '../values';
 import { animated } from './animation';
 import { textureType } from './material';
 import { settingProp } from './modifier';
 import { fillMesh, meshName } from './object';
-import { choice, color, datablock, fixed, flag, float, ids, integer, objects, ofKind, vector, type List, type Place, type Prop, type Props, type Struct } from './struct';
+import { choice, color, datablock, fixed, flag, float, ids, integer, objects, ofKind, vector, movable, type List, type Place, type Prop, type Props, type Struct } from './struct';
 
 /** What bpy.data.<kind>.new gives */
 const newData = (b: Blend, kind: IdKind, a: unknown[]): ID => {
@@ -120,7 +121,7 @@ const renderSettings = (kept: 'cycles' | 'bake', type: 'CyclesRenderSettings' | 
 export const sceneStructs = {
   BlendData: { lists: { shape_keys: (_o: unknown, p: Place) => objects(p.s.blend.meshes.filter((m) => m.data.shapes.length).sort((a, b) => (a.keyName < b.keyName ? -1 : 1)), (m) => p.s.ref(m, 'Key'), (m) => m.keyName, {}), ...Object.fromEntries(Object.keys(ID_TYPES).filter(isIdKind).map((kind) => [kind, (_o: unknown, p: Place) => blendData(p, kind)])) } },
 
-  Camera: datablock<Camera>((b, name) => b.newCamera(name), {
+  Camera: movable<Camera>((b, name) => b.newCamera(name), {
     props: {
       type: {
         get: (o) => o.type,
@@ -147,7 +148,7 @@ export const sceneStructs = {
     }
   }),
 
-  Light: datablock<Light>((b, name, o) => b.newLight(name, o.type), {
+  Light: movable<Light>((b, name, o) => b.newLight(name, o.type), {
     type: lightClass,
     props: {
       type: choice('type', ['POINT', 'SUN', 'SPOT', 'AREA']),
@@ -168,7 +169,7 @@ export const sceneStructs = {
     }
   }),
 
-  World: datablock<World>((b, name) => b.newWorld(name), {
+  World: movable<World>((b, name) => b.newWorld(name), {
     props: { color: color('color', 3), use_nodes: fixed(true, bool), node_tree: { get: (o, p) => p.s.ref(o, 'NodeTree') } }
   }),
 
@@ -193,7 +194,7 @@ export const sceneStructs = {
     }
   }),
 
-  Scene: datablock<Scene>((b, name) => b.newScene(name), {
+  Scene: movable<Scene>((b, name) => b.newScene(name), {
     props: {
       collection: { get: (o, p) => p.s.id(o.collection) },
       camera: {
@@ -266,6 +267,7 @@ export const sceneStructs = {
   // Kept for scripts that set them; Blender's glTF export does not read them
   ToolSettings: {
     props: {
+      transform_pivot_point: choice('pivotPoint', ['BOUNDING_BOX_CENTER', 'CURSOR', 'INDIVIDUAL_ORIGINS', 'MEDIAN_POINT', 'ACTIVE_ELEMENT']),
       mesh_select_mode: {
         get: (_o, p) => p.bound('Array', SELECT_MODES.map((m) => p.s.blend.selectMode.includes(m))),
         set: (_o, v, p) => {
@@ -273,7 +275,9 @@ export const sceneStructs = {
           const wrong = on.find((x) => typeof x !== 'boolean');
           if (wrong !== undefined) throw new BpyError('TypeError', `${ASSIGN} expected sequence items of type boolean, not ${pyType(wrong)}`);
           // One is always on
-          if (on.includes(true)) p.s.blend.selectMode = SELECT_MODES.filter((_, i) => on[i]);
+          if (!on.includes(true)) return;
+          p.s.blend.selectMode = SELECT_MODES.filter((_, i) => on[i]);
+          for (const { edit } of p.s.blend.meshes) if (edit) changeMode(edit, p.s.blend.selectMode);
         }
       }
     }

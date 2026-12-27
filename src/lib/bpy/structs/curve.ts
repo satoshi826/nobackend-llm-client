@@ -6,8 +6,7 @@ import { calcHandles } from '../spline';
 import { checkText } from '../text';
 import { ASSIGN, bool, enumOf, int, num, pointer, str, vec4 } from '../values';
 import { materials } from './material';
-import { deleteKeys, insertKeys } from './animation';
-import { choice, datablock, fixed, flag, float, integer, itemOf, ofItem, onlyAs, places, vector, type List, type Place, type Prop, type Struct } from './struct';
+import { choice, fixed, flag, float, integer, itemOf, ofItem, onlyAs, places, vector, movable, type List, type Place, type Prop, type Struct } from './struct';
 
 /** The last frame Blender counts to */
 const MAXFRAME = 1048574;
@@ -25,6 +24,13 @@ const ofText = (prop: Prop<TextCurve>): Prop<Curve> => {
   };
   return { get: (o, p) => prop.get(text(o, p.name), p), set: (o, v, p) => prop.set?.(text(o, p.name), v, p) };
 };
+const selected = (part: 0 | 1 | 2): Prop<Curve> => ({
+  get: (o, p) => bezierPoint(o, p)?.selected?.[part] ?? false,
+  set: (o, v, p) => {
+    const b = bezierPoint(o, p);
+    if (b) (b.selected ??= [false, false, false])[part] = bool(v, p.what, p.float);
+  }
+});
 /** A handle: worked out from the points while it is automatic */
 const handle = (key: 'handleLeft' | 'handleRight'): Prop<Curve> => {
   const prop = ofItem(bezierPoint, vector(key));
@@ -72,7 +78,7 @@ const curveObject = (key: 'bevelObject' | 'taperObject'): Prop<Curve> => ({
 });
 
 export const curveStructs = {
-  Curve: datablock<Curve>((b, name, o) => b.newCurve(name, o instanceof TextCurve ? 'FONT' : 'CURVE'), {
+  Curve: movable<Curve>((b, name, o) => b.newCurve(name, o instanceof TextCurve ? 'FONT' : 'CURVE'), {
     type: (o) => (o instanceof TextCurve ? 'TextCurve' : 'Curve'),
     props: {
       dimensions: choice('dimensions', ['2D', '3D']),
@@ -96,11 +102,12 @@ export const curveStructs = {
           o.fillBack = m === 'BACK' || m === 'BOTH' || m === 'HALF';
         }
       },
+      fill_solver: { get: (o) => o.fillSolver, set: (o, v) => (o.fillSolver = enumOf(v, ['SWEEP_LINE', 'CDT'], ASSIGN)) },
+      fill_rule: { get: (o) => o.fillRule, set: (o, v) => (o.fillRule = enumOf(v, ['EVEN_ODD', 'NONZERO'], ASSIGN)) },
       use_path: { get: (o) => o.usePath, set: (o, v, p) => (o.usePath = bool(v, p.what)) },
       use_path_follow: { get: (o) => o.usePathFollow, set: (o, v, p) => (o.usePathFollow = bool(v, p.what)) },
       path_duration: { get: (o) => o.pathDuration, set: (o, v, p) => (o.pathDuration = Math.max(1, Math.min(MAXFRAME, int(v, p.what, p.float)))) },
       eval_time: { get: (o) => o.evalTime, set: (o, v, p) => (o.evalTime = f32(num(v, p.what))) },
-      animation_data: { get: (o, p) => (o.animation ? p.s.ref(o, 'AnimData') : null) },
       twist_mode: {
         get: (o) => o.twistMode,
         set: (o, v) => {
@@ -154,17 +161,6 @@ export const curveStructs = {
       shear: ofText(float('shear', -1, 1)),
       follow_curve: ofText(onlyAs('follow_curve', null, 'Make an object for each letter and place them along the curve.')),
       overflow: ofText(onlyAs('overflow', 'NONE', 'Break the lines with \\n and choose the size.'))
-    },
-    methods: {
-      animation_data_create: (o, _a, _kw, p) => {
-        o.animation ??= { action: null, slot: 0 };
-        return p.s.ref(o, 'AnimData');
-      },
-      animation_data_clear: (o) => {
-        o.animation = null;
-      },
-      keyframe_insert: (o, a, kw, p) => insertKeys(p, o, a, kw),
-      keyframe_delete: (o, a, kw, p) => deleteKeys(p, o, a, kw)
     },
     lists: {
       materials: (o, p) => materials(p, o),
@@ -225,7 +221,9 @@ export const curveStructs = {
       handle_right_type: ofItem(bezierPoint, choice('handleRightType', HANDLES)),
       radius: ofItem(bezierPoint, float('radius')),
       tilt: ofItem(bezierPoint, float('tilt')),
-      select_control_point: fixed(false, bool)
+      select_left_handle: selected(0),
+      select_control_point: selected(1),
+      select_right_handle: selected(2)
     }
   } satisfies Struct<Curve>,
 

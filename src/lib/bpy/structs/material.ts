@@ -3,10 +3,12 @@ import { channelsOf, encodePicture, floatsOf, jpegQuality, readImage } from '../
 import { at, f32, f32v } from '../math';
 import { missing, titled } from '../rna';
 import { writeExr } from '../pictures/write-exr';
-import { BpyError, Collection, COLORSPACES, copyInto, ID, Image, leadsTo, linkedInput, Material, NODE_TYPES, NodeGroup, numbered, Obj, ShaderNode, socketClass, unsupported, type GroupPanel, type GroupSocket, type NodeLink, type NodeTree, type RampStop, type SocketType, type SocketValue, toByte, type Surfaced, type Texture, type World } from '../scene';
+import { BpyError, Collection, COLORSPACES, copyInto, ID, Image, leadsTo, linkedInput, Material, NODE_TYPES, NodeGroup, nodesOf, numbered, Obj, outputIn, ShaderNode, socketClass, unsupported, type GroupPanel, type GroupSocket, type NodeLink, type NodeTree, type RampStop, type SocketType, type SocketValue, toByte, type Surfaced, type Texture, type World } from '../scene';
+import { menuAt, menuOf, type Menu } from '../menus';
 import { textureAt } from '../texture';
+import { itemLists, NodeItemStruct, refit, zones } from './node-items';
 import { argument, ASSIGN, bool, decimal, enumOf, floats, fromBase64, int, mathValue, num, pointer, pyType, refOf, str, toBase64, vec3, type Ref } from '../values';
-import { always, choice, color, datablock, fixed, flag, float, ids, integer, itemOf, nothing, objects, ofKind, onlyAs, places, text, type List, type Place, type Prop, type Props, type Struct } from './struct';
+import { always, animationData, choice, color, datablock, fixed, flag, float, ids, integer, itemOf, nothing, objects, ofKind, onlyAs, places, text, movable, type List, type Place, type Prop, type Props, type Struct } from './struct';
 
 const TEXTURES = ['NONE', 'BLEND', 'CLOUDS', 'DISTORTED_NOISE', 'IMAGE', 'MAGIC', 'MARBLE', 'MUSGRAVE', 'NOISE', 'STUCCI', 'VORONOI', 'WOOD'];
 export const textureType = (v: unknown, what: string): Texture['type'] => {
@@ -50,18 +52,18 @@ const plainType = (k: Pick<SocketType, 't'>): string => socketClass({ t: k.t });
 /** What a socket of an ID takes */
 const POINTED = { OBJECT: Obj, MATERIAL: Material, IMAGE: Image, COLLECTION: Collection };
 /** A value given to a socket, as the one it had is */
-export const socketValue = (k: SocketType, old: SocketValue, v: unknown, p: Place): SocketValue => {
+export const socketValue = (k: SocketType, old: SocketValue, v: unknown, p: Place, menu?: Menu): SocketValue => {
   if (old === null || old instanceof ID) {
     const [, kind] = Object.entries(POINTED).find(([t]) => t === k.t) ?? [];
     if (!kind) throw unsupported(`A value of a socket of the type ${plainType(k)}`, 'Leave it as it is.');
     return pointer<ID>(v, kind, titled(k.t), p.what);
   }
-  if (k.t === 'MENU') throw unsupported('A value of a menu socket', 'Leave it as it is.');
+  if (k.t === 'MENU') return enumOf(v, [...(menu?.keys() ?? [])], ASSIGN);
   return Array.isArray(old) ? floats(v, old.length, ASSIGN).map((x) => (k.t === 'RGBA' ? Math.max(0, x) : x)) : typeof old === 'boolean' ? bool(v, p.what, p.float) : typeof old === 'string' ? str(v, p.what) : k.t === 'INT' ? int(v, p.what, p.float) : f32(num(v, p.what));
 };
 /** A socket's value as Python has it */
-export const shownValue = (k: SocketType, v: SocketValue, p: Place): unknown =>
-  v === null || v instanceof ID ? p.s.id(v) : Array.isArray(v) ? p.bound(k.t === 'ROTATION' ? 'Euler' : v.length === 3 && k.t !== 'RGBA' ? 'Vector' : 'Floats', v) : k.t === 'INT' ? v : k.t === 'MENU' ? '' : typeof v === 'number' ? decimal(v) : v;
+export const shownValue = (k: SocketType, v: SocketValue, p: Place, menu?: Menu): unknown =>
+  v === null || v instanceof ID ? p.s.id(v) : Array.isArray(v) ? p.bound(k.t === 'ROTATION' ? 'Euler' : v.length === 3 && k.t !== 'RGBA' ? 'Vector' : 'Floats', v) : k.t === 'INT' ? v : k.t === 'MENU' ? (typeof v === 'string' && menu?.has(v) ? v : '') : typeof v === 'number' ? decimal(v) : v;
 
 /** A number kept between the least and the most a setting takes */
 const within = ({ min = -Infinity, max = Infinity }: { min?: number; max?: number }, v: number): number => Math.min(max, Math.max(min, v));
@@ -190,6 +192,15 @@ function takeOut(g: NodeGroup, x: GroupSocket | GroupPanel): void {
 }
 const NEW_SOCKET = (arg: string): string => `NodeTreeInterface.new_socket(): error with keyword argument "${arg}" - `;
 /** What every item of a group's interface has */
+/** The choices of a menu: of a node, or of what a group is given */
+const menuFor = (p: Place, n: ShaderNode, { t, id }: SocketType): Menu | undefined => {
+  const tree = t === 'MENU' ? treeOf(p, n) : undefined;
+  return tree && menuAt(tree, n, id);
+};
+const menuIn = (p: Place, s: GroupSocket): Menu | undefined => {
+  const group = s.t === 'MENU' ? groupOf(p, s) : undefined;
+  return group && menuOf(group, s.id);
+};
 const faceProps: Props<GroupSocket | GroupPanel> = {
   index: { get: (x, p) => groupOf(p, x)?.items().indexOf(x) ?? -1 },
   position: { get: (x, p) => groupOf(p, x)?.itemsIn(x.panel).indexOf(x) ?? -1 },
@@ -262,7 +273,9 @@ const treeLists: NonNullable<Struct<Material | World | NodeGroup>['lists']> = {
     const ref = (n: ShaderNode) => p.s.ref(n, 'ShaderNode');
     return objects(o.nodes, ref, (n) => n.name, {
       new: (a) => {
-        const type = str(a[0], 'type');
+        const asked = str(a[0], 'type');
+        // The name it had before Blender 4
+        const type = asked === 'ShaderNodeBsdfGlossy' ? 'ShaderNodeBsdfAnisotropic' : asked;
         const geometry = o instanceof NodeGroup && o.idname === 'GeometryNodeTree';
         if (type.startsWith('GeometryNode') && !geometry) throw new BpyError('RuntimeError', `Error: Cannot add node of type ${type} to node tree '${o.name}'\n  Not a geometry node tree`);
         const kind = NODE_TYPES[type];
@@ -290,6 +303,11 @@ const treeLists: NonNullable<Struct<Material | World | NodeGroup>['lists']> = {
         o.nodes = o.nodes.filter((x) => x !== n);
         o.links = o.links.filter((l) => l.from !== n && l.to !== n);
         for (const x of o.nodes) if (x.parent === n) frame(x, undefined);
+        const begin = o.nodes.find((x) => x.pair === n);
+        if (begin) {
+          begin.pair = undefined;
+          refit(o, new Set([begin]));
+        }
       },
       clear: () => {
         o.nodes = [];
@@ -332,7 +350,7 @@ const treeLists: NonNullable<Struct<Material | World | NodeGroup>['lists']> = {
 };
 
 export const materialStructs = {
-  Material: datablock<Material>((b, name) => b.newMaterial(name), {
+  Material: movable<Material>((b, name) => b.newMaterial(name), {
     props: {
       use_nodes: fixed(true, bool),
       node_tree: { get: (o, p) => p.s.ref(o, 'NodeTree') },
@@ -351,11 +369,17 @@ export const materialStructs = {
 
   NodeTree: {
     type: () => 'ShaderNodeTree',
-    props: { name: { get: (o) => (o instanceof Material ? 'Shader Nodetree' : 'World Nodetree') }, type: always('SHADER') },
+    props: { name: { get: (o) => o.nodesName }, id_type: always('NODETREE'), type: always('SHADER'), animation_data: { get: (o, p) => animationData.prop.get(nodesOf(o), p) } },
+    methods: {
+      animation_data_create: (o, a, kw, p) => animationData.methods.animation_data_create(nodesOf(o), a, kw, p),
+      animation_data_clear: (o) => {
+        o.nodeAnimation = null;
+      }
+    },
     lists: treeLists
   } satisfies Struct<Material | World>,
 
-  NodeGroup: datablock<NodeGroup>((b, name) => b.newNodeGroup(name), {
+  NodeGroup: movable<NodeGroup>((b, name) => b.newNodeGroup(name), {
     type: (o) => o.idname,
     props: {
       type: { get: (o) => (o.idname === 'GeometryNodeTree' ? 'GEOMETRY' : 'SHADER') },
@@ -476,11 +500,11 @@ export const materialStructs = {
         get: (o, p) => {
           if (o.d === undefined) throw missing(`NodeTreeInterfaceSocket${plainType(o).slice(10)}`, p.name);
           // Of one with two numbers Blender shows three
-          return shownValue(o, Array.isArray(o.d) && o.d.length === 2 ? [...o.d, 0] : o.d, p);
+          return shownValue(o, Array.isArray(o.d) && o.d.length === 2 ? [...o.d, 0] : o.d, p, menuIn(p, o));
         },
         set: (o, v, p) => {
           if (o.d === undefined) throw missing(`NodeTreeInterfaceSocket${plainType(o).slice(10)}`, p.name);
-          o.d = Array.isArray(o.d) && o.d.length === 2 ? floats(v, 3, ASSIGN).slice(0, 2) : socketValue(o, o.d, v, p);
+          o.d = Array.isArray(o.d) && o.d.length === 2 ? floats(v, 3, ASSIGN).slice(0, 2) : socketValue(o, o.d, v, p, menuIn(p, o));
         }
       },
       // Limits of a slider in Blender's window: a script's own value may pass them
@@ -579,14 +603,31 @@ export const materialStructs = {
           o.props.set('node_tree', fits ? group : null);
           if (group && !fits) p.s.messages.push(`Warning: ${o.name}.node_tree = ... left it with none, as in Blender: "${group.name}" is ${group.idname === 'GeometryNodeTree' && o.idname !== 'GeometryNodeGroup' ? 'a group of geometry nodes' : 'the group it is in, or shows it'}.`);
           const tree = treeOf(p, o);
-          o.fit();
-          if (tree) tree.links = tree.links.filter((l) => !(l.from === o && !o.kind.outputs.some((s) => s.id === l.fromSocket)) && !(l.to === o && !o.kind.inputs.some((s) => s.id === l.toSocket)));
+          if (tree) refit(tree, new Set([o]));
+          else o.fit();
         }
       },
-      ...nodeSettings
+      ...zones.props,
+      ...nodeSettings,
+      // Of a tree's outputs of a type one is in use: the first, until another is made active
+      is_active_output: {
+        get: (o, p) => {
+          if (!o.props.has('is_active_output')) throw missing(o.idname, 'is_active_output');
+          return outputIn(treeOf(p, o)?.nodes ?? [], o.idname) === o;
+        },
+        set: (o, v, p) => {
+          if (!o.props.has('is_active_output')) throw missing(o.idname, 'is_active_output');
+          const on = bool(v, p.what);
+          if (on) for (const n of treeOf(p, o)?.nodes ?? []) if (n.idname === o.idname) n.props.set('is_active_output', false);
+          o.props.set('is_active_output', on);
+        }
+      }
     },
-    lists: { inputs: (o, p) => sockets(p, o, o.kind.inputs, 0), outputs: (o, p) => sockets(p, o, o.kind.outputs, 1) }
+    methods: zones.methods,
+    lists: { ...itemLists, inputs: (o, p) => sockets(p, o, o.kind.inputs, 0), outputs: (o, p) => sockets(p, o, o.kind.outputs, 1) }
   } satisfies Struct<ShaderNode>,
+
+  NodeItem: NodeItemStruct,
 
   NodeSocket: {
     type: (o, p) => socketType(socket(o, p)),
@@ -617,14 +658,14 @@ export const materialStructs = {
           if (k?.d === undefined) throw missing(socketType(k), p.name);
           const v = p.j === 1 ? o.outputValue(k.id) : o.inputs.get(k.id);
           if (v === undefined) throw missing(socketType(k), p.name);
-          return shownValue(k, v, p);
+          return shownValue(k, v, p, menuFor(p, o, k));
         },
         set: (o, v, p) => {
           const k = socket(o, p);
           if (!k) return;
           const old = p.j === 1 ? o.outputValue(k.id) : o.inputs.get(k.id);
           if (old === undefined) throw missing(socketType(k), p.name);
-          (p.j === 1 ? o.outputs : o.inputs).set(k.id, socketValue(k, old, v, p));
+          (p.j === 1 ? o.outputs : o.inputs).set(k.id, socketValue(k, old, v, p, menuFor(p, o, k)));
         }
       }
     }
@@ -810,7 +851,7 @@ export const materialStructs = {
 
   PackedFile: { props: { size: { get: (o) => (o.held ? o.file?.bytes : o.packed)?.length ?? 0 } } } satisfies Struct<Image>,
 
-  Texture: datablock<Texture>((b, name) => b.newTexture(name), {
+  Texture: movable<Texture>((b, name) => b.newTexture(name), {
     type: textureClass,
     props: {
       type: { get: (o) => o.type, set: (o, v) => (o.type = textureType(v, ASSIGN)) },

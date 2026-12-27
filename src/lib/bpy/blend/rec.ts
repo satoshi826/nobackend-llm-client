@@ -19,6 +19,7 @@ export class Records {
   readonly ids: Rec[] = [];
   readonly dna: Sdna;
   private readonly idAt = new Map<bigint, Rec>();
+  private readonly treeAt = new Map<bigint, Rec>();
   /** What a struct of Blender 5.3 holds when new: for a field that the file, of another version, lacks */
   readonly fresh: (struct: string) => Rec | undefined;
   private left: number;
@@ -31,6 +32,8 @@ export class Records {
     for (const b of blocks) {
       if (b.code === 'DATA') {
         own.set(b.address, b);
+        const struct = sdna.structs[b.struct];
+        if (struct?.name === 'bNodeTree' && b.data.length >= struct.size) this.treeAt.set(b.address, new Rec(sdna, struct, b.data, 0, { all: this, own }, b.address));
         continue;
       }
       own = new Map();
@@ -48,6 +51,10 @@ export class Records {
   }
   id(address: bigint): Rec | undefined {
     return this.idAt.get(address);
+  }
+  /** The nodes that lie in another ID's data, as those of a material do */
+  nodesAt(address: bigint): Rec | undefined {
+    return this.treeAt.get(address);
   }
   /** Counts what is read: lists that lead back into themselves, or counts of things that are not there, would never end */
   spend(n: number): void {
@@ -216,6 +223,10 @@ export class Rec {
   }
   id(name: string): Rec | undefined {
     return this.near?.all.id(this.pointer(name));
+  }
+  /** An ID, or the nodes of one */
+  idOrNodes(name: string): Rec | undefined {
+    return this.id(name) ?? this.near?.all.nodesAt(this.pointer(name));
   }
 
   // Writing ------------------------------------------------------------------------------------------------------

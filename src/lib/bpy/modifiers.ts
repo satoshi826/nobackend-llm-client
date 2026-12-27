@@ -3,7 +3,9 @@
 // is a function from a mesh to a mesh; its settings are Blender's (modifier-rna.json, read from Blender 5.3), and a
 // setting it does not support fails when it is set to anything but Blender's default
 import { carry } from './carry';
-import { curveToMesh } from './curve-mesh';
+import { UvLayer } from './columns';
+import { curveToMesh, shapesOf } from './curve-mesh';
+import { CURVE_MODIFIERS, movedSplines, MOVES, onSpline } from './curve-modifiers';
 import { objectGeo } from './geometry/scene';
 import { Geo, meshIn } from './geometry/set';
 import type { Env } from './geometry/tree';
@@ -12,7 +14,7 @@ import { MeshData } from './mesh';
 import { doing } from './doing';
 import { evalNotes } from './eval-notes';
 import { det3, invert, mul } from './math';
-import { BpyError, Curve, ID, Mesh as MeshID, numbered, unsupported, type Material, type Mesh, type Modifier, type Obj } from './scene';
+import { BpyError, copyInto, Curve, ID, Mesh as MeshID, numbered, unsupported, type Material, type Mesh, type Modifier, type Obj } from './scene';
 import { isBlenderModifier } from './rna';
 import { mask } from './mod-mask';
 import { mirror } from './mod-mirror';
@@ -169,15 +171,22 @@ export function newModifier(o: Obj, name: string, type: string): Modifier {
     if (!isBlenderModifier(type)) throw new BpyError('TypeError', `ObjectModifiers.new(): error with argument 2, "type" -  enum "${type}" not found in (${types.map((k) => `'${k}'`).join(', ')}, and others not supported here)`);
     throw unsupported(`Modifier '${type}'`, `Supported: ${types.join(', ')}; otherwise build the shape with bmesh.`);
   }
+  if (o.data instanceof Curve && !CURVE_MODIFIERS.has(type)) throw unsupported(`Modifier '${type}' on a ${o.type} object`, "Blender has none there either: convert it to a mesh first, bpy.ops.object.convert(target='MESH').");
   return addModifier(o, name, type);
 }
 
+/** Those that know the vertices the object has itself: a new one goes before what makes others */
+const MESH_FIRST = new Set(['HOOK', 'MULTIRES']);
+/** Those that leave the vertices as many as they were */
+const MOVERS = new Set([...MOVES, 'CORRECTIVE_SMOOTH', 'DISPLACE', 'LAPLACIANDEFORM', 'LAPLACIANSMOOTH', 'MESH_CACHE', 'MESH_DEFORM', 'SMOOTH', 'SURFACE_DEFORM']);
 /** Smooth by Angle stays last: others go in before it */
 export function addModifier(o: Obj, name: string, type: string): Modifier {
   const n = numbered(name, (x) => o.modifiers.some((m) => m.name === x));
-  const mod: Modifier = { name: n, type, showViewport: true, showRender: true, settings: defaultSettings(MODIFIER_RNA[type]) };
+  const mod: Modifier = { name: n, type, showViewport: true, showRender: true, onSpline: false, settings: defaultSettings(MODIFIER_RNA[type]) };
   if (type === 'SKIN' && o.data instanceof MeshID) o.data.data.skin ??= Array.from({ length: o.data.data.vertCount }, (_, v) => ({ radius: [0.25, 0.25], root: v === 0 }));
-  o.modifiers.splice(((last) => last !== undefined && isSmoothByAngle(last))(o.modifiers.at(-1)) ? -1 : o.modifiers.length, 0, mod);
+  const made = MESH_FIRST.has(type) ? o.modifiers.findIndex((m) => !MOVERS.has(m.type)) : -1;
+  const end = ((last) => last !== undefined && isSmoothByAngle(last))(o.modifiers.at(-1)) ? o.modifiers.length - 1 : o.modifiers.length;
+  o.modifiers.splice(made < 0 ? end : made, 0, mod);
   return mod;
 }
 
@@ -263,16 +272,28 @@ export function evalContext(self: Obj, busy = new Set<Obj>()): EvalContext {
   return ctx;
 }
 
-/** The mesh a curve or text object shows: what the curve makes, then the object's geometry nodes. They are given the mesh where the curve makes a surface, as in Blender, and the curve itself where it makes none */
+/** The mesh a curve or text object shows: what the curve makes, its points moved by what works on them, then the other modifiers. Geometry nodes are given the mesh where the curve makes a surface, as in Blender, and the curve itself where it makes none and nothing above asks for a mesh */
 export function evaluatedCurve(o: Obj, c: Curve, busy = new Set<Obj>()): MeshData {
-  const made = curveToMesh(c);
-  const mods = o.modifiers.filter((m) => m.showViewport && m.type === NODES && !isSmoothByAngle(m));
-  if (!mods.length) return made;
+  const mods = o.modifiers.filter((m) => m.showViewport && CURVE_MODIFIERS.has(m.type));
+  if (!mods.length) return curveToMesh(c);
   if (busy.has(o)) throw new BpyError('RuntimeError', `Modifier dependency cycle through "${o.name}"`);
   const ctx = evalContext(o, busy);
-  if (!made.faceCount) ctx.beside = objectGeo(o, () => new MeshData(), materialSlots);
-  let data = made.faceCount ? made : new MeshData();
-  for (const mod of mods) data = applyModifier(data, mod, o, ctx);
+  const first = onSpline(mods);
+  const shapes = first.length ? movedSplines(shapesOf(c), (points) => first.reduce((data, mod) => attempted(data, mod, o, ctx), points)) : shapesOf(c);
+  const made = curveToMesh(c, shapes);
+  // A line has a UV map too for what makes faces of it
+  if (first.length < mods.length && !made.uvLayers.length) made.uvLayers = [new UvLayer('UVMap', [])];
+  let data = made;
+  const moved = first.length ? copyInto(c, new Curve()) : c;
+  if (first.length) moved.splines = shapes.flat();
+  for (const mod of mods) {
+    if (first.includes(mod)) continue;
+    if (mod.type === NODES && data === made && !made.faceCount) {
+      ctx.beside = objectGeo(o, () => new MeshData(), materialSlots, moved);
+      data = new MeshData();
+    }
+    data = attempted(data, mod, o, ctx);
+  }
   if (ctx.beside) keepBeside(data, ctx.beside, ctx.env);
   return data;
 }
@@ -281,7 +302,9 @@ export function evaluatedCurve(o: Obj, c: Curve, busy = new Set<Obj>()): MeshDat
 export function evaluatedMesh(o: Obj, me: Mesh, posed = true, busy = new Set<Obj>()): MeshData {
   return evaluated(o, shaped(me.data), posed, busy);
 }
-/** The same with its shape keys as the modifiers leave each: nothing where one ends up with other faces than the rest, which no morph target can do */
+/** What an object with a surface of its own shows */
+export const evaluatedSurface = (o: Obj, d: Mesh | Curve, posed = true): MeshData => (d instanceof Curve ? evaluatedCurve(o, d) : evaluatedMesh(o, d, posed));
+/** A mesh object's with its shape keys as the modifiers leave each: nothing where one ends up with other faces than the rest, which no morph target can do */
 export function evaluatedShapes(o: Obj, me: Mesh, posed = true): MeshData | undefined {
   const [first, ...rest] = me.data.shapes;
   const at = (key?: ShapeKey): MeshData => evaluated(o, shaped(me.data, (k) => (k === key ? 1 : 0)), posed);

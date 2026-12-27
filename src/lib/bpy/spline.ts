@@ -30,8 +30,10 @@ export function calcHandles(s: Spline): void {
     }
     if (b.handleLeftType === 'VECTOR') b.handleLeft = add(p, scale(da, -1 / 3));
     if (b.handleRightType === 'VECTOR') b.handleRight = add(p, scale(db, 1 / 3));
-    if (b.handleLeftType === 'ALIGNED' && b.handleRightType !== 'FREE') b.handleLeft = sub(p, scale(normalize(sub(b.handleRight, p)), length(sub(b.handleLeft, p))));
-    if (b.handleRightType === 'ALIGNED' && (b.handleLeftType === 'AUTO' || b.handleLeftType === 'VECTOR')) b.handleRight = sub(p, scale(normalize(sub(b.handleLeft, p)), length(sub(b.handleRight, p))));
+    // Of two aligned handles the left one follows the right one, unless it is selected
+    const leads = b.handleLeftType !== 'FREE' && (b.handleLeftType !== 'ALIGNED' || (b.handleRightType === 'ALIGNED' && b.selected?.[0]));
+    if (b.handleLeftType === 'ALIGNED' && b.handleRightType !== 'FREE' && !leads) b.handleLeft = sub(p, scale(normalize(sub(b.handleRight, p)), length(sub(b.handleLeft, p))));
+    if (b.handleRightType === 'ALIGNED' && leads) b.handleRight = sub(p, scale(normalize(sub(b.handleLeft, p)), length(sub(b.handleRight, p))));
   });
 }
 

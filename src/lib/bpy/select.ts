@@ -13,7 +13,17 @@ export function setSelect(x: BMElem, on: boolean): void {
   for (const v of verts) v.select = on || (mode !== 'VERT' && v.edges.some((e) => e.select));
 }
 
-const finest = (bm: BMesh) => (['VERT', 'EDGE'] as const).find((m) => bm.selectMode.includes(m)) ?? 'FACE';
+/** Selects these elements, with what they are made of and what they make, and nothing else */
+export function selectOnly(bm: BMesh, elems: Iterable<BMElem>): void {
+  for (const x of [...bm.verts.all, ...bm.edges.all, ...bm.faces.all]) x.select = false;
+  for (const x of elems) setSelect(x, true);
+  flushMode(bm);
+}
+
+/** The elements one selects on their own */
+export const ofMode = (bm: BMesh): readonly BMElem[] => ({ VERT: bm.verts, EDGE: bm.edges, FACE: bm.faces })[finest(bm)].all;
+
+export const finest = (bm: BMesh) => (['VERT', 'EDGE'] as const).find((m) => bm.selectMode.includes(m)) ?? 'FACE';
 
 /** Goes over to selecting other parts on their own: what is left are the selected ones of those, and what they make */
 export function changeMode(bm: BMesh, to: SelectMode[]): void {

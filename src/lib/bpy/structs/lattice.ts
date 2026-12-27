@@ -2,7 +2,7 @@
 import { isDeformed, moveInner, transformLattice } from '../lattice';
 import { LATTICE_INTERPOLATIONS, unsupported, type Lattice, type LatticePoint } from '../scene';
 import { bool, int, matrix } from '../values';
-import { choice, datablock, flag, objects, onlyAs, vector, type Prop, type Struct } from './struct';
+import { choice, flag, objects, onlyAs, vector, movable, type Prop, type Struct } from './struct';
 
 /** How many points an axis has: a new number puts all of them at rest */
 const count = (key: 'pointsU' | 'pointsV' | 'pointsW'): Prop<Lattice> => ({
@@ -25,7 +25,7 @@ const count = (key: 'pointsU' | 'pointsV' | 'pointsW'): Prop<Lattice> => ({
 });
 
 export const latticeStructs = {
-  Lattice: datablock<Lattice>((b, name) => b.newLattice(name), {
+  Lattice: movable<Lattice>((b, name) => b.newLattice(name), {
     props: {
       points_u: count('pointsU'),
       points_v: count('pointsV'),

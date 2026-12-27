@@ -1,6 +1,6 @@
 // bpy.data as a .blend file, as Blender 5.3 writes one: the IDs, and the scene with its collections and view layer. It
 // holds no windows: Blender keeps those it has open
-import { Camera, Curve, Light, Material, SELECT_MODES, ShaderNode, TextCurve, type Blend, type Collection, type ID, type IdKind, type Mesh, type MetaBall, type Scene, type SelectMode, type Texture, type World } from './core';
+import { Camera, Curve, Light, Material, Movable, SELECT_MODES, ShaderNode, TextCurve, type Blend, type Collection, type ID, type IdKind, type Mesh, type MetaBall, type Scene, type SelectMode, type Texture, type World } from './core';
 import { writeAction, writeAnimation } from './action';
 import type { Block, BlendFile } from './file';
 import { writeArmature } from './armature';
@@ -58,6 +58,7 @@ export function writeBlendFile(b: Blend, known?: Known): Written {
     for (const id of all) {
       const code = CODES[id.kind];
       const rec = make(id, head(id, code));
+      if (id instanceof Movable) rec.set({ adt: writeAnimation(w, id.animation, code) });
       w.id(code, rec, w.of(id));
     }
   };
@@ -65,7 +66,7 @@ export function writeBlendFile(b: Blend, known?: Known): Written {
   put(b.collections, (c, id) => writeCollection(w, c, { id }));
   put(b.objects, (o, id) => writeObject(w, o, id, left));
   put(b.meshes, (m, id) => writeMesh(w, m, id).set(slots(w, m)));
-  for (const m of b.meshes.filter((x) => x.data.shapes.length)) w.id('KE', writeKeys(w, m, { name: `KE${m.keyName}` }, writeAnimation(w, m.animation, 'shapes')), w.keysOf(m));
+  for (const m of b.meshes.filter((x) => x.data.shapes.length)) w.id('KE', writeKeys(w, m, { name: `KE${m.keyName}` }, writeAnimation(w, m.animation, 'KE')), w.keysOf(m));
   put(b.curves, (c, id) => writeCurve(w, c, id).set(slots(w, c)));
   if (b.curves.some((c) => c instanceof TextCurve)) w.id('VF', writeFont(w), w.font);
   put(b.metaballs, (m, id) => writeMetaBall(w, m, id).set(slots(w, m)));
@@ -73,7 +74,7 @@ export function writeBlendFile(b: Blend, known?: Known): Written {
   put(b.armatures, (a, id) => writeArmature(w, a, id));
   put(b.materials, (m, id) => {
     const [r, g, bl, a] = m.diffuseColor;
-    const rec = w.one('Material', { id, r, g, b: bl, a, nodetree: writeTree(w, m, m, 'Shader Nodetree', left) });
+    const rec = w.one('Material', { id, r, g, b: bl, a, nodetree: writeTree(w, m, m, m.nodesName, left) });
     setProps([rec], rnaPlaces('Material'), propsOf(m, MATERIAL));
     return rec;
   });
@@ -102,7 +103,7 @@ const slots = (w: BlendWriter, { materials }: Mesh | Curve | MetaBall): Fields =
 
 function writeWorld(w: BlendWriter, o: World, id: Fields, left: Set<string>): Rec {
   const [horr, horg, horb] = o.color;
-  return w.one('World', { id, horr, horg, horb, nodetree: writeTree(w, o, o, 'World Nodetree', left) });
+  return w.one('World', { id, horr, horg, horb, nodetree: writeTree(w, o, o, o.nodesName, left) });
 }
 /** With the nodes Blender gives a new light: bpy has none */
 function writeLight(w: BlendWriter, l: Light, id: Fields, left: Set<string>): Rec {

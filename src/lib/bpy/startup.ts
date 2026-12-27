@@ -14,6 +14,7 @@ export function factorySettings(empty: boolean): Blend {
   const world = b.newWorld('World');
   const c = 0.05087608844041824;
   world.color = f32v([c, c, c]);
+  world.nodesName = 'Shader Nodetree';
   world.nodes.reverse();
   world.nodes[1]?.inputs.set('Color', f32v([c, c, c, 1]));
   b.scene.world = world;
@@ -33,6 +34,7 @@ export function factorySettings(empty: boolean): Blend {
   }
   for (const [vs, u, v] of CUBE_FACES) bm.newFace(pick(vs)).uv.set('UVMap', [u, v, u + 0.25, v, u + 0.25, v + 0.25, u, v + 0.25]);
   const me: Mesh = b.newMesh('Cube');
+  for (const x of [...bm.verts.all, ...bm.edges.all, ...bm.faces.all]) x.select = true;
   me.data = bm.toMesh();
   me.data.sharpFace.fill(1);
   me.materials = [mat];

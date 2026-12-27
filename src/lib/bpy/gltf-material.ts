@@ -1,6 +1,7 @@
 // A material as Blender's glTF exporter writes it: the Principled BSDF's values and the images its links lead to, in
 // glTF's PBR and its extensions; and which color attribute shows on the mesh
 import type { Json } from './gltfread';
+import { asType } from './flat';
 import { evalNotes } from './eval-notes';
 import { channelsOf, encodePicture, pixelsOf, pngOfFile } from './image-file';
 import { at, f32 } from './math';
@@ -119,6 +120,34 @@ function multiplied(n: ShaderNode): [string, string] | undefined {
   return n.idname === 'ShaderNodeMath' && n.props.get('operation') === 'MULTIPLY' ? ['Value', 'Value_001'] : undefined;
 }
 
+/** What makes a material's surface, as Blender's exporter picks it: of shaders that are mixed the last of each kind, in full */
+interface Shaders {
+  bsdf?: ShaderNode;
+  emission?: ShaderNode;
+  background?: ShaderNode;
+  /** A color in a shader's place, which shines as it is: the output it goes into */
+  color?: ShaderNode;
+  all: ShaderNode[];
+}
+function shadersOf(m: Material): Shaders {
+  const out = m.output;
+  const all = new Set<ShaderNode>();
+  const look = (n: ShaderNode): void => {
+    if (all.has(n)) return;
+    all.add(n);
+    for (const { id, t } of n.kind.inputs) {
+      const link = t === 'SHADER' ? linkTo(m, n, id) : undefined;
+      if (link && kindOf(link) === 'SHADER') look(link.from);
+    }
+  };
+  if (!out) return { all: [] };
+  look(out);
+  const last = (idname: string): ShaderNode | undefined => [...all].findLast((n) => n.idname === idname);
+  const surface = linkTo(m, out, 'Surface');
+  return { bsdf: last('ShaderNodeBsdfPrincipled'), emission: last('ShaderNodeEmission'), background: last('ShaderNodeBackground'), ...(surface && kindOf(surface) !== 'SHADER' && { color: out }), all: [...all].slice(1) };
+}
+const kindOf = ({ from, fromSocket }: NodeLink): string => from.kind.outputs.find((o) => o.id === fromSocket)?.t ?? '';
+
 /** A socket's value, when no texture or attribute has a part in it: its own, a constant node's, or their product */
 function constant(m: Material, node: ShaderNode, socket: string): number[] | undefined {
   const link = linkTo(m, node, socket);
@@ -127,7 +156,8 @@ function constant(m: Material, node: ShaderNode, socket: string): number[] | und
     const [a, b] = (multiplied(from) ?? []).map((s) => constant(m, from, s));
     return a && b && a.map((x, i) => f32(x * at(b, i)));
   }
-  const v = !link ? node.inputs.get(socket) : from?.idname === 'ShaderNodeRGB' || from?.idname === 'ShaderNodeValue' ? from.outputValue(link.fromSocket) : undefined;
+  const own = from?.idname === 'ShaderNodeRGB' || from?.idname === 'ShaderNodeValue' ? from.outputValue(link?.fromSocket ?? '') : undefined;
+  const v = !link ? node.inputs.get(socket) : own === undefined ? undefined : asType(own, kindOf(link), node.kind.inputs.find((s) => s.id === socket)?.t ?? '');
   return typeof v === 'number' ? [v] : Array.isArray(v) ? v : undefined;
 }
 
@@ -160,7 +190,7 @@ function alphaOf(m: Material, node: ShaderNode, socket: string): Alpha {
 
 /** An unlit surface as its importer makes one: a camera ray meets the emission, others go through; and how much of all that shows */
 function unlitOf(m: Material): { color: ShaderNode; alpha?: Alpha } | undefined {
-  const out = m.nodes.find((n) => n.idname === 'ShaderNodeOutputMaterial');
+  const out = m.output;
   const surface = out && linkTo(m, out, 'Surface')?.from;
   /** The second shader of a mix whose first is transparent */
   const over = (n: ShaderNode | undefined): ShaderNode | undefined => (n?.idname === 'ShaderNodeMixShader' && linkTo(m, n, 'Shader')?.from.idname === 'ShaderNodeBsdfTransparent' ? linkTo(m, n, 'Shader_001')?.from : undefined);
@@ -168,7 +198,7 @@ function unlitOf(m: Material): { color: ShaderNode; alpha?: Alpha } | undefined 
     const [ray, shader] = [n && linkTo(m, n, 'Fac'), over(n)];
     return ray?.from.idname === 'ShaderNodeLightPath' && ray.fromSocket === 'Is Camera Ray' && shader?.idname === 'ShaderNodeEmission' ? shader : undefined;
   };
-  const whole = surface?.idname === 'ShaderNodeBackground' ? surface : seen(surface);
+  const whole = seen(surface);
   if (whole) return { color: whole };
   const color = surface && seen(over(surface));
   return color && { color, alpha: alphaOf(m, surface, 'Fac') };
@@ -176,10 +206,10 @@ function unlitOf(m: Material): { color: ShaderNode; alpha?: Alpha } | undefined 
 
 /** Where a material's color and alpha come in */
 function inputsOf(m: Material): { color: ShaderNode; id: string; alpha?: Alpha } | undefined {
-  const bsdf = m.surfaceBsdf();
+  const { bsdf, emission, background, color } = shadersOf(m);
   if (bsdf) return { color: bsdf, id: 'Base Color', alpha: alphaOf(m, bsdf, 'Alpha') };
-  const unlit = unlitOf(m);
-  return unlit && { ...unlit, id: 'Color' };
+  const unlit = unlitOf(m) ?? (!emission && background && { color: background });
+  return unlit ? { ...unlit, id: 'Color' } : color && { color, id: 'Surface' };
 }
 
 /** The color attribute that feeds a socket straight or multiplied: its name, '' for the one renders show */
@@ -276,26 +306,31 @@ function fromGroup(m: Material, name: string): { group: ShaderNode; id: string; 
 
 /** How light fades in a solid, by the Volume Absorption at the output: the color left after a distance. Its own values count, not what is linked to them */
 function absorption(m: Material): Json {
-  const out = m.nodes.find((n) => n.idname === 'ShaderNodeOutputMaterial');
+  const out = m.output;
   const node = out && linkTo(m, out, 'Volume')?.from;
   if (node?.idname !== 'ShaderNodeVolumeAbsorption') return {};
   const [color, density] = [node.inputs.get('Color'), node.inputs.get('Density')];
   return { attenuationColor: Array.isArray(color) ? color.slice(0, 3) : [1, 1, 1], ...(typeof density === 'number' && density !== 0 && { attenuationDistance: 1 / density }) };
 }
 
-/** Nodes that draw something over a surface and that no part of a glTF stands for */
-const DRAWS = new Set(['Brick', 'Checker', 'Gabor', 'Gradient', 'Magic', 'Noise', 'Voronoi', 'Wave', 'WhiteNoise'].map((k) => `ShaderNodeTex${k}`).concat('ShaderNodeBump'));
-/** What a material's nodes draw on its surface that is not in the file: the names of the nodes' types */
-export function lost(m: Material): string[] {
+/** Nodes that draw something over a surface, or change what does, and that no part of a glTF stands for */
+const DRAWS = new Set([...['Brick', 'Checker', 'Gabor', 'Gradient', 'Magic', 'Noise', 'Voronoi', 'Wave', 'WhiteNoise'].map((k) => `Tex${k}`), 'Bump', 'AmbientOcclusion', 'BrightContrast', 'Fresnel', 'Gamma', 'HueSaturation', 'Invert', 'LayerWeight', 'MixRGB', 'ObjectInfo', 'RGBCurve', 'ValToRGB', 'Wireframe'].map((k) => `ShaderNode${k}`));
+/** What a material's nodes draw on its surface that is not in the file, and the shaders that are not: the names of the nodes' types */
+export function lost(m: Material): { drawn: string[]; shaders: string[] } {
   const seen = new Set<ShaderNode>();
   const look = (n: ShaderNode, into?: string): void => {
     if (seen.has(n)) return;
     seen.add(n);
     for (const l of m.links) if (l.to === n && (!into || l.toSocket === into)) look(l.from);
   };
-  const out = m.nodes.find((n) => n.idname === 'ShaderNodeOutputMaterial');
+  const out = m.output;
   if (out) look(out, 'Surface');
-  return [...new Set([...seen].filter((n) => DRAWS.has(n.idname)).map((n) => n.kind.name))];
+  const { bsdf, emission, background, all } = shadersOf(m);
+  // Added to a Principled BSDF, an Emission is in the file as it is
+  const kept = unlitOf(m) ? all : [bsdf ?? emission ?? background, ...(bsdf && all.every((n) => n.idname !== 'ShaderNodeMixShader') ? [emission] : [])];
+  const others = all.filter((n) => !kept.includes(n) && seen.has(n) && !/(Add|Mix)Shader$/.test(n.idname));
+  const names = (nodes: ShaderNode[]): string[] => [...new Set(nodes.map((n) => n.kind.name))];
+  return { drawn: names([...seen].filter((n) => DRAWS.has(n.idname) || (n.idname === 'ShaderNodeMix' && !multiplied(n)))), shaders: names(others) };
 }
 
 /** Inputs of the Principled BSDF whose images Blender's exporter writes, and this does not */
@@ -363,28 +398,27 @@ export function materialJson(m: Material, used: Set<string>, textures: Textures,
     };
   };
 
-  const bsdf = m.surfaceBsdf();
-  const emitter = m.surfaceNode('ShaderNodeEmission');
+  const { bsdf, emission: emitter } = shadersOf(m);
   const thickness = fromGroup(m, 'Thickness');
   // A solid shows its outside only
   const sides = thickness ? false : !m.useBackfaceCulling || undefined;
-  if (!bsdf && emitter) {
-    // An Emission shader as the surface: emissive only, on black
-    if (sides !== undefined) json.doubleSided = sides;
-    emission(json, ext, constant(m, emitter, 'Color') ?? factor(m, emitter, 'Color') ?? [1, 1, 1], (constant(m, emitter, 'Strength') ?? factor(m, emitter, 'Strength') ?? [1])[0] ?? 1);
-    const image = imageAt(m, emitter, 'Color');
+  if (sides !== undefined) json.doubleSided = sides;
+  /** The light of an Emission node, or that of the Principled BSDF */
+  const glow = (node: ShaderNode, color: string, strength: string): void => {
+    const read = (id: string): number[] | undefined => constant(m, node, id) ?? factor(m, node, id);
+    emission(json, ext, read(color) ?? [1, 1, 1], read(strength)?.[0] ?? 1);
+    const image = imageAt(m, node, color);
     if (image) json.emissiveTexture = whole(image);
-    return finish({ baseColorFactor: [0, 0, 0, 1] });
-  }
+  };
   if (!bsdf && inputs) {
-    if (sides !== undefined) json.doubleSided = sides;
     ext.KHR_materials_unlit = {};
     // For readers that do not know the extension
     return finish({ ...surfaceColor(), metallicFactor: 0, roughnessFactor: 0.9 });
   }
   if (!bsdf) {
-    json.name = m.name;
-    return json;
+    if (emitter) glow(emitter, 'Color', 'Strength');
+    // An Emission shader alone shines on black
+    return finish(emitter ? { baseColorFactor: [0, 0, 0, 1] } : {});
   }
   for (const k of NO_IMAGE) if (imageAt(m, bsdf, k)) throw unsupported(`Exporting an image linked to ${k}`, 'Give it as a value.');
 
@@ -392,12 +426,8 @@ export function materialJson(m: Material, used: Set<string>, textures: Textures,
   const value = (name: string): number[] | undefined => constant(m, bsdf, name) ?? factor(m, bsdf, name);
   const number = (name: string, d: number): number => value(name)?.[0] ?? d;
   const pbr = surfaceColor();
-  if (sides !== undefined) json.doubleSided = sides;
-
-  const glow = number('Emission Strength', 1);
-  emission(json, ext, value('Emission Color') ?? [1, 1, 1], glow);
-  const glowImage = imageAt(m, bsdf, 'Emission Color');
-  if (glowImage) json.emissiveTexture = whole(glowImage);
+  if (emitter) glow(emitter, 'Color', 'Strength');
+  else glow(bsdf, 'Emission Color', 'Emission Strength');
 
   /** A weight an extension has: nothing at 0, or when it is linked to what is neither a constant nor an image */
   const weight = (name: string): { factor: number; image?: Found } | undefined => {

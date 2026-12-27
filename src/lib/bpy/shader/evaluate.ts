@@ -100,7 +100,7 @@ export class Evaluation {
 
   /** What the material's surface does with light */
   surface(): Shading | undefined {
-    const out = this.material.nodes.find((n) => n.idname === 'ShaderNodeOutputMaterial');
+    const out = this.material.output;
     return out && this.shading(out, 'Surface');
   }
   /** What the shader linked to an input does with light; nothing linked: nothing */

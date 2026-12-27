@@ -259,8 +259,13 @@ async function viaJina(u: URL): Promise<{ title: string; text: string }> {
   const key = load(FETCH_KEEPS.jina);
   const headers: Record<string, string> = { Accept: 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) };
   const res = await fetch(`${JINA}/${u.href}`, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', headers });
-  if (!res.ok) throw new Error(t('status', { host: new URL(JINA).host, status: String(res.status) }));
-  const json: unknown = await res.json().catch(() => null);
+  const { body } = await readBody(res, new URL(JINA), () => {});
+  let json: unknown = null;
+  try {
+    json = JSON.parse(new TextDecoder().decode(body));
+  } catch {
+    /* not JSON: as an empty answer */
+  }
   const data = fieldsOf(fieldsOf(json).data);
   const text = typeof data.content === 'string' ? data.content : '';
   if (!text.trim()) throw new Error(t('jinaEmpty'));

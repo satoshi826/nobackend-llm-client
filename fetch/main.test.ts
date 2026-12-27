@@ -2,7 +2,7 @@
 // The fetch page: asked to forget what it keeps, as all data is deleted, only by the app around it, which it answers;
 // and what it keeps and passes on of a fetch that needs no question
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { FETCH_HELLO, FETCH_KEEPS, type FromFetcher } from '../src/lib/fetcher/protocol';
+import { FETCH_HELLO, FETCH_KEEPS, MAX_FETCH_BYTES, type FromFetcher } from '../src/lib/fetcher/protocol';
 import { fakeStorage } from '../src/test-fakes';
 
 const APP = 'https://app.example';
@@ -80,4 +80,11 @@ it('keeps no site of its own accord, where the user chose every site', async () 
   const got = await read('https://other.example/a.txt', () => page('text', 'text/plain'));
   expect(got).toMatchObject({ type: 'fetch-result', asked: false });
   expect(JSON.parse(localStorage.getItem(FETCH_KEEPS.allowed) ?? '')).toEqual({ read: ['*'], save: [], page: [] });
+});
+
+it('passes on no more than its limit from Jina Reader either', async () => {
+  localStorage.setItem(FETCH_KEEPS.allowed, JSON.stringify({ read: ['*'], save: [], page: [] }));
+  const large = JSON.stringify({ data: { content: 'x'.repeat(MAX_FETCH_BYTES + 1) } });
+  const got = await read('https://other.example/', (u) => (u.startsWith('https://r.jina.ai/') ? page(large, 'application/json') : page('<p>short</p>', 'text/html')));
+  expect(got).toMatchObject({ type: 'fetch-result', via: 'direct' });
 });

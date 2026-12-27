@@ -59,10 +59,11 @@ export function facesInOrder(me: MeshData, edgeFaces: Map<number, { f: number }[
   });
   if (lowest !== highest) swap(lowest, island[1] ?? 0);
   swap(highest, 0);
+  const chosen = (f: number) => Number(me.select?.face[f] ?? true);
   return (a, b) => {
     const [ma = [], mb = []] = [middles[a], middles[b]];
     const axis = ma.findIndex((x, i) => x !== mb[i]);
-    return at(island, a) - at(island, b) || (axis < 0 ? a - b : at(ma, axis) - at(mb, axis));
+    return chosen(b) - chosen(a) || at(island, a) - at(island, b) || (axis < 0 ? a - b : at(ma, axis) - at(mb, axis));
   };
 }
 

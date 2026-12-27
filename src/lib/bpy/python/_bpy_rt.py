@@ -400,7 +400,7 @@ class Object(ID):
         return call("get", self._r, "original")
 
     def update_from_editmode(self):
-        return False
+        return call("call", self._r, "update_from_editmode", [], {})
 
 
 class Mesh(ID):

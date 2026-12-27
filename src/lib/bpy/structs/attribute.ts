@@ -75,7 +75,13 @@ const named = (name: string, what: string) => {
   if (hint) throw unsupported(what, hint);
 };
 
+/** Fails while a mesh is edited, whose layers are those of its bmesh */
+export function notEdited({ edit }: Mesh, what: string): void {
+  if (edit) throw unsupported(`${what} in edit mode`, "Do it in object mode: bpy.ops.object.mode_set(mode='OBJECT').");
+}
+
 function newAttribute(o: Mesh, p: Place, a: unknown[]): unknown {
+  notEdited(o, 'Adding an attribute');
   const fn = 'AttributeGroupMesh.new()';
   for (const [i, name] of ['name', 'type', 'domain'].entries()) if (a[i] === undefined || a[i] === null) throw new BpyError('TypeError', `${fn}: required parameter "${name}" not specified`);
   const { data } = o;
@@ -99,6 +105,7 @@ function newAttribute(o: Mesh, p: Place, a: unknown[]): unknown {
 export function creases(o: Mesh, p: Place, name: string, make = false): unknown {
   const domain = name === CREASE_EDGE ? 'EDGE' : 'POINT';
   const has = () => attributesOf(o.data).some((a) => a.name === name && a.type === 'FLOAT' && a.domain === domain);
+  if (make && !has()) notEdited(o, 'Adding an attribute');
   if (!has() && !(make && !attributeNames(o.data).includes(name) && addAttribute(o.data, name, 'FLOAT', domain))) return null;
   return p.s.ref(viewOf(o, name), 'Attribute');
 }
@@ -112,6 +119,7 @@ export const colorAttributes = (o: Mesh, p: Place): List => {
     ops: {
       new: (a) => newAttribute(o, p, a),
       remove: (_a, raw) => {
+        notEdited(o, 'Removing an attribute');
         const i = itemOf(raw[0], 'ColorAttribute');
         if (i < 0 || i >= data.colors.length) throw new BpyError('RuntimeError', 'Error: Attribute not found in this group');
         data.colors.splice(i, 1);
@@ -163,6 +171,7 @@ export const attributeList = (o: Mesh, p: Place): List => {
           return;
         }
         const { name } = view;
+        notEdited(o, 'Removing an attribute');
         if (isRequired(name)) throw new BpyError('RuntimeError', 'Error: Attribute is required and cannot be removed');
         const uv = data.uvLayers.findIndex((l) => l.name === name);
         if (name === CUSTOM_NORMAL) data.customNormals = [];

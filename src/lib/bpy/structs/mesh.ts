@@ -12,7 +12,7 @@ import type { ShapeKey } from '../shapes';
 import { ASSIGN, bool, decimal, enumOf, floats, int, matrix, num, pyType, refOf, sequence, str, vec3 } from '../values';
 import { deleteKeys, insertKeys } from './animation';
 import { CREASE_EDGE, CREASE_VERT, removeAttribute } from '../attributes';
-import { attributeList, attributeName, colorAttributes, creases, removeUv } from './attribute';
+import { attributeList, attributeName, colorAttributes, creases, notEdited, removeUv } from './attribute';
 import { materials } from './material';
 import { always, datablock, fixed, flag, float, index, itemOf, nothing, objects, ofItem, onlyAs, places, text, uv, type List, type Place, type Prop, type Struct } from './struct';
 
@@ -250,7 +250,7 @@ function validate(me: MeshData): boolean {
 export const meshStructs = {
   Mesh: datablock<Mesh>((b, name) => b.newMesh(name), {
     props: {
-      is_editmode: always(false),
+      is_editmode: { get: (o) => o.edit !== null },
       shape_keys: { get: (o, p) => (o.data.shapes.length ? p.s.ref(o, 'Key') : null) },
       has_custom_normals: { get: (o) => o.data.hasCustomNormals },
       normals_domain: { get: ({ data }) => (data.hasCustomNormals || new Set(data.sharpFace).size > 1 || (!data.sharpFace[0] && data.sharpEdge.some(Boolean)) ? 'CORNER' : data.sharpFace[0] ? 'FACE' : 'POINT') },
@@ -335,6 +335,8 @@ export const meshStructs = {
               const filled = bool(a[1] ?? true, 'do_init');
               data.uvLayers.push(new UvLayer(name, !filled ? new Float32Array(data.loopCount * 2) : (src?.uv ?? [...data.loopTotal].flatMap(wholeImage))));
               if (data.uvLayers.length === 1) data.activeUv = data.renderUv = 0;
+              o.edit?.uvLayers.push(name);
+              for (const f of o.edit?.faces.all ?? []) f.uv.set(name, (filled && src && f.uv.get(src.name)?.slice()) || wholeImage(f.verts.length).map((x) => (filled ? x : 0)));
               return p.s.ref(o, 'MeshUVLoopLayer', data.uvLayers.length - 1);
             },
             active: () => (data.uvLayers[data.activeUv] ? p.s.ref(o, 'MeshUVLoopLayer', data.activeUv) : null),
@@ -350,6 +352,7 @@ export const meshStructs = {
               }
             },
             remove: (_a, raw) => {
+              notEdited(o, 'Removing a UV layer');
               const i = itemOf(raw[0], 'MeshUVLoopLayer');
               if (i < 0 || i >= data.uvLayers.length) throw new BpyError('ValueError', 'Unable to remove UV layer');
               removeUv(data, i);

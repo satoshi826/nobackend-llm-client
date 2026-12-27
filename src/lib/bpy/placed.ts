@@ -35,6 +35,14 @@ export function placeAt(p: Placed, m: Mat4): void {
   }
 }
 
+/** Gives it the rotation alone of a matrix: its angles are those of the matrix's axes, also where they are out of right angles */
+export function turnTo(p: Placed, m: Mat4): void {
+  const { location, scale } = p;
+  if (p.rotationMode.length === 3) p.rotationEuler = f32v(compatibleEuler(matToEuler(m, p.rotationMode), p.rotationEuler));
+  else placeAt(p, m);
+  Object.assign(p, { location, scale });
+}
+
 function axisAngle([w, x, y, z]: Quat): Placed['rotationAxisAngle'] {
   const a = 2 * Math.acos(Math.max(-1, Math.min(1, w)));
   const sn = Math.sqrt(1 - w * w);

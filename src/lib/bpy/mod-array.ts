@@ -22,8 +22,7 @@ export function array(me: MeshData, s: Settings): MeshData {
     if (s.bool('use_constant_offset')) offset[i] = at(offset, i) + at(con, i);
   }
   const out = me.copy();
-  const ident = Array.from({ length: 32767 }, (_, i) => i);
-  for (let k = 1; k < count; k++) out.append(me, translation([f32(offset[0] * k), f32(offset[1] * k), f32(offset[2] * k)]), ident);
+  for (let k = 1; k < count; k++) out.append(me, translation([f32(offset[0] * k), f32(offset[1] * k), f32(offset[2] * k)]));
   if (!s.bool('use_merge_vertices') || count < 2) return out;
   const n = me.vertCount;
   const thr = s.num('merge_threshold');

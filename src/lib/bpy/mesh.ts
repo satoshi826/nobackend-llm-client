@@ -236,6 +236,11 @@ export class MeshData {
     return m;
   }
 
+  deselect(): void {
+    const none = (n: number) => Array.from({ length: n }, () => false);
+    this.select = { vert: none(this.vertCount), edge: none(this.edges.length / 2), face: none(this.faceCount) };
+  }
+
   /** Adds faces, each a list of vertex indices; their attributes start as Blender's (smooth, material 0) */
   addFaces(faces: number[][]): void {
     for (const f of faces) this.addFace(f);
@@ -463,8 +468,8 @@ export class MeshData {
     }
   }
 
-  /** Appends another mesh's geometry moved by a matrix, its material indices shifted through a map (join) */
-  append(other: MeshData, m: Mat4, materialMap: number[]): void {
+  /** Appends another mesh's geometry moved by a matrix, its material slots by the numbers they have */
+  append(other: MeshData, m: Mat4): void {
     // Color attributes join by name, as UV maps do; both meshes have one on the same domain
     for (const c of other.colors) if (!this.colors.some((x) => x.name === c.name)) this.colors.push({ ...c, v: Array.from({ length: (c.domain === 'POINT' ? this.vertCount : this.loopCount) * 4 }, () => 0) });
     for (const c of this.colors) {
@@ -516,7 +521,7 @@ export class MeshData {
     this.columns.sharpFace.add(other.sharpFace);
     this.columns.loopStart.add(other.loopStart.map((l) => l + loopBase));
     this.columns.loopTotal.add(other.loopTotal);
-    this.columns.materialIndex.add(other.materialIndex.map((m) => materialMap[m] ?? 0));
+    this.columns.materialIndex.add(other.materialIndex);
     this.columns.loopVert.add(other.loopVert.map((v) => v + base));
     // UV maps join by name; a map the other mesh lacks gets zeros, as Blender fills it
     for (const l of other.uvLayers) if (!this.uvLayers.some((x) => x.name === l.name)) this.uvLayers.push(new UvLayer(l.name, new Float32Array(loopBase * 2)));

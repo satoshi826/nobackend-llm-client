@@ -6,6 +6,7 @@ import { f32 } from '../math';
 import { RENDER_RNA } from '../render-settings';
 import { titled } from '../rna';
 import { Blend, BpyError, Camera, Collection, ID, ID_TYPES, isIdKind, isObjectData, Obj, unsupported, World, type IdKind, type Light, type LightType, type Scene, type ViewLayer } from '../scene';
+import { changeMode } from '../select';
 import { argument, ASSIGN, bool, enumOf, fromBase64, int, num, pointer, pyType, sequence, str, vec3 } from '../values';
 import { animated } from './animation';
 import { textureType } from './material';
@@ -264,6 +265,7 @@ export const sceneStructs = {
   // Kept for scripts that set them; Blender's glTF export does not read them
   ToolSettings: {
     props: {
+      transform_pivot_point: choice('pivotPoint', ['BOUNDING_BOX_CENTER', 'CURSOR', 'INDIVIDUAL_ORIGINS', 'MEDIAN_POINT', 'ACTIVE_ELEMENT']),
       mesh_select_mode: {
         get: (_o, p) => p.bound('Array', SELECT_MODES.map((m) => p.s.blend.selectMode.includes(m))),
         set: (_o, v, p) => {
@@ -271,7 +273,9 @@ export const sceneStructs = {
           const wrong = on.find((x) => typeof x !== 'boolean');
           if (wrong !== undefined) throw new BpyError('TypeError', `${ASSIGN} expected sequence items of type boolean, not ${pyType(wrong)}`);
           // One is always on
-          if (on.includes(true)) p.s.blend.selectMode = SELECT_MODES.filter((_, i) => on[i]);
+          if (!on.includes(true)) return;
+          p.s.blend.selectMode = SELECT_MODES.filter((_, i) => on[i]);
+          for (const { edit } of p.s.blend.meshes) if (edit) changeMode(edit, p.s.blend.selectMode);
         }
       }
     }

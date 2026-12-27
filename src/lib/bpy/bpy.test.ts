@@ -196,8 +196,8 @@ result = [normal(0, 0.5), normal(0, -0.5), normal(5, 0.5), normal(-5, 0.5)]`);
   });
 
   test('an edit mode operator that is not there names the bmesh.ops that does the same', () => {
-    expect(() => run('import bpy\nbpy.ops.mesh.normals_make_consistent(inside=False)')).toThrow('bmesh.ops.recalc_face_normals(bm, faces=bm.faces)');
-    expect(() => run('import bpy\nbpy.ops.mesh.separate()')).toThrow('Edit meshes with bmesh instead');
+    expect(() => run('import bpy\nbpy.ops.mesh.solidify(thickness=0.1)')).toThrow('bmesh.ops.solidify(bm, geom=bm.faces');
+    expect(() => run('import bpy\nbpy.ops.mesh.sort_elements()')).toThrow('Edit meshes with bmesh instead');
   });
 
   test('bmesh.ops that make faces between edges: a bridge, a filled rim, a loop, and a mirrored half', () => {
@@ -1096,7 +1096,7 @@ for _ in range(2):
 bpy.ops.object.mode_set(mode="OBJECT")
 me = o.data
 result = [len(me.polygons), sorted(round(v.co.z, 4) for v in me.vertices if v.select)]
-for kw in ({"TRANSFORM_OT_translate": {"value": (0, 0, 1), "snap": True}}, {"TRANSFORM_OT_translate": {"values": (0, 0, 1)}}):
+for kw in ({"TRANSFORM_OT_translate": {"values": (0, 0, 1)}},):
     bpy.ops.object.mode_set(mode="EDIT")
     try:
         bpy.ops.mesh.extrude_region_move(**kw)
@@ -1104,7 +1104,64 @@ for kw in ({"TRANSFORM_OT_translate": {"value": (0, 0, 1), "snap": True}}, {"TRA
         result.append(f"{type(e).__name__}: {e}")
     bpy.ops.object.mode_set(mode="OBJECT")
 result.append(len(me.polygons))`);
-    expect(r).toEqual([14, [3, 3, 3, 3], expect.stringMatching(/^NotImplementedError: .*snap/), expect.stringMatching(/^TypeError: .*"values"/), 14]);
+    expect(r).toEqual([14, [3, 3, 3, 3], expect.stringMatching(/^TypeError: .*"values"/), 14]);
+  });
+
+  test('edit mode works on what is selected, and objects are copied, taken apart, joined and given an origin, as in Blender', () => {
+    const r = run(`import bpy, bmesh, math
+bpy.ops.wm.read_factory_settings(use_empty=True)
+O, M = bpy.ops.object, bpy.ops.mesh
+out = []
+M.primitive_cube_add(location=(2, 0, 0))
+o = bpy.context.object
+O.mode_set(mode="EDIT")
+M.select_mode(type="FACE")
+M.select_all(action="DESELECT")
+bm = bmesh.from_edit_mesh(o.data)
+for f in bm.faces:
+    f.select_set(f.normal.z > 0.5)
+bmesh.update_edit_mesh(o.data)
+M.inset(thickness=0.4, depth=0.1)
+out.append(len(o.data.polygons))
+O.mode_set(mode="OBJECT")
+out.append([len(o.data.polygons), [round(x, 3) for p in o.data.polygons if p.select for x in p.center], sum(v.select for v in o.data.vertices)])
+O.mode_set(mode="EDIT")
+bpy.ops.transform.translate(value=(0, 0, 1))
+M.select_all(action="INVERT")
+M.select_all(action="SELECT")
+M.bevel(offset=0.05, segments=2)
+O.mode_set(mode="OBJECT")
+out.append([len(o.data.vertices), len(o.data.polygons), round(max(v.co.z for v in o.data.vertices), 3)])
+O.origin_set(type="ORIGIN_GEOMETRY", center="BOUNDS")
+out.append([[round(x, 3) for x in o.location], round(max(v.co.z for v in o.data.vertices), 3)])
+O.duplicate_move(TRANSFORM_OT_translate={"value": (0, 4, 0)})
+d = bpy.context.object
+O.mode_set(mode="EDIT")
+M.primitive_cube_add(size=1, location=(9, 9, 9))
+M.separate(type="LOOSE")
+O.mode_set(mode="OBJECT")
+out.append(sorted([x.name, len(x.data.polygons), [round(c, 3) for c in x.location]] for x in bpy.data.objects))
+O.select_all(action="DESELECT")
+M.primitive_plane_add()
+p = bpy.context.object
+m = p.modifiers.new("s", "SOLIDIFY")
+m.thickness = -0.1
+O.modifier_apply(modifier="s")
+out.append([[round(f.center.z, 3), round(f.normal.z)] for f in p.data.polygons if abs(f.normal.z) > 0.5])
+p.data.materials.append(bpy.data.materials.new("A"))
+M.primitive_cube_add()
+q = bpy.context.object
+p.select_set(True)
+bpy.context.view_layer.objects.active = p
+O.join()
+out.append([[s.material and s.material.name for s in p.material_slots], [f.material_index for f in p.data.polygons]])
+result = out`);
+    expect(r).toEqual([
+      6, [10, [0, 0, 1.1], 4], [92, 90, 2.1], [[2, 0, 0.55], 1.55],
+      [['Cube', 90, [2, 0, 0.55]], ['Cube.001', 90, [2, 4, 0.55]], ['Cube.002', 6, [2, 4, 0.55]]],
+      [[0.1, 1], [0, -1]],
+      [['A', null], [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1]]
+    ]);
   });
 
   test('Screw closes a cup on its axis and faces it out, and a Boolean brings the cutter\'s material or not', () => {

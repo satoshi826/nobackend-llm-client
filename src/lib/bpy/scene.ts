@@ -1,7 +1,7 @@
 // Blender's data: the ID blocks (objects, meshes, materials, cameras, lights, worlds, collections), the scene with its
 // view layer (which holds what is selected and the active object) and the mode. Values are stored as Blender stores
 // them (32-bit floats), so what a script reads back is what Blender would give it
-import type { SelectMode } from './bmesh';
+import type { BMesh, SelectMode } from './bmesh';
 import { toSrgb } from './colors';
 import { Column } from './columns';
 import type { Bone, PoseBone } from './bones';
@@ -50,6 +50,8 @@ export class Mesh extends ID {
   animation: Animation | null = null;
   /** What bpy.ops.object.voxel_remesh makes of it: the voxel size, and whether it keeps the volume and the attributes */
   remesh = { size: f32(0.1), volume: true, attributes: true };
+  /** What is edited while an object with it is in edit mode; its data is as it was until that is left */
+  edit: BMesh | null = null;
 }
 
 export type HandleType = 'FREE' | 'AUTO' | 'VECTOR' | 'ALIGNED';
@@ -59,6 +61,8 @@ export interface BezierPoint {
   handleRight: Vec3;
   handleLeftType: HandleType;
   handleRightType: HandleType;
+  /** Whether the left handle, the point and the right handle are selected; without it none is */
+  selected?: [boolean, boolean, boolean];
   radius: number;
   tilt: number;
 }
@@ -823,6 +827,8 @@ export class Scene extends ID {
   fps = 24;
   fpsBase = 1;
   engine = 'BLENDER_EEVEE';
+  /** What transforms turn about in Blender's window; without one it is always the middle of the box around what moves */
+  pivotPoint = 'MEDIAN_POINT';
   /** The settings of Cycles and of baking a script changed (render-rna.json has them all) */
   cycles = new Map<string, unknown>();
   bake = new Map<string, unknown>();
@@ -840,7 +846,7 @@ export class Scene extends ID {
 }
 
 /** What a copy of an ID does not take from it: its name, its fake user, whether it is hidden in the view layer, that it is being edited, and its active node */
-const OWN = new Set(['name', 'useFakeUser', 'hidden', 'mode', 'editBones', 'activeNode', 'activeTexture']);
+const OWN = new Set(['name', 'useFakeUser', 'hidden', 'mode', 'edit', 'editBones', 'activeNode', 'activeTexture']);
 
 /** A name without its .001 suffix */
 const baseOf = (name: string): string => /^(.*)\.\d{3,}$/.exec(name)?.[1] ?? name;
@@ -1078,7 +1084,7 @@ export class Blend {
   }
 
   usersCollection(o: Obj): Collection[] {
-    return this.everyCollection().filter((c) => c.objects.includes(o));
+    return [...this.collections, this.scene.collection].filter((c) => c.objects.includes(o));
   }
 
   link(c: Collection, o: Obj): void {

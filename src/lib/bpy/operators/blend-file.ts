@@ -2,7 +2,7 @@
 // that names such a file
 import type { Session } from '../api';
 import type { BlendPart, Opened, Origin } from '../blend/index';
-import { settled } from '../bones';
+import { settleEdits } from '../mode';
 import { BpyError } from '../scene';
 
 /** The .blend file a session was opened from: what bpy has no place for stays in it */
@@ -46,8 +46,7 @@ export function givePictures(s: Session, files: Map<string, Uint8Array>): void {
 }
 
 export function saveBlendFile(s: Session, path: string, compress: boolean, copy: boolean): void {
-  // Bones being edited are saved as they are now, and go on being edited
-  for (const a of s.blend.armatures) if (a.editBones) a.bones = settled(a.editBones);
+  settleEdits(s.blend);
   const open = s.openBlend;
   const { bytes, origin, left } = partOf(s, `Cannot write "${path}"`).saveBlend(s.blend, { compress, ...(open && { origin: open.origin }), moved: folderOf(path) !== folderOf(open?.path ?? path) });
   s.write([{ path, bytes }]);

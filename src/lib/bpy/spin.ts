@@ -1,22 +1,26 @@
 // bmesh.ops.spin: extrudes (or duplicates) geometry around an axis in steps, as Blender's bmo_spin_exec does
-import type { Session } from './api';
-import type { OpArgs } from './operators/args';
 import { BMEdge, BMVert, weld, type BMElem, type BMesh } from './bmesh';
 import { duplicate, extrudeFaceRegion } from './extrude';
 import { f32, invert, mul, normalize, transformDir, translation, type Mat4, type Vec3 } from './math';
 
-export function spin(s: Session, bm: BMesh, a: OpArgs): Record<string, unknown> {
-  let last: BMElem[] = a.geom('geom');
-  const cent = a.vec('cent', [0, 0, 0]);
-  const axis = normalize(a.vec('axis', [0, 0, 0]));
-  let dvec = a.vec('dvec', [0, 0, 0]);
-  const angle = a.num('angle', 0);
-  const space = a.matrix('space');
-  const steps = a.int('steps', 0, 0);
-  const useMerge = a.bool('use_merge', false);
-  const useNormalFlip = a.bool('use_normal_flip', false);
-  const useDuplicate = a.bool('use_duplicate', false);
-  const r = axisAngle(axis, angle / steps);
+export interface Spin {
+  cent: Vec3;
+  axis: Vec3;
+  /** A move with each step */
+  dvec?: Vec3;
+  angle: number;
+  steps: number;
+  /** The space all of that is in */
+  space: Mat4;
+  merge: boolean;
+  flip: boolean;
+  duplicate: boolean;
+}
+
+/** Gives the last ring */
+export function spin(bm: BMesh, geom: BMElem[], { cent, axis, dvec = [0, 0, 0], angle, steps, space, merge: useMerge, flip: useNormalFlip, duplicate: useDuplicate }: Spin): BMElem[] {
+  let last = geom;
+  const r = axisAngle(normalize(axis), angle / steps);
   const rotate = mul(mul(invert(space), mul(mul(translation(cent), r), translation([-cent[0], -cent[1], -cent[2]]))), space);
   const usesDvec = dvec.some((x) => x !== 0);
   const vertsOf = (g: BMElem[]) => g.filter((x): x is BMVert => x instanceof BMVert);
@@ -48,7 +52,7 @@ export function spin(s: Session, bm: BMesh, a: OpArgs): Record<string, unknown> 
       bm.transformVerts(mul(mul(invert(space), translation(dvec)), space), vertsOf(last));
     }
   }
-  return { geom_last: last.filter((x) => x.alive).map((x) => s.elem(x)) };
+  return last.filter((x) => x.alive);
 }
 
 /** axis_angle_normalized_to_mat3, in float32 as Blender keeps it */

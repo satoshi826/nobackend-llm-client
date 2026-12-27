@@ -38,7 +38,7 @@ export function mirror(me: MeshData, s: Settings): MeshData {
     const k: Vec3 = [1, 1, 1];
     k[axis] = -1;
     const next = out.copy();
-    next.append(copy, scaling(k), Array.from({ length: 32767 }, (_, i) => i));
+    next.append(copy, scaling(k));
     if (merge) {
       const map = Array.from({ length: next.vertCount }, (_, i) => i);
       for (let v = 0; v < n; v++) if (Math.abs(f32(2 * at(out.co, v * 3 + axis))) < thr) {

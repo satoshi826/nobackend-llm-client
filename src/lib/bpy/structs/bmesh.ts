@@ -1,7 +1,7 @@
 // The bmesh module's mesh, for editing
 import { BMEdge, BMesh, BMFace, BMVert, cornerSides, cornerTurn, edgeWeightedCenter, faceArea, faceCenter, SELECT_MODES, shellFactor, type BMElem, type BMLoop, type SelectMode } from '../bmesh';
+import { freeBMesh, settledGroups } from '../edit';
 import { add, angle, at, cross, dot, f32, length, length32, normalize, sub, sub32, type Vec3 } from '../math';
-import type { MeshData, VertexGroup } from '../mesh';
 import { evaluatedMesh } from '../modifiers';
 import { cutFace } from '../polyfill';
 import { BpyError, Mesh, Obj, unsupported } from '../scene';
@@ -10,7 +10,7 @@ import { openedAt, settleShapes } from '../shapes';
 import { ASSIGN, bool, decimal, int, mathValue, matrix, str, vec3 } from '../values';
 import { deformMethods, edgeValueMethods, layerMethods, skinMethods, valueMethods } from './bmesh-layers';
 import { checkDepsgraph } from './object';
-import { always, flag, integer, uv, vector, type Place, type Method, type Prop, type Props, type Struct } from './struct';
+import { flag, integer, uv, vector, type Place, type Method, type Prop, type Props, type Struct } from './struct';
 
 const bmSeq = (bm: BMesh, a: unknown[]) => {
   const seq = str(a[0], 'seq');
@@ -104,26 +104,18 @@ function selectMode(v: unknown): SelectMode[] {
   return SELECT_MODES.filter((m) => given.includes(m));
 }
 
-/** The vertex groups of a mesh a bmesh is written to: its own, by their order, and none for the weights of others */
-function settledGroups(made: MeshData, own: VertexGroup[]): VertexGroup[] {
-  const nobody = Array.from({ length: made.vertCount }, () => -1);
-  const known = own.filter((g) => g.name !== undefined).map((g, i) => ({ ...g, w: made.groups[i]?.w ?? nobody.slice() }));
-  const next = Math.max(0, ...known.map((g) => g.id)) + 1;
-  const more = made.groups.slice(known.length).map(({ w }, i) => ({ id: next + i, w }));
-  return [...known, ...more.slice(0, more.findLastIndex(({ w }) => w.some((x) => x >= 0)) + 1)];
-}
-
 export const bmeshStructs = {
   BMesh: {
-    props: { is_wrapped: always(false), select_mode: { get: (o) => o.selectMode, set: (o, v) => (o.selectMode = selectMode(v)) } },
+    props: { is_wrapped: { get: (o) => o.wrapped }, is_valid: { get: (o) => !o.freed }, select_mode: { get: (o) => o.selectMode, set: (o, v) => (o.selectMode = selectMode(v)) } },
     methods: {
+      // The one of edit mode goes on being edited
       free: (o) => {
-        o.clear();
-        o.freed = true;
+        if (!o.wrapped) freeBMesh(o);
       },
       to_mesh: (o, a, kw) => {
         const me = a[0] ?? kw.mesh;
         if (!(me instanceof Mesh)) throw new BpyError('TypeError', 'to_mesh(mesh): expected a Mesh');
+        if (me.edit) throw new BpyError('ValueError', `to_mesh(): Mesh '${me.name}' is in editmode`);
         const { activeColor, renderColor, activeGroup } = me.data;
         const data = Object.assign(o.toMesh(), { activeColor, renderColor, activeGroup });
         data.groups = settledGroups(data, me.data.groups);

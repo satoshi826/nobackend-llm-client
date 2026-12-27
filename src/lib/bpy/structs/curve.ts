@@ -21,6 +21,13 @@ const ofText = (prop: Prop<TextCurve>): Prop<Curve> => {
   };
   return { get: (o, p) => prop.get(text(o, p.name), p), set: (o, v, p) => prop.set?.(text(o, p.name), v, p) };
 };
+const selected = (part: 0 | 1 | 2): Prop<Curve> => ({
+  get: (o, p) => bezierPoint(o, p)?.selected?.[part] ?? false,
+  set: (o, v, p) => {
+    const b = bezierPoint(o, p);
+    if (b) (b.selected ??= [false, false, false])[part] = bool(v, p.what, p.float);
+  }
+});
 /** A handle: worked out from the points while it is automatic */
 const handle = (key: 'handleLeft' | 'handleRight'): Prop<Curve> => {
   const prop = ofItem(bezierPoint, vector(key));
@@ -191,7 +198,9 @@ export const curveStructs = {
       handle_right_type: ofItem(bezierPoint, choice('handleRightType', HANDLES)),
       radius: ofItem(bezierPoint, float('radius')),
       tilt: ofItem(bezierPoint, float('tilt')),
-      select_control_point: fixed(false, bool)
+      select_left_handle: selected(0),
+      select_control_point: selected(1),
+      select_right_handle: selected(2)
     }
   } satisfies Struct<Curve>,
 

@@ -10,11 +10,11 @@ def new(use_operators=True):
 
 
 def from_edit_mesh(mesh):
-    raise _unsupported("bmesh.from_edit_mesh()", "Stay in object mode: bm = bmesh.new(); bm.from_mesh(obj.data); ...; bm.to_mesh(obj.data).")
+    return _call("bmesh_edit", mesh, "from_edit_mesh")
 
 
-def update_edit_mesh(*a, **kw):
-    raise _unsupported("bmesh.update_edit_mesh()", "Stay in object mode and write back with bm.to_mesh(obj.data).")
+def update_edit_mesh(mesh, *, loop_triangles=True, destructive=True):
+    _call("bmesh_edit", mesh, "update_edit_mesh", True)
 
 
 class _Geometry:

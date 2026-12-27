@@ -9,7 +9,7 @@ import type { NodeCall, NodeFn, Out } from '../node';
 import { adapted } from '../ops';
 import { Cloud, CURVE_TYPES, Curves, Geo, GeoMesh, rowOf, WIDTH, type Attr, type Attrs, type Comp, type Domain, type Kind, type Row } from '../set';
 import { dataKind, INPUT_NODES } from './input';
-import { changed, store, taken } from './util';
+import { changed, everywhere, store, taken } from './util';
 
 const TURN = 2 * Math.PI;
 const vectors = (points: Vec3[]): Attr => ({ t: 'VECTOR', domain: 'POINT', a: Float32Array.from(points.flat()) });
@@ -994,13 +994,22 @@ function filled(c: NodeCall): Geo {
 
 const OTHERS: Record<string, NodeFn> = {
   GeometryNodeSampleCurve: sampled,
-  GeometryNodeFillCurve: (c) => ({ Mesh: () => filled(c) }),
-  GeometryNodeCurveToMesh: (c) => ({ Mesh: () => toMesh(c) }),
-  GeometryNodeMeshToCurve: (c) => ({ Curve: () => fromMesh(c) }),
   GeometryNodeCurveToPoints: (c) => {
     const names = { tangent: c.anonymous(), normal: c.anonymous(), rotation: c.anonymous() };
     return { Points: () => toPoints(c, names), Tangent: attributeField(names.tangent, 'VECTOR'), Normal: attributeField(names.normal, 'VECTOR'), Rotation: attributeField(names.rotation, 'ROTATION') };
   }
 };
 
-export const CURVE_NODES: Record<string, NodeFn> = { ...PRIMITIVES, ...CHANGES, ...FIELDS, ...OTHERS };
+/** A node that makes one geometry of another does so in what the instances show too, as Blender's curve nodes do */
+const within = (input: string, output: string, fn: NodeFn): NodeFn => (c) => ({
+  [output]: () =>
+    everywhere(c, c.geo(input), (own) => {
+      const made = fn(c.given(input, own))[output];
+      const g = typeof made === 'function' ? made() : made;
+      return g instanceof Geo ? g : own;
+    })
+});
+const CHANGED = Object.fromEntries(Object.entries(CHANGES).map(([type, fn]) => [type, within(type.startsWith('GeometryNodeSetSpline') ? 'Geometry' : 'Curve', type.startsWith('GeometryNodeSetSpline') ? 'Geometry' : 'Curve', fn)]));
+const MADE = { GeometryNodeFillCurve: within('Curve', 'Mesh', (c) => ({ Mesh: () => filled(c) })), GeometryNodeCurveToMesh: within('Curve', 'Mesh', (c) => ({ Mesh: () => toMesh(c) })), GeometryNodeMeshToCurve: within('Mesh', 'Curve', (c) => ({ Curve: () => fromMesh(c) })) };
+
+export const CURVE_NODES: Record<string, NodeFn> = { ...PRIMITIVES, ...CHANGED, ...FIELDS, ...OTHERS, ...MADE };

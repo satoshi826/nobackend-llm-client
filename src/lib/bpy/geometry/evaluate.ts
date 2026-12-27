@@ -138,9 +138,15 @@ const groupNode = (c: Call): Record<string, Out> => {
 class Call implements NodeCall {
   readonly run: Run;
   readonly node: ShaderNode;
-  constructor(run: Run, node: ShaderNode) {
+  /** Geometry inputs given in place of what is linked: one of the things its instances show */
+  private readonly held: Map<string, Geo>;
+  constructor(run: Run, node: ShaderNode, held = new Map<string, Geo>()) {
     this.run = run;
     this.node = node;
+    this.held = held;
+  }
+  given(id: string, g: Geo): NodeCall {
+    return new Call(this.run, this.node, new Map([...this.held, [id, g]]));
   }
   get env(): Env {
     return this.run.root.env;
@@ -171,7 +177,7 @@ class Call implements NodeCall {
     return this.run.input(this.node, this.socket(id));
   }
   geo(id: string): Geo {
-    const v = this.raw(id);
+    const v = this.held.get(id) ?? this.raw(id);
     return v instanceof Geo ? v : new Geo();
   }
   /** Every geometry linked to an input that takes several, the first linked last, as Blender joins them */

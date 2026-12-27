@@ -32,7 +32,8 @@ const mb = (n: number) => `${(Math.ceil((n / 1024 / 1024) * 10) / 10).toFixed(1)
 /** Files a message names at most */
 const NAMED = 10;
 
-const same = (a: Uint8Array | undefined, b: Uint8Array | undefined) => !!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]);
+/** Whether two contents are the same bytes */
+export const same = (a: Uint8Array | undefined, b: Uint8Array | undefined) => !!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]);
 
 export class OverlayFs implements ShellFs {
   private root: Dir;

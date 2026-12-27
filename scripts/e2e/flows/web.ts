@@ -75,7 +75,7 @@ export const modelWeb: Flow = {
     await settingsDialog(page).getByRole('switch', { name: /^Let models read pages/ }).waitFor();
     await closeSettings(page);
     await send(page, bash('curl -fsS https://other.example/items.json'));
-    await latest(page).getByText(/^結果: \[1, 2\]$/).waitFor();
+    await latest(page).getByText(/^結果: \[This output comes from the web: .*\]\s*\[1, 2\]$/).waitFor();
     await settled(page);
   }
 };

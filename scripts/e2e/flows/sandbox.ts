@@ -236,7 +236,7 @@ export const sandboxRefetch: Flow = {
     await send(page, `#call bash ${JSON.stringify({ command: 'curl -sS https://nocors.example/curl.json' })}`);
     await fetchPage.getByText('https://nocors.example/curl.json').waitFor();
     await fetchPage.getByRole('button', { name: 'Fetch' }).click();
-    await printed(page, /^結果: \[1, 2, 3\]$/);
+    await printed(page, /^結果: \[This output comes from the web: .*\]\s*\[1, 2, 3\]$/);
     await settled(page);
 
     // A page shown from the Files tab: the same

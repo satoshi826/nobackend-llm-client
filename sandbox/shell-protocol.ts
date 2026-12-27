@@ -394,31 +394,32 @@ export function parseNodeResult(v: unknown): NodeResult | undefined {
  */
 export type WireChange =
   | { op: 'mkdir'; id: string; parent: string; name: string }
-  /** A new file with this content */
-  | { op: 'create'; id: string; parent: string; name: string; data: Uint8Array }
+  /** A new file with this content. url: it is what curl brought from there */
+  | { op: 'create'; id: string; parent: string; name: string; data: Uint8Array; url?: string }
   /** A new file with the content of the tree's file `of`, which the run did not change or necessarily read */
   | { op: 'copy'; id: string; parent: string; name: string; of: string }
   /** A node of the tree in another folder or under another name */
   | { op: 'move'; id: string; parent: string; name: string }
-  /** A file of the tree with a new content */
-  | { op: 'write'; id: string; data: Uint8Array }
+  /** A file of the tree with a new content (url: as for create) */
+  | { op: 'write'; id: string; data: Uint8Array; url?: string }
   | { op: 'remove'; id: string };
 
 /** A change as the app takes it from the worker, in its shape only (whether it fits the tree is the app's to check) */
 export function parseWireChange(v: unknown): WireChange | undefined {
   if (!isRecord(v) || typeof v.id !== 'string') return undefined;
   const { op, id, parent, name, data, of } = v;
+  const from = typeof v.url === 'string' ? { url: v.url } : {};
   const placed = typeof parent === 'string' && typeof name === 'string';
   switch (op) {
     case 'mkdir':
     case 'move':
       return placed ? { op, id, parent, name } : undefined;
     case 'create':
-      return placed && data instanceof Uint8Array ? { op, id, parent, name, data } : undefined;
+      return placed && data instanceof Uint8Array ? { op, id, parent, name, data, ...from } : undefined;
     case 'copy':
       return placed && typeof of === 'string' ? { op, id, parent, name, of } : undefined;
     case 'write':
-      return data instanceof Uint8Array ? { op, id, data } : undefined;
+      return data instanceof Uint8Array ? { op, id, data, ...from } : undefined;
     case 'remove':
       return { op, id };
   }
@@ -427,7 +428,7 @@ export function parseWireChange(v: unknown): WireChange | undefined {
 
 /**
  * Worker → sandbox page → app at the end of a run (blocked: added by the page, the sites its code asked for that it may
- * not reach). reachesWeb: a command of the line reaches the web (curl), so the line runs again for real. starts and stops:
+ * not reach). reachesWeb: a command of the line reaches the web (curl): a 'dry' line runs again for real, a run got an answer from there. starts and stops:
  * the videos the line starts, and the numbers of the tasks it stops, once its changes are made
  */
 export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array; cut: { stdout?: Gap; stderr?: Gap }; changes: WireChange[]; scripts: CodeScript[]; reachesWeb?: true; starts: VideoJob[]; stops: number[] } | { error: string };

@@ -431,14 +431,14 @@ async function outOfTrash(record: TrashRecord, current: Content, space: PathSpac
 
 /**
  * A change to the Files tab's files and folders, by node (a command line's, as lib/session.ts sorts them): a folder
- * made, a file made with its content (text, or bytes of `mime`), a file's new content and the type it makes it, a node
+ * made, a file made with its content (text, or bytes of `mime`), a file's new content and the type it makes it (origin: content from outside, which marks a file made here), a node
  * put in another folder or under another name (a file of bytes with the type its bytes and that name make), a node
  * removed (a folder with all that was in it, which come as changes of their own)
  */
 export type NodeChange =
   | { op: 'mkdir'; id: NodeId; parent: NodeId | null; name: string }
   | { op: 'create'; id: NodeId; parent: NodeId | null; name: string; data: string | Blob; mime: string; origin: Origin; conversationId?: string }
-  | { op: 'write'; id: NodeId; data: string | Blob; mime: string }
+  | { op: 'write'; id: NodeId; data: string | Blob; mime: string; origin?: Origin }
   | { op: 'move'; id: NodeId; parent: NodeId | null; name: string; mime?: string }
   | { op: 'remove'; id: NodeId };
 
@@ -476,7 +476,9 @@ export async function changeFiles(changes: readonly NodeChange[], o: { by: Saved
       if (n.kind !== 'file') throw new VfsError('EISDIR', tree.pathOf(c.id));
       checkSize(tree.pathOf(c.id), c.data);
       const w = await withContent(n, c.data, c.mime, o.by, now);
-      nodes.set(c.id, w.node);
+      const marks = c.origin && c.origin.kind !== 'made' && (n.attrs.origin?.kind ?? 'made') === 'made';
+      const outside = marks ? { attrs: { ...w.node.attrs, origin: c.origin } } : {};
+      nodes.set(c.id, { ...w.node, ...outside });
       contents.set(c.id, w.contents);
     }
   }

@@ -7,7 +7,7 @@
 // gltf-transform (gltf-command.ts), for its module, render (render-command.ts), which the app draws, and rsvg-convert
 // (rsvg-command.ts), which the page draws.
 import { COMMANDS, FsError, makeShell, sleepCommand, sqliteCommand, type SqlEngine } from '../src/lib/shell';
-import { OverlayFs } from './overlay';
+import { OverlayFs, same } from './overlay';
 import type { CodeHost } from './code-command';
 import { curlCommand } from './curl-command';
 import { gltfCommand, loadGltfEngine, type GltfEngine } from './gltf-command';
@@ -104,7 +104,9 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
     const gltf = gltfCommand(() => (gltfEngine ??= gltfFile().then(loadGltfEngine)));
     const code = job.languages.length ? codeCommands(job.languages, { mode: job.code, record: (s) => scripts.push(s), mayRun: (s) => !job.shown || job.shown.some((k) => k === codeKey(s)), printed: shown.code, first: ['/user', ...job.scratch] }, page, pyodide) : [];
     let reachesWeb = false;
-    const curl = job.curl ? [curlCommand({ mode: job.code, reached: () => (reachesWeb = true), ...(page?.fetch ? { fetch: page.fetch } : {}) })] : [];
+    /** What curl's answers gave, by the address each came from: a file with that content is marked as the web's */
+    const brought: { url: string; data: Uint8Array }[] = [];
+    const curl = job.curl ? [curlCommand({ mode: job.code, reached: () => (reachesWeb = true), brought: (url, data) => data.length && brought.push({ url, data }), ...(page?.fetch ? { fetch: page.fetch } : {}) })] : [];
     // A line that only looks for the code it would run is run again with it: its waits are for then
     const again = job.code === 'dry' && [...code, ...curl].some((c) => new RegExp(`(?:^|[\\n;&|(]|\\b(?:do|then|else|time(?:\\s+-p)?)\\s)\\s*${c.name}\\b`).test(job.line));
     const sleep = sleepCommand({ limitMs: job.limitMs, waits: !again });
@@ -117,7 +119,11 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
       if (!scripts.some((s) => s.kind === 'shell' && s.path === path && s.text === text)) scripts.push({ argv, kind: 'shell', path, text });
     };
     const r = await shell.run(job.line, { fs, cwd: job.cwd, env: job.env, tty: job.tty, signal, onScript, onPrint: shown.line });
-    return { ...r, changes: fs.changes(), scripts, starts, stops, ...(reachesWeb ? { reachesWeb: true as const } : {}) };
+    const changes = fs.changes().map((c) => {
+      const url = c.op === 'create' || c.op === 'write' ? brought.find((b) => same(b.data, c.data))?.url : undefined;
+      return url === undefined ? c : { ...c, url };
+    });
+    return { ...r, changes, scripts, starts, stops, ...(reachesWeb ? { reachesWeb: true as const } : {}) };
   } catch (e) {
     return { error: String(e instanceof Error ? (e.stack ?? e) : e) };
   } finally {

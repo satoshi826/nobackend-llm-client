@@ -75,12 +75,12 @@ export const shellCurl: Flow = {
     await settled(page);
 
     await send(page, bash(CURL));
-    await latest(page).getByText(/^結果: curl: 0\s*\[saved: 1 file made\]$/).waitFor();
+    await latest(page).getByText(/^結果: \[This output comes from the web: .*\]\s*curl: 0\s*\[saved: 1 file made\]$/).waitFor();
     await settled(page);
 
     await send(page, bash(`node -e "const b = require('fs').readFileSync('items.json'); console.log(Buffer.isBuffer(b), b.length, b.toString('base64'))"`));
     await approve(page);
-    await latest(page).getByText(/^結果: true 6 WzEsIDJd$/).waitFor();
+    await latest(page).getByText(/^結果: \[This output reads "\/user\/.*items\.json", which come from outside the conversation: .*\]\s*true 6 WzEsIDJd$/).waitFor();
   }
 };
 

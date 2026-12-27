@@ -189,7 +189,7 @@ export interface ShellCall {
   refused?: string;
   /** What its python3 and node commands, and bash's script files, were given to run */
   scripts: CodeScript[];
-  /** A command of it reaches the web (curl): the line runs again for real */
+  /** A command of it reaches the web (curl): a line planned runs again for real; what a run printed comes from there */
   reachesWeb?: true;
   /** Sites not allowed that its code asked for (on Ask) */
   blocked?: string[];

@@ -7,7 +7,7 @@ import { attributeLayers, carriedAttributes, carriedLayers, carriedValues, group
 import { meanValue } from './bevel-uv';
 import { UvLayer } from './columns';
 import { doubleTargets } from './doubles';
-import { add, angle, at, cornerWeight, cross, dot, f32, length, length32, newell, normalize, polygonNormal, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
+import { add, angle, at, cornerWeight, cross, dot, f32, length, length32, newell, normalize, polygonNormal, scale, sub, transformPoint, zeros, type Mat4, type Vec3 } from './math';
 import { copySkin, MeshData, type SkinVertex, type Standing } from './mesh';
 import { shadedNormals } from './normals';
 import { BpyError, unsupported } from './scene';
@@ -282,7 +282,7 @@ export class BMesh {
       if (a && b) this.newEdge(a, b, false);
     }
     const f = this.faces.add(new BMFace(this, [...verts]));
-    for (const l of this.uvLayers) f.uv.set(l, Array.from({ length: verts.length * 2 }, () => 0));
+    for (const l of this.uvLayers) f.uv.set(l, zeros(verts.length * 2));
     for (const l of layersOf(this.carried)) f.uv.set(l.name, verts.flatMap((v) => (l.domain === 'POINT' ? this.ofVert(v, l) : l.start(v.co))));
     for (const v of verts) v.faces.push(f);
     f.normal = this.calcNormal(f);
@@ -437,7 +437,7 @@ export class BMesh {
     for (const f of this.faces.all) {
       f.loopStart = m.loopCount;
       m.addFace(f.verts.map((v) => v.index), !f.smooth, f.materialIndex);
-      for (const l of m.uvLayers) l.add(...(f.uv.get(l.name) ?? Array.from({ length: f.verts.length * 2 }, () => 0)));
+      for (const l of m.uvLayers) l.add(...(f.uv.get(l.name) ?? zeros(f.verts.length * 2)));
     }
     if (this.faces.all.some((f) => f.custom)) {
       m.customCo = vs.flatMap((v) => v.from ?? v.co);

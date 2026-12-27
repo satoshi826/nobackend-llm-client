@@ -4,7 +4,7 @@ import { CREASE_EDGE, isBuiltIn, SIZES, type Attribute } from '../attributes';
 import { BMFace, BMVert, type BMEdge, type BMesh } from '../bmesh';
 import { attributeLayers, colorLayers, groupLayer, layersOf, type CarriedLayer } from '../carry';
 import type { ColorAttribute } from '../colors';
-import { f32 } from '../math';
+import { f32, zeros } from '../math';
 import type { VertexGroup } from '../mesh';
 import { BpyError, numbered, unsupported } from '../scene';
 import { bool, decimal, floats, int, num, str } from '../values';
@@ -43,7 +43,7 @@ function add(o: BMesh, seq: string, kind: string, asked: string): string {
   if (isBuiltIn(name) || taken.some((x) => x.name === name)) throw unsupported(`A layer of bm.${seq} with the name of another layer of the mesh ("${name}")`, 'Give it a name of its own.');
   if (kind === 'uv') {
     o.uvLayers.push(name);
-    for (const f of o.faces.all) f.uv.set(name, Array.from({ length: f.verts.length * 2 }, () => 0));
+    for (const f of o.faces.all) f.uv.set(name, zeros(f.verts.length * 2));
     return name;
   }
   const [color, type] = [COLORS[kind], VALUES[kind]];

@@ -9,6 +9,7 @@ import type { NodeCall, NodeFn } from '../node';
 import { adapted, adaptedCurve, blank } from '../ops';
 import { domainsOf, rowOf, sizeOf, WIDTH, type Comp, type Domain, type Geo, type Kind, type Row } from '../set';
 import { dataKind } from './input';
+import { nearestIn } from './nearest';
 
 const DOMAINS: Domain[] = ['POINT', 'EDGE', 'FACE', 'CORNER', 'CURVE', 'INSTANCE'];
 function domainOf(c: NodeCall): Domain {
@@ -49,7 +50,7 @@ function nearest(comp: Comp, domain: Domain): (p: Vec3) => number {
     all.co = me.co;
     for (const t of tris) all.addFace(t);
     const made = new TriTree(all);
-    return (p) => of(made.nearest(p).tri);
+    return (p) => of(nearestIn(made, p).tri);
   };
   // A point and an edge are triangles without a surface
   const points = (me: MeshData) => tree(me, Array.from({ length: me.vertCount }, (_, v) => [v, v, v]));
@@ -62,7 +63,7 @@ function nearest(comp: Comp, domain: Domain): (p: Vec3) => number {
   if (domain === 'POINT') return points(me);
   if (domain === 'EDGE') return tree(me, Array.from({ length: me.edges.length / 2 }, (_, e) => [at(me.edges, e * 2), at(me.edges, e * 2 + 1), at(me.edges, e * 2 + 1)]));
   const faces = new TriTree(me);
-  const face = (p: Vec3): number => at(faces.faceOf, faces.nearest(p).tri);
+  const face = (p: Vec3): number => at(faces.faceOf, nearestIn(faces, p).tri);
   if (domain === 'FACE') return face;
   return (p) => {
     const f = face(p);

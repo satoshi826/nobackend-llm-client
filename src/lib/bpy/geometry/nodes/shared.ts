@@ -12,7 +12,14 @@ import { Field, full, POSITION, type Ctx, type Vals } from '../field';
 import type { NodeCall, NodeFn, Out } from '../node';
 import { WIDTH, type Kind } from '../set';
 
-const FNS: Record<string, ShaderFn | undefined> = { ...MATH_NODES, ...COLOR_NODES, ...PATTERN_NODES, ...NOISE_NODES };
+/** Map Range as in a material, but where From Min is From Max a number gives To Min, not zero */
+const mapRange: ShaderFn = (c) => {
+  const { Result, ...rest } = MATH_NODES.ShaderNodeMapRange?.(c) ?? {};
+  if (!(Result instanceof Float32Array)) return rest;
+  const [a, b, to] = [c.number('From Min'), c.number('From Max'), c.number('To Min')];
+  return { Result: Result.map((x, i) => (a[i] === b[i] ? (to[i] ?? 0) : x)) };
+};
+const FNS: Record<string, ShaderFn | undefined> = { ...MATH_NODES, ...COLOR_NODES, ...PATTERN_NODES, ...NOISE_NODES, ShaderNodeMapRange: mapRange };
 /** Those that read nothing of a surface */
 const SHARED = ['ShaderNodeMath', 'ShaderNodeVectorMath', 'ShaderNodeMapRange', 'ShaderNodeClamp', 'ShaderNodeMix', 'ShaderNodeMixRGB', 'ShaderNodeValToRGB', 'ShaderNodeCombineXYZ', 'ShaderNodeSeparateXYZ', 'ShaderNodeValue', 'ShaderNodeGamma', 'ShaderNodeBlackbody', 'ShaderNodeTexNoise', 'ShaderNodeTexVoronoi', 'ShaderNodeTexWhiteNoise', 'ShaderNodeTexChecker', 'ShaderNodeTexGradient', 'ShaderNodeTexWave', 'ShaderNodeTexBrick', 'ShaderNodeTexMagic', 'ShaderNodeVectorRotate', 'ShaderNodeFloatCurve'];
 

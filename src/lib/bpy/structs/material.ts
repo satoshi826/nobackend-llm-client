@@ -1,7 +1,8 @@
 // Materials: their nodes, sockets and color ramps, with the images and textures
-import { channelsOf, encodePicture, jpegQuality, pixelsOf, readImage } from '../image-file';
+import { channelsOf, encodePicture, floatsOf, jpegQuality, readImage } from '../image-file';
 import { at, f32, f32v } from '../math';
 import { missing, titled } from '../rna';
+import { writeExr } from '../pictures/write-exr';
 import { BpyError, Collection, COLORSPACES, copyInto, ID, Image, leadsTo, linkedInput, Material, NODE_TYPES, NodeGroup, numbered, Obj, ShaderNode, socketClass, unsupported, type GroupPanel, type GroupSocket, type NodeLink, type NodeTree, type RampStop, type SocketType, type SocketValue, toByte, type Surfaced, type Texture, type World } from '../scene';
 import { textureAt } from '../texture';
 import { argument, ASSIGN, bool, decimal, enumOf, floats, fromBase64, int, mathValue, num, pointer, pyType, refOf, str, toBase64, vec3, type Ref } from '../values';
@@ -732,8 +733,9 @@ export const materialStructs = {
         get: (o) => o.format ?? o.file?.format ?? 'PNG',
         set: (o, v) => {
           const f = str(v, ASSIGN);
-          if (f !== 'PNG' && f !== 'JPEG') throw unsupported(`image.file_format = '${f}'`, "Use 'PNG' or 'JPEG'.");
-          o.format = f;
+          if (f === o.file?.format) o.format = undefined;
+          else if (f !== 'PNG' && f !== 'JPEG') throw unsupported(`image.file_format = '${f}'`, "Use 'PNG' or 'JPEG'.");
+          else o.format = f;
         }
       },
       alpha_mode: {
@@ -765,7 +767,7 @@ export const materialStructs = {
       },
       update: nothing,
       // The pixels as bytes, whose floats Python has as an array
-      pixels_get: (o) => toBase64(new Uint8Array((o.pixels instanceof Float32Array ? o.pixels.slice() : Float32Array.from(pixelsOf(o), (x) => x / 255)).buffer)),
+      pixels_get: (o) => toBase64(new Uint8Array(floatsOf(o).buffer)),
       pixels_set: (o, a) => {
         const v = new Float32Array(fromBase64(str(a[0], 'pixels')).buffer);
         // A large image has millions: a loop is several times faster than Uint8Array.from
@@ -779,7 +781,8 @@ export const materialStructs = {
         if (!path) throw new BpyError('RuntimeError', `Error: Image '${o.name}' could not be saved to ''`);
         const format = o.format ?? o.file?.format ?? 'PNG';
         const { unchanged } = o;
-        const bytes = unchanged?.format === format ? unchanged.bytes : encodePicture(o.width, o.height, channelsOf(o), format === 'JPEG' ? { quality: jpegQuality(quality === undefined ? 0 : int(quality, 'quality')) } : undefined).bytes;
+        if (unchanged?.format !== format && format !== 'PNG' && format !== 'JPEG' && format !== 'OPEN_EXR') throw unsupported(`Saving changed pixels as ${format}`, "Set image.file_format = 'PNG' and save to a path that ends so.");
+        const bytes = unchanged?.format === format ? unchanged.bytes : format === 'OPEN_EXR' ? writeExr({ width: o.width, height: o.height, alpha: o.alpha, pixels: floatsOf(o) }) : encodePicture(o.width, o.height, channelsOf(o), format === 'JPEG' ? { quality: jpegQuality(quality === undefined ? 0 : int(quality, 'quality')) } : undefined).bytes;
         s.write([{ path: path.startsWith('//') ? s.mainfile.replace(/[^/]*$/, '') + path.slice(2) : path, bytes }]);
         if (save_copy === true) return;
         o.file = readImage(bytes)?.file;

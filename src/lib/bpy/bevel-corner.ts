@@ -24,19 +24,79 @@ export interface CornerShape {
   angles: number[];
   bounds: Vec3[];
   even: boolean;
+  /** The corners the borders are round in, where these are not on the edges: a bevel of the vertex itself has them at v */
+  middles?: Vec3[];
 }
 
 export function boxLike({ v, edges, angles, bounds, even }: CornerShape): boolean {
+  if (edges.length !== 3) return false;
   const sum = angles.reduce((a, b) => a + b, 0);
   // Where edges in and edges out meet, one face turns by more than a half around v
   const reflex = bounds.some((b, k) => dot(sub(b, v), add(turn(edges, k), turn(edges, k + 2))) < 0);
-  return edges.length === 3 && even && !reflex && sum > 225 && sum < 315 && angles.every((a) => a > 45 && a < 135);
+  return even && !reflex && sum > 225 && sum < 315 && angles.every((a) => a > 45 && a < 135);
+}
+
+/**
+ * The exponent of the superellipse x^r + y^r = 1 a profile is: its middle point is at the root of the profile in x and y,
+ * so 0.5 is a circle, 0.25 a straight line, and 1 (nearly) two sides of a square
+ */
+const exponent = (profile: number): number => Math.min(1e6, (-2 * Math.LN2) / Math.log(profile));
+
+/** The n + 1 points of a profile from (1, 0) to (0, 1), each as far from the next as from the one before */
+function superellipse(r: number, n: number): [number, number][] {
+  // The point at an angle from the first axis, worked out from the larger of its two parts so a large r stays finite
+  const point = (t: number): [number, number] => {
+    const [c, s] = [Math.cos(t), Math.sin(t)];
+    const larger = Math.max(c, s) * (1 + (Math.min(c, s) / Math.max(c, s)) ** r) ** (1 / r);
+    return [c / larger, s / larger];
+  };
+  // Walks n steps of a length from (1, 0): how far round it gets, past the end as far as it would go on
+  const walk = (step: number) => {
+    const points = [point(0)];
+    let t = 0;
+    for (let j = 0; j < n; j++) {
+      const [x, y] = points[j] ?? [1, 0];
+      let [low, high] = [t, Math.PI / 2];
+      for (let k = 0; k < 50; k++) {
+        const [a, b] = point((low + high) / 2);
+        if (Math.hypot(a - x, b - y) < step) low = (low + high) / 2;
+        else high = (low + high) / 2;
+      }
+      t = high;
+      points.push(point(t));
+    }
+    const [x, y] = points[n - 1] ?? [1, 0];
+    return { points, short: Math.hypot(x, 1 - y) > step };
+  };
+  let [low, high] = [0, 2];
+  for (let k = 0; k < 50; k++) {
+    if (walk((low + high) / 2).short) low = (low + high) / 2;
+    else high = (low + high) / 2;
+  }
+  return walk(high).points.map((p, j) => (j === n ? [0, 1] : p));
+}
+
+/** The n + 1 points of a profile from s to e in the parallelogram with corner m: round at 0.5, else its superellipse */
+export function profileLine(s: Vec3, m: Vec3, e: Vec3, n: number, profile: number): Vec3[] {
+  if (profile === 0.5 || profile === 0 || n === 1 || isFlat(s, m, e)) return arc(s, m, e, n);
+  return superellipse(exponent(profile), n).map(([x, y], j) => (j === 0 ? s : j === n ? e : add(add(m, scale(sub(s, m), 1 - y)), scale(sub(e, m), 1 - x))));
 }
 
 /** The points of a corner with n segments; straightIn: its borders run straight in to a corner, at one unlike a box's */
-export function roundCorner(shape: CornerShape, n: number, straightIn: boolean): RoundCorner {
-  const { v, edges, bounds } = shape;
+export function roundCorner(shape: CornerShape, n: number, profile: number): RoundCorner {
+  const { v, edges, bounds, middles } = shape;
   const half = Math.floor(n / 2);
+  const straightIn = profile === 0;
+  if (!straightIn && profile !== 0.5) {
+    // Of the other profiles only the middle point of a box's corner is known: it lies on their superellipsoid
+    if (n !== 2 || !boxLike(shape)) throw unsupported(`Bevel with profile ${profile} where three or more beveled edges meet`, 'Use at most 2 segments on corners like a box\'s, 1 elsewhere, or profile 0.5.');
+    const center = scale(sub(bounds.reduce((a, b) => add(a, b)), v), 0.5);
+    const out = 3 ** (-1 / exponent(profile));
+    return {
+      border: (k) => profileLine(turn(bounds, k), sub(add(turn(bounds, k), turn(bounds, k + 1)), center), turn(bounds, k + 1), n, profile),
+      inside: () => bounds.reduce((sum, b) => add(sum, scale(sub(b, center), out)), center)
+    };
+  }
   if (!straightIn && boxLike(shape)) {
     const table = box[n];
     if (!table) throw unsupported('Bevel with that many segments at a corner where three beveled edges meet', `Use at most ${Object.keys(box).at(-1)} segments.`);
@@ -51,7 +111,7 @@ export function roundCorner(shape: CornerShape, n: number, straightIn: boolean):
   if (full === undefined) throw unsupported('Bevel with that many segments at a corner where beveled edges meet', `Use at most ${Object.keys(round).at(-1)} segments.`);
   const borders = bounds.map((s, k): Border => {
     const e = turn(bounds, k + 1);
-    const m = closestOnLine(v, turn(edges, k), s, e);
+    const m = middles ? turn(middles, k) : closestOnLine(v, turn(edges, k), s, e);
     return { points: (count) => (straightIn ? legs : arc)(s, m, e, count), center: straightIn || isFlat(s, m, e) ? undefined : sub(add(s, e), m) };
   });
   // The surface has a power of two segments, at least four; the points of other numbers are read off the next of those
@@ -183,7 +243,7 @@ function catmullClark(of: Surface, k: number, p: number, q: number): Vec3 {
   return sum([i, j, 9 / 16], [i - 1, j, 3 / 32], [i + 1, j, 3 / 32], [i, j - 1, 3 / 32], [i, j + 1, 3 / 32], [i - 1, j - 1, 1 / 64], [i + 1, j - 1, 1 / 64], [i - 1, j + 1, 1 / 64], [i + 1, j + 1, 1 / 64]);
 }
 
-const turn = <T>(list: T[], k: number): T => {
+export const turn = <T>(list: T[], k: number): T => {
   const x = list[k % list.length];
   if (x === undefined) throw new RangeError(`bevel corner: no element ${k}`);
   return x;
@@ -237,7 +297,8 @@ export function arc(s: Vec3, m: Vec3, e: Vec3, n: number, angleAt = (j: number, 
   });
 }
 
-const isFlat = (s: Vec3, m: Vec3, e: Vec3) => angle(sub(s, m), sub(e, m)) > Math.PI - Math.PI / 90 + 1e-6;
+// A border with an end on its own corner is straight too
+const isFlat = (s: Vec3, m: Vec3, e: Vec3) => angle(sub(s, m), sub(e, m)) > Math.PI - Math.PI / 90 + 1e-6 || Math.min(length(sub(s, m)), length(sub(e, m))) < 1e-6;
 
 /** The n + 1 points of the border straight in from s to the corner across from m, and out to e */
 function legs(s: Vec3, m: Vec3, e: Vec3, n: number): Vec3[] {

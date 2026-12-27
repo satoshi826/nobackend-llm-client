@@ -557,11 +557,18 @@ class FCurve(bpy_struct):
 class Curve(ID):
     __slots__ = ()
     _colls = ("splines", "materials")
+    _methods = ("copy", "animation_data_create", "animation_data_clear", "keyframe_insert", "keyframe_delete")
 
 
 class MetaBall(ID):
     __slots__ = ()
     _colls = ("elements", "materials")
+    _methods = ("copy", "transform")
+
+
+class Lattice(ID):
+    __slots__ = ()
+    _colls = ("points",)
     _methods = ("copy", "transform")
 
 
@@ -599,6 +606,11 @@ class PoseBone(bpy_struct):
 class Constraint(bpy_struct):
     __slots__ = ()
     _methods = ("keyframe_insert", "keyframe_delete")
+
+
+class HookModifier(bpy_struct):
+    __slots__ = ()
+    _methods = ("vertex_indices_set",)
 
 
 class VertexGroup(bpy_struct):
@@ -662,6 +674,11 @@ class ViewLayer(bpy_struct):
     _methods = ("update",)
 
 
+class LayerCollection(bpy_struct):
+    __slots__ = ()
+    _colls = ("children",)
+
+
 class NodeTree(bpy_struct):
     __slots__ = ()
     _colls = ("nodes", "links")
@@ -685,6 +702,10 @@ class NodeTreeInterfacePanel(bpy_struct):
 class ShaderNode(bpy_struct):
     __slots__ = ()
     _colls = ("inputs", "outputs")
+
+
+class NodeSocket(bpy_struct):
+    __slots__ = ()
 
 
 class ColorRamp(bpy_struct):
@@ -933,11 +954,13 @@ TYPES = {
     "Mesh": Mesh,
     "Curve": Curve,
     "MetaBall": MetaBall,
+    "Lattice": Lattice,
     "Armature": Armature,
     "Bone": Bone,
     "EditBone": EditBone,
     "Pose": Pose,
     "PoseBone": PoseBone,
+    "HookModifier": HookModifier,
     "VertexGroup": VertexGroup,
     "Key": Key,
     "ShapeKey": ShapeKey,
@@ -960,21 +983,23 @@ TYPES = {
     "Collection": Collection,
     "Scene": Scene,
     "ViewLayer": ViewLayer,
+    "LayerCollection": LayerCollection,
     "NodeTree": NodeTree,
     "NodeGroup": NodeGroup,
     "NodeTreeInterface": NodeTreeInterface,
     "NodeTreeInterfacePanel": NodeTreeInterfacePanel,
     "ShaderNode": ShaderNode,
+    "NodeSocket": NodeSocket,
     "ColorRamp": ColorRamp,
     "MeshUVLoopLayer": MeshUVLoopLayer,
     "MeshSkinVertexLayer": MeshSkinVertexLayer,
 }
-for _t in ("Kinematic", "CopyLocation", "CopyRotation", "CopyScale", "CopyTransforms", "LimitLocation", "LimitRotation", "LimitScale", "DampedTrack", "TrackTo", "LockedTrack", "StretchTo", "ChildOf"):
+for _t in ("Kinematic", "CopyLocation", "CopyRotation", "CopyScale", "CopyTransforms", "LimitLocation", "LimitRotation", "LimitScale", "DampedTrack", "TrackTo", "LockedTrack", "StretchTo", "ChildOf", "FollowPath", "LimitDistance", "Floor", "Transform", "MaintainVolume", "ClampTo", "Pivot", "Shrinkwrap", "Action", "SplineIK"):
     TYPES[_t + "Constraint"] = Constraint
 # What has lists of elements: the first one brings in their classes (_bpy_elements.py)
 _WITH_ELEMENTS = ("Mesh", "MeshUVLoopLayer", "ColorAttribute", "ShapeKey")
 COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("Mesh", "attributes"): _Attributes, ("Mesh", "uv_layers"): _WithActive, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("NodeTree", "nodes"): _Nodes, ("NodeGroup", "nodes"): _Nodes, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
-KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "MetaBall": "metaballs", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Texture": "textures", "NodeGroup": "node_groups", "Collection": "collections", "Scene": "scenes"}
+KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "MetaBall": "metaballs", "Lattice": "lattices", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Texture": "textures", "NodeGroup": "node_groups", "Collection": "collections", "Scene": "scenes"}
 
 
 def ensure_dir_of(path):

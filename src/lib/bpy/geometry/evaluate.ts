@@ -6,14 +6,16 @@ import { BpyError, Collection, ID, Image, Material, NodeGroup, Obj, unsupported,
 import { Thing, type NodeCall, type Out, type Value } from './node';
 import { constant, convert, Field } from './field';
 import { NODES } from './nodes/index';
-import { realized } from './ops';
 import { changed, store } from './nodes/util';
-import { domainsOf, Geo, WIDTH, type Domain, type InstanceRef, type Kind } from './set';
+import { domainsOf, Geo, WIDTH, type InstanceRef, type Kind } from './set';
 import { shownBy } from './shown';
 import type { Env } from './tree';
 
 const KINDS: Record<string, Kind | undefined> = { VALUE: 'VALUE', INT: 'INT', BOOLEAN: 'BOOLEAN', VECTOR: 'VECTOR', RGBA: 'RGBA', ROTATION: 'ROTATION', MATRIX: 'MATRIX' };
 export const kindOf = (t: string): Kind | undefined => KINDS[t];
+
+/** Whether nodes of a type can be worked out in a geometry node tree */
+export const isWorkedOut = (idname: string): boolean => NODES[idname] !== undefined || ['GeometryNodeGroup', 'NodeReroute', 'NodeGroupInput', 'NodeGroupOutput', 'NodeFrame'].includes(idname);
 
 /** What a socket holds by itself, as a value */
 export function socketValue(t: string, v: unknown): Value {
@@ -26,8 +28,6 @@ export function socketValue(t: string, v: unknown): Value {
   return constant(kind, Array.from({ length: WIDTH[kind] }, (_, k) => list[k] ?? (kind === 'RGBA' && k === 3 ? 1 : 0)));
 }
 const thing = (v: string | ID): string | Material | Obj | Collection | Image | null => (typeof v === 'string' || v instanceof Material || v instanceof Obj || v instanceof Collection || v instanceof Image ? v : null);
-
-const DOMAINS: Domain[] = ['POINT', 'EDGE', 'FACE', 'CORNER', 'CURVE', 'INSTANCE'];
 
 /** What all the trees of one evaluation share */
 export interface Root {
@@ -227,23 +227,26 @@ class Call implements NodeCall {
   }
 }
 
-/** The geometry a modifier's group makes of an object's geometry: its first geometry output, given the first geometry input */
-/** kept: the names of the attributes its other outputs are kept as, by the outputs' identifiers */
-export function evaluateTree(tree: NodeGroup, geometry: Geo, values: Map<string, Value>, env: Env, kept = new Map<string, string>()): Geo {
+/**
+ * The geometry a modifier's group makes of an object's geometry: its first geometry output, given the first geometry
+ * input. names: the attributes to store other outputs as, by their identifiers
+ */
+export function evaluateTree(tree: NodeGroup, geometry: Geo, values: Map<string, Value>, env: Env, names: ReadonlyMap<string, { name: string }> = new Map()): Geo {
   const first = tree.inputs.find((s) => s.t === 'GEOMETRY');
   const out = tree.outputs.find((s) => s.t === 'GEOMETRY');
   if (!out) return geometry;
   const root: Root = { env, anonymous: 0 };
   const run = new Run(tree, (id) => (id === first?.id ? geometry : values.get(id)), root);
   const made = run.result(out.id);
-  let geo = made instanceof Geo ? made : new Geo();
-  for (const s of tree.outputs) {
-    const [name, kind, value] = [kept.get(s.id), kindOf(s.t), s === out ? undefined : run.result(s.id)];
-    const domain = DOMAINS.find((d) => d === s.props.get('attribute_domain')) ?? 'POINT';
-    if (name && kind && value instanceof Field) geo = changed(geo, (comp) => (domainsOf(comp).includes(domain) ? store(comp, name, kind, domain, value) : undefined));
-  }
-  return geo;
+  if (!(made instanceof Geo)) return new Geo();
+  const stored = tree.outputs.flatMap((s) => {
+    const [name, kind] = [names.get(s.id)?.name, kindOf(s.t)];
+    const v = name && kind ? run.result(s.id) : undefined;
+    return name && kind && v instanceof Field ? [{ name, kind, domain: s.props.get('attribute_domain') ?? 'POINT', v }] : [];
+  });
+  if (!stored.length) return made;
+  return changed(made, (comp) => {
+    for (const { name, kind, domain, v } of stored) for (const d of domainsOf(comp)) if (d === domain) store(comp, name, kind, d, v);
+  });
 }
 
-/** A geometry with everything made real: what an export without instances takes */
-export const realizedIn = (g: Geo, env: Env): Geo => realized(g, (ref) => shownBy(env, ref));

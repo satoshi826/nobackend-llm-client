@@ -4,10 +4,11 @@ import type { Fields, Rec } from './rec';
 import { getProps, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';
 
-/** What a slot is for, as two letters: an object or the shape keys of a mesh */
-const FOR = { object: 'OB', shapes: 'KE' };
+/** What a slot is for, as two letters: an object, the shape keys of a mesh or a curve */
+const FOR = { object: 'OB', shapes: 'KE', curve: 'CU' };
+const codeOf = ({ shapes, curve }: ActionSlot): string => (shapes ? FOR.shapes : curve ? FOR.curve : FOR.object);
 const kindNumber = (code: string): number => code.charCodeAt(0) | (code.charCodeAt(1) << 8);
-const slotName = ({ shapes, name }: ActionSlot): string => (shapes ? FOR.shapes : FOR.object) + name;
+const slotName = (s: ActionSlot): string => codeOf(s) + s.name;
 /** The way the curves run on is worked out by Blender's rule for all of them */
 const CURVE_FLAGS = 3;
 const STRIP_OF_ACTION = 2;
@@ -23,10 +24,10 @@ export function writeAction(w: BlendWriter, a: Action, id: Fields): Rec {
   const strips = a.strip ? [w.data('ActionStrip', { frame_start: -Infinity, frame_end: Infinity })] : [];
   const layers = a.layer === null ? [] : [w.data('ActionLayer', { name: a.layer, strip_array: w.pointers(strips), strip_array_num: strips.length })];
   const data = a.strip ? [w.data('ActionStripKeyframeData', { channelbag_array: w.pointers(bags), channelbag_array_num: bags.length })] : [];
-  const slots = a.slots.map((s) => w.data('ActionSlot', { name: slotName(s), handle: s.handle, idtype: kindNumber(s.shapes ? FOR.shapes : FOR.object) }));
+  const slots = a.slots.map((s) => w.data('ActionSlot', { name: slotName(s), handle: s.handle, idtype: kindNumber(codeOf(s)) }));
   return w.one('bAction', {
     id, layer_array: w.pointers(layers), layer_array_num: layers.length, slot_array: w.pointers(slots), slot_array_num: slots.length, last_slot_handle: Math.max(0, ...a.slots.map((s) => s.handle)),
-    strip_keyframe_data_array: w.pointers(data), strip_keyframe_data_array_num: data.length, idroot: a.slots[0] ? kindNumber(a.slots[0].shapes ? FOR.shapes : FOR.object) : 0
+    strip_keyframe_data_array: w.pointers(data), strip_keyframe_data_array_num: data.length, idroot: a.slots[0] ? kindNumber(codeOf(a.slots[0])) : 0
   });
 }
 const loops = (c: Cycles | undefined): boolean => !!c && !c.timesBefore && !c.timesAfter && [c.before, c.after].every((x) => x.startsWith('REPEAT'));
@@ -51,7 +52,7 @@ function cyclesOf(w: BlendWriter, c: Cycles, curve: bigint): Fields {
   return w.listed('FModifier', [{ name: 'Cycles', curve, data: w.data([r]) }]);
 }
 
-/** What something runs: an action by one of its slots, over its NLA tracks. of: an object, or the shape keys of a mesh */
+/** What something runs: an action by one of its slots, over its NLA tracks. of: an object, the shape keys of a mesh, or a curve */
 export function writeAnimation(w: BlendWriter, a: Animation | null, of: keyof typeof FOR): bigint {
   if (!a) return 0n;
   const named = (action: Action | null, slot: number) => action?.slots.find((s) => s.handle === slot);
@@ -83,7 +84,7 @@ export function readAction(r: Rec, a: Action): void {
   a.slots = r.each('slot_array').map((s) => {
     const name = s.text('name');
     const bag = bags.find((b) => b.num('slot_handle') === s.num('handle'));
-    return { handle: s.num('handle'), name: name.slice(2), ...(name.startsWith(FOR.shapes) && { shapes: true }), curves: bag?.each('fcurve_array').map(readCurve) ?? null };
+    return { handle: s.num('handle'), name: name.slice(2), ...(name.startsWith(FOR.shapes) && { shapes: true }), ...(name.startsWith(FOR.curve) && { curve: true }), curves: bag?.each('fcurve_array').map(readCurve) ?? null };
   });
 }
 function readCurve(r: Rec): FCurve {

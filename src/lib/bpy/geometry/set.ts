@@ -27,6 +27,8 @@ const copyAttrs = (attrs: Attrs): Attrs => new Map([...attrs].map(([k, v]) => [k
 export class GeoMesh {
   me: MeshData;
   attrs: Attrs;
+  /** The object whose mesh it is as it stands; none for what a node has changed */
+  of?: Obj;
   constructor(me = new MeshData(), attrs: Attrs = new Map()) {
     this.me = me;
     this.attrs = attrs;

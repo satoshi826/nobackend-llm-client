@@ -1,6 +1,5 @@
 // Pictures, whose files a .blend file holds
-import { COLORSPACES, png, readImage, toLinear, type Image } from './core';
-import { readExr, writeExr } from './exr';
+import { COLORSPACES, png, readImage, toLinear, writeExr, type Image } from './core';
 import type { Fields, Rec } from './rec';
 import { getProps, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';
@@ -44,16 +43,11 @@ function made(i: Image): Uint8Array {
 export function setPicture(i: Image, bytes: Uint8Array | undefined, held: boolean): boolean {
   let got: ReturnType<typeof readImage>;
   try {
-    const floats = held && bytes ? readExr(bytes) : undefined;
-    if (floats) {
-      Object.assign(i, { ...floats, float: true, packed: floats.pixels.slice() });
-      return true;
-    }
     got = bytes && readImage(bytes.slice());
   } catch {
     // A picture that is broken is one that is not there: the rest of the file does without it
   }
-  if (got) Object.assign(i, { file: got.file, width: got.width, height: got.height, alpha: got.alpha, held });
+  if (got) Object.assign(i, { file: got.file, width: got.width, height: got.height, alpha: got.alpha, float: got.float === true, held });
   return got !== undefined;
 }
 /** Gives false where the file does not hold the picture, or one bpy cannot read */

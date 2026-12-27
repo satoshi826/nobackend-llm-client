@@ -12,7 +12,7 @@ type FileType = keyof typeof TYPES;
 const DOMAIN_NUMBERS: Record<Domain, number> = { POINT: 0, EDGE: 1, FACE: 2, CORNER: 3 };
 const WIDTH: Record<FileType, number> = { ...SIZES, INT16_2D: 2, BYTE_COLOR: 4, FLOAT_COLOR: 4 };
 /** Of the layers beside the attributes: weights, and the radii of the Skin modifier */
-const LAYERS = { weights: 2, skin: 36 };
+const LAYERS = { weights: 2, skin: 36, sculpted: 19 };
 const MULTI = { single: 1 };
 
 const rowOf = (type: FileType, v: ArrayLike<number>): ArrayBufferView => {
@@ -47,6 +47,7 @@ export function writeMesh(w: BlendWriter, m: Mesh, id: Fields): Rec {
   put('.corner_edge', 'INT', 'CORNER', cornerEdges(me));
   if (marked('sharp_face', me.sharpFace)) put('sharp_face', 'BOOLEAN', 'FACE', me.sharpFace);
   if (marked('sharp_edge', me.sharpEdge)) put('sharp_edge', 'BOOLEAN', 'EDGE', me.sharpEdge);
+  if (marked('crease_edge', me.crease)) put('crease_edge', 'FLOAT', 'EDGE', me.crease);
   if (marked('material_index', me.materialIndex)) put('material_index', 'INT', 'FACE', me.materialIndex);
   for (const [part, domain, n] of [['vert', 'POINT', me.vertCount], ['edge', 'EDGE', me.edges.length / 2], ['poly', 'FACE', me.faceCount]] as const) {
     const on = me.select?.[part === 'poly' ? 'face' : part];
@@ -123,7 +124,7 @@ const typeOf = (n: number): FileType | undefined => {
   return undefined;
 };
 
-/** Fills a mesh from its record; gives the names of the attributes left out */
+/** Fills a mesh from its record; gives what is left out */
 export function readMesh(r: Rec, m: Mesh): string[] {
   const me = new MeshData();
   const left: string[] = [];
@@ -137,7 +138,7 @@ export function readMesh(r: Rec, m: Mesh): string[] {
     const type = typeOf(a.num('data_type'));
     const domain = Object.entries(DOMAIN_NUMBERS).find(([, n]) => n === a.num('domain'))?.[0];
     if (!type || !isDomain(domain)) {
-      left.push(name);
+      left.push(`the attribute ${name}`);
       continue;
     }
     const one = numbers(a.to('data')?.raw('data') ?? new Uint8Array(), type);
@@ -152,6 +153,7 @@ export function readMesh(r: Rec, m: Mesh): string[] {
     else if (name === '.corner_vert') me.loopVert = v;
     else if (name === 'sharp_face') me.sharpFace = v;
     else if (name === 'sharp_edge') me.sharpEdge = v;
+    else if (name === 'crease_edge' && type === 'FLOAT' && domain === 'EDGE') me.crease = v;
     else if (name === 'material_index') me.materialIndex = v;
     else if (name === '.select_vert') select.vert = Array.from(v, Boolean);
     else if (name === '.select_edge') select.edge = Array.from(v, Boolean);
@@ -165,7 +167,7 @@ export function readMesh(r: Rec, m: Mesh): string[] {
       const c = Array.from(v);
       me.colors.push({ name, type, domain, v: type === 'BYTE_COLOR' ? quads(c.map((x) => x / 255), (q) => keptColor(type, q, true)) : c });
     } else if (isType(type)) me.attributes.push({ name, type, domain, v: Array.from(v) });
-    else left.push(name);
+    else left.push(`the attribute ${name}`);
   }
   const starts = numbers(r.raw('poly_offset_indices'), 'INT');
   me.loopStart = Array.from({ length: count.FACE }, (_, i) => at(starts, i));
@@ -174,6 +176,7 @@ export function readMesh(r: Rec, m: Mesh): string[] {
   me.columns.sharpFace.fit(count.FACE);
   me.columns.materialIndex.fit(count.FACE);
   me.columns.sharpEdge.fit(count.EDGE);
+  me.columns.crease.fit(count.EDGE);
   if (![select.vert, select.edge, select.face].every((x) => x.every(Boolean))) me.select = select;
   if (encoded) me.customNormals = fromShares(me, encoded).flat();
   if (me.customNormals.length) me.customCo = [...me.co];
@@ -181,10 +184,14 @@ export function readMesh(r: Rec, m: Mesh): string[] {
     if (all.length !== count.POINT) throw new BrokenFile(`its mesh ${m.name} has weights that are not one for each point`);
     return all;
   };
-  for (const layer of r.inner('vdata').many('layers')) {
-    if (layer.num('type') === LAYERS.weights) readWeights(onePer(layer.many('data')), me, r);
-    else if (layer.num('type') === LAYERS.skin) me.skin = onePer(layer.many('data')).map((v) => ({ radius: [v.num('radius'), v.num('radius', 1)], root: v.num('flag') !== 0 }));
+  const layers = r.inner('vdata').many('layers');
+  // Without weights the groups are there still
+  readWeights(layers.filter((l) => l.num('type') === LAYERS.weights).flatMap((l) => onePer(l.many('data'))), count.POINT, me, r);
+  for (const layer of layers) {
+    if (layer.num('type') === LAYERS.skin) me.skin = onePer(layer.many('data')).map((v) => ({ radius: [v.num('radius'), v.num('radius', 1)], root: v.num('flag') !== 0 }));
   }
+  const carved = r.inner('ldata').many('layers').some((l) => l.num('type') === LAYERS.sculpted && l.many('data').some((c) => Array.from(numbers(c.raw('disps'), 'FLOAT')).some((x) => Math.abs(x) > 1e-6)));
+  if (carved) left.push('the sculpted detail (Multiresolution)');
   const place = (field: string, list: { name: string }[]) => Math.max(0, list.findIndex((x) => x.name === r.line(field)));
   me.activeUv = place('active_uv_map_attribute', me.uvLayers);
   me.renderUv = place('default_uv_map_attribute', me.uvLayers);
@@ -208,10 +215,10 @@ function sound(me: MeshData, count: Record<Domain, number>): boolean {
 const allOf = <T>(length: number, v: T): T[] => Array.from({ length }, () => v);
 const quads = (v: number[], f: (q: number[]) => number[]): number[] => Array.from({ length: v.length / 4 }, (_, i) => f(v.slice(i * 4, i * 4 + 4))).flat();
 
-function readWeights(verts: Rec[], me: MeshData, r: Rec): void {
+function readWeights(verts: Rec[], n: number, me: MeshData, r: Rec): void {
   const names = r.list('vertex_group_names').map((g) => g.text('name'));
-  r.spend((names.length * verts.length) / NUMBERS_A_READ);
-  const groups: VertexGroup[] = names.map((name, i) => ({ id: i + 1, name, w: allOf(verts.length, -1) }));
+  r.spend((names.length * n) / NUMBERS_A_READ);
+  const groups: VertexGroup[] = names.map((name, i) => ({ id: i + 1, name, w: allOf(n, -1) }));
   verts.forEach((v, i) => {
     for (const d of v.many('dw')) {
       const g = groups[d.num('def_nr')];

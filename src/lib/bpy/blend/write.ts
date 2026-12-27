@@ -1,12 +1,14 @@
 // bpy.data as a .blend file, as Blender 5.3 writes one: the IDs, and the scene with its collections and view layer. It
 // holds no windows: Blender keeps those it has open
-import { Camera, Curve, Light, Material, SELECT_MODES, ShaderNode, TextCurve, type Blend, type Collection, type ID, type IdKind, type Mesh, type Scene, type SelectMode, type Texture, type World } from './core';
+import { Camera, Curve, Light, Material, SELECT_MODES, ShaderNode, TextCurve, type Blend, type Collection, type ID, type IdKind, type Mesh, type MetaBall, type Scene, type SelectMode, type Texture, type World } from './core';
 import { writeAction, writeAnimation } from './action';
 import type { Block, BlendFile } from './file';
 import { writeArmature } from './armature';
 import { writeCurve, writeFont } from './curve';
 import { writeImage } from './image';
 import { writeKeys, writeMesh } from './mesh';
+import { writeLattice } from './lattice';
+import { writeMetaBall } from './metaball';
 import { EMBEDDED, writeGroup, writeTree } from './nodes';
 import { writeObject } from './object';
 import { writeProps } from './props';
@@ -17,7 +19,7 @@ import { blenderDna, newOne, rnaPlaces, setProps, smooth, VERSION } from './tabl
 import { BlendWriter, listOf, type Known } from './writer';
 
 /** The two letters each kind of ID goes by in a file */
-export const CODES: Record<IdKind, string> = { objects: 'OB', actions: 'AC', images: 'IM', meshes: 'ME', curves: 'CU', metaballs: 'MB', armatures: 'AR', materials: 'MA', cameras: 'CA', lights: 'LA', worlds: 'WO', textures: 'TE', node_groups: 'NT', collections: 'GR', scenes: 'SC' };
+export const CODES: Record<IdKind, string> = { objects: 'OB', actions: 'AC', images: 'IM', meshes: 'ME', curves: 'CU', metaballs: 'MB', lattices: 'LT', armatures: 'AR', materials: 'MA', cameras: 'CA', lights: 'LA', worlds: 'WO', textures: 'TE', node_groups: 'NT', collections: 'GR', scenes: 'SC' };
 const FAKE_USER = 512;
 const FILE_CODE = 'GLOB';
 export const BASE = { selected: 1, shown: 214, hidden: 448 };
@@ -66,8 +68,8 @@ export function writeBlendFile(b: Blend, known?: Known): Written {
   for (const m of b.meshes.filter((x) => x.data.shapes.length)) w.id('KE', writeKeys(w, m, { name: `KE${m.keyName}` }, writeAnimation(w, m.animation, 'shapes')), w.keysOf(m));
   put(b.curves, (c, id) => writeCurve(w, c, id).set(slots(w, c)));
   if (b.curves.some((c) => c instanceof TextCurve)) w.id('VF', writeFont(w), w.font);
-  for (const m of b.metaballs) left.add(`the metaball ${m.name}`);
-  for (const m of b.meshes) if (m.data.crease.some(Boolean)) left.add(`the creases of the edges of ${m.name}`);
+  put(b.metaballs, (m, id) => writeMetaBall(w, m, id).set(slots(w, m)));
+  put(b.lattices, (l, id) => writeLattice(w, l, id));
   put(b.armatures, (a, id) => writeArmature(w, a, id));
   put(b.materials, (m, id) => {
     const [r, g, bl, a] = m.diffuseColor;
@@ -96,7 +98,7 @@ export function writeBlendFile(b: Blend, known?: Known): Written {
   return { file, known: { ...w.now(), taken: takenIn(file.blocks) }, left: [...left] };
 }
 export const takenIn = (blocks: Block[]): Set<bigint> => new Set(blocks.map((b) => b.address));
-const slots = (w: BlendWriter, { materials }: Mesh | Curve): Fields => ({ mat: w.pointers(materials.map(w.of)), totcol: materials.length });
+const slots = (w: BlendWriter, { materials }: Mesh | Curve | MetaBall): Fields => ({ mat: w.pointers(materials.map(w.of)), totcol: materials.length });
 
 function writeWorld(w: BlendWriter, o: World, id: Fields, left: Set<string>): Rec {
   const [horr, horg, horb] = o.color;
@@ -117,7 +119,7 @@ function writeLight(w: BlendWriter, l: Light, id: Fields, left: Set<string>): Re
 
 const writeCollection = (w: BlendWriter, c: Collection, fields: Fields): Rec => {
   const rec = w.one('Collection', { ...fields, gobject: w.listed('CollectionObject', c.objects.map((o) => ({ ob: w.of(o) }))), children: w.listed('CollectionChild', c.children.map((x) => ({ collection: w.of(x) }))) });
-  setProps([rec], rnaPlaces('Collection'), [['hide_viewport', c.hideViewport], ['hide_render', c.hideRender]]);
+  setProps([rec], rnaPlaces('Collection'), [['hide_viewport', c.hideViewport], ['hide_render', c.hideRender], ['instance_offset', c.instanceOffset]]);
   return rec;
 };
 
@@ -131,7 +133,13 @@ const several = (hung: unknown): Fields[] => (isFields(hung) && Array.isArray(hu
 function writeScene(w: BlendWriter, b: Blend, s: Scene, id: Fields, layer: bigint): Rec {
   const master = w.of(s.collection);
   w.data([writeCollection(w, s.collection, { id: { name: 'GRScene Collection', flag: EMBEDDED }, owner_id: w.of(s) })], [], master);
-  const tree = (c: Collection): Fields => w.listed('LayerCollection', c.children.map((x) => ({ collection: w.of(x), layer_collections: tree(x) })), c.children.map((x) => layerOf(x)));
+  const current = s === b.scene;
+  const view = current ? b.viewLayer : undefined;
+  const tree = (c: Collection): Fields => w.list(c.children.map((x) => {
+    const rec = w.one('LayerCollection', { collection: w.of(x), layer_collections: tree(x) });
+    setProps([rec], rnaPlaces('LayerCollection'), [['exclude', view?.excluded.has(x)], ['hide_viewport', view?.hidden.has(x)]]);
+    return rec;
+  }), c.children.map((x) => layerOf(x)));
   // A collection may be in several others: the active one is shown where it is met last
   const shown = new Map<Collection, bigint>();
   const layerOf = (c: Collection) => {
@@ -139,11 +147,9 @@ function writeScene(w: BlendWriter, b: Blend, s: Scene, id: Fields, layer: bigin
     shown.set(c, a);
     return a;
   };
-  const objects = s.collection.allObjects();
+  const objects = s === b.scene ? b.layerObjects() : s.collection.allObjects();
   const bases = objects.map(() => w.address());
-  const current = s === b.scene;
   const root = w.data('LayerCollection', { collection: master, layer_collections: tree(s.collection) }, layerOf(s.collection));
-  const view = current ? b.viewLayer : undefined;
   w.data('ViewLayer', {
     name: b.viewLayer.name,
     object_bases: w.listed('Base', objects.map((object) => ({ object: w.of(object), flag: (object.hidden ? BASE.hidden : BASE.shown) | (view?.selected.has(object) ? BASE.selected : 0) })), bases),

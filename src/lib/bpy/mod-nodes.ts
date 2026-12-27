@@ -1,37 +1,38 @@
 // The Geometry Nodes modifier: its group worked out on the object's mesh. The mesh it leaves goes on down the stack;
 // the instances, points and curves it leaves stay beside the mesh, as in Blender, and the glTF file shows the instances
-import { evaluateTree, kindOf, realizedIn, socketValue } from './geometry/evaluate';
+import { evaluateTree, kindOf, socketValue } from './geometry/evaluate';
 import { attributeField } from './geometry/field';
 import type { Value } from './geometry/node';
-import { Geo, meshIn, meshOut } from './geometry/set';
-import { instancesOf } from './geometry/shown';
+import { Geo, meshIn, meshOut, type InstanceRef, type Instances } from './geometry/set';
+import { shownBy } from './geometry/shown';
 import type { Env } from './geometry/tree';
-import { identity } from './math';
+import { identity, mul, type Mat4 } from './math';
 import { MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
-import { ID, NodeGroup, type SocketValue } from './scene';
+import { ID, NodeGroup, type Obj, type SocketValue } from './scene';
+import { isRecord } from './values';
 
-const isSocketValue = (v: unknown): v is SocketValue => v === null || v instanceof ID || ['number', 'boolean', 'string'].includes(typeof v) || (Array.isArray(v) && v.every((x) => typeof x === 'number'));
+export const isSocketValue = (v: unknown): v is SocketValue => v === null || v instanceof ID || ['number', 'boolean', 'string'].includes(typeof v) || (Array.isArray(v) && v.every((x) => typeof x === 'number'));
 /** What a modifier gives its group's inputs, by their identifiers */
-export const inputsOf = (settings: Map<string, unknown>): Map<string, SocketValue> => {
+export const inputsOf = (settings: { get: (k: string) => unknown }): Map<string, SocketValue> => {
   const made = new Map<string, SocketValue>();
-  const have: unknown = settings.get('inputs');
+  const have = settings.get('inputs');
   if (have instanceof Map) for (const [k, v] of have) if (typeof k === 'string' && isSocketValue(v)) made.set(k, v);
   return made;
 };
 
-/** The attribute a socket of a modifier's group goes by: an input reads it when it is on, an output is kept as it */
-export interface ByAttribute {
+/** The attribute a socket of a modifier's group is told: on for an input that takes its value from it */
+export interface SocketAttribute {
   name: string;
   on: boolean;
 }
-export const attributesOf = (settings: Map<string, unknown>): Map<string, ByAttribute> => {
-  const made = new Map<string, ByAttribute>();
-  const have: unknown = settings.get('attributes');
-  if (have instanceof Map) for (const [k, v] of have) if (typeof k === 'string' && isByAttribute(v)) made.set(k, v);
+/** Those of a modifier, by the identifiers of its group's sockets: where inputs read, and outputs are stored */
+export const attributesOf = (settings: { get: (k: string) => unknown }): Map<string, SocketAttribute> => {
+  const made = new Map<string, SocketAttribute>();
+  const have = settings.get('attributes');
+  if (have instanceof Map) for (const [k, v] of have) if (typeof k === 'string' && isRecord(v) && typeof v.name === 'string') made.set(k, { name: v.name, on: v.on === true });
   return made;
 };
-const isByAttribute = (v: unknown): v is ByAttribute => typeof v === 'object' && v !== null && 'name' in v && typeof v.name === 'string' && 'on' in v && typeof v.on === 'boolean';
 
 export function nodesModifier(me: MeshData, s: Settings, ctx: EvalContext): MeshData {
   const group = s.get('node_group');
@@ -40,40 +41,52 @@ export function nodesModifier(me: MeshData, s: Settings, ctx: EvalContext): Mesh
     if (typeof s.get('angle') === 'number') me.smoothByAngle(s.num('angle'));
     return me;
   }
-  const given = s.get('inputs');
-  const named = attributesOf(new Map([['attributes', s.get('attributes')]]));
+  const [given, attributes] = [inputsOf(s), attributesOf(s)];
   const values = new Map<string, Value>();
   for (const socket of group.inputs) {
-    const v: unknown = given instanceof Map ? given.get(socket.id) : undefined;
-    const [by, kind] = [named.get(socket.id), kindOf(socket.t)];
-    if (by?.on && by.name && kind) values.set(socket.id, attributeField(by.name, kind));
+    const [v, from, kind] = [given.get(socket.id), attributes.get(socket.id), kindOf(socket.t)];
+    if (from?.on && kind) values.set(socket.id, attributeField(from.name, kind));
     else if (v !== undefined) values.set(socket.id, socketValue(socket.t, v));
   }
-  const kept = new Map(group.outputs.flatMap((o): [string, string][] => (named.get(o.id)?.name ? [[o.id, named.get(o.id)?.name ?? '']] : [])));
-  const out = evaluateTree(group, (ctx.beside ?? new Geo()).with(me.vertCount || !ctx.beside ? { mesh: meshIn(me, ctx.slotsOf(me)) } : {}), values, ctx.env, kept);
+  // What a curve or text object gives is beside, with no mesh
+  const out = evaluateTree(group, (ctx.beside ?? new Geo()).with(me.vertCount || !ctx.beside ? { mesh: meshIn(me, ctx.slotsOf(me)) } : {}), values, ctx.env, attributes);
   ctx.beside = out.points || out.curves || out.instances ? out.with({ mesh: undefined }) : undefined;
   return out.mesh ? meshOut(out.mesh) : new MeshData();
 }
 
-/** The instances an evaluated mesh has beside it: a mesh for each thing shown, and which one each instance shows where */
+/** The instances an evaluated mesh has beside it, with those inside what they show: each shows one of the meshes */
 export interface Instanced {
-  /** Each with its own material slots */
-  meshes: MeshData[];
-  index: ArrayLike<number>;
-  /** 16 numbers for each, row by row */
-  transforms: ArrayLike<number>;
+  /** Each with its own material slots. object: the one whose mesh it is, as its modifiers leave it */
+  meshes: { mesh: MeshData; object?: Obj }[];
+  all: { mesh: number; matrix: Mat4 }[];
 }
 const BESIDE = new WeakMap<MeshData, { geo: Geo; env: Env }>();
 export const keepBeside = (me: MeshData, geo: Geo, env: Env): void => void BESIDE.set(me, { geo, env });
 export const besideOf = (me: MeshData): Geo | undefined => BESIDE.get(me)?.geo;
 export function instancedBeside(me: MeshData): Instanced | undefined {
   const kept = BESIDE.get(me);
-  const instances = kept?.geo.instances;
-  if (!kept || !instances?.n) return undefined;
-  // What a reference shows is made real: instances inside it become its mesh, and its points and curves are not drawn
-  const meshes = instances.refs.map((ref) => {
-    const { mesh } = realizedIn(new Geo({ instances: instancesOf([ref], Int32Array.of(0), Float32Array.from(identity())) }), kept.env);
-    return mesh ? meshOut(mesh) : new MeshData();
-  });
-  return { meshes, index: instances.index, transforms: instances.transforms };
+  if (!kept?.geo.instances?.n) return undefined;
+  const out: Instanced = { meshes: [], all: [] };
+  const seen = new Map<InstanceRef, { geo: Geo; mesh?: number }>();
+  const shownOf = (ref: InstanceRef): { geo: Geo; mesh?: number } => {
+    const have = seen.get(ref);
+    if (have) return have;
+    const geo = shownBy(kept.env, ref);
+    const made = { geo, ...(geo.mesh && { mesh: out.meshes.push({ mesh: meshOut(geo.mesh), ...(geo.mesh.of && { object: geo.mesh.of }) }) - 1 }) };
+    seen.set(ref, made);
+    return made;
+  };
+  // Points and curves among them are not drawn
+  const walk = ({ refs, index, transforms, n }: Instances, from: Mat4): void => {
+    for (let i = 0; i < n; i++) {
+      const ref = refs[index[i] ?? -1];
+      if (!ref) continue;
+      const matrix = mul(from, Array.from({ length: 16 }, (_, k) => transforms[i * 16 + k] ?? 0));
+      const { geo, mesh } = shownOf(ref);
+      if (mesh !== undefined) out.all.push({ mesh, matrix });
+      if (geo.instances) walk(geo.instances, matrix);
+    }
+  };
+  walk(kept.geo.instances, identity());
+  return out;
 }

@@ -512,10 +512,6 @@ bpy.context.collection.objects.link(o)
 o.modifiers.new("Skin", "SKIN")
 for v in me.skin_vertices[0].data:
     v.radius = (0.1, 0.1)
-bpy.ops.wm.save_as_mainfile(filepath="/tmp/skin.blend")
-bpy.ops.wm.open_mainfile(filepath="/tmp/skin.blend")
-o = bpy.data.objects["Figure"]
-me = o.data
 def shape():
     bm = bmesh.new()
     bm.from_mesh(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data)
@@ -527,10 +523,15 @@ def error(f):
         return f()
     except NotImplementedError as e:
         return str(e)
-radii = [round(x, 3) for v in me.skin_vertices[0].data for x in v.radius]
-whole = shape()
 me.skin_vertices[0].data[0].use_root = False
 no_root = error(shape)
+me.skin_vertices[0].data[0].use_root = True
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/skin.blend")
+bpy.ops.wm.open_mainfile(filepath="/tmp/skin.blend")
+o = bpy.data.objects["Figure"]
+me = o.data
+radii = [round(x, 3) for v in me.skin_vertices[0].data for x in v.radius]
+whole = shape()
 o.modifiers.clear()
 result = [set(radii) == {0.1}, whole, no_root, len(me.skin_vertices), error(bpy.ops.object.skin_root_mark)]`);
     expect(r).toEqual([true, [true, true, true], expect.stringMatching(/without a root.*use_root = True/), 0, expect.stringMatching(/skin_vertices/)]);
@@ -719,8 +720,9 @@ def shape(ratio):
     bm.from_mesh(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data)
     return [sum(len(f.verts) - 2 for f in bm.faces), all(e.is_manifold for e in bm.edges), round(bm.calc_volume(), 1)]
 result = [shape(1), shape(0.5), shape(0.1)]
+m.decimate_type = "UNSUBDIV"
 try:
-    m.decimate_type = "DISSOLVE"
+    shape(0.1)
 except NotImplementedError as e:
     result.append(str(e))`);
     expect(r).toEqual([[960, true, 4.1], [480, true, 4.1], [96, true, 3.9], expect.stringMatching(/decimate_type.*COLLAPSE with ratio/)]);
@@ -1067,13 +1069,13 @@ mirror = cube.modifiers.new("M", "MIRROR")
 mirror.use_axis[1] = True
 bevel = cube.modifiers.new("Bv", "BEVEL")
 try:
-    bevel.profile = 0.3
+    bevel.vmesh_method = "CUTOFF"
 except NotImplementedError as e:
     err = str(e)
 bpy.context.view_layer.objects.active = cube
 bpy.ops.object.modifier_apply(modifier="B")
 result = [before, len(cube.data.vertices), [x.name for x in cube.modifiers], m.solver, list(mirror.use_axis), err[:39]]`);
-    expect(r).toEqual([14, 14, ['M', 'Bv'], 'EXACT', [true, true, false], 'BevelModifier.profile other than 0.5 is']);
+    expect(r).toEqual([14, 14, ['M', 'Bv'], 'EXACT', [true, true, false], 'BevelModifier.vmesh_method other than "']);
   });
 
   test('a Boolean leaves a face with a hole in two parts around it', () => {
@@ -1364,7 +1366,7 @@ cube = bpy.data.objects["Cube"]
 result = [
     error(lambda: cube.particle_systems),
     error(lambda: cube.constraint),
-    error(lambda: bpy.data.lattices),
+    error(lambda: bpy.data.speakers),
     error(lambda: bpy.ops.object.origin_clear()),
     error(lambda: bpy.ops.object.origin_wipe()),
     error(lambda: bmesh.ops.wireframe(bmesh.new())),
@@ -1499,7 +1501,7 @@ result = [failure(f) for f in (load, lambda: load(3), lambda: load("/tmp/none.pn
       'TypeError: BlendDataImages.load(): required parameter "filepath" not specified',
       'TypeError: BlendDataImages.load(): error with argument 1, "filepath" -  Function.filepath expected a string type, not int',
       "RuntimeError: Error: Cannot read '/tmp/none.png': No such file or directory",
-      expect.stringMatching(/^NotImplementedError: Reading \/tmp\/d\.txt, which is no PNG, JPEG or WebP,.*Pillow/s),
+      expect.stringMatching(/^NotImplementedError: Reading \/tmp\/d\.txt, which is no picture this bpy reads,.*Pillow/s),
       expect.stringMatching(/^NotImplementedError: Reading the pixels of a JPEG image.*Pillow/s)
     ]);
   });
@@ -2432,7 +2434,7 @@ ball = add('Ball', bpy.data.meshes.new('Ball'))
 ball.vertex_groups.new(name='Top')
 hold.target = ball
 result = [
-    error(lambda: box.constraints.new('FLOOR')),
+    error(lambda: box.constraints.new('ARMATURE')),
     error(lambda: box.constraints.new('IK')),
     error(lambda: setattr(hold, 'subtarget', 'Top')),
     error(lambda: setattr(ik, 'ik_type', 'DISTANCE')),
@@ -2441,7 +2443,7 @@ result = [
 shin.constraints.remove(ik)
 result += [error(lambda: ik.influence), len(shin.constraints)]`);
     expect(r).toEqual([
-      expect.stringMatching(/^NotImplementedError: Constraint 'FLOOR' is not supported .*COPY_LOCATION/),
+      expect.stringMatching(/^NotImplementedError: Constraint 'ARMATURE' is not supported .*COPY_LOCATION/),
       expect.stringMatching(/^NotImplementedError: An 'IK' constraint on an object .*pose\.bones/),
       expect.stringMatching(/^NotImplementedError: .*vertex group.*Add an empty/),
       expect.stringMatching(/^NotImplementedError: .*ik_type/),
@@ -2584,5 +2586,38 @@ def export(name):
         return str(e) + str(os.path.exists('/tmp/' + name))
 result = '; '.join(map(str, [export('a.glb'), export('a.glb'), export('b.glb')]))`);
     expect(refused).toMatch(/^True; True; Error: Cannot write "\/tmp\/b\.glb": b\.glb 0 MB, with 0 MB written before; the files one command line writes may hold 0 MB together\. Nothing was written\. Make the scene lighter: .*False$/);
+  });
+
+
+  test('what objects show beside themselves is in the main file, and no object of its own when it opens again', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+kit = bpy.data.collections.new("Kit")
+scene.collection.children.link(kit)
+cube = bpy.data.objects.new("Brick", bpy.data.meshes.new("Brick"))
+cube.data.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+kit.objects.link(cube)
+kit.instance_offset = (0, 0, 1)
+for i in range(3):
+    obj = bpy.data.objects.new(f"Shows{i}", None)
+    obj.instance_type = "COLLECTION"
+    obj.instance_collection = kit
+    obj.location.x = i * 2
+    scene.collection.objects.link(obj)
+bpy.context.view_layer.layer_collection.children["Kit"].exclude = True
+try:
+    cube.instance_collection = kit
+except RuntimeError as e:
+    refused = "is in it" in str(e)
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/kit.glb")
+bpy.ops.wm.open_mainfile(filepath="/tmp/kit.glb")
+kept = [sorted(o.name for o in bpy.data.objects), [tuple(o.location) for o in bpy.data.objects if o.instance_collection], bpy.data.collections["Kit"].instance_offset[:],
+    bpy.context.view_layer.layer_collection.children["Kit"].exclude, bpy.data.objects["Brick"].visible_get(), bpy.data.collections["Kit"].users]
+bpy.ops.export_scene.gltf(filepath="/tmp/shows.glb")
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.gltf(filepath="/tmp/shows.glb")
+result = [refused, *kept, len([o for o in bpy.data.objects if o.type == "MESH"]), len(bpy.data.meshes)]`);
+    expect(r).toEqual([true, ['Brick', 'Shows0', 'Shows1', 'Shows2'], [[0, 0, 0], [2, 0, 0], [4, 0, 0]], [0, 0, 1], true, false, 4, 4, 1]);
   });
 });

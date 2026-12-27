@@ -78,7 +78,9 @@ export function objectGeo(o: Obj, mesh: (o: Obj, me: Mesh) => MeshData, slots: (
   const d = o.data;
   if (d instanceof Mesh) {
     const me = mesh(o, d);
-    return new Geo({ mesh: meshIn(me, slots(o, me)) });
+    const made = meshIn(me, slots(o, me));
+    made.of = o;
+    return new Geo({ mesh: made });
   }
   if (d instanceof Curve && !(d instanceof TextCurve) && at(d.splines.map((s) => s.points.length + s.bezierPoints.length), 0) > 0) return new Geo({ curves: curvesIn(d) });
   return new Geo();

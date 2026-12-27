@@ -1,15 +1,33 @@
-// A picture's file: what its first bytes say of it, the pixels of a PNG, and a file made of pixels
+// A picture's file: what its first bytes say of it, its pixels (pictures/ reads each kind), and a file made of pixels
 import { at } from './math';
-import { crc32, inflate, png } from './png';
+import { readBmp } from './pictures/bmp';
+import { readExr } from './pictures/exr';
+import { readHdr } from './pictures/hdr';
+import { decodeJpeg } from './pictures/jpeg';
+import { broken, viewOf, type Samples } from './pictures/picture';
+import { decodePng, pngParts, writeDeepPng } from './pictures/png';
+import { readTga } from './pictures/tga';
+import { readTiff } from './pictures/tiff';
+import { crc32, png } from './png';
 import { toByte, unsupported, type Image, type ImageFile } from './scene';
 
 const text = (b: Uint8Array, from: number, to: number): string => String.fromCharCode(...b.subarray(from, to));
-const view = (b: Uint8Array): DataView => new DataView(b.buffer, b.byteOffset, b.byteLength);
 
-/** The size and kind of a PNG, JPEG or WebP; nothing for another file */
-export function readImage(bytes: Uint8Array): { file: ImageFile; width: number; height: number; alpha: boolean } | undefined {
-  const v = view(bytes);
-  const made = (format: ImageFile['format'], width: number, height: number, alpha: boolean, depth = alpha ? 32 : 24) => ({ file: { format, bytes, depth, crc: crc32(bytes) }, width, height, alpha });
+const READERS = { TARGA: readTga, BMP: readBmp, TIFF: readTiff, HDR: readHdr, OPEN_EXR: readExr };
+type Read = { file: ImageFile; width: number; height: number; alpha: boolean; float?: true; colorspace?: 'Linear Rec.709' };
+
+/** The size and kind of a picture's file; nothing for one of another kind */
+export function readImage(bytes: Uint8Array): Read | undefined {
+  try {
+    return headerOf(bytes);
+  } catch {
+    // A header that leads past the file's end
+    return undefined;
+  }
+}
+function headerOf(bytes: Uint8Array): Read | undefined {
+  const v = viewOf(bytes);
+  const made = (format: ImageFile['format'], width: number, height: number, alpha: boolean, depth = alpha ? 32 : 24): Read => ({ file: { format, bytes, depth, crc: crc32(bytes) }, width, height, alpha });
   if (bytes.length > 32 && text(bytes, 1, 4) === 'PNG' && text(bytes, 12, 16) === 'IHDR') {
     const { channels, bits, clear } = pngParts(bytes);
     const shown = channels + (clear && channels % 2 ? 1 : 0);
@@ -28,84 +46,76 @@ export function readImage(bytes: Uint8Array): { file: ImageFile; width: number; 
     if (kind === 'VP8L') return made('WEBP', (v.getUint32(21, true) & 0x3fff) + 1, ((v.getUint32(21, true) >> 14) & 0x3fff) + 1, ((v.getUint32(21, true) >> 28) & 1) === 1);
     if (kind === 'VP8X') return made('WEBP', (v.getUint32(24, true) & 0xffffff) + 1, (v.getUint32(26, true) >>> 8) + 1, (at(bytes, 20) & 16) !== 0);
   }
+  // TGA last: it has no mark of its own
+  for (const format of ['OPEN_EXR', 'HDR', 'TIFF', 'BMP', 'TARGA'] as const) {
+    const got = READERS[format](bytes);
+    if (!got) continue;
+    const { width, height, alpha, depth } = got;
+    // Floats of light are linear, as Blender takes them
+    return { ...made(format, width, height, alpha, depth), ...((format === 'HDR' || format === 'OPEN_EXR') && { float: true, colorspace: 'Linear Rec.709' }) };
+  }
   return undefined;
 }
 
-/** What a PNG holds beside its size. Channels: gray, gray and alpha, RGB (a palette's too) or RGBA */
-function pngParts(bytes: Uint8Array): { channels: number; bits: number; palette?: Uint8Array; clear?: Uint8Array; data: Uint8Array[] } {
-  const v = view(bytes);
-  const type = at(bytes, 25);
-  const data: Uint8Array[] = [];
-  let palette: Uint8Array | undefined;
-  let clear: Uint8Array | undefined;
-  for (let i = 8; i + 12 <= bytes.length; i += 12 + v.getUint32(i)) {
-    const part = bytes.subarray(i + 8, i + 8 + v.getUint32(i));
-    const name = text(bytes, i + 4, i + 8);
-    if (name === 'PLTE') palette = part;
-    else if (name === 'tRNS') clear = part;
-    else if (name === 'IDAT') data.push(part);
+/** A file's pixels, the top row first, as they are in it */
+function samplesOf({ format, bytes }: ImageFile): { width: number; height: number; samples: Samples } {
+  const CONVERT = "Convert it with Pillow first: from PIL import Image; Image.open(path).convert('RGBA').save('picture.png').";
+  if (format === 'WEBP') throw unsupported('Reading the pixels of a WEBP image', CONVERT);
+  try {
+    if (format === 'PNG') return { width: viewOf(bytes).getUint32(16), height: viewOf(bytes).getUint32(20), samples: decodePng(bytes) };
+    const read = readImage(bytes);
+    if (!read) throw new RangeError('not read');
+    return { width: read.width, height: read.height, samples: format === 'JPEG' ? decodeJpeg(bytes) : (READERS[format](bytes)?.decode() ?? broken()) };
+  } catch (e) {
+    throw unsupported(`Reading the pixels of a ${format} image that is broken or of a rare kind (${e instanceof Error ? e.message : String(e)})`, CONVERT);
   }
-  return { channels: [1, 0, 3, 3, 2, 0, 4][type] ?? 0, bits: at(bytes, 24), ...(palette && { palette }), ...(clear && { clear }), data };
 }
 
 const decoded = new WeakMap<Uint8Array, Uint8Array>();
+/** An image's pixels from 0 to 1 and, with float, beyond: the bottom row first */
+export function floatsOf(image: Image): Float32Array {
+  const { pixels, file, float } = image;
+  if (pixels instanceof Float32Array) return pixels.slice();
+  if (!float || !file) return Float32Array.from(pixelsOf(image), (x) => x / 255);
+  const { width, height, samples } = samplesOf(file);
+  const out = new Float32Array(samples.length);
+  for (let y = 0; y < height; y++) out.set(samples.subarray(y * width * 4, (y + 1) * width * 4), (height - 1 - y) * width * 4);
+  return out;
+}
 /** An image's pixels, read from its file when that is as it was: four bytes each, the bottom row first */
 export function pixelsOf(image: Image): Uint8Array {
   const { pixels, file } = image;
   if (file && !pixels.length) return pixelsIn(file);
   return pixels instanceof Float32Array ? Uint8Array.from(pixels, toByte) : pixels;
 }
-function pixelsIn({ format, bytes }: ImageFile): Uint8Array {
-  const have = decoded.get(bytes);
+function pixelsIn(file: ImageFile): Uint8Array {
+  const have = decoded.get(file.bytes);
   if (have) return have;
-  const CONVERT = "Convert it with Pillow first: from PIL import Image; Image.open(path).convert('RGBA').save('picture.png').";
-  if (format !== 'PNG') throw unsupported(`Reading the pixels of a ${format} image`, CONVERT);
-  const v = view(bytes);
-  const [width, height] = [v.getUint32(16), v.getUint32(20)];
-  const { channels, bits, palette, clear, data } = pngParts(bytes);
-  if (bits === 16 || at(bytes, 28)) throw unsupported(`Reading the pixels of ${bits === 16 ? 'a PNG with 16 bits a channel' : 'an interlaced PNG'}`, CONVERT);
-  const packed = new Uint8Array(data.reduce((n, d) => n + d.length, 0));
-  data.reduce((n, d) => (packed.set(d, n), n + d.length), 0);
-  const raw = inflate(packed);
-  // What a pixel is stored as: its channels, or its place in the palette
-  const parts = palette ? 1 : channels;
-  const step = Math.max(1, (parts * bits) >> 3);
-  const stride = Math.ceil((width * parts * bits) / 8);
+  const { width, height, samples } = samplesOf(file);
   const out = new Uint8Array(width * height * 4);
-  let above = new Uint8Array(stride);
+  const stride = width * 4;
   for (let y = 0; y < height; y++) {
-    const start = y * (stride + 1) + 1;
-    const filter = raw[start - 1];
-    const row = raw.slice(start, start + stride);
-    if (filter) for (let i = 0; i < stride; i++) {
-      const a = row[i - step] ?? 0;
-      const b = above[i] ?? 0;
-      const c = above[i - step] ?? 0;
-      const [pa, pb, pc] = [Math.abs(b - c), Math.abs(a - c), Math.abs(a + b - 2 * c)];
-      row[i] = (row[i] ?? 0) + (filter === 1 ? a : filter === 2 ? b : filter === 3 ? (a + b) >> 1 : pa <= pb && pa <= pc ? a : pb <= pc ? b : c);
-    }
-    above = row;
-    const to = (height - 1 - y) * width * 4;
-    for (let x = 0; x < width; x++) {
-      const [r = 0, g = 0, b = 0, a = 255] = pixel(row, x);
-      out.set([r, g, b, a], to + x * 4);
-    }
+    const row = samples.subarray(y * stride, (y + 1) * stride);
+    const to = (height - 1 - y) * stride;
+    if (row instanceof Uint8Array) out.set(row, to);
+    else for (let i = 0; i < stride; i++) out[to + i] = row instanceof Float32Array ? toByte(row[i] ?? 0) : Math.round((row[i] ?? 0) / 257);
   }
-  decoded.set(bytes, out);
+  decoded.set(file.bytes, out);
   return out;
+}
 
-  function pixel(row: Uint8Array, x: number): number[] {
-    const most = (1 << bits) - 1;
-    const value = (k: number): number => {
-      const i = (x * parts + k) * bits;
-      return (at(row, i >> 3) >> (8 - bits - (i & 7))) & most;
-    };
-    if (palette) return [...palette.subarray(value(0) * 3, value(0) * 3 + 3), clear?.[value(0)] ?? 255];
-    // The one color that is clear
-    const gone = clear && Array.from({ length: parts }, (_, k) => k).every((k) => value(k) === ((at(clear, k * 2) << 8) | at(clear, k * 2 + 1)));
-    const shown = (k: number): number => Math.round((value(k) * 255) / most);
-    return parts < 3 ? [shown(0), shown(0), shown(0), parts === 2 ? shown(1) : gone ? 0 : 255] : [shown(0), shown(1), shown(2), parts === 4 ? shown(3) : gone ? 0 : 255];
-  }
+/**
+ * A file that glTF cannot hold as a PNG that keeps what a PNG of 8-bit colors would lose, as Blender's exporter writes
+ * it: 16 bits a channel of one with more than 8, its floats as they are from 0 to 1, and grays of a gray one
+ */
+export function pngOfFile(file: ImageFile, alpha: boolean): Uint8Array | undefined {
+  const { format, depth } = file;
+  // Gray: of 8 bits, or of 16 in a TIFF, which Blender counts as 32
+  const gray = depth === 8 || (depth === 32 && format === 'TIFF' && !alpha);
+  if (format === 'PNG' || format === 'JPEG' || format === 'WEBP' || (depth <= 32 && !gray)) return undefined;
+  const { width, height, samples } = samplesOf(file);
+  const deep = samples instanceof Float32Array ? Uint16Array.from(samples, (x) => Math.round(Math.min(1, Math.max(0, x || 0)) * 65535)) : samples;
+  return writeDeepPng(width, height, gray ? 1 : alpha ? 4 : 3, deep);
 }
 
 /** Makes a JPEG from RGBA rows asked for from the top (sandbox/jpeg.ts); quality: 0 to 1. subsample: the color kept at half the size */

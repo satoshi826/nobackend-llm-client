@@ -5,21 +5,22 @@
 import { isDomain, isType } from './attributes';
 import { UvLayer } from './columns';
 import { arr, fingerprint, numOr, obj, readGltf, type GltfFile, type Json } from './gltfread';
+import { COPY } from './gltf';
 import { TO_GLTF, toBlender } from './gltf-skin';
 import { Materials } from './import-material';
 import { importMesh } from './import-mesh';
 import { nodeMatrix } from './gltf-node';
 import { importGltf, UNCORRECT, WHOLE } from './importer';
 import { parentOf as parentBone, poseOf, restMatrix } from './bones';
-import { f32v, invert, mul, type Mat4 } from './math';
+import { f32v, invert, mul, translation, type Mat4 } from './math';
 import { MeshData } from './mesh';
 import { placeAt } from './placed';
 import { crc32, deflate, inflate } from './png';
 import { fromBase64, isRecord, toBase64 } from './values';
-import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, hasNodes, ID, Image, isObjectData, Light, Material, Mesh, MetaBall, NodeGroup, Obj, Scene, ShaderNode, TextCurve, Texture, World, type IdKind, type SocketType, type SocketValue } from './scene';
+import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, hasNodes, ID, Image, isObjectData, Lattice, Light, Material, Mesh, MetaBall, NodeGroup, Obj, Scene, ShaderNode, TextCurve, Texture, World, type IdKind, type SocketType, type SocketValue } from './scene';
 
 export const MAINFILE_VERSION = 1;
-const KINDS: IdKind[] = ['images', 'meshes', 'curves', 'metaballs', 'armatures', 'materials', 'cameras', 'lights', 'worlds', 'textures', 'node_groups', 'actions', 'collections', 'objects', 'scenes'];
+const KINDS: IdKind[] = ['images', 'meshes', 'curves', 'metaballs', 'lattices', 'armatures', 'materials', 'cameras', 'lights', 'worlds', 'textures', 'node_groups', 'actions', 'collections', 'objects', 'scenes'];
 
 // Writing -------------------------------------------------------------------------------------------------------
 
@@ -33,7 +34,7 @@ function fingerprints(file: GltfFile): Json {
   const joints = jointsOf(file);
   const nodes: Json = {};
   arr(file.json.nodes).forEach((n, i) => {
-    if (!joints.has(i)) nodes[String(obj(n).name)] = trsKey(obj(n));
+    if (!joints.has(i) && !isCopy(obj(n))) nodes[String(obj(n).name)] = trsKey(obj(n));
   });
   const bones: Json = {};
   for (const [i, { rig, name }] of joints) bones[rig] = { ...obj(bones[rig]), [name]: trsKey(obj(arr(file.json.nodes)[i])) };
@@ -42,6 +43,8 @@ function fingerprints(file: GltfFile): Json {
   return { nodes, meshes: meshKeys(file), materials, ...(joints.size && { bones }) };
 }
 
+/** Whether a node is an object where another shows it */
+const isCopy = (n: Json): boolean => obj(n.extras)[COPY] === true;
 /** The bones among the nodes, by their skin: each skin has the name of the object that poses it */
 function jointsOf(file: GltfFile): Map<number, { rig: string; name: string }> {
   const nodes = arr(file.json.nodes).map(obj);
@@ -96,6 +99,8 @@ function snapshot(blend: Blend, file: GltfFile, drawn: Map<Image, number>): Json
     selected: [...blend.viewLayer.selected].map((o) => o.name),
     active: blend.viewLayer.active?.name ?? null,
     activeCollection: ref(blend, blend.activeCollection),
+    excluded: [...blend.viewLayer.excluded].map((c) => c.name),
+    hidden: [...blend.viewLayer.hidden].map((c) => c.name),
     cursor: [...blend.cursor],
     scene: blend.scene.name
   };
@@ -248,6 +253,7 @@ function restore(blend: Blend, data: Json): void {
       else if (kind === 'meshes') id = new Mesh();
       else if (kind === 'curves') id = j.body === undefined ? new Curve() : new TextCurve();
       else if (kind === 'metaballs') id = new MetaBall();
+      else if (kind === 'lattices') id = new Lattice();
       else if (kind === 'armatures') id = new Armature();
       else if (kind === 'materials') id = new Material();
       else if (kind === 'cameras') id = new Camera();
@@ -349,6 +355,8 @@ function restore(blend: Blend, data: Json): void {
   const view = obj(data.view);
   blend.viewLayer.selected = new Set(blend.objects.filter((o) => arr(view.selected).includes(o.name)));
   blend.viewLayer.active = blend.objects.find((o) => o.name === view.active) ?? null;
+  blend.viewLayer.excluded = new Set(blend.collections.filter((c) => arr(view.excluded).includes(c.name)));
+  blend.viewLayer.hidden = new Set(blend.collections.filter((c) => arr(view.hidden).includes(c.name)));
   const ac = lookup(view.activeCollection);
   blend.activeCollection = ac instanceof Collection ? ac : blend.scene.collection;
   const c = arr(view.cursor).map((x) => numOr(x, 0));
@@ -363,9 +371,11 @@ function reconcile(blend: Blend, file: GltfFile, written: Json): string[] {
   const wMaterials = obj(written.materials);
   const nodes = arr(file.json.nodes).map(obj);
   const joints = jointsOf(file);
-  const byName = new Map(nodes.flatMap((n, i): [string, number][] => (joints.has(i) ? [] : [[String(n.name), i]])));
+  // Neither bones nor what objects show beside themselves are objects of their own
+  const own = (i: number): boolean => !joints.has(i) && !isCopy(nodes[i] ?? {});
+  const byName = new Map(nodes.flatMap((n, i): [string, number][] => (!own(i) ? [] : [[String(n.name), i]])));
   // Nodes another tool added: imported, as import_scene.gltf would
-  const added = nodes.map((n, i) => (!joints.has(i) && wNodes[String(n.name)] === undefined ? i : -1)).filter((i) => i >= 0);
+  const added = nodes.map((n, i) => (own(i) && wNodes[String(n.name)] === undefined ? i : -1)).filter((i) => i >= 0);
   // Objects whose node another tool removed: removed
   for (const name of Object.keys(wNodes)) {
     if (byName.has(name)) continue;
@@ -392,7 +402,7 @@ function reconcile(blend: Blend, file: GltfFile, written: Json): string[] {
     placeAt(poseOf(o.pose, bone.id), mul(invert(parent ? mul(invert(restMatrix(parent)), restMatrix(bone)) : mul(TO_GLTF, restMatrix(bone))), nodeMatrix(nodes[i] ?? {})));
   }
   // The node of a mesh that bones move stands still: where it is means nothing
-  const moved = nodes.flatMap((n, i) => (!joints.has(i) && n.skin === undefined && wNodes[String(n.name)] !== undefined && wNodes[String(n.name)] !== trsKey(n) ? [i] : []));
+  const moved = nodes.flatMap((n, i) => (own(i) && n.skin === undefined && wNodes[String(n.name)] !== undefined && wNodes[String(n.name)] !== trsKey(n) ? [i] : []));
   // Parents first, so a child placed after its parent lands where its node is
   moved.sort((a, b) => depth(a, parentOf) - depth(b, parentOf));
   for (const i of moved) {
@@ -401,6 +411,7 @@ function reconcile(blend: Blend, file: GltfFile, written: Json): string[] {
     if (!o) continue;
     let m = toBlender(world(i));
     if (o.type === 'CAMERA' || o.type === 'LIGHT') m = mul(m, UNCORRECT);
+    if (o.instanceType === 'COLLECTION' && o.instanceCollection) m = mul(m, translation(o.instanceCollection.instanceOffset));
     o.matrixWorld = m;
   }
   const left = new Set<string>();

@@ -175,7 +175,7 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     if (!edges.length || offset <= 0) return { faces: [], edges: [], verts: [] };
     const ends = new Set(geom.flatMap((e) => (e instanceof BMEdge ? [e.v1, e.v2] : [])));
     const untouched = bm.verts.size - ends.size;
-    const r = bevel(before, edges, offset, segments, { profile: f32(profile) === f32(0.5) ? 0.5 : profile, slide: a.bool('loop_slide', false), clamp: a.bool('clamp_overlap', false), material });
+    const r = bevel(before, edges, offset, segments, { profile: f32(profile), slide: a.bool('loop_slide', false), clamp: a.bool('clamp_overlap', false), material });
     bm.clear();
     bm.fromMesh(restore(r.mesh));
     const faces = r.newFaces.map((i) => bm.faces.all[i]).filter((f): f is BMFace => f !== undefined);

@@ -5,7 +5,7 @@ import { isCarried, UvLayer } from './columns';
 import { at } from './math';
 import { edgeEnds, edgeKey, MeshData, type EdgeMark } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
-import { unsupported, type Obj } from './scene';
+import type { Obj } from './scene';
 
 /** A mesh as faces over points with values of one dimension (positions, or UVs) */
 interface Grid {
@@ -213,15 +213,116 @@ function limit(g: Grid, r: Rules, c = NO_CREASES, levels = 0): number[][] {
     const whole = hold.ends.filter((e) => e.sharp >= SHARPEST);
     const rule = whole.length === 1 && sharps.length > 1 ? 'corner' : ruleOf({ ends: whole, own: hold.own >= SHARPEST ? hold.own : 0 });
     if (rule === 'corner') return p;
-    if (rule === 'crease') {
-      // OpenSubdiv leaves the corner of an open mesh where it is after as many levels as the quality says
-      const way = fs.length === 1 && es.length === 2 ? 1 - 4 ** -levels : 1;
-      return comb([[way / 6, pt(g.values, whole[0]?.to ?? v)], [1 - way / 3, p], [way / 6, pt(g.values, whole[1]?.to ?? v)]]);
-    }
+    if (rule === 'crease') return comb([[1 / 6, pt(g.values, whole[0]?.to ?? v)], [4 / 6, p], [1 / 6, pt(g.values, whole[1]?.to ?? v)]]);
     const k = es.length;
     const d = k * (k + 5);
     return comb([[(k * k) / d, p], ...es.map((e): [number, number[]] => [4 / d, pt(g.values, e.a === v ? e.b : e.a)]), ...fs.map((f): [number, number[]] => [1 / d, pt(g.values, at(f, (f.indexOf(v) + 2) % 4))])]);
   });
+}
+
+/** A corner where a grid ends: a point of one face, with a neighbor on each side */
+interface Corner {
+  vertex: number;
+  ends: [number, number];
+  sharp: number;
+  patches: Patch[];
+}
+
+/** The points of a grid on one face, between two neighbors: the corners where it ends */
+function openCorners(g: Grid, creases: Creases): Corner[] {
+  const faces = new Int32Array(g.values.length);
+  for (const f of g.faces) for (const v of f) faces[v] = at(faces, v) + 1;
+  const near = Array.from({ length: g.values.length }, (): number[] => []);
+  for (const e of edgesOf(g).values()) {
+    near[e.a]?.push(e.b);
+    near[e.b]?.push(e.a);
+  }
+  return near.flatMap((ends, vertex): Corner[] => {
+    const [a, b] = ends;
+    return faces[vertex] === 1 && ends.length === 2 && a !== undefined && b !== undefined ? [{ vertex, ends: [a, b], sharp: creases.points.get(vertex) ?? 0, patches: [] }] : [];
+  });
+}
+
+/**
+ * Where a corner that is not kept ends up: not at the limit of the border's curve, but where `quality` levels of
+ * subdividing it leave it
+ */
+function cornerPlace(g: Grid, { vertex, ends: [a, b], sharp }: Corner, quality: number): number[] {
+  let [p, q, r] = [pt(g.values, vertex), pt(g.values, a), pt(g.values, b)];
+  for (let i = 0, left = sharp; i < quality; i++, left = blunted(left)) {
+    const held = Math.min(1, left);
+    [p, q, r] = [comb([[held, p], [1 - held, comb([[1 / 8, q], [6 / 8, p], [1 / 8, r]])]]), avg([p, q]), avg([p, r])];
+  }
+  return p;
+}
+
+/**
+ * The bicubic B-spline patch over a corner's face: its 16 control points by rows, and the finer mesh's faces and points
+ * on it, with their places from the corner (0, 0) to the far one (1, 1)
+ */
+interface Patch {
+  points: number[][];
+  faces: number[];
+  at: Map<number, [number, number]>;
+}
+
+function cornerPatch(g: Grid, corner: number): Patch {
+  const edges = edgesOf(g);
+  const first = g.faces.findIndex((f) => f.includes(corner));
+  const own = g.faces[first] ?? [];
+  const i = own.indexOf(corner);
+  const [a, d, b] = [at(own, (i + 1) % 4), at(own, (i + 2) % 4), at(own, (i + 3) % 4)];
+  // The face on the other side of an edge of a face, and its points beyond the edge's two ends
+  const beyond = (face: number, x: number, y: number) => {
+    const next = edges.get(edgeKey(x, y))?.faces.find((f) => f !== face) ?? face;
+    const f = g.faces[next] ?? [];
+    const past = (end: number, other: number) => {
+      const k = f.indexOf(end);
+      return at(f, (k + 1) % 4) === other ? at(f, (k + 3) % 4) : at(f, (k + 1) % 4);
+    };
+    return { face: next, x: past(x, y), y: past(y, x) };
+  };
+  const right = beyond(first, a, d);
+  const up = beyond(first, b, d);
+  const diagonal = beyond(right.face, d, right.y);
+  const rows = [
+    [corner, a, right.x],
+    [b, d, right.y],
+    [up.x, up.y, diagonal.y]
+  ].map((row) => {
+    const [p0 = [], p1 = [], p2 = []] = row.map((v) => pt(g.values, v));
+    // Past the border the surface goes on straight
+    return [comb([[2, p0], [-1, p1]]), p0, p1, p2];
+  });
+  const [r0 = [], r1 = []] = rows;
+  const before = r0.map((p, k) => comb([[2, p], [-1, pt(r1, k)]]));
+  return { points: [before, ...rows].flat(), faces: [first], at: new Map([[corner, [0, 0]], [a, [1, 0]], [d, [1, 1]], [b, [0, 1]]]) };
+}
+
+/** One level of the faces on a patch, as `refine` splits the quads of the grid `g` */
+function splitPatch(patch: Patch, g: Grid, mids: Map<number, number>): void {
+  const n = g.values.length;
+  patch.faces = patch.faces.flatMap((fi) => {
+    const f = g.faces[fi] ?? [];
+    const places = f.map((v) => patch.at.get(v) ?? [0, 0]);
+    const middle = (vs: number[][]): [number, number] => {
+      const [s = 0, t = 0] = avg(vs);
+      return [s, t];
+    };
+    f.forEach((v, i) => {
+      const j = (i + 1) % f.length;
+      patch.at.set(mids.get(edgeKey(v, at(f, j))) ?? 0, middle([places[i] ?? [0, 0], places[j] ?? [0, 0]]));
+    });
+    patch.at.set(n + fi, middle(places));
+    return [0, 1, 2, 3].map((k) => fi * 4 + k);
+  });
+}
+
+const spline = (t: number): number[] => [(1 - t) ** 3, 3 * t ** 3 - 6 * t ** 2 + 4, -3 * t ** 3 + 3 * t ** 2 + 3 * t + 1, t ** 3].map((w) => w / 6);
+
+function onPatch(points: number[][], s: number, t: number): number[] {
+  const [u, v] = [spline(s), spline(t)];
+  return comb(points.map((p, k): [number, number[]] => [at(u, k % 4) * at(v, Math.floor(k / 4)), p]));
 }
 
 /** The creases a mesh asks for */
@@ -229,21 +330,11 @@ function creasesOf(me: MeshData, { attributes }: MeshData): Creases {
   const edges = new Map<number, number>();
   me.crease.forEach((c, e) => c > 0 && edges.set(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), sharpness(c)));
   const own = attributes.find((a) => a.name === CREASE_VERT && a.type === 'FLOAT' && a.domain === 'POINT');
-  const points = new Map((own?.v ?? []).flatMap((c, v): [number, number][] => (c > 0 ? [[v, sharpness(c)]] : [])));
-  // A vertex with only two edges is as sharp as the less sharp of them
-  if (edges.size) {
-    const ofVert = Array.from({ length: me.vertCount }, (): number[] => []);
-    me.edges.forEach((v, i) => ofVert[v]?.push(edges.get(edgeKey(at(me.edges, i - (i % 2)), at(me.edges, i - (i % 2) + 1))) ?? 0));
-    ofVert.forEach((s, v) => {
-      const least = Math.min(...s);
-      if (s.length === 2 && least > (points.get(v) ?? 0)) points.set(v, least);
-    });
-  }
-  return { edges, points };
+  return { edges, points: new Map((own?.v ?? []).flatMap((c, v): [number, number][] => (c > 0 ? [[v, sharpness(c)]] : []))) };
 }
 
 /** The UV points of a mesh, one per vertex and UV, shared by the corners that have both, and the creases between them */
-function uvGrid(me: MeshData, uv: ArrayLike<number>, c: Creases): { grid: Grid; creases: Creases } {
+function uvGrid(me: MeshData, uv: ArrayLike<number>, c: Creases, sharpened: string): { grid: Grid; creases: Creases } {
   const ids = new Map<string, number>();
   const values: number[][] = [];
   const faces: number[][] = [];
@@ -274,7 +365,75 @@ function uvGrid(me: MeshData, uv: ArrayLike<number>, c: Creases): { grid: Grid; 
       if (point) creases.points.set(id, point);
     });
   });
+  if (sharpened.includes('JUNCTIONS')) for (const v of junctions(me, faces, sharpened.includes('CONCAVE'))) creases.points.set(v, Infinity);
   return { grid: { faces, values }, creases };
+}
+
+/**
+ * The UV points kept in place besides the corners: all those of a vertex where three or more meet. With `concave` also
+ * the one that turns inward around a corner of another island, and the one where a seam ends
+ */
+function junctions(me: MeshData, faces: number[][], concave: boolean): number[] {
+  // Each vertex's UV points with how many faces have them, and the vertices a seam reaches
+  const own = Array.from({ length: me.vertCount }, () => new Map<number, number>());
+  const sides = new Map<number, string[]>();
+  faces.forEach((ids, f) => {
+    const vs = me.faceVerts(f);
+    ids.forEach((id, i) => {
+      const next = (i + 1) % vs.length;
+      const [a = 0, b = 0, q = 0] = [vs[i], vs[next], ids[next]];
+      own[a]?.set(id, (own[a].get(id) ?? 0) + 1);
+      const k = edgeKey(a, b);
+      sides.set(k, [...(sides.get(k) ?? []), a < b ? `${id},${q}` : `${q},${id}`]);
+    });
+  });
+  const seamed = new Set([...sides].flatMap(([k, [one, other]]) => (other !== undefined && one !== other ? edgeEnds(k) : [])));
+  return own.flatMap((points, v) => {
+    const all = [...points.keys()];
+    if (all.length >= 3) return all;
+    if (!concave) return [];
+    if (all.length === 1) return seamed.has(v) ? all : [];
+    return [...points.values()].includes(1) ? all.filter((id) => (points.get(id) ?? 0) > 1) : [];
+  });
+}
+
+/** A grid being subdivided: the positions, or one UV map */
+interface Surface {
+  grid: Grid;
+  rules: Rules;
+  creases: Creases;
+  /** On the limit surface, the corners that are not kept, which go their own way */
+  corners: Corner[];
+  from: Grid;
+}
+
+function surface(grid: Grid, rules: Rules, creases: Creases, limited: boolean): Surface {
+  return { grid, rules, creases, corners: limited && !rules.linear && !rules.keepCorners ? openCorners(grid, creases) : [], from: grid };
+}
+
+/** One level on. Returns where the edges were split */
+function subdivide(s: Surface, level: number, levels: number, quality: number): Map<number, number> {
+  const next = refine(s.grid, s.rules, s.creases);
+  for (const c of s.corners) {
+    for (const patch of c.patches) splitPatch(patch, s.grid, next.mids);
+    // Around a corner the surface is worked out from the grid `quality` levels down, and goes on as that patch
+    if (level === quality && level < levels) c.patches = [cornerPatch(next, c.vertex)];
+  }
+  const creases = refined(s.creases, next.mids);
+  s.creases = level >= quality && level < levels ? settled(creases) : creases;
+  s.grid = next;
+  return next.mids;
+}
+
+/** The points after the levels, moved to the limit surface when asked */
+function placed({ grid, rules, creases, corners, from }: Surface, useLimit: boolean, levels: number, quality: number): number[][] {
+  if (!useLimit || rules.linear) return grid.values;
+  const values = limit(grid, rules, creases, quality - levels);
+  for (const c of corners) {
+    if (quality >= levels) values[c.vertex] = cornerPlace(from, c, quality);
+    for (const patch of c.patches) for (const [v, [s, t]] of patch.at) values[v] = onPatch(patch.points, s, t);
+  }
+  return values;
 }
 
 export const subsurf = (me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, given: MeshData): MeshData =>
@@ -295,49 +454,46 @@ export interface Subdivision {
 export function subdivided(me: MeshData, s: Subdivision, given: MeshData): MeshData {
   const { levels, simple, uvSmooth } = s;
   if (levels <= 0 || !me.faceCount) return me;
-  if (!simple && uvSmooth !== 'PRESERVE_BOUNDARIES' && uvSmooth !== 'NONE' && me.uvLayers.some((l) => !isCarried(l.name))) throw unsupported(`SubsurfModifier.uv_smooth '${uvSmooth}'`, 'Use PRESERVE_BOUNDARIES or NONE.');
   const useLimit = s.useLimit && !simple;
   const pos: Rules = { linear: simple, linearBorder: false, keepCorners: s.boundarySmooth === 'PRESERVE_CORNERS' };
   // Colors and vertex groups are carried as UV maps are, and never smoothed
-  const uvRules = me.uvLayers.map((l): Rules => ({ linear: simple || uvSmooth === 'NONE' || isCarried(l.name), linearBorder: true, keepCorners: true }));
-  // Past the quality, a corner of an open mesh (a vertex of one face) smoothed and moved to the limit is evaluated from
-  // OpenSubdiv's patches, which this does not reproduce
-  if (useLimit && !pos.keepCorners && levels > s.quality) {
-    const faces = Array.from({ length: me.vertCount }, () => 0);
-    for (const v of me.loopVert) faces[v] = at(faces, v) + 1;
-    const edges = Array.from({ length: me.vertCount }, () => 0);
-    for (const v of me.edges) edges[v] = at(edges, v) + 1;
-    if (faces.some((n, v) => n === 1 && at(edges, v) === 2)) throw unsupported("Subdivision on the limit surface to more levels than its quality, with boundary_smooth 'ALL', at a corner of an open mesh (a vertex on one face only)", "Raise quality to the levels, set boundary_smooth to 'PRESERVE_CORNERS', or use_limit_surface to False.");
-  }
-  let g: Grid = { faces: Array.from({ length: me.faceCount }, (_, f) => me.faceVerts(f)), values: Array.from({ length: me.vertCount }, (_, v) => me.vert(v)) };
+  const uvRules = me.uvLayers.map((l): Rules => ({ linear: simple || uvSmooth === 'NONE' || isCarried(l.name), linearBorder: uvSmooth === 'PRESERVE_BOUNDARIES', keepCorners: uvSmooth !== 'SMOOTH_ALL' }));
+  const points: Grid = { faces: Array.from({ length: me.faceCount }, (_, f) => me.faceVerts(f)), values: Array.from({ length: me.vertCount }, (_, v) => me.vert(v)) };
   // On the limit surface a crease that is not wholly sharp counts for nothing past the quality
   const quality = useLimit ? s.quality : Infinity;
   let creases = s.useCreases ? creasesOf(me, given) : NO_CREASES;
-  let uvs = me.uvLayers.map((l) => uvGrid(me, l.uv, creases));
+  const uvs = me.uvLayers.map((l, i) => {
+    const uv = uvGrid(me, l.uv, creases, uvSmooth);
+    return surface(uv.grid, uvRules[i] ?? pos, uv.creases, useLimit);
+  });
+  // With boundary_smooth 'ALL' a corner of an open mesh is as sharp as the less creased of its edges, besides its own
+  // crease
+  if (!simple && !pos.keepCorners) {
+    for (const c of openCorners(points, creases)) {
+      const [a, b] = c.ends.map((end) => creases.edges.get(edgeKey(c.vertex, end)) ?? 0);
+      const both = Math.min(a ?? 0, b ?? 0);
+      if (both) creases = { edges: creases.edges, points: new Map(creases.points).set(c.vertex, c.sharp + both) };
+    }
+  }
+  const main = surface(points, pos, creases, useLimit);
   // Which original face each face comes from
   let origin = Array.from({ length: me.faceCount }, (_, f) => f);
   // An edge stays sharp and creased in its parts
   let marks = me.edgeMarks();
-  for (let i = 0; i < levels; i++) {
-    const after = (c: Creases, mids: Map<number, number>) => (i + 1 >= quality && i + 1 < levels ? settled(refined(c, mids)) : refined(c, mids));
-    const next = refine(g, pos, creases);
+  for (let i = 1; i <= levels; i++) {
+    origin = main.grid.faces.flatMap((f, fi) => f.map(() => at(origin, fi)));
+    const mids = subdivide(main, i, levels, quality);
     marks = new Map([...marks].flatMap(([k, mark]) => {
-      const mid = next.mids.get(k);
+      const mid = mids.get(k);
       return mid === undefined ? [] : edgeEnds(k).map((v): [number, EdgeMark] => [edgeKey(v, mid), mark]);
     }));
-    creases = after(creases, next.mids);
-    origin = g.faces.flatMap((f, fi) => f.map(() => at(origin, fi)));
-    uvs = uvs.map(({ grid, creases: own }, k) => {
-      const uv = refine(grid, uvRules[k] ?? pos, own);
-      return { grid: uv, creases: after(own, uv.mids) };
-    });
-    g = next;
+    for (const uv of uvs) subdivide(uv, i, levels, quality);
   }
-  const values = useLimit ? limit(g, pos, creases, quality - levels) : g.values;
-  const uvValues = uvs.map(({ grid, creases: own }, k) => (useLimit && uvRules[k] && !uvRules[k].linear ? limit(grid, uvRules[k], own, quality - levels) : grid.values));
+  const values = placed(main, useLimit, levels, quality);
+  const uvValues = uvs.map((uv) => placed(uv, useLimit, levels, quality));
   const out = new MeshData();
   out.co = values.flat();
-  g.faces.forEach((f, fi) => {
+  main.grid.faces.forEach((f, fi) => {
     const o = at(origin, fi);
     out.addFace(f, me.sharpFace[o], me.materialIndex[o]);
   });

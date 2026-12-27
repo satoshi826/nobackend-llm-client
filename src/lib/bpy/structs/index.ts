@@ -1,5 +1,5 @@
 // What Python sees of each type, by the name a reference to one shows as
-import { MODIFIERS } from '../modifiers';
+import { MODIFIER_RNA, NODES } from '../modifiers';
 import { animationStructs } from './animation';
 import { armatureStructs } from './armature';
 import { attributeStructs } from './attribute';
@@ -10,7 +10,8 @@ import { curveStructs } from './curve';
 import { materialStructs } from './material';
 import { meshStructs } from './mesh';
 import { metaballStructs } from './metaball';
-import { modifierClass, modifierProps, nodesModifierStructs } from './modifier';
+import { latticeStructs } from './lattice';
+import { modifierClass, modifierMethods, modifierProps, nodesModifierStructs } from './modifier';
 import { objectStructs } from './object';
 import { sceneStructs } from './scene';
 import type { Struct } from './struct';
@@ -23,11 +24,12 @@ export const STRUCTS: Record<string, Struct<unknown> | undefined> = {
   ...armatureStructs,
   ...curveStructs,
   ...metaballStructs,
+  ...latticeStructs,
   ...materialStructs,
   ...animationStructs,
   ...bmeshStructs,
   ...bvhStructs,
   ...constraintStructs,
   ...nodesModifierStructs,
-  ...Object.fromEntries([...MODIFIERS.keys()].map((type) => [modifierClass(type), { props: modifierProps(type) }]))
+  ...Object.fromEntries([...Object.keys(MODIFIER_RNA), NODES].map((type) => [modifierClass(type), { props: modifierProps(type), methods: modifierMethods(type) }]))
 };

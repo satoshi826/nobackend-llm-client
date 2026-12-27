@@ -1020,11 +1020,9 @@ m.use_negative_direction = True
 result.append(heights())
 m.project_limit = 1
 result.append(heights())
-try:
-    m.subsurf_levels = 2
-except NotImplementedError as e:
-    result.append(str(e))`);
-    expect(r).toEqual([[3], [1], [1.25], [3], [1.25], [3], expect.stringContaining('Subdivision Surface modifier before it')]);
+m.subsurf_levels = 2
+result.append(heights())`);
+    expect(r).toEqual([[3], [1], [1.25], [3], [1.25], [3], [3]]);
   });
 
   test('metaballs of one family melt into the mesh of the first, which the main file shows and converting makes, and an export says they are not in it', () => {
@@ -1424,6 +1422,45 @@ bpy.context.view_layer.objects.active = cube
 bpy.ops.object.modifier_apply(modifier="B")
 result = [before, len(cube.data.vertices), [x.name for x in cube.modifiers], m.solver, list(mirror.use_axis), err[:39]]`);
     expect(r).toEqual([14, 14, ['M', 'Bv'], 'EXACT', [true, true, false], 'BevelModifier.vmesh_method other than "']);
+  });
+
+  test('a Boolean cuts meshes with openings, and makes one of a cutter whose parts run through each other', () => {
+    const r = run(`import bpy
+from mathutils import Matrix
+def box(name, at, size, drop=None):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=at)
+    o = bpy.context.object
+    o.name = name
+    o.data.transform(Matrix.Diagonal((*size, 1)))
+    return o
+def shape(o, cutter, how="DIFFERENCE"):
+    m = o.modifiers.new("", "BOOLEAN")
+    m.object, m.operation, m.solver = cutter, how, "EXACT"
+    me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    o.modifiers.clear()
+    return [len(me.vertices), len(me.polygons), round(sum(p.area for p in me.polygons), 3)]
+bpy.ops.mesh.primitive_plane_add(size=4)
+sheet = bpy.context.object
+window = box("Window", (0.5, 0.2, 0.1), (1, 0.6, 1))
+result = [shape(sheet, window), shape(sheet, window, "INTERSECT")]
+import bmesh
+room = box("Room", (0, 0, 0), (4, 3, 2))
+bm = bmesh.new()
+bm.from_mesh(room.data)
+bm.faces.ensure_lookup_table()
+bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.normal.z > 0.5], context="FACES_ONLY")
+bm.to_mesh(room.data)
+door = box("Door", (2, 0, -0.2), (0.5, 0.8, 1))
+result.append(shape(room, door))
+wall = box("Wall", (0, 0, 9), (4, 0.4, 3))
+cross = box("Cross", (0, 0, 9), (2, 1, 0.4))
+bar = box("Bar", (0, 0, 9), (0.4, 1.2, 2))
+bpy.context.view_layer.objects.active = cross
+cross.select_set(True)
+bpy.ops.object.join()
+result.append(shape(wall, cross))
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual([[8, 2, 15.4], [4, 1, 0.6], [16, 11, 40.9], [32, 20, 29.92]]);
   });
 
   test('a Boolean leaves a face with a hole in two parts around it', () => {

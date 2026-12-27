@@ -99,6 +99,8 @@ const Row = memo(function Row({ c, active, snippet, noHover }: { c: Conversation
   // The row's own buttons show only while it is hovered or holds the focus (or on a touch screen): they are made the
   // first time one of those happens, so a list of rows does not make them all as it is drawn
   const [made, setMade] = useState(false);
+  /** A button of the row: named with the row's title, which its tooltip leaves out */
+  const named = (what: string) => ({ label: `${what}: ${c.title}`, 'data-tip': what });
   const make = made ? undefined : () => setMade(true);
   const [title, setTitle] = useState(c.title);
   if (rename.open) {
@@ -137,11 +139,11 @@ const Row = memo(function Row({ c, active, snippet, noHover }: { c: Conversation
       {/* Always shown on touch devices (no hover) */}
       {(made || noHover) && (
         <div class="hidden shrink-0 items-center pr-1 group-focus-within:flex group-hover:flex [@media(hover:none)]:flex">
-          <IconButton label={c.pinned ? t('side.unpin') : t('side.pin')} onClick={(e) => pin(e, c)} class="px-1.5! text-muted! hover:text-ink!">
+          <IconButton {...named(c.pinned ? t('side.unpin') : t('side.pin'))} onClick={(e) => pin(e, c)} class="px-1.5! text-muted! hover:text-ink!">
             <Icon name="pin" class="size-3.5" />
           </IconButton>
           <IconButton
-            label={t('side.rename')}
+            {...named(t('side.rename'))}
             onClick={() => {
               setTitle(c.title);
               rename.show();
@@ -151,7 +153,7 @@ const Row = memo(function Row({ c, active, snippet, noHover }: { c: Conversation
             <Icon name="edit" class="size-3.5" />
           </IconButton>
           <IconButton
-            label={t('side.delete')}
+            {...named(t('side.delete'))}
             variant="remove"
             class="px-1.5! text-muted! hover:text-danger!"
             onClick={async (e) => {

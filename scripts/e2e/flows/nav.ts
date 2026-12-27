@@ -391,11 +391,11 @@ export const motionWide: Flow = {
 
     // reflow: a pin moves its row to the top of the list, and back
     await row('The first conversation').hover();
-    await midway(page, shot, 'reflow-pin-midway', () => side.getByRole('button', { name: 'Pin', exact: true }).click());
+    await midway(page, shot, 'reflow-pin-midway', () => side.getByRole('button', { name: /^Pin: / }).click());
     await side.getByRole('heading', { name: 'Pinned' }).waitFor();
     await calm(page);
     await row('The first conversation').hover();
-    await side.getByRole('button', { name: 'Unpin', exact: true }).click();
+    await side.getByRole('button', { name: /^Unpin: / }).click();
     await side.getByRole('heading', { name: 'Pinned' }).waitFor({ state: 'detached' });
     await expectMoves(page, 'A pin given and taken', ['reflow', 'reflow']);
 
@@ -521,7 +521,7 @@ export const motionWide: Flow = {
 
     // reflow: a conversation deleted leaves the list at the press, as its confirmation closes, and the rest move up
     await row('The second conversation').hover();
-    await side.getByRole('button', { name: 'Delete', exact: true }).click();
+    await side.getByRole('button', { name: /^Delete: / }).click();
     await confirm.waitFor();
     await calm(page);
     await motions(page);

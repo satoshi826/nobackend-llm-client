@@ -54,6 +54,9 @@ export interface EdgeMark {
   crease: number;
 }
 
+/** Where the vertices of a mesh stand and what is selected of it, at one time */
+export type Standing = { co: Float32Array } & Pick<MeshData, 'select'>;
+
 export class MeshData {
   readonly columns = {
     co: new Column(FLOATS),

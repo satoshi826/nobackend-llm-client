@@ -10,7 +10,7 @@ export function setMode(blend: Blend, o: Obj, mode: Obj['mode']): void {
   if (mode !== o.mode) {
     if (data instanceof Mesh) {
       if (mode === 'EDIT') openMesh(data, blend.selectMode, o.activeShape);
-      else closeMesh(data);
+      else tellLost(blend, data, closeMesh(data));
     } else if (data instanceof Armature) {
       if (mode === 'EDIT') data.editBones = structuredClone(data.bones);
       else if (data.editBones) {
@@ -50,5 +50,10 @@ export function objectsInMode({ viewLayer: { active }, objects }: Blend): Obj[] 
 /** What is being edited is saved as it is now, and goes on being edited */
 export function settleEdits(blend: Blend): void {
   for (const a of blend.armatures) if (a.editBones) a.bones = settled(a.editBones);
-  for (const m of blend.meshes) settleMesh(m);
+  for (const m of blend.meshes) tellLost(blend, m, settleMesh(m));
+}
+
+/** Keeps the first of what a script loses by setting it on a mesh while that is edited, for the session to tell */
+export function tellLost(blend: Blend, me: Mesh, lost: string[]): void {
+  if (lost.length) blend.lost ??= `Warning: ${lost.join(' and ')} set on the mesh data of "${me.name}" in edit mode ${lost.length > 1 ? 'are' : 'is'} lost, as in Blender: edit mode works on a copy. Set ${lost.length > 1 ? 'them' : 'it'} through bmesh.from_edit_mesh(mesh), or in object mode.`;
 }

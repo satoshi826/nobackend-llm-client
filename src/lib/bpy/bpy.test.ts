@@ -268,6 +268,34 @@ except NotImplementedError as e: result.append('three faces or more' in str(e))`
     expect(r).toEqual([[[0, 0, 0], [0.75, 0, 0], [1, 0.25, 0], [1, 1, 0]], 3, true]);
   });
 
+  test('what is set on mesh data in edit mode is told once as lost, and what a script reads or sets elsewhere is not', () => {
+    const r = run(`import bpy, bmesh, io, contextlib
+said = io.StringIO()
+mode = lambda m: bpy.ops.object.mode_set(mode=m)
+bpy.ops.wm.read_factory_settings()
+with contextlib.redirect_stdout(said):
+    me = bpy.context.object.data
+    mode('EDIT')
+    bpy.ops.mesh.select_all(action='DESELECT')
+    bm = bmesh.from_edit_mesh(me)
+    for v in bm.verts: v.co.z += 1
+    bm.verts.ensure_lookup_table()
+    bm.verts[0].select = True
+    where = [v.co.x for v in me.vertices]
+    mode('OBJECT')
+    me.vertices[1].select = True
+    me.vertices[1].co.x = 5
+    quiet = said.getvalue()
+    for _ in range(2):
+        mode('EDIT')
+        for p in me.polygons: p.select = False
+        me.vertices[0].co.x = 9
+        me.polygons[0].select = True
+        mode('OBJECT')
+result = [quiet, me.vertices[0].co.x, said.getvalue().splitlines()]`);
+    expect(r).toEqual(['', 1, ['Warning: co and select set on the mesh data of "Cube" in edit mode are lost, as in Blender: edit mode works on a copy. Set them through bmesh.from_edit_mesh(mesh), or in object mode.']]);
+  });
+
   test('the active face is one from the mesh to edit mode and back', () => {
     const r = run(`import bpy, bmesh
 bpy.ops.mesh.primitive_cube_add()

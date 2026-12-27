@@ -8,7 +8,7 @@ import { meanValue } from './bevel-uv';
 import { UvLayer } from './columns';
 import { doubleTargets } from './doubles';
 import { add, angle, at, cornerWeight, cross, dot, f32, length, length32, newell, normalize, polygonNormal, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
-import { copySkin, MeshData, type SkinVertex } from './mesh';
+import { copySkin, MeshData, type SkinVertex, type Standing } from './mesh';
 import { shadedNormals } from './normals';
 import { BpyError, unsupported } from './scene';
 
@@ -179,6 +179,8 @@ export class BMesh {
   creased = false;
   /** The shape key its vertices are at, when that is not the first */
   openedAt: string | undefined;
+  /** What the mesh it edits had when it took from it, or last gave to it */
+  opened: Standing | undefined;
   freed = false;
   /** Whether it is what edit mode edits */
   wrapped = false;

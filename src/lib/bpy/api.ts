@@ -277,6 +277,7 @@ export class Session {
       case 'scene_summary':
         return sceneSummary(this, [...this.wrote.keys()]);
       case 'take_messages': {
+        if (this.blend.lost) this.tellOnce(this.blend.lost);
         const messages = this.messages;
         this.messages = [];
         return messages;

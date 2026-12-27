@@ -1154,6 +1154,8 @@ export class Blend {
   viewLayer = new ViewLayer();
   /** The frame was set, or a curve changed, since the objects were last put where their curves have them */
   stale = false;
+  /** What a script first lost by setting it on a mesh while that was edited, as a line for its output */
+  lost: string | undefined;
   /** The 3D cursor, where new objects go */
   cursor: Vec3 = [0, 0, 0];
   /** The collection new objects go in: the active one */

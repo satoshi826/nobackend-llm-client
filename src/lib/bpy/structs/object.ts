@@ -3,6 +3,7 @@ import type { Session } from '../api';
 import { boneLength } from '../bones';
 import { curveToMesh } from '../curve-mesh';
 import { settleMesh } from '../edit';
+import { tellLost } from '../mode';
 import { add, at, f32, f32v, invert, mul, normalize, scale, transformPoint, type Vec3 } from '../math';
 import { MeshData, type VertexGroup } from '../mesh';
 import { metaMesh } from '../metaball';
@@ -237,9 +238,9 @@ export const objectStructs = {
       },
       hide_get: (o) => o.hidden,
       visible_get: (o, _a, _kw, p) => p.s.blend.visibleObjects().includes(o),
-      update_from_editmode: (o) => {
+      update_from_editmode: (o, _a, _kw, p) => {
         if (!(o.data instanceof Mesh) || !o.data.edit) return false;
-        settleMesh(o.data);
+        tellLost(p.s.blend, o.data, settleMesh(o.data));
         return true;
       },
       copy: (o, _a, _kw, p) => {

@@ -2,7 +2,7 @@
 // it reads them, so a Switch works out one side only
 import { doing } from '../doing';
 import { at, eulerToQuat } from '../math';
-import { BpyError, Collection, ID, Image, Material, NodeGroup, Obj, unsupported, type NodeLink, type ShaderNode, type SocketType } from '../scene';
+import { BpyError, Collection, ID, Image, Material, NodeGroup, Obj, outputIn, unsupported, type NodeLink, type ShaderNode, type SocketType } from '../scene';
 import { Thing, type NodeCall, type Out, type Value } from './node';
 import { constant, convert, Field } from './field';
 import { NODES } from './nodes/index';
@@ -62,7 +62,7 @@ export class Run {
 
   /** What the group gives at one of its outputs */
   result(id: string): Value {
-    const out = this.tree.nodes.find((n) => n.idname === 'NodeGroupOutput' && n.props.get('is_active_output') !== false) ?? this.tree.nodes.find((n) => n.idname === 'NodeGroupOutput');
+    const out = outputIn(this.tree.nodes, 'NodeGroupOutput');
     const s = this.tree.outputs.find((x) => x.id === id);
     const socket = out?.kind.inputs.find((x) => x.id === id);
     if (!out || !socket) return socketValue(s?.t ?? 'GEOMETRY', s?.d);

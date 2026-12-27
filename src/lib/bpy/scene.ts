@@ -384,7 +384,7 @@ const passing = (t: string, d?: SocketValue, c?: string): Sockets => ({ inputs: 
 /** Those that the trees of every kind have. The sockets of a Group Input and a Group Output are those of the group they are in */
 const COMMON_NODES: Record<string, ShaderNodeType> = {
   NodeGroupInput: { type: 'GROUP_INPUT', name: 'Group Input', world: false, inputs: [], outputs: [EXTEND], props: {} },
-  NodeGroupOutput: { type: 'GROUP_OUTPUT', name: 'Group Output', world: false, inputs: [EXTEND], outputs: [], props: {} },
+  NodeGroupOutput: { type: 'GROUP_OUTPUT', name: 'Group Output', world: false, inputs: [EXTEND], outputs: [], props: { is_active_output: { t: 'boolean', d: false } } },
   NodeReroute: { type: 'REROUTE', name: 'Reroute', world: false, ...passing('RGBA', [0, 0, 0, 1]), props: {} },
   NodeFrame: { type: 'FRAME', name: 'Frame', world: false, inputs: [], outputs: [], props: { shrink: { t: 'boolean', d: true }, label_size: { t: 'int', d: 20, min: 1, max: 32767 } } }
 };
@@ -611,9 +611,13 @@ export class Material extends Movable {
   surfaceBsdf(): ShaderNode | undefined {
     return this.surfaceNode('ShaderNodeBsdfPrincipled');
   }
+  /** The Material Output in use */
+  get output(): ShaderNode | undefined {
+    return outputIn(this.nodes, 'ShaderNodeOutputMaterial');
+  }
   /** The node of this type that feeds the output's surface */
   surfaceNode(idname: string): ShaderNode | undefined {
-    const out = this.nodes.find((n) => n.idname === 'ShaderNodeOutputMaterial');
+    const out = this.output;
     const link = this.links.find((l) => l.to === out && l.toSocket === 'Surface');
     return link && link.from.idname === idname ? link.from : undefined;
   }
@@ -708,6 +712,11 @@ export interface NodeLink {
   toSocket: string;
   mute?: boolean;
 }
+/** The output in use among those of a type: the one made active, or the first */
+export const outputIn = (nodes: ShaderNode[], idname: string): ShaderNode | undefined => {
+  const outs = nodes.filter((n) => n.idname === idname);
+  return outs.find((n) => n.props.get('is_active_output') === true) ?? outs[0];
+};
 /** Whether an ID has a tree of nodes */
 export const hasNodes = (id: unknown): id is Material | World | NodeGroup => id instanceof Material || id instanceof World || id instanceof NodeGroup;
 /** Whether a group leads to another through the groups in it, or is that one */

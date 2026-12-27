@@ -8,6 +8,7 @@ import { atFrame } from './clock';
 import type { Constraint } from './constraints';
 import type { AnimationOptions } from './gltf-animation';
 import { DEFAULT_EXPORT, exportGltf, LIGHTING_MODES, type ExportOptions } from './gltf';
+import { flat } from './flat';
 import { lost } from './gltf-material';
 import { readGltf } from './gltfread';
 import { glb as packGlb } from './gltf-buffer';
@@ -283,15 +284,18 @@ function exportWarnings(s: Session, opt: ExportOptions, evaluate: (o: Obj, me: M
   return out;
 }
 
-/** The materials whose nodes draw what a glTF cannot hold */
+/** The materials whose nodes make what a glTF cannot hold */
 function drawnByNodes(objects: Obj[]): string[] {
-  const drawn = [...new Set(objects.flatMap((o) => (o.data instanceof Mesh ? materialSlots(o, o.data.data) : [])))].flatMap((m) => {
-    const nodes = m ? lost(m) : [];
-    return m && nodes.length ? [`${m.name} (${nodes.join(', ')})`] : [];
-  });
-  if (!drawn.length) return [];
-  const names = drawn.slice(0, 5).join(', ') + (drawn.length > 5 ? ` and ${drawn.length - 5} more` : '');
-  return [`Warning: what the nodes of these materials draw is not in the file, as in Blender, since glTF has images only: ${names}. Bake it: give the mesh UVs and the material an Image Texture node with a new image, make it nodes.active, bpy.ops.object.bake(type='DIFFUSE', pass_filter={'COLOR'}) with scene.render.engine = 'CYCLES' ('ROUGHNESS' and 'NORMAL' into Non-Color images), then link the images in place of the nodes.`];
+  const all = [...new Set(objects.flatMap((o) => (o.data instanceof Mesh ? materialSlots(o, o.data.data) : [])))].flatMap((m) => (m ? [{ name: m.name, ...lost(flat(m)) }] : []));
+  const told = (kind: 'drawn' | 'shaders'): string => {
+    const those = all.filter((x) => x[kind].length).map((x) => `${x.name} (${x[kind].join(', ')})`);
+    return those.slice(0, 5).join(', ') + (those.length > 5 ? ` and ${those.length - 5} more` : '');
+  };
+  const [drawn, shaders] = [told('drawn'), told('shaders')];
+  return [
+    ...(drawn ? [`Warning: what the nodes of these materials draw is not in the file, as in Blender, since glTF has images only: ${drawn}. Bake it: give the mesh UVs and the material an Image Texture node with a new image, make it nodes.active, bpy.ops.object.bake(type='DIFFUSE', pass_filter={'COLOR'}) with scene.render.engine = 'CYCLES' ('ROUGHNESS' and 'NORMAL' into Non-Color images), then link the images in place of the nodes.`] : []),
+    ...(shaders ? [`Warning: these shaders are not in the file, as in Blender, since a glTF material is one Principled BSDF or one Emission: ${shaders}. Make the surface with one Principled BSDF: Metallic 1 for a Glossy BSDF, Transmission Weight 1 for a Glass BSDF, and what mixes in a Transparent BSDF linked to its Alpha.`] : [])
+  ];
 }
 
 /** What of armatures and the meshes they move is not in the file, though it was made */

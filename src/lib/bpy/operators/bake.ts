@@ -3,6 +3,7 @@ import type { Session } from '../api';
 import { AXES, BAKE_TYPES, bakeInto, open, spread, type Baked, type BakeType } from '../bake';
 import { Others, type Shown } from '../bake-from';
 import { doing } from '../doing';
+import { flat } from '../flat';
 import { evaluatedMesh, materialSlots } from '../modifiers';
 import { RENDER_RNA } from '../render-settings';
 import { BpyError, Image, Material, Mesh, unsupported, type Obj } from '../scene';
@@ -81,7 +82,7 @@ function bake(s: Session, a: OpArgs): string[] {
   const from = toActive ? objects.filter((o) => o !== active).map((object): Shown => {
     const me = shownMesh(blend, object);
     if (!me) throw failed(`Object "${object.name}" is not a mesh or cannot be converted to a mesh (Curve, Text, Surface or Metaball)`);
-    return { object, me, slots: materialSlots(object, me) };
+    return { object, me, slots: materialSlots(object, me).map((m) => m && flat(m)) };
   }) : [];
   if (toActive && !from.length) throw failed('No valid selected objects');
   const baked = (toActive ? [active] : objects).map((object): Baked => {
@@ -97,7 +98,7 @@ function bake(s: Session, a: OpArgs): string[] {
       if (!image) s.messages.push(m ? `Info: No active and selected image texture node found in material "${m.name}" (${i}) for object "${object.name}"` : `Info: No active image found in material slot (${i}) for object "${object.name}"`);
       return image;
     });
-    return { object, me, slots, images };
+    return { object, me, slots: slots.map((m) => m && flat(m)), images };
   });
   if (!baked.some(({ images }) => images.some(Boolean))) return CANCELLED;
 

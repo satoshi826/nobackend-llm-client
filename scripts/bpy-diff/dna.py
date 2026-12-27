@@ -22,7 +22,7 @@ def table(name):
 
 NODES, MODIFIERS, CONSTRAINTS, RENDER = table("shader-nodes.json"), table("modifier-rna.json"), table("constraint-rna.json"), table("render-rna.json")
 # Those that every kind of tree has: COMMON_NODES in scene.ts
-NODES.update({"NodeGroupInput": {"props": {}}, "NodeGroupOutput": {"props": {}}, "NodeReroute": {"props": {}}, "NodeFrame": {"props": {"shrink": {}, "label_size": {}}}})
+NODES.update({"NodeGroupInput": {"props": {}}, "NodeGroupOutput": {"props": {"is_active_output": {}}}, "NodeReroute": {"props": {}}, "NodeFrame": {"props": {"shrink": {}, "label_size": {}}}})
 
 # One that shader trees have with fewer choices, the Mix, is taken from here
 GEOMETRY = {k: v for k, v in table("geometry-nodes.json").items() if k not in NODES or v["props"] != NODES[k]["props"]}
@@ -443,6 +443,8 @@ KNOWN = {
     "ACTION": {"action_slot_handle": ["1:action_slot_handle"]},
     # A text the storage points at, and an array of which another field says how long it is
     "FunctionNodeInputString": {"string": ["1:string", "text"]},
+    # As a Material Output has it: a tree with one output keeps it on
+    "NodeGroupOutput": {"is_active_output": ["flag", "bits", 64, 0]},
     "NodeComment": {"text": ["1:text", "text"]},
     "FunctionNodeInputVector": {"vector": ["1:vector", "some", "dimensions"]},
     **{t: {"uv_layer": ["uvlayer_name"]} for t in ("DISPLACE", "WARP", "WAVE", "UV_WARP")},

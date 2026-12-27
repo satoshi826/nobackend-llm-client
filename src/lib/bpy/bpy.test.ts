@@ -1791,7 +1791,27 @@ bake()
 unlinked = export()[1]
 link()
 result = [none, before, unlinked == before, export()[1]]`);
-    expect(r).toEqual([[], expect.stringMatching(/^Warning: .*glTF has images only: Rock \(Noise Texture\)\. Bake it: .*bpy\.ops\.object\.bake\(/m), true, '']);
+    expect(r).toEqual([[], expect.stringMatching(/^Warning: .*glTF has images only: Rock \(Color Ramp, Noise Texture\)\. Bake it: .*bpy\.ops\.object\.bake\(/m), true, '']);
+  });
+
+  test('is asked for when the nodes that draw are in a group, and the shaders a glTF cannot hold are named', () => {
+    const r = run(`${setup}
+def asked(kind, mute=False):
+    m = bpy.data.materials["Rock"]
+    t = m.node_tree
+    t.nodes.clear()
+    g = bpy.data.node_groups.new("Look", "ShaderNodeTree")
+    g.interface.new_socket("Shader", in_out="OUTPUT", socket_type="NodeSocketShader")
+    p, noise, out = (g.nodes.new(k) for k in ("ShaderNode" + kind, "ShaderNodeTexNoise", "NodeGroupOutput"))
+    g.links.new(noise.outputs["Color"], p.inputs[0])
+    g.links.new(p.outputs[0], out.inputs[0])
+    noise.mute = mute
+    n = t.nodes.new("ShaderNodeGroup")
+    n.node_tree = g
+    t.links.new(n.outputs[0], t.nodes.new("ShaderNodeOutputMaterial").inputs[0])
+    return export()[1]
+result = [asked("BsdfPrincipled"), asked("BsdfPrincipled", mute=True), asked("BsdfGlossy", mute=True)]`);
+    expect(r).toEqual([expect.stringMatching(/images only: Rock \(Noise Texture\)/), '', expect.stringMatching(/^Warning: these shaders are not in the file.* Rock \(Glossy BSDF\)\. Make the surface/)]);
   });
 
   test('comes back with the main file, which holds the picture once', () => {

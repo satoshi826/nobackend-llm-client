@@ -3,7 +3,7 @@ import { channelsOf, encodePicture, floatsOf, jpegQuality, readImage } from '../
 import { at, f32, f32v } from '../math';
 import { missing, titled } from '../rna';
 import { writeExr } from '../pictures/write-exr';
-import { BpyError, Collection, COLORSPACES, copyInto, ID, Image, leadsTo, linkedInput, Material, NODE_TYPES, NodeGroup, nodesOf, numbered, Obj, ShaderNode, socketClass, unsupported, type GroupPanel, type GroupSocket, type NodeLink, type NodeTree, type RampStop, type SocketType, type SocketValue, toByte, type Surfaced, type Texture, type World } from '../scene';
+import { BpyError, Collection, COLORSPACES, copyInto, ID, Image, leadsTo, linkedInput, Material, NODE_TYPES, NodeGroup, nodesOf, numbered, Obj, outputIn, ShaderNode, socketClass, unsupported, type GroupPanel, type GroupSocket, type NodeLink, type NodeTree, type RampStop, type SocketType, type SocketValue, toByte, type Surfaced, type Texture, type World } from '../scene';
 import { menuAt, menuOf, type Menu } from '../menus';
 import { textureAt } from '../texture';
 import { itemLists, NodeItemStruct, refit, zones } from './node-items';
@@ -273,7 +273,9 @@ const treeLists: NonNullable<Struct<Material | World | NodeGroup>['lists']> = {
     const ref = (n: ShaderNode) => p.s.ref(n, 'ShaderNode');
     return objects(o.nodes, ref, (n) => n.name, {
       new: (a) => {
-        const type = str(a[0], 'type');
+        const asked = str(a[0], 'type');
+        // The name it had before Blender 4
+        const type = asked === 'ShaderNodeBsdfGlossy' ? 'ShaderNodeBsdfAnisotropic' : asked;
         const geometry = o instanceof NodeGroup && o.idname === 'GeometryNodeTree';
         if (type.startsWith('GeometryNode') && !geometry) throw new BpyError('RuntimeError', `Error: Cannot add node of type ${type} to node tree '${o.name}'\n  Not a geometry node tree`);
         const kind = NODE_TYPES[type];
@@ -606,7 +608,20 @@ export const materialStructs = {
         }
       },
       ...zones.props,
-      ...nodeSettings
+      ...nodeSettings,
+      // Of a tree's outputs of a type one is in use: the first, until another is made active
+      is_active_output: {
+        get: (o, p) => {
+          if (!o.props.has('is_active_output')) throw missing(o.idname, 'is_active_output');
+          return outputIn(treeOf(p, o)?.nodes ?? [], o.idname) === o;
+        },
+        set: (o, v, p) => {
+          if (!o.props.has('is_active_output')) throw missing(o.idname, 'is_active_output');
+          const on = bool(v, p.what);
+          if (on) for (const n of treeOf(p, o)?.nodes ?? []) if (n.idname === o.idname) n.props.set('is_active_output', false);
+          o.props.set('is_active_output', on);
+        }
+      }
     },
     methods: zones.methods,
     lists: { ...itemLists, inputs: (o, p) => sockets(p, o, o.kind.inputs, 0), outputs: (o, p) => sockets(p, o, o.kind.outputs, 1) }

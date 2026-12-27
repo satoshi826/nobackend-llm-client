@@ -10,7 +10,7 @@ export interface Known {
 
 /** What Blender exports of our file and of its own, of the same script */
 export const OURS: Known[] = [
-  { in: ['45', '64', '90', '95', '134', '135', '136', '137', '138', '140', '141', '142'], what: /\.picture: /, why: 'Blender does not save the pixels a script gave an image that is neither packed nor saved; ours holds them' },
+  { in: ['45', '64', '90', '95', '134', '135', '136', '137', '138', '140', '141', '142', '310'], what: /\.picture: /, why: 'Blender does not save the pixels a script gave an image that is neither packed nor saved; ours holds them' },
   { in: ['60'], what: /^(node|mesh) Text\b/, why: 'bpy lays out and fills text a little apart from Blender, with letters of another font' },
   { in: ['69', '76'], what: new RegExp(SAME_SURFACE.replace(/[()]/g, '\\$&')), why: 'Boolean cuts its faces into other triangles' },
 ];

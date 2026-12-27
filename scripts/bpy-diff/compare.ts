@@ -161,8 +161,8 @@ function nodeNames(g: Gltf): string[] {
 function meshNames(g: Gltf): string[] {
   const names = arr(g.json.meshes).map((m) => String(rec(m).name));
   const users = names.map((_, i) => String(rec(arr(g.json.nodes).find((n) => rec(n).mesh === i)).name));
-  // Blender writes the mesh of an object with modifiers once for each time it is shown
-  return names.map((name, i) => (new Set(users.filter((_, k) => names[k] === name)).size > 1 ? `${name}@${users[i] ?? ''}` : name));
+  // Blender writes the mesh of an object with modifiers once for each time it is shown, and once more for instances of it
+  return names.map((name, i) => (new Set(users.filter((_, k) => names[k] === name && users[k] !== 'GN Instance')).size > 1 ? `${name}@${users[i] ?? ''}` : name));
 }
 const named = (list: unknown[], names: string[]): Map<string, Json> => new Map(list.map((x, i) => [names[i] ?? '', rec(x)]));
 

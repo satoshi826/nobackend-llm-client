@@ -15,6 +15,9 @@ import type { Env } from './tree';
 const KINDS: Record<string, Kind | undefined> = { VALUE: 'VALUE', INT: 'INT', BOOLEAN: 'BOOLEAN', VECTOR: 'VECTOR', RGBA: 'RGBA', ROTATION: 'ROTATION', MATRIX: 'MATRIX' };
 export const kindOf = (t: string): Kind | undefined => KINDS[t];
 
+/** Whether nodes of a type can be worked out in a geometry node tree */
+export const isWorkedOut = (idname: string): boolean => NODES[idname] !== undefined || ['GeometryNodeGroup', 'NodeReroute', 'NodeGroupInput', 'NodeGroupOutput', 'NodeFrame'].includes(idname);
+
 /** What a socket holds by itself, as a value */
 export function socketValue(t: string, v: unknown): Value {
   const kind = kindOf(t);

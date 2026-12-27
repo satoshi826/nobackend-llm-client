@@ -68,6 +68,8 @@ function named(rec: Rec, m: Modifier, uid: number): Rec {
   setProps([head], rnaPlaces('Modifier'), [['show_viewport', m.showViewport], ['show_render', m.showRender]]);
   return rec;
 }
+/** The flag of a constraint that cannot do its work */
+const INVALID = 4;
 function constraintList(w: BlendWriter, all: Constraint[]): Fields {
   return w.list(all.flatMap((c) => {
     const kind = constraintKind(c.type);
@@ -77,6 +79,10 @@ function constraintList(w: BlendWriter, all: Constraint[]): Fields {
     setProps([rec], rnaPlaces('Constraint'), [['mute', c.mute], ['influence', c.influence], ['owner_space', c.ownerSpace], ['target_space', c.targetSpace]]);
     setProps([rec, data], kind.places, c.settings, w.of);
     if (c.inverse) data.set({ invmat: columns(c.inverse) });
+    const [space, part] = [c.settings.get('space_object'), c.settings.get('space_subtarget')];
+    rec.set({ space_object: space instanceof Obj ? w.of(space) : 0n, space_subtarget: typeof part === 'string' ? part : '' });
+    // Blender works one out until it finds it has no place to take its space from
+    if (!(space instanceof Obj) && [c.ownerSpace, c.targetSpace].includes('CUSTOM')) rec.set({ flag: rec.num('flag') | INVALID });
     return [rec.set({ data: w.data([data]) })];
   }));
 }
@@ -159,6 +165,7 @@ function readModifier(m: Rec, idOf: (r: Rec | undefined) => ID | null, left: Set
     return [];
   }
   const settings = settingsOf(MODIFIER_RNA[type], getProps([m], kind.places, (r, f) => idOf(r.id(f))));
+  if (type === 'MULTIRES') settings.set('total_levels', m.num('totlvl'));
   if (type === 'HOOK') {
     settings.set('matrix_inverse', fromColumns(m.nums('parentinv')));
     const which = m.raw('indexar');
@@ -175,8 +182,12 @@ function readConstraint(c: Rec, bone: number | undefined, idOf: (r: Rec | undefi
     return [];
   }
   const p = getProps([c], rnaPlaces('Constraint'));
+  const settings = settingsOf(CONSTRAINT_RNA[type], getProps([c, data], kind.places, (r, f) => idOf(r.id(f))));
+  const space = idOf(c.id('space_object'));
+  if (space) settings.set('space_object', space);
+  if (c.text('space_subtarget')) settings.set('space_subtarget', c.text('space_subtarget'));
   return [{
     name: c.text('name'), type, ...(bone !== undefined && { bone }), mute: p.get('mute') === true, influence: c.num('enforce'), ownerSpace: String(p.get('owner_space')), targetSpace: String(p.get('target_space')),
-    settings: settingsOf(CONSTRAINT_RNA[type], getProps([c, data], kind.places, (r, f) => idOf(r.id(f)))), ...(data.has('invmat') && { inverse: fromColumns(data.nums('invmat')) })
+    settings, ...(data.has('invmat') && { inverse: fromColumns(data.nums('invmat')) })
   }];
 }

@@ -704,6 +704,10 @@ class ShaderNode(bpy_struct):
     _colls = ("inputs", "outputs")
 
 
+class NodeSocket(bpy_struct):
+    __slots__ = ()
+
+
 class ColorRamp(bpy_struct):
     __slots__ = ()
     _colls = ("elements",)
@@ -985,6 +989,7 @@ TYPES = {
     "NodeTreeInterface": NodeTreeInterface,
     "NodeTreeInterfacePanel": NodeTreeInterfacePanel,
     "ShaderNode": ShaderNode,
+    "NodeSocket": NodeSocket,
     "ColorRamp": ColorRamp,
     "MeshUVLoopLayer": MeshUVLoopLayer,
     "MeshSkinVertexLayer": MeshSkinVertexLayer,

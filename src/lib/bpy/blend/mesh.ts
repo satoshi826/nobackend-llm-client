@@ -184,9 +184,11 @@ export function readMesh(r: Rec, m: Mesh): string[] {
     if (all.length !== count.POINT) throw new BrokenFile(`its mesh ${m.name} has weights that are not one for each point`);
     return all;
   };
-  for (const layer of r.inner('vdata').many('layers')) {
-    if (layer.num('type') === LAYERS.weights) readWeights(onePer(layer.many('data')), me, r);
-    else if (layer.num('type') === LAYERS.skin) me.skin = onePer(layer.many('data')).map((v) => ({ radius: [v.num('radius'), v.num('radius', 1)], root: v.num('flag') !== 0 }));
+  const layers = r.inner('vdata').many('layers');
+  // Without weights the groups are there still
+  readWeights(layers.filter((l) => l.num('type') === LAYERS.weights).flatMap((l) => onePer(l.many('data'))), count.POINT, me, r);
+  for (const layer of layers) {
+    if (layer.num('type') === LAYERS.skin) me.skin = onePer(layer.many('data')).map((v) => ({ radius: [v.num('radius'), v.num('radius', 1)], root: v.num('flag') !== 0 }));
   }
   const carved = r.inner('ldata').many('layers').some((l) => l.num('type') === LAYERS.sculpted && l.many('data').some((c) => Array.from(numbers(c.raw('disps'), 'FLOAT')).some((x) => Math.abs(x) > 1e-6)));
   if (carved) left.push('the sculpted detail (Multiresolution)');
@@ -213,10 +215,10 @@ function sound(me: MeshData, count: Record<Domain, number>): boolean {
 const allOf = <T>(length: number, v: T): T[] => Array.from({ length }, () => v);
 const quads = (v: number[], f: (q: number[]) => number[]): number[] => Array.from({ length: v.length / 4 }, (_, i) => f(v.slice(i * 4, i * 4 + 4))).flat();
 
-function readWeights(verts: Rec[], me: MeshData, r: Rec): void {
+function readWeights(verts: Rec[], n: number, me: MeshData, r: Rec): void {
   const names = r.list('vertex_group_names').map((g) => g.text('name'));
-  r.spend((names.length * verts.length) / NUMBERS_A_READ);
-  const groups: VertexGroup[] = names.map((name, i) => ({ id: i + 1, name, w: allOf(verts.length, -1) }));
+  r.spend((names.length * n) / NUMBERS_A_READ);
+  const groups: VertexGroup[] = names.map((name, i) => ({ id: i + 1, name, w: allOf(n, -1) }));
   verts.forEach((v, i) => {
     for (const d of v.many('dw')) {
       const g = groups[d.num('def_nr')];

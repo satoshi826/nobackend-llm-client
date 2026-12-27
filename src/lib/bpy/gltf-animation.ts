@@ -151,9 +151,9 @@ export function animationsJson(blend: Blend, opt: AnimationOptions, objects: Obj
   }
   // A scene with one armature has an animation for each action made for it, whether a track has it or not
   const [rig, second] = objects.filter((o) => o.data instanceof Armature);
-  if (opt.mode === 'ACTIONS' && rig && !second) {
+  if (opt.mode === 'ACTIONS' && rig?.animation && !second) {
     for (const action of blend.actions) {
-      const slot = action === rig.animation?.action ? undefined : action.slots.find((s) => s.name === rig.name && s.curves?.some((c) => partsOf(c.path).bone !== undefined));
+      const slot = action === rig.animation.action ? undefined : action.slots.find((s) => s.name === rig.name && s.curves?.some((c) => partsOf(c.path).bone !== undefined));
       if (slot) later(action, rig, { action, slot: slot.handle });
     }
   }

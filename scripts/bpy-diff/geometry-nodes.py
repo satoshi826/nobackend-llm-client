@@ -107,6 +107,17 @@ def switched(n, props):
             if (bits(n) != base or shape(n) != sockets) and k not in by:
                 by.append(k)
         setattr(n, k, start[k])
+    # One that shows only when another is set to something else: a Mix's factor of vectors
+    for k, other in itertools.product([k for k in enums if k not in by], list(by)):
+        for v in props[other].get("items", [False, True]):
+            if not turned(n, [other], [v]):
+                continue
+            now = bits(n), shape(n)
+            for x in props[k].get("items", [False, True]):
+                if turned(n, [k], [x]) and (bits(n), shape(n)) != now and k not in by:
+                    by.append(k)
+            turned(n, [k], [start[k]])
+        turned(n, [other], [start[other]])
     combos = [c for c in itertools.product(*[props[k].get("items", [False, True]) for k in by]) if by and turned(n, by, c)]
     if not combos or len(combos) > MOST:
         return {}

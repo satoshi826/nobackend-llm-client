@@ -337,14 +337,15 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   const instanceNodes = (o: Obj): number[] => {
     const shown = instanced.get(o);
     if (!shown) return [];
-    const made = shown.meshes.map((me, k) => {
+    const made = shown.meshes.map(({ mesh: me, object }, k) => {
+      if (object?.data instanceof Mesh && !skinned.has(object)) return mesh(object, object.data);
       const prims = primitives(me, me.slots ?? [], opt, w, material);
       return prims.length ? meshes.push({ name: `${o.name} instance ${k}`, primitives: prims }) - 1 : undefined;
     });
-    return Array.from(shown.index, (k, i) => {
-      const mi = made[k];
-      return mi === undefined ? [] : [nodes.push(placed({ mesh: mi, ...(opt.copies && { extras: { [COPY]: true } }) }, trsOf(Array.from({ length: 16 }, (_, j) => shown.transforms[i * 16 + j] ?? 0), opt.yUp))) - 1];
-    }).flat();
+    return shown.all.flatMap((x) => {
+      const mi = made[x.mesh];
+      return mi === undefined ? [] : [nodes.push(placed({ name: 'GN Instance', mesh: mi, ...(opt.copies && { extras: { [COPY]: true } }) }, trsOf(x.matrix, opt.yUp))) - 1];
+    });
   };
   /** place: where it is from the node above, when it is not where the scene has it */
   const makeNode = (o: Obj, place?: Trs): number => {

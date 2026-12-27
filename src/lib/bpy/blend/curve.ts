@@ -12,7 +12,7 @@ const CURVE: [keyof Curve, string][] = [
   ['dimensions', 'dimensions'], ['bevelDepth', 'bevel_depth'], ['bevelResolution', 'bevel_resolution'], ['bevelMode', 'bevel_mode'], ['taperRadiusMode', 'taper_radius_mode'], ['useMapTaper', 'use_map_taper'],
   ['bevelFactorStart', 'bevel_factor_start'], ['bevelFactorEnd', 'bevel_factor_end'], ['bevelFactorMappingStart', 'bevel_factor_mapping_start'], ['bevelFactorMappingEnd', 'bevel_factor_mapping_end'],
   ['useFillCaps', 'use_fill_caps'], ['resolutionU', 'resolution_u'], ['extrude', 'extrude'],
-  ['useRadius', 'use_radius'], ['useStretch', 'use_stretch'], ['useDeformBounds', 'use_deform_bounds'], ['usePath', 'use_path'], ['usePathFollow', 'use_path_follow'], ['pathDuration', 'path_duration'], ['evalTime', 'eval_time']
+  ['useRadius', 'use_radius'], ['useStretch', 'use_stretch'], ['useDeformBounds', 'use_deform_bounds'], ['usePath', 'use_path'], ['usePathFollow', 'use_path_follow'], ['pathDuration', 'path_duration'], ['evalTime', 'eval_time'], ['twistMode', 'twist_mode'], ['twistSmooth', 'twist_smooth']
 ];
 const TEXT: [keyof TextCurve, string][] = [['size', 'size'], ['alignX', 'align_x'], ['alignY', 'align_y'], ['spaceCharacter', 'space_character'], ['spaceWord', 'space_word'], ['spaceLine', 'space_line'], ['offsetX', 'offset_x'], ['offsetY', 'offset_y'], ['shear', 'shear']];
 /** How the outlines of letters are filled: by a triangulation, which takes any */

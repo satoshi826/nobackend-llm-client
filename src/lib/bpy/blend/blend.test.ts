@@ -338,6 +338,47 @@ describe('a script', () => {
     expect(said('bpy.ops.wm.save_as_mainfile(filepath="/tmp/b/x.gltf")')).toMatch(/^Warning: "x\.gltf" is without what this bpy did not take from "again\.blend": the modifier Fine of Cube\.$/m);
   });
 
+  test('has geometry nodes and what their modifier gives them; those bpy cannot work out are named, and are kept', () => {
+    expect(said(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+g = bpy.data.node_groups.new("Lift", "GeometryNodeTree")
+g.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+g.interface.new_socket("Tall", in_out="OUTPUT", socket_type="NodeSocketFloat")
+for name, kind in (("Geometry", "Geometry"), ("By", "Vector"), ("How", "Menu"), ("Size", "Float"), ("What", "Object")):
+    g.interface.new_socket(name, in_out="INPUT", socket_type="NodeSocket" + kind)
+gin, gout, move, line, bake = (g.nodes.new(t) for t in ("NodeGroupInput", "NodeGroupOutput", "GeometryNodeTransform", "GeometryNodeResampleCurve", "GeometryNodeBake"))
+for a, b in ((gin.outputs[0], move.inputs[0]), (gin.outputs["By"], move.inputs["Translation"]), (gin.outputs["How"], line.inputs["Mode"]), (move.outputs[0], gout.inputs[0]), (gin.outputs["Size"], gout.inputs["Tall"])):
+    g.links.new(a, b)
+bpy.ops.mesh.primitive_plane_add()
+o = bpy.context.object
+o.data.attributes.new("dens", "FLOAT", "POINT").data.foreach_set("value", [1, 2, 3, 4])
+m = o.modifiers.new("Lift", "NODES")
+m.node_group = g
+def give(m):
+    return {s.name: getattr(m.properties.inputs, s.identifier) for s in m.node_group.interface.items_tree if s.in_out == "INPUT"}
+give(m)["By"].value = (0, 0, 2)
+give(m)["What"].value = o
+give(m)["Size"].type = "ATTRIBUTE"
+give(m)["Size"].attribute_name = "dens"
+m.properties.outputs.Socket_1.attribute_name = "tall"
+def told():
+    m = bpy.data.objects["Plane"].modifiers[0]
+    me = bpy.data.objects["Plane"].evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    x = give(m)
+    return [list(x["By"].value), x["What"].value.name, x["Size"].type, x["Size"].attribute_name, [v.co.z for v in me.vertices], [d.value for d in me.attributes["tall"].data], [n.bl_idname for n in m.node_group.nodes], len(m.node_group.links)]
+before = told()
+print(before[:6])
+for kind in ("blend", "glb"):
+    bpy.ops.wm.save_as_mainfile(filepath="/tmp/b/lift." + kind)
+    bpy.ops.wm.open_mainfile(filepath="/tmp/b/lift." + kind)
+    print(told() == before)`)).toBe(`[[0.0, 0.0, 2.0], 'Plane', 'ATTRIBUTE', 'dens', [2.0, 2.0, 2.0, 2.0], [1.0, 2.0, 3.0, 4.0]]
+Warning: this bpy does not have, and so did not take from "lift.blend": the geometry node GeometryNodeBake of Lift. Saving to a .blend keeps them in the file.
+True
+Warning: "lift.glb" is without what this bpy did not take from "lift.blend": the geometry node GeometryNodeBake of Lift.
+True
+`);
+  });
+
   test('has the pictures beside the file, which stay beside it', () => {
     fsOf(py).writeFile('/tmp/b/textures/wood.png', png(1, 1, 4, Uint8Array.of(255, 0, 0, 255)));
     said(`import bpy

@@ -106,6 +106,14 @@ describe('a material that a glTF cannot hold', () => {
   test('has the colors of its vertices where they are denser than its picture', () => {
     const r = shown(material('Fine', [[node('TexChecker', { Scale: 2 }), 'Color', 'surface', 'Base Color']]), square(420));
     expect([led(r.after, 'Base Color'), r.me.colors.map((c) => c.name)]).toEqual(['ShaderNodeVertexColor', ['Shown']]);
+    expect(r.lost).toEqual([]);
+  });
+
+  test('is told of where only its color is on the vertices, by what makes the rest', () => {
+    const wax = material('Wax', [[node('TexChecker', { Scale: 2 }), 'Color', 'surface', 'Base Color'], [node('TexNoise', { Scale: 9 }), 'Fac', 'surface', 'Roughness']]);
+    expect(shown(wax, square(420)).lost).toEqual([['Wax', 'Noise Texture']]);
+    const few = shown(wax);
+    expect([few.lost, imageAt(few.after, 'Roughness').name]).toEqual([[], 'Wax surface']);
   });
 
   test('keeps its mean and is told when there is no time to draw it, as is one with a node that is not worked out', () => {

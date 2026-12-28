@@ -20,9 +20,12 @@ import { columns, filled, Points, Surface, type Column, type Columns } from './s
 import { layOut } from './uv-pack';
 import { patches } from './uv-smart';
 
-/** The pixels of all pictures together, and the most and the least of one side */
+/**
+ * The pixels of all pictures together, and the most and the least of one side; coarse: a dense mesh looks better in the
+ * colors of its vertices than with a picture smaller than that
+ */
 const PIXELS = 2 * 2 ** 20;
-const SIDES = { most: 1024, least: 64 };
+const SIDES = { most: 1024, least: 64, coarse: 256 };
 /** How much of a picture the faces laid out in it cover, about */
 const COVERED = 0.6;
 /** The empty pixels around each piece of a layout: views mix pixels with their neighbours, the more the smaller they show it */
@@ -149,7 +152,7 @@ export class ShownMaterials implements Dresser {
     return { object, surface, slots, needed, area, shown: { me, slots: stand } };
   }
 
-  /** Tells of a material that is not shown as it is: for a type of node, or for all in it that a glTF cannot hold */
+  /** Tells of a material that is not shown as it is: for a type of node, or for all in the tree that a glTF cannot hold */
   private tell(m: Material, tree: Material, type?: string): void {
     const names = this.lost.get(m.name) ?? new Set<string>();
     this.lost.set(m.name, names);
@@ -242,7 +245,7 @@ export class ShownMaterials implements Dresser {
     const total = left.reduce((sum, { job }) => sum + job.area, 0);
     for (const { job, slots } of left) {
       const side = Math.min(SIDES.most, Math.max(SIDES.least, Math.sqrt((PIXELS * job.area) / total)));
-      drawer.plan(side * side * COVERED, (share) => drawMesh(job, slots, Math.max(SIDES.least, Math.round(side * share)), drawer), () => slots.forEach((x) => x && this.tell(x.material, x.tree)));
+      drawer.plan(side * side * COVERED, (share) => drawMesh(job, slots, Math.max(SIDES.least, Math.round(side * share)), drawer, (x) => this.tell(x.material, uncolored(x.tree))), () => slots.forEach((x) => x && this.tell(x.material, x.tree)));
     }
     drawer.run();
     for (const job of jobs) job.shown.slots = job.shown.slots.map((m, i) => {
@@ -253,6 +256,8 @@ export class ShownMaterials implements Dresser {
 }
 
 const differs = ({ seen }: Needed): boolean => seen.varies.size > 0 || seen.bent;
+/** Whether what differs is more than the color, which is all that vertices have */
+const more = ({ seen }: Needed): boolean => seen.bent || [...seen.varies].some((part) => part !== 'color');
 /** What a picture has of light from 0 to 1, by its 4096th part */
 const BYTES = Uint8Array.from({ length: 4097 }, (_, i) => toByte(toSrgb(i / 4096)));
 const byteOf = (light: number): number => BYTES[Math.round(Math.min(1, Math.max(0, light)) * 4096)] ?? 0;
@@ -417,6 +422,12 @@ function stoodIn(m: Material): Material {
 }
 const like = (m: Material, { nodes, links }: Pick<Material, 'nodes' | 'links'>): Material => Object.assign(new Material(), { name: m.name, useBackfaceCulling: m.useBackfaceCulling, surfaceRenderMethod: m.surfaceRenderMethod, props: m.props, nodes, links });
 
+/** The tree without what makes only the colors of its shaders */
+function uncolored(m: Material): Material {
+  const shades = (n: ShaderNode): boolean => n.kind.outputs.some((o) => o.t === 'SHADER');
+  return like(m, { nodes: m.nodes, links: m.links.filter((l) => !shades(l.to) || l.toSocket !== colorOf(l.to)) });
+}
+
 /** The triangles of each slot, with how many square metres they and those before them have */
 interface Faces {
   tris: number[];
@@ -515,12 +526,13 @@ class Canvas {
   }
 }
 
-/** Draws the materials of a mesh by a layout of its own, or on its vertices */
-function drawMesh(job: Job, slots: (Needed | undefined)[], side: number, drawer: Drawer): void {
+/** Draws the materials of a mesh by a layout of its own, or on its vertices (plain is told of each that loses more than its color there) */
+function drawMesh(job: Job, slots: (Needed | undefined)[], side: number, drawer: Drawer, plain: (x: Needed) => void): void {
   const { surface, needed } = job;
   const { me, corners, faceOf } = surface;
   const mine = (tri: number): Needed | undefined => slots[slotOf(surface, tri, slots.length)];
-  const by: By = me.faceCount > MOST_FACES || me.vertCount > side * side * COVERED * DENSE ? 'vertices' : { uv: OURS };
+  const dense = me.vertCount > side * side * COVERED * DENSE;
+  const by: By = me.faceCount > MOST_FACES || (dense && (side < SIDES.coarse || !slots.some((x) => x && more(x)))) ? 'vertices' : { uv: OURS };
   let pictures: Pictures = {};
   if (by === 'vertices') {
     const colors = new Float32Array(me.vertCount * 4).fill(1);
@@ -541,6 +553,7 @@ function drawMesh(job: Job, slots: (Needed | undefined)[], side: number, drawer:
     })), false);
     me.colors = [{ name: OURS, type: 'FLOAT_COLOR', domain: 'POINT', v: Array.from(colors) }];
     me.renderColor = 0;
+    for (const x of slots) if (x && more(x)) plain(x);
   } else {
     const faces = [...new Set(Array.from(faceOf).filter((_, tri) => mine(tri)))];
     const files = me.uvLayers.filter((l) => l.name !== OURS);

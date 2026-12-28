@@ -22,11 +22,12 @@
 //     'webgl2', that file is the one for a browser without WebGPU, src/lib/pathtracer/webgl2.ts, which takes the noise out itself;
 //     state: the scene as the app read it, a file of the site's, where its lens blurs; sunAngle: the angle its sun's
 //     disc spans, in radians; samples and bounces: the scene's render settings; lost: why it is not tried again, once
-//     the GPU was lost while it drew) in the time the app says is left, in ms, by nbl.files.read('left') (the
-//     clock is sandbox/clock.js, the site's clock.js), else by three.js. window.view3dResult resolves to JSON: { shots:
-//     [{ image (a data: URL), past?, and samples and of (those each pixel got from the path tracer, of those asked;
-//     webgl2: what of the scene the WebGL2 one left out) or rasterized (why three.js drew it) }] }, or { error }; with
-//     lost where the GPU was lost, and slow where the WebGL2 one gave up as too slow for the time ('always': for any).
+//     the GPU was lost while it drew; slow: why the WebGL2 one is not tried) in the time the app says is left, in ms,
+//     by nbl.files.read('left') (the clock is sandbox/clock.js, the site's clock.js), else by three.js.
+//     window.view3dResult resolves to JSON: { shots: [{ image (a data: URL), past?, and samples and of (those each
+//     pixel got from the path tracer, of those asked; webgl2: what of the scene the WebGL2 one left out) or rasterized
+//     (why three.js drew it) }] }, or { error }; with lost where the GPU was lost, and slow where the WebGL2 one gave
+//     up as too slow for the time ('always': for any).
 //   - 'video' (the shell's render --frames): the scene's animation (clip: the clip played, else all) through one camera
 //     (shot, else its first), played as the scene editor plays it (state, as above), frames from to to (n / fps
 //     seconds in), as H.264 (codec, bitrate): lit as a shot is, by the path tracer as a film (each frame joined with
@@ -1296,7 +1297,7 @@ async function sceneOf(o, shots) {
       camera.updateProjectionMatrix();
     }
   play?.lens(gltf, play.state);
-  const t = tracer ? await tracerOf(tracer, scene, o.sunAngle) : { why: lost ?? 'this browser has no WebGPU, which the path tracer needs' };
+  const t = tracer ? await tracerOf(tracer, scene, o.sunAngle) : { why: lost ?? o.slow ?? 'this browser has no WebGPU, which the path tracer needs' };
   const close = () => {
     if (!t.why) t.close();
     room?.dispose();

@@ -92,6 +92,7 @@ describe('a browser that says it has no WebGPU', () => {
     await draw(30_000, 4);
     await draw(30_000);
     expect(pages.map((p) => p.includes('"tracer":"webgl2"'))).toEqual([true, false, false, true]);
+    expect(pages[1]).toContain('"slow":"too few samples (path tracing an earlier picture)"');
   });
 
   it('does not try WebGL2 again where the browser draws it without a GPU, whatever the time', async () => {
@@ -101,6 +102,7 @@ describe('a browser that says it has no WebGPU', () => {
     await shotPictures(scene, () => 10_000, new AbortController().signal);
     await shotPictures(scene, () => 600_000, new AbortController().signal);
     expect(pages.map((p) => p.includes('"tracer":"webgl2"'))).toEqual([true, false]);
+    expect(pages[1]).toContain('"slow":"no GPU"');
   });
 
   it('has three.js draw after a lost GPU', async () => {

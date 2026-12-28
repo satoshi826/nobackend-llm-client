@@ -129,6 +129,17 @@ describe('OpenRouter video', () => {
     expect(mapOpenRouterVideoModel({ id: 'wan', generate_audio: false })).toMatchObject({ input: 'text', audio: 'none' });
   });
 
+  it('offers a model that needs a picture for a first frame alone, and leaves out one that needs what the app does not send', () => {
+    const inputOf = (required_input_modalities: string[], supported_frame_images: string[] = []) => mapOpenRouterVideoModel({ id: 'm', required_input_modalities, supported_frame_images })?.input;
+    expect(inputOf(['text'], ['first_frame'])).toBe('either');
+    expect(inputOf([])).toBe('text');
+    expect(inputOf(['image'], ['first_frame'])).toBe('image');
+    // A reference picture is not a first frame
+    expect(inputOf(['text', 'image'])).toBeUndefined();
+    expect(inputOf(['video'], ['first_frame'])).toBeUndefined();
+    expect(inputOf(['image', 'audio'], ['first_frame'])).toBeUndefined();
+  });
+
   it('sends the first frame as a data: URL and the sound choice explicitly', () => {
     const m = mapOpenRouterVideoModel({ id: 'veo', pricing_skus: { duration_seconds_with_audio: '1', duration_seconds_without_audio: '1' } })!;
     expect(openRouterVideoBody(params({ audio: false }), m, 'data:image/png;base64,AA')).toMatchObject({

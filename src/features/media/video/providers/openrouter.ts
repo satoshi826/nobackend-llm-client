@@ -35,19 +35,31 @@ export function perSecondFromSkus(skus: unknown): Record<string, number> | undef
   return Object.keys(out).length ? out : undefined;
 }
 
+/**
+ * What a video is made from: a prompt, a first frame, or either. null for a model that needs what the app does not
+ * send (required_input_modalities: a video to change, a voice, or a picture that is not a first frame)
+ */
+function inputOf(required: string[], frames: string[]): VideoModelInfo['input'] | null {
+  const firstFrame = frames.includes('first_frame');
+  if (required.some((m) => m !== 'text' && m !== 'image')) return null;
+  if (required.includes('image')) return firstFrame ? 'image' : null;
+  return firstFrame ? 'either' : 'text';
+}
+
 export function mapOpenRouterVideoModel(raw: unknown, providerId = 'openrouter'): VideoModelInfo | null {
   const r = fieldsOf(raw);
   const id = stringOf(r.id);
-  if (!id) return null;
+  const frames = stringsOf(r.supported_frame_images);
+  const input = inputOf(stringsOf(r.required_input_modalities), frames);
+  if (!id || !input) return null;
   const perSecond = perSecondFromSkus(r.pricing_skus);
   const priced = Object.keys(perSecond ?? {});
-  const frames = stringsOf(r.supported_frame_images);
   return {
     providerId,
     id,
     name: stringOf(r.name) ?? id,
     privacy: 'unknown',
-    input: frames.includes('first_frame') ? 'either' : 'text',
+    input,
     durations: listOf(r.supported_durations).map(Number).filter((n) => n > 0),
     resolutions: stringsOf(r.supported_resolutions),
     aspects: stringsOf(r.supported_aspect_ratios),

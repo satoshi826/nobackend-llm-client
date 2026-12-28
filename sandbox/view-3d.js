@@ -688,6 +688,17 @@ const HOME = [1, 0.45, 1.6];
 /** The most the sun's disc shines, where white is about 1 */
 const BRIGHTEST = 60;
 
+/**
+ * What a canvas shows as a PNG. Chromium makes one in the time its frames leave, and waits up to 8 s for some where the
+ * page draws none: frames are asked for until it is there
+ */
+function pngOf(canvas) {
+  let waits = true;
+  const frame = () => waits && requestAnimationFrame(frame);
+  frame();
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/png')).finally(() => (waits = false));
+}
+
 /** Whether the browser draws WebGL without a GPU */
 function withoutGpu(renderer) {
   const gl = renderer.getContext();
@@ -1050,7 +1061,7 @@ async function orbit(o) {
       renderer.setSize(width, height, false);
       if (pixels) show(renderer, pixels, width, height);
       else render();
-      renderer.domElement.toBlob((blob) => say({ type: 'picture', picture: blob }), 'image/png');
+      void pngOf(renderer.domElement).then((blob) => say({ type: 'picture', picture: blob }));
     }
     camera.copy(lens);
     controls.target.copy(target);

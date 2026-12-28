@@ -31,15 +31,16 @@ Proposes changes; applies none. The rules it checks are the three in docs/princi
 ## Docs
 
 - **Anthropic**: https://platform.claude.com/docs/en/api/messages, https://platform.claude.com/docs/en/api/models-list, https://platform.claude.com/docs/en/build-with-claude/effort, https://platform.claude.com/docs/en/build-with-claude/thinking, https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool, https://platform.claude.com/docs/en/about-claude/model-deprecations
-- **OpenAI**: https://platform.openai.com/docs/api-reference/chat/create, https://developers.openai.com/api/docs/models, https://developers.openai.com/api/docs/guides/image-generation, https://developers.openai.com/api/docs/deprecations
-- **Gemini**: https://ai.google.dev/api/generate-content, https://ai.google.dev/api/models, https://aistudio.google.com/docs/thinking, https://aistudio.google.com/docs/omni.md
+- **OpenAI**: https://developers.openai.com/api/reference/resources/responses/methods/create, https://developers.openai.com/api/reference/resources/images/methods/edit, https://developers.openai.com/api/docs/models, https://developers.openai.com/api/docs/guides/image-generation, https://developers.openai.com/api/docs/deprecations
+- **Gemini**: https://aistudio.google.com/api-reference/generate-content/generate-content.md, https://aistudio.google.com/api-reference/models, https://aistudio.google.com/docs/thinking, https://aistudio.google.com/docs/omni.md
 - **DeepSeek**: https://api-docs.deepseek.com/api/create-chat-completion, https://api-docs.deepseek.com/guides/thinking_mode
 - **Groq**: https://console.groq.com/docs/api-reference, https://console.groq.com/docs/reasoning, https://console.groq.com/docs/deprecations
-- **Venice**: https://docs.venice.ai/api-reference/endpoint/chat/completions, https://docs.venice.ai/api-reference/endpoint/models/list, https://docs.venice.ai/api-reference/endpoint/image/generate, https://docs.venice.ai/api-reference/endpoint/image/multi-edit, https://docs.venice.ai/api-reference/endpoint/video/queue
+- **Venice**: https://docs.venice.ai/api-reference/endpoint/chat/completions, https://docs.venice.ai/api-reference/endpoint/models/list, https://docs.venice.ai/api-reference/endpoint/image/generate, https://docs.venice.ai/api-reference/endpoint/image/multi-edit, https://docs.venice.ai/api-reference/endpoint/video/queue, https://docs.venice.ai/overview/deprecations, https://docs.venice.ai/changelog
 - **OpenRouter**: https://openrouter.ai/docs/api-reference/parameters, https://openrouter.ai/docs/features/provider-routing, https://openrouter.ai/docs/guides/overview/multimodal/image-generation, https://openrouter.ai/docs/guides/overview/multimodal/video-generation
 - **NanoGPT**: https://docs.nano-gpt.com
-- **DeepInfra**: https://deepinfra.com/docs/openai_api
+- **DeepInfra**: https://docs.deepinfra.com/chat/overview
 - **Cerebras**: https://inference-docs.cerebras.ai/api-reference/chat-completions
-- **Novita**: https://novita.ai/docs/api-reference/model-apis-llm-create-chat-completion
+- **Novita**: https://docs.novita.ai/api-reference/model-apis-llm-create-chat-completion
 - **Chutes**: https://chutes.ai/docs
-- **Together**: https://docs.together.ai/reference/chat-completions-1, https://docs.together.ai/reference/post-images-generations
+- **Together**: https://docs.together.ai/reference/chat-completions-1, https://docs.together.ai/docs/inference/chat/reasoning, https://docs.together.ai/docs/serverless/models, https://docs.together.ai/docs/deprecations
+- **Tavily** (web search): https://docs.tavily.com/documentation/api-reference/endpoint/search

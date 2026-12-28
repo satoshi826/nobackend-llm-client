@@ -244,6 +244,7 @@ export const veniceImageProvider: ImageProvider = {
     images: { offered: 'the images an edit model makes one from' },
     image: { auto: 'the image to upscale or take the background from' },
     scale: { offered: '2 or 4 times' },
+    creativity: { out: 'not yet offered: how much detail the upscaler adds' },
     cfg_scale: { out: "neither the docs nor the model list give its default or the models that take it: a control would start at a value that is not the model's" },
     lora_strength: { out: 'the model list does not say which models use LoRAs' },
     enable_web_search: { out: 'not yet offered' }

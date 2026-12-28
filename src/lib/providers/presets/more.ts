@@ -190,6 +190,7 @@ export const deepseekPreset = definePreset(builtin('deepseek'), {
     ...CHAT_COMPLETIONS_PARAMS,
     ...MAX_TOKENS_PARAMS,
     reasoning_effort: { offered: "the levels the model list gives (effort.supported_levels), after 'none', which turns thinking off (every model, as the docs say)" },
+    temperature: { offered: 'Settings → Chat; it has no effect while the model thinks, which it does unless told not to' },
     thinking: { out: "reasoning_effort 'none' turns thinking off as thinking.type disabled does" },
     frequency_penalty: { out: 'no longer supported: it has no effect' },
     presence_penalty: { out: 'no longer supported: it has no effect' }

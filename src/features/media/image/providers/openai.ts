@@ -117,6 +117,13 @@ export const openaiImageProvider: ImageProvider = {
     store: { auto: 'false, with images/edits on the model whose edits OpenAI keeps by default' },
     input_fidelity: { out: 'gpt-image-2 does not take it, and the models that did are retired' },
     complexity: { out: 'not yet offered: how much GPT Image 2.6 plans an image (high when left out)' },
+    mask: { out: 'not yet offered: the part of an image to change' },
+    markup: { out: 'not yet offered' },
+    previous_request_id: { out: 'it needs a stored edit: the image is sent again instead' },
+    encrypted_edit_state: { out: 'not used: each edit starts from the image alone' },
+    svg: { out: 'not yet offered' },
+    frame_count: { out: 'not yet offered: a moving image' },
+    partial_images: { out: 'not used: the whole image is awaited' },
     stream: { out: 'not used: the whole image is awaited' }
   },
   listModels: (c) => fetchModelList(c, joinUrl(c.config.baseUrl, 'models'), (r) => mapOpenAIImageModel(r, c.config.id)),

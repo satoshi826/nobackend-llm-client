@@ -69,7 +69,13 @@ export const nanogptPreset = host('nanogpt', {
   defaultModels: ['deepseek/deepseek-v4.1-flash-1017', 'deepseek/deepseek-v4.1-flash', 'openai/gpt-oss-120b'],
   modelsPath: 'models?detailed=true',
   hasPrivateModels: true,
-  params: { reasoning_effort: { offered: 'the levels the model list gives (reasoning_efforts)' } },
+  params: {
+    reasoning_effort: { offered: 'the levels the model list gives (reasoning_efforts)' },
+    'provider.zdr': { out: 'not yet offered: only routes that keep no data' },
+    prompt_caching: { out: "not yet offered: Claude's cache marks, which a subscription does not cover" },
+    web_search: { out: 'not yet offered' },
+    service_tier: { out: 'not yet offered' }
+  },
   balanceApi: { path: '../check-balance', method: 'POST', read: (j) => numberOf(fieldsOf(j).usd_balance) },
   mapModel(raw, providerId) {
     const m = fieldsOf(raw);
@@ -110,6 +116,7 @@ export const deepinfraPreset = host('deepinfra', {
       offered: "the models the list tags reasoning_effort (a tag the docs do not explain), with the reasoning guide's levels and default (high); 'none' turns thinking off, but on gpt-oss, which always thinks"
     },
     'reasoning.enabled': { out: "reasoning_effort 'none' does the same" },
+    prompt_cache_key: { out: 'not yet offered' },
     chat_template_kwargs: { out: "a model's own template options; reasoning_effort turns thinking off" }
   },
   mapModel(raw, providerId) {
@@ -188,7 +195,8 @@ export const novitaPreset = host('novita', {
   params: {
     ...MAX_TOKENS_PARAMS,
     reasoning_effort: { out: "Novita's chat API does not take it" },
-    enable_thinking: { out: "not offered: the model list cannot tell the models that turn thinking off (its 'reasoning' feature is on always-on models too)" }
+    enable_thinking: { out: "not offered: the model list cannot tell the models that turn thinking off (its 'reasoning' feature is on always-on models too)" },
+    separate_reasoning: { out: 'not used: reasoning inside the answer (<think>) is told apart by the app' }
   },
   mapModel(raw, providerId) {
     const m = fieldsOf(raw);
@@ -266,7 +274,8 @@ export const togetherPreset = host('together', {
     ...MAX_TOKENS_PARAMS,
     reasoning_effort: { offered: "the levels of the reasoning guide, by model (the model list gives none); 'none' goes as reasoning.enabled" },
     'reasoning.enabled': { offered: "false for 'none': thinking off, on the hybrid models the reasoning guide names" },
-    chat_template_kwargs: { out: 'reasoning.enabled turns thinking off' }
+    chat_template_kwargs: { out: 'reasoning.enabled turns thinking off' },
+    prompt_cache_key: { out: 'not yet offered' }
   },
   transformRequest(chat) {
     const body = asMaxTokens(chat);

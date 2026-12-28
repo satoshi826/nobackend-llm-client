@@ -90,6 +90,15 @@ const corners = (o: Mesh, p: Place, type: string, name: string): List => {
 /** The UVs a face of so many corners has in a mesh's first map: a quad on the whole image, a triangle on half, others in its circle */
 const wholeImage = (n: number): number[] =>
   n < 5 ? [0, 0, 1, 0, 1, 1, 0, 1].slice(0, n * 2) : Array.from({ length: n }, (_, i) => (2 * Math.PI * i) / n).flatMap((t) => [f32(0.5 + Math.sin(t) / 2), f32(0.5 + Math.cos(t) / 2)]);
+/** Gives a mesh, and what is edited of it, one more UV map: as the active one is, or, when not filled, all at 0 */
+export function addUv({ data, edit }: Mesh, asked: string, filled: boolean): void {
+  const name = attributeName(data, asked);
+  const src = data.uvLayers[data.activeUv];
+  data.uvLayers.push(new UvLayer(name, !filled ? new Float32Array(data.loopCount * 2) : (src?.uv ?? [...data.loopTotal].flatMap(wholeImage))));
+  if (data.uvLayers.length === 1) data.activeUv = data.renderUv = 0;
+  edit?.uvLayers.push(name);
+  for (const f of edit?.faces.all ?? []) f.uv.set(name, (filled && src && f.uv.get(src.name)?.slice()) || wholeImage(f.verts.length).map((x) => (filled ? x : 0)));
+}
 /** A vertex group as its reference names it: by its id in the mesh */
 export const groupAt = (o: Mesh, id: number): VertexGroup => {
   const group = o.data.groups.find((g) => g.id === id);
@@ -351,17 +360,11 @@ export const meshStructs = {
           key: (i) => data.uvLayers[i]?.name ?? '',
           ops: {
             new: (a) => {
-              const name = attributeName(data, typeof a[0] === 'string' ? a[0] : 'UVMap');
-              const src = data.uvLayers[data.activeUv];
-              const filled = bool(a[1] ?? true, 'do_init');
-              data.uvLayers.push(new UvLayer(name, !filled ? new Float32Array(data.loopCount * 2) : (src?.uv ?? [...data.loopTotal].flatMap(wholeImage))));
-              if (data.uvLayers.length === 1) data.activeUv = data.renderUv = 0;
-              o.edit?.uvLayers.push(name);
-              for (const f of o.edit?.faces.all ?? []) f.uv.set(name, (filled && src && f.uv.get(src.name)?.slice()) || wholeImage(f.verts.length).map((x) => (filled ? x : 0)));
+              addUv(o, typeof a[0] === 'string' ? a[0] : 'UVMap', bool(a[1] ?? true, 'do_init'));
               return p.s.ref(o, 'MeshUVLoopLayer', data.uvLayers.length - 1);
             },
             active: () => (data.uvLayers[data.activeUv] ? p.s.ref(o, 'MeshUVLoopLayer', data.activeUv) : null),
-            active_index: () => (data.uvLayers.length ? data.activeUv : 0),
+            active_index: () => (data.uvLayers.length ? data.activeUv : -1),
             set: (a, raw) => {
               const last = data.uvLayers.length - 1;
               if (a[0] === 'active_index') {
@@ -376,7 +379,7 @@ export const meshStructs = {
               notEdited(o, 'Removing a UV layer');
               const i = itemOf(raw[0], 'MeshUVLoopLayer');
               if (i < 0 || i >= data.uvLayers.length) throw new BpyError('ValueError', 'Unable to remove UV layer');
-              removeUv(data, i);
+              removeUv(o, i);
             }
           }
         });
@@ -609,7 +612,13 @@ export const meshStructs = {
         get: (o, p) => o.data.uvLayers[p.i]?.name ?? '',
         set: (o, v, p) => {
           const l = o.data.uvLayers[p.i];
-          if (l) l.name = str(v, p.what);
+          if (!l) return;
+          const was = l.name;
+          l.name = str(v, p.what);
+          const { edit } = o;
+          if (!edit?.uvLayers.includes(was)) return;
+          edit.uvLayers = edit.uvLayers.map((name) => (name === was ? l.name : name));
+          for (const f of edit.faces.all) f.uv.set(l.name, f.uv.get(was) ?? []);
         }
       },
       active: {

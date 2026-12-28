@@ -1,13 +1,18 @@
-// bpy.ops.uv
+// bpy.ops.uv, and the UV maps of a mesh by bpy.ops.mesh
 import type { BMesh, BMFace } from '../bmesh';
 import type { Session } from '../api';
 import { at, f32, length, sub, transformDir, type Vec3 } from '../math';
 import type { MeshData } from '../mesh';
-import { Image, unsupported, type Material, type Mesh, type Obj } from '../scene';
+import { settleEdits } from '../mode';
+import { Image, Mesh, unsupported, type Material, type Obj } from '../scene';
+import { removeUv } from '../structs/attribute';
+import { addUv } from '../structs/mesh';
 import { smartProject } from '../uv-smart';
 import { unwrap } from '../uv-unwrap';
 import type { OpArgs } from './args';
-import { editedMeshes, FINISHED, type OpFn } from './operator';
+import { CANCELLED, editedMeshes, FINISHED, pollFailed, type OpFn } from './operator';
+
+const MOST_MAPS = 8;
 
 /** The first UV map a mesh gets is its active one */
 function readyForUvs(me: Mesh, bm: BMesh): void {
@@ -127,7 +132,31 @@ function joined(turns: number[]): number[] {
   return turns.map((u) => (u < (last + first) / 2 - 0.5 ? u + 1 : u));
 }
 
+/** The active object's mesh, which has any UV maps a script gave it through a bmesh of edit mode */
+function mapped(s: Session, op: string): Mesh {
+  const me = s.blend.viewLayer.active?.data;
+  if (!(me instanceof Mesh)) throw pollFailed(op);
+  if (me.edit) settleEdits(s.blend);
+  return me;
+}
+
 export const UV_OPS: Record<string, OpFn> = {
+  'mesh.uv_texture_add': (s, a) => {
+    const me = mapped(s, a.op);
+    if (me.data.uvLayers.length >= MOST_MAPS) {
+      s.messages.push(`Warning: Cannot add more than ${MOST_MAPS} UV maps`);
+      return CANCELLED;
+    }
+    addUv(me, 'UVMap', true);
+    me.data.activeUv = me.data.uvLayers.length - 1;
+    return FINISHED;
+  },
+  'mesh.uv_texture_remove': (s, a) => {
+    const me = mapped(s, a.op);
+    if (!me.data.uvLayers.length) throw pollFailed(a.op);
+    removeUv(me, me.data.activeUv);
+    return FINISHED;
+  },
   'uv.cube_project': (s, a) => {
     const given = a.num('cube_size', 1, 0);
     return project(s, a, (faces, { box, middle }, _, first) => {

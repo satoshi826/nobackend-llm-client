@@ -1440,6 +1440,28 @@ result.append(said("add"))`)).toEqual([
     ]);
   });
 
+  test('a mesh takes eight UV maps by the operator, and what has none has none to remove', () => {
+    expect(run(`import bpy
+M = bpy.ops.mesh
+def said(f):
+    try:
+        return sorted(f())
+    except RuntimeError as e:
+        return str(e)
+M.primitive_cube_add(calc_uvs=False)
+maps = bpy.context.object.data.uv_layers
+result = [maps.active_index, said(M.uv_texture_remove)] + [said(M.uv_texture_add) for i in range(9)] + [len(maps)]
+bpy.ops.object.empty_add()
+result.append(said(M.uv_texture_add))`)).toEqual([
+      -1,
+      'Operator bpy.ops.mesh.uv_texture_remove.poll() failed, context is incorrect',
+      ...Array.from({ length: 8 }, () => ['FINISHED']),
+      ['CANCELLED'],
+      8,
+      'Operator bpy.ops.mesh.uv_texture_add.poll() failed, context is incorrect'
+    ]);
+  });
+
   test('a Boolean leaves a face with a hole in two parts around it', () => {
     expect(run(`import bpy
 bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=1, depth=1)

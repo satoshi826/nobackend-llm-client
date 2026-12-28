@@ -15,8 +15,13 @@ export const attributeName = (data: MeshData, name: string): string => {
 };
 
 
-export function removeUv(data: MeshData, i: number): void {
-  data.uvLayers.splice(i, 1);
+/** Takes a UV map from a mesh, and from what is edited of it */
+export function removeUv({ data, edit }: Mesh, i: number): void {
+  const [gone] = data.uvLayers.splice(i, 1);
+  if (edit && gone) {
+    edit.uvLayers = edit.uvLayers.filter((name) => name !== gone.name);
+    for (const f of edit.faces.all) f.uv.delete(gone.name);
+  }
   const moved = (now: number): number => (now > i ? now - 1 : Math.min(now, data.uvLayers.length - 1));
   data.activeUv = moved(data.activeUv);
   data.renderUv = Math.max(0, moved(data.renderUv));
@@ -175,7 +180,7 @@ export const attributeList = (o: Mesh, p: Place): List => {
         if (isRequired(name)) throw new BpyError('RuntimeError', 'Error: Attribute is required and cannot be removed');
         const uv = data.uvLayers.findIndex((l) => l.name === name);
         if (name === CUSTOM_NORMAL) data.customNormals = [];
-        else if (uv >= 0) removeUv(data, uv);
+        else if (uv >= 0) removeUv(o, uv);
         else removeAttribute(data, name);
       },
       domain_size: (a) => domainSize(data, enumOf(a[0], DOMAINS, 'AttributeGroupMesh.domain_size(): error with argument 1, "domain" - '))

@@ -6,8 +6,10 @@
 import { profileLine, roundCorner, turn, type RoundCorner } from './bevel-corner';
 import { bevelUvs, facesInOrder, uvJoined, type UvSource } from './bevel-uv';
 import { add, at, f32v, length, normalize, scale, sub, type Vec3 } from './math';
-import { edgeEnds, edgeKey, MeshData, type EdgeMark } from './mesh';
+import { MeshData, UNMARKED, type EdgeMark } from './mesh';
+import { EdgeMap } from './rows';
 import { unsupported } from './scene';
+import { Sides } from './sides';
 
 interface Ring {
   v: number;
@@ -117,15 +119,8 @@ export function bevelVertices(me: MeshData, picked: number[], asked: number, n: 
     sources[out.faceCount - 1] = from;
     return out.faceCount - 1;
   };
-  const efaces = new Map<number, { f: number }[]>();
-  for (let f = 0; f < me.faceCount; f++) {
-    const vs = me.faceVerts(f);
-    vs.forEach((v, i) => {
-      const key = edgeKey(v, at(vs, (i + 1) % vs.length));
-      efaces.set(key, [...(efaces.get(key) ?? []), { f }]);
-    });
-  }
-  const order = me.uvLayers.length ? facesInOrder(me, efaces, editing) : (a: number, b: number) => a - b;
+  const sides = new Sides(me);
+  const order = me.uvLayers.length ? facesInOrder(me, sides, editing) : (a: number, b: number) => a - b;
   const half = Math.floor(n / 2);
   const patches: number[] = [];
   for (const r of rings.values()) {
@@ -190,26 +185,23 @@ export function bevelVertices(me: MeshData, picked: number[], asked: number, n: 
     return r ? at(r.bounds, r.ring.indexOf(w)) : at(vertOf, v);
   };
   // The edges without faces: those as before, the profiles, then those that end at a new vertex
-  const loose = Array.from(me.edges, (v, i) => (i % 2 === 0 && !efaces.has(edgeKey(v, at(me.edges, i + 1))) ? [i] : [])).flat().map((i): [number, number] => [at(me.edges, i), at(me.edges, i + 1)]);
+  const loose = Array.from({ length: me.edges.length / 2 }, (_, e): [number, number] => [at(me.edges, e * 2), at(me.edges, e * 2 + 1)]).filter((e) => !sides.edges.has(...e));
   const moved = loose.filter((e) => e.some((v) => rings.has(v)));
   for (const [v, w] of loose) if (!rings.has(v) && !rings.has(w)) out.addEdge(at(vertOf, v), at(vertOf, w));
   for (const r of rings.values()) if (!facesOf.has(r.v)) r.lines[0]?.slice(1).forEach((v, i) => out.addEdge(at(r.lines[0] ?? [], i), v));
   for (const [v, w] of moved) out.addEdge(...(rings.has(v) ? [end(v, w), end(w, v)] as const : [end(w, v), end(v, w)] as const));
   out.calcEdges();
-  const marks = new Map<number, EdgeMark>();
+  const marks = new EdgeMap<EdgeMark>();
   const before = me.edgeMarks();
   // The profile on a face between two edges has the marks both have
-  for (const r of before.size ? rings.values() : []) r.lines.forEach((line, k) => {
+  for (const r of me.marked ? rings.values() : []) r.lines.forEach((line, k) => {
     if (at(r.faces, k) < 0) return;
-    const [a, b] = [k, (k + 1) % r.ring.length].map((i) => before.get(edgeKey(r.v, at(r.ring, i))));
+    const [a, b] = [k, (k + 1) % r.ring.length].map((i) => before.get(r.v, at(r.ring, i)));
     const mark = { sharp: Math.min(a?.sharp ?? 0, b?.sharp ?? 0), seam: Math.min(a?.seam ?? 0, b?.seam ?? 0), crease: 0 };
-    if (mark.sharp || mark.seam) line.slice(1).forEach((v, i) => marks.set(edgeKey(at(line, i), v), mark));
+    if (mark.sharp || mark.seam) line.slice(1).forEach((v, i) => marks.set(at(line, i), v, mark));
   });
-  for (const [key, mark] of before) {
-    const [a, b] = edgeEnds(key);
-    marks.set(edgeKey(end(a, b), end(b, a)), mark);
-  }
-  out.markEdges(marks);
+  before.edges.ends.forEach(([a, b], e) => marks.set(end(a, b), end(b, a), before.values[e] ?? UNMARKED));
+  out.markEdges((a, b) => marks.get(a, b));
   if (material >= 0) for (const f of patches) out.materialIndex[f] = material;
   return { mesh: out, from: new Map([...madeAt].map(([made, r]) => [made, r.v])) };
 }

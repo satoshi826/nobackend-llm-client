@@ -5,7 +5,7 @@ import type { ColorAttribute } from './colors';
 import { Column, FLAGS, FLOATS, INTS, UvLayer } from './columns';
 import { add, angle32, at, cornerWeight, det3, dot32, f32, f32v, normalize, normalMatrix, newell, over32, polygonCenter, polygonNormal, scale, sub, transformDir, transformPoint, unit32, type Mat4, type Vec3 } from './math';
 import { customNormals, shadedNormals } from './normals';
-import { Edges } from './rows';
+import { EdgeMap, Edges } from './rows';
 import type { Material } from './scene';
 import type { ShapeKey } from './shapes';
 
@@ -17,6 +17,13 @@ const together = (a: Float32Array, b: Float32Array): Float32Array => {
 };
 /** One number for the edge between two vertices, whichever comes first */
 export const edgeKey = (a: number, b: number): number => (a < b ? a * 0x4000000 + b : b * 0x4000000 + a);
+/** 1 for each that is so */
+function flagged(v: ArrayLike<number | boolean>): ArrayLike<number> {
+  if (v instanceof Uint8Array) return v;
+  const flags = new Uint8Array(v.length);
+  for (let i = 0; i < flags.length; i++) flags[i] = Number(v[i]);
+  return flags;
+}
 /** The normal of a face that shading goes by: Newell's sum for every face, up for one without area */
 function shadedNormal(points: Vec3[]): Vec3 {
   const n = unit32(newell(points));
@@ -163,23 +170,21 @@ export class MeshData {
     return this.columns.sharpFace.data;
   }
   set sharpFace(v: ArrayLike<number | boolean>) {
-    const flags = new Uint8Array(v.length);
-    for (let f = 0; f < flags.length; f++) flags[f] = Number(v[f]);
-    this.columns.sharpFace.set(flags);
+    this.columns.sharpFace.set(flagged(v));
   }
   /** Per edge, 1 for one marked sharp */
   get sharpEdge(): Uint8Array {
     return this.columns.sharpEdge.data;
   }
   set sharpEdge(v: ArrayLike<number | boolean>) {
-    this.columns.sharpEdge.set(Uint8Array.from(v, Number));
+    this.columns.sharpEdge.set(flagged(v));
   }
   /** Per edge, 1 for one along which a UV map may part */
   get seam(): Uint8Array {
     return this.columns.seam.data;
   }
   set seam(v: ArrayLike<number | boolean>) {
-    this.columns.seam.set(Uint8Array.from(v, Number));
+    this.columns.seam.set(flagged(v));
   }
   /** Per edge, how far Subdivision Surface leaves it sharp, from 0 to 1 */
   get crease(): Float32Array {
@@ -327,21 +332,43 @@ export class MeshData {
   markOf(e: number): EdgeMark {
     return { sharp: at(this.sharpEdge, e), seam: at(this.seam, e), crease: at(this.crease, e) };
   }
-  /** The edges that are sharp, seams or creased, by their two vertices */
-  edgeMarks(): Map<number, EdgeMark> {
-    const marks = new Map<number, EdgeMark>();
-    const [edges, sharps, seams, creases] = [this.edges, this.sharpEdge, this.seam, this.crease];
-    for (let e = 0; e < sharps.length; e++) if (sharps[e] || seams[e] || creases[e]) marks.set(edgeKey(at(edges, e * 2), at(edges, e * 2 + 1)), this.markOf(e));
+  /** Whether any edge is sharp, a seam or creased */
+  get marked(): boolean {
+    return this.sharpEdge.some(Boolean) || this.seam.some(Boolean) || this.crease.some(Boolean);
+  }
+  /** The edges that are sharp, seams or creased */
+  edgeMarks(): EdgeMap<EdgeMark> {
+    const marks = new EdgeMap<EdgeMark>();
+    const { edges, sharpEdge, seam, crease } = this;
+    for (let e = 0; e < sharpEdge.length; e++) if (sharpEdge[e] || seam[e] || crease[e]) marks.set(edges[e * 2] ?? 0, edges[e * 2 + 1] ?? 0, this.markOf(e));
     return marks;
   }
-  /** Marks the edges between two vertices as it says of them */
-  markEdges(marks: Map<number, EdgeMark>): void {
-    if (!marks.size) return;
-    const [edges, sharps, seams, creases] = [this.edges, this.sharpEdge, this.seam, this.crease];
-    for (let e = 0; e < sharps.length; e++) {
-      const mark = marks.get(edgeKey(at(edges, e * 2), at(edges, e * 2 + 1)));
-      if (mark) [sharps[e], seams[e], creases[e]] = [mark.sharp, mark.seam, mark.crease];
+  /** Marks each edge as it says of its two vertices, if it does */
+  markEdges(of: (a: number, b: number) => EdgeMark | undefined): void {
+    const { edges, sharpEdge, seam, crease } = this;
+    for (let e = 0; e < sharpEdge.length; e++) {
+      const mark = of(edges[e * 2] ?? 0, edges[e * 2 + 1] ?? 0);
+      if (mark) [sharpEdge[e], seam[e], crease[e]] = [mark.sharp, mark.seam, mark.crease];
     }
+  }
+  /** The numbers of the edges */
+  edgeNumbers(): EdgeMap<number> {
+    const { edges } = this;
+    const numbers = new EdgeMap<number>(edges.length / 2);
+    for (let e = 0; e < edges.length / 2; e++) numbers.set(edges[e * 2] ?? 0, edges[e * 2 + 1] ?? 0, e);
+    return numbers;
+  }
+  /** The edge from each corner to the next of its face; -1 where the mesh does not have it yet */
+  cornerEdges(): Int32Array {
+    const { loopVert, loopStart, loopTotal } = this;
+    const numbers = this.edgeNumbers();
+    const out = new Int32Array(loopVert.length);
+    for (let f = 0; f < loopStart.length; f++) {
+      const s = loopStart[f] ?? 0;
+      const end = s + (loopTotal[f] ?? 0);
+      for (let l = s; l < end; l++) out[l] = numbers.get(loopVert[l] ?? 0, loopVert[l + 1 === end ? s : l + 1] ?? 0) ?? -1;
+    }
+    return out;
   }
 
   /** The face of each corner */

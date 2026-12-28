@@ -90,4 +90,29 @@ export class Edges extends Rows {
     this.fill(a, b);
     return this.find();
   }
+  has(a: number, b: number): boolean {
+    return this.at(a, b) >= 0;
+  }
+  /** The two vertices of each edge, the lower first */
+  get ends(): [number, number][] {
+    return Array.from({ length: this.count }, (_, e) => [this.ints[e * 2] ?? 0, this.ints[e * 2 + 1] ?? 0]);
+  }
+}
+
+/** What belongs to the edges between two vertices, whichever comes first */
+export class EdgeMap<T> {
+  readonly edges: Edges;
+  /** In the order the edges came */
+  readonly values: T[] = [];
+  constructor(room?: number) {
+    this.edges = new Edges(room);
+  }
+  get(a: number, b: number): T | undefined {
+    const e = this.edges.at(a, b);
+    return e < 0 ? undefined : this.values[e];
+  }
+  set(a: number, b: number, value: T): this {
+    this.values[this.edges.of(a, b)] = value;
+    return this;
+  }
 }

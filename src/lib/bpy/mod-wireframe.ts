@@ -4,8 +4,10 @@
 import { groupLayer } from './carry';
 import { UvLayer } from './columns';
 import { add, angle, at, cross, dot, f32, normalize, scale, sub, type Vec3 } from './math';
-import { edgeKey, MeshData } from './mesh';
+import { MeshData, UNMARKED } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
+import { Edges } from './rows';
+import { Sides } from './sides';
 
 /** How much each vertex's thickness is scaled: by its group and, with use_relative_offset, the mean length of its edges */
 function factors(me: MeshData, s: Settings): number[] {
@@ -47,12 +49,8 @@ export function wireframe(me: MeshData, s: Settings, ctx: EvalContext): MeshData
   const thick = factors(me, s).map((f) => (f * s.num('thickness')) / 2);
   const faces = Array.from({ length: me.faceCount }, (_, f) => me.faceVerts(f));
   const onFace = new Set(me.loopVert);
-  const uses = new Map<number, number>();
-  for (const vs of faces) vs.forEach((v, i) => {
-    const k = edgeKey(v, at(vs, (i + 1) % vs.length));
-    uses.set(k, (uses.get(k) ?? 0) + 1);
-  });
-  const boundary = (a: number, b: number) => s.bool('use_boundary') && uses.get(edgeKey(a, b)) === 1;
+  const sides = new Sides(me);
+  const boundary = (a: number, b: number) => s.bool('use_boundary') && sides.usesOf(a, b) === 1;
   // The ways into and out of each vertex along the open edges, by the faces' winding
   const into = new Map<number, OpenEdge>();
   const onward = new Map<number, OpenEdge>();
@@ -104,7 +102,8 @@ export function wireframe(me: MeshData, s: Settings, ctx: EvalContext): MeshData
 
   const slots = ctx.slotsOf(me).length;
   const shift = s.num('material_offset');
-  const creased: [number, number][] = [];
+  const creased = new Edges();
+  const crease = (...edges: [number, number][]): void => edges.forEach(([a, b]) => creased.of(a, b));
   const layers = me.uvLayers;
   for (const [f, vs] of faces.entries()) {
     const n = vs.length;
@@ -130,16 +129,16 @@ export function wireframe(me: MeshData, s: Settings, ctx: EvalContext): MeshData
       const [p, q] = [at(inner, i), at(inner, j)];
       quad([p, q, lowB, lowA], [i, j, j, i]);
       quad([q, p, highA, highB], [j, i, i, j]);
-      creased.push([p, lowA], [p, highA]);
+      crease([p, lowA], [p, highA]);
       if (!boundary(a, b)) continue;
       const [x, y] = [outside(a), outside(b)];
       quad([y, x, lowA, lowB], [j, i, i, j]);
       quad([x, y, highB, highA], [i, j, j, i]);
-      creased.push([x, lowA], [x, highA], [y, lowB], [y, highB]);
+      crease([x, lowA], [x, highA], [y, lowB], [y, highB]);
     }
   }
   out.calcEdges();
-  if (s.bool('use_crease')) out.markEdges(new Map(creased.map(([a, b]) => [edgeKey(a, b), { sharp: 0, seam: 0, crease: f32(s.num('crease_weight')) }])));
+  if (s.bool('use_crease')) out.markEdges((a, b) => (creased.has(a, b) ? { ...UNMARKED, crease: s.num('crease_weight') } : undefined));
   out.fitAttributes();
   return out;
 }

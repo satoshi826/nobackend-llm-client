@@ -6,9 +6,10 @@ import { UvLayer } from './columns';
 import { dissolveLimited, type Delimit } from './dissolve-limit';
 import { groupNamed, influence } from './influence';
 import { add, at, cross, dot, length, scale, sub, type Vec3 } from './math';
-import { edgeEnds, edgeKey, MeshData, type EdgeMark } from './mesh';
+import { MeshData, UNMARKED, type EdgeMark } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { triangulate } from './polyfill';
+import { EdgeMap } from './rows';
 import { unsupported, type Obj } from './scene';
 
 interface Triangle {
@@ -62,7 +63,7 @@ export function decimate(me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, 
   const co = Array.from({ length: me.vertCount }, (_, v) => me.vert(v));
   const factor = s.num('vertex_group_factor');
   const share = influence(groups, s);
-  const marks = me.edgeMarks();
+  const marks = me.marked ? me.edgeMarks() : undefined;
   const left = collapsed(co, triangles, Math.floor(triangles.length * ratio), me, marks, factor && groupNamed(groups, s) ? { w: co.map((_, v) => share(v)), factor } : undefined);
   const faces = s.bool('use_collapse_triangulate') ? left.map((t) => ({ verts: [...t.verts], uv: t.uv, face: t.face })) : joined(left);
 
@@ -77,15 +78,12 @@ export function decimate(me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, 
   out.sharpFace = faces.map((f) => at(me.sharpFace, f.face));
   out.materialIndex = faces.map((f) => at(me.materialIndex, f.face));
   out.calcEdges();
-  out.markEdges(new Map([...marks].flatMap(([k, mark]) => {
-    const [a, b] = edgeEnds(k).map((v) => index.get(v));
-    return a === undefined || b === undefined ? [] : [[edgeKey(a, b), mark]];
-  })));
+  out.markEdges((a, b) => marks?.get(at(used, a), at(used, b)));
   return out;
 }
 
 /** The triangles left when there are no more than wanted; moves the vertices that stay, and the marks of the edges */
-function collapsed(co: Vec3[], triangles: Triangle[], want: number, me: MeshData, marks: Map<number, EdgeMark>, wanted?: Wanted): Triangle[] {
+function collapsed(co: Vec3[], triangles: Triangle[], want: number, me: MeshData, marks?: EdgeMap<EdgeMark>, wanted?: Wanted): Triangle[] {
   const around = co.map((): Set<Triangle> => new Set());
   for (const t of triangles) for (const v of t.verts) around[v]?.add(t);
   const of = (v: number): Set<Triangle> => around[v] ?? new Set();
@@ -104,21 +102,25 @@ function collapsed(co: Vec3[], triangles: Triangle[], want: number, me: MeshData
   };
   // The mean size of the faces at each vertex, which their planes count by
   const sizes = !wanted ? [] : co.map((_, v) => [...of(v)].reduce((sum, t) => sum + length(normal(t.verts)), 0) / (of(v).size || 1));
-  const sides = new Map<string, Triangle[]>();
+  // The triangles on each edge
+  const sides = new EdgeMap<Triangle[]>(triangles.length * 1.5);
   for (const t of triangles) {
     const n = normal(t.verts);
     const size = length(n);
     if (size > 0) for (const v of t.verts) addPlane(v, scale(n, 1 / size), -dot(n, p(t.verts[0])) / size, size);
     t.verts.forEach((v, i) => {
-      const key = edgeOf(v, at(t.verts, (i + 1) % 3));
-      sides.set(key, [...(sides.get(key) ?? []), t]);
+      const w = at(t.verts, (i + 1) % 3);
+      const on = sides.get(v, w);
+      if (on) on.push(t);
+      else sides.set(v, w, [t]);
     });
   }
   // The border of the surface and of each material holds its line: planes along it, upright on the faces
-  for (const [key, ts] of sides) {
+  const { ends } = sides.edges;
+  for (const [e, [a, b]] of ends.entries()) {
+    const ts = sides.values[e] ?? [];
     const [first, second] = ts;
     if (!first || (ts.length === 2 && second && me.materialIndex[first.face] === me.materialIndex[second.face])) continue;
-    const [a = 0, b = 0] = key.split(' ').map(Number);
     for (const t of ts) {
       const along = sub(p(b), p(a));
       const n = cross(along, normal(t.verts));
@@ -150,10 +152,7 @@ function collapsed(co: Vec3[], triangles: Triangle[], want: number, me: MeshData
     }
     heap.push({ cost: cost + 1e-9 * long ** 2, a, b, to: found.x, age: at(ages, a) + at(ages, b) });
   };
-  for (const key of sides.keys()) {
-    const [a = 0, b = 0] = key.split(' ').map(Number);
-    offer(a, b);
-  }
+  for (const [a, b] of ends) offer(a, b);
 
   let count = triangles.length;
   for (let next = heap.pop(); next && count > want; next = heap.pop()) {
@@ -178,10 +177,9 @@ function collapsed(co: Vec3[], triangles: Triangle[], want: number, me: MeshData
       sizes[a] = (at(sizes, a) + at(sizes, b)) / 2;
     }
     // Of two edges that become one, the marks of either stay
-    if (marks.size) for (const v of next2(b)) {
-      const [was, is] = [marks.get(edgeKey(b, v)), marks.get(edgeKey(a, v))];
-      marks.delete(edgeKey(b, v));
-      if (was && v !== a) marks.set(edgeKey(a, v), is ? { sharp: Math.max(is.sharp, was.sharp), seam: Math.max(is.seam, was.seam), crease: Math.max(is.crease, was.crease) } : was);
+    if (marks) for (const v of next2(b)) {
+      const [was, is = UNMARKED] = [marks.get(b, v), marks.get(a, v)];
+      if (was && v !== a) marks.set(a, v, { sharp: Math.max(is.sharp, was.sharp), seam: Math.max(is.seam, was.seam), crease: Math.max(is.crease, was.crease) });
     }
     for (const t of gone) for (const v of t.verts) around[v]?.delete(t);
     for (const t of of(b)) {
@@ -202,7 +200,6 @@ function collapsed(co: Vec3[], triangles: Triangle[], want: number, me: MeshData
 /** How much more than a face of its size a border counts */
 const BORDER = 10;
 
-const edgeOf = (a: number, b: number): string => (a < b ? `${a} ${b}` : `${b} ${a}`);
 /** How far along the edge a place is, from 0 to 1 */
 const share = (a: Vec3, b: Vec3, p: Vec3): number => Math.min(1, Math.max(0, dot(sub(p, a), sub(b, a)) / (dot(sub(b, a), sub(b, a)) || 1)));
 

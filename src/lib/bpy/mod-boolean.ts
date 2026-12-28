@@ -4,11 +4,12 @@
 // material, shading and UVs (interpolated where the face was cut)
 import { UvLayer } from './columns';
 import { angle, at, cross, dot, f32, length, normalize, sub, type Vec3 } from './math';
-import { edgeKey, MeshData, type EdgeMark } from './mesh';
+import { MeshData, type EdgeMark } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { evalNotes } from './eval-notes';
 import { facingOut } from './solid-parts';
 import { triangulate } from './polyfill';
+import { EdgeMap } from './rows';
 import { BpyError, Collection, Obj, unsupported, type Material } from './scene';
 
 /** What this uses of Manifold's module */
@@ -213,8 +214,8 @@ function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData, simple
   const order = [...used.filter((v) => ownOf[v] !== undefined).sort((a, b) => (ownOf[a] ?? 0) - (ownOf[b] ?? 0)), ...used.filter((v) => ownOf[v] === undefined)];
   const kept = new Map(order.map((v, i) => [v, i]));
   out.co = order.flatMap((v) => out.vert(v));
-  const marks = new Map<number, EdgeMark>();
-  const marksOf = new Map(sources.map((x) => [x, x.me.edgeMarks()]));
+  const marks = new EdgeMap<EdgeMark>();
+  const marksOf = new Map(sources.map((x) => [x, x.me.marked ? x.me.edgeMarks() : undefined]));
   for (const { src, f, faces } of parts) {
     const markAt = marksOn(src.me, f, marksOf.get(src));
     const uvAt = uvsOf(src.me, triangulate(src.me, f));
@@ -224,7 +225,7 @@ function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData, simple
       if (markAt) vs.forEach((v, i) => {
         const w = at(vs, (i + 1) % vs.length);
         const mark = markAt(out.vert(v), out.vert(w));
-        if (mark) marks.set(edgeKey(v, w), mark);
+        if (mark) marks.set(v, w, mark);
       });
       out.addFace(vs, src.me.sharpFace[f], src.materials.get(material) ?? material);
       out.uvLayers.forEach((l) => {
@@ -234,17 +235,17 @@ function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData, simple
     }
   }
   out.calcEdges();
-  out.markEdges(marks);
+  out.markEdges((a, b) => marks.get(a, b));
   return out;
 }
 
 /** What a source face's edge says that a piece from one point to another is part of; nothing for a face without marked edges */
-function marksOn(me: MeshData, f: number, marks?: Map<number, EdgeMark>): ((p: Vec3, q: Vec3) => EdgeMark | undefined) | undefined {
-  if (!marks?.size) return undefined;
+function marksOn(me: MeshData, f: number, marks?: EdgeMap<EdgeMark>): ((p: Vec3, q: Vec3) => EdgeMark | undefined) | undefined {
+  if (!marks) return undefined;
   const vs = me.faceVerts(f);
   const sides = vs.flatMap((v, i) => {
     const w = at(vs, (i + 1) % vs.length);
-    const mark = marks.get(edgeKey(v, w));
+    const mark = marks.get(v, w);
     const [a, along] = [me.vert(v), sub(me.vert(w), me.vert(v))];
     // Shares of the edge's length: how far along it a point is, and how far from it
     const [size, near] = [dot(along, along) || 1, 1e-5];
@@ -322,13 +323,13 @@ function joinTriangles(tris: number[][], length: (a: number, b: number) => numbe
     return f;
   };
   const loops: (number[] | undefined)[] = tris.map((t) => [...t]);
-  const across = new Map<number, number>();
+  const across = new EdgeMap<number>();
   const inner: { a: number; b: number; f: number; g: number; length: number }[] = [];
   tris.forEach((t, f) => {
     for (let i = 0; i < 3; i++) {
       const a = at(t, i), b = at(t, (i + 1) % 3);
-      const g = across.get(edgeKey(a, b));
-      if (g === undefined) across.set(edgeKey(a, b), f);
+      const g = across.get(a, b);
+      if (g === undefined) across.set(a, b, f);
       else inner.push({ a, b, f, g, length: length(a, b) });
     }
   });

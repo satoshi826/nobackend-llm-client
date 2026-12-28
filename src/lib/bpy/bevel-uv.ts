@@ -4,7 +4,8 @@
 import { groupOf } from './carry';
 import { UvLayer } from './columns';
 import { add, at, cross, dot, f32, scale, sub, type Vec3 } from './math';
-import { edgeEnds, type MeshData } from './mesh';
+import type { MeshData } from './mesh';
+import type { Sides } from './sides';
 
 /** Where the UVs of a new face's corner come from */
 export interface UvSource {
@@ -17,7 +18,7 @@ export interface UvSource {
 }
 
 /** Of two faces beside a beveled edge, or three at a corner, the one its middle takes its UVs from comes first */
-export function facesInOrder(me: MeshData, edgeFaces: Map<number, { f: number }[]>, editing: boolean): (a: number, b: number) => number {
+export function facesInOrder(me: MeshData, sides: Sides, editing: boolean): (a: number, b: number) => number {
   const middles = Array.from({ length: me.faceCount }, (_, f) => {
     const co = me.facePoints(f);
     return [2, 0, 1].map((axis) => {
@@ -35,11 +36,11 @@ export function facesInOrder(me: MeshData, edgeFaces: Map<number, { f: number }[
   // face's, and the highest face's the first number
   const island: number[] = [];
   const beside = new Map<number, number[]>();
-  for (const [key, faces] of edgeFaces) {
-    const [a, b] = faces;
-    if (!a || !b || !uvJoined(me, me.activeUv, a.f, b.f, edgeEnds(key))) continue;
-    beside.set(a.f, [...(beside.get(a.f) ?? []), b.f]);
-    beside.set(b.f, [...(beside.get(b.f) ?? []), a.f]);
+  for (const [e, ends] of sides.edges.ends.entries()) {
+    const [a, b] = sides.facesOn(e);
+    if (a === undefined || b === undefined || !uvJoined(me, me.activeUv, a, b, ends)) continue;
+    beside.set(a, [...(beside.get(a) ?? []), b]);
+    beside.set(b, [...(beside.get(b) ?? []), a]);
   }
   let count = 0;
   for (let f = 0; f < me.faceCount; f++) {

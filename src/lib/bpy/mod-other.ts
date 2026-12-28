@@ -6,9 +6,10 @@ import { heldColors, shownColors } from './colors';
 import { UvLayer } from './columns';
 import { influence, taken } from './influence';
 import { add, at, dot, f32, invert, length, mul, scale, sub, transformPoint, UP, type Vec3 } from './math';
-import { edgeKey, MeshData, type EdgeMark } from './mesh';
+import { MeshData } from './mesh';
 import type { Settings } from './modifiers';
 import { Obj, unsupported } from './scene';
+import { Sides } from './sides';
 import { textureShare } from './mod-texture';
 import { splitNgon, splitsFromFirst, type QuadMethod } from './triangulate';
 import { nearX, weld } from './weld';
@@ -44,7 +45,8 @@ export function triangulateModifier(me: MeshData, s: Settings): MeshData {
     for (let i = 0; i < corners.length; i += 3) push(corners.slice(i, i + 3).map((c) => s0 + c), f);
   }
   out.calcEdges();
-  out.markEdges(me.edgeMarks());
+  const marks = me.edgeMarks();
+  out.markEdges((a, b) => marks.get(a, b));
   if (custom) out.setNormals(normals);
   return out;
 }
@@ -103,18 +105,14 @@ export function weldModifier(me: MeshData, s: Settings): MeshData {
  * the threshold; with loose_edges only edges without a face count
  */
 function joinShort(me: MeshData, thr: number, loose: boolean, takes: (v: number) => boolean, join: (into: number, others: number[]) => void): void {
-  const faced = new Set<number>();
-  if (loose) for (let f = 0; f < me.faceCount; f++) {
-    const vs = me.faceVerts(f);
-    vs.forEach((v, i) => faced.add(edgeKey(v, at(vs, (i + 1) % vs.length))));
-  }
+  const faced = loose ? new Sides(me).edges : undefined;
   // Each group by its lowest vertex: its vertices and the sum of their places
   const groups = new Map<number, { verts: number[]; sum: Vec3 }>();
   const root = Array.from({ length: me.vertCount }, (_, i) => i);
   const of = (v: number) => groups.get(at(root, v)) ?? { verts: [v], sum: me.vert(v) };
   for (let e = 0; e < me.edges.length; e += 2) {
     const [a, b] = [at(me.edges, e), at(me.edges, e + 1)];
-    if (at(root, a) === at(root, b) || !takes(a) || !takes(b) || faced.has(edgeKey(a, b))) continue;
+    if (at(root, a) === at(root, b) || !takes(a) || !takes(b) || faced?.has(a, b)) continue;
     const [x, y] = [of(a), of(b)];
     if (length(sub(scale(x.sum, 1 / x.verts.length), scale(y.sum, 1 / y.verts.length))) > thr) continue;
     const into = Math.min(at(root, a), at(root, b));
@@ -253,34 +251,29 @@ export function edgeSplit(me: MeshData, s: Settings): MeshData {
   const bySharp = s.bool('use_edge_sharp');
   const cosLimit = Math.cos(s.num('split_angle'));
   const normals = Array.from({ length: me.faceCount }, (_, f) => me.faceNormal(f));
-  const edgeFaces = new Map<number, number[]>();
-  for (let f = 0; f < me.faceCount; f++) {
-    const vs = me.faceVerts(f);
-    vs.forEach((v, i) => {
-      const k = edgeKey(v, at(vs, (i + 1) % vs.length));
-      const list = edgeFaces.get(k);
-      if (list) list.push(f);
-      else edgeFaces.set(k, [f]);
-    });
-  }
-  const marks = me.edgeMarks();
-  const split = (k: number) => {
-    const fs = edgeFaces.get(k) ?? [];
-    if (fs.length !== 2) return true;
-    if (bySharp && marks.get(k)?.sharp) return true;
+  const sides = new Sides(me);
+  const ends = (e: number): [number, number] => [at(me.edges, e * 2), at(me.edges, e * 2 + 1)];
+  // Each edge between two faces that parts them
+  const split = Array.from({ length: sides.count }, (_, k) => {
+    if (sides.uses[k] !== 2) return true;
     if (!byAngle) return false;
-    const [a, b] = fs.map((f): Vec3 => normals[f] ?? [0, 0, 0]);
-    return a !== undefined && b !== undefined && dot(a, b) < cosLimit;
-  };
+    const [a = UP, b = UP] = sides.facesOn(k).map((f) => normals[f]);
+    return dot(a, b) < cosLimit;
+  });
+  if (bySharp) me.sharpEdge.forEach((sharp, e) => {
+    const k = sharp ? sides.edges.at(...ends(e)) : -1;
+    if (k >= 0) split[k] = true;
+  });
   // Corners by vertex, then fans: corners joined across an edge that is not split
   const out = me.copy();
+  /** The vertex each new one is a copy of */
+  const madeOf: number[] = [];
   const cornersOf = new Map<number, number[]>();
   me.loopVert.forEach((v, l) => {
     const list = cornersOf.get(v);
     if (list) list.push(l);
     else cornersOf.set(v, [l]);
   });
-  const faceOf = me.loopFaces();
   for (const [v, corners] of cornersOf) {
     const fan = new Map<number, number>();
     let fans = 0;
@@ -291,13 +284,11 @@ export function edgeSplit(me: MeshData, s: Settings): MeshData {
       fan.set(c, id);
       while (stack.length) {
         const l = stack.pop() ?? 0;
-        const f = at(faceOf, l);
-        const vs = me.faceVerts(f);
-        const i = vs.indexOf(v);
-        for (const w of [at(vs, (i + 1) % vs.length), at(vs, (i + vs.length - 1) % vs.length)]) {
-          const k = edgeKey(v, w);
-          if (split(k)) continue;
-          for (const g of edgeFaces.get(k) ?? []) {
+        const f = at(sides.faceOf, l);
+        const start = at(me.loopStart, f);
+        for (const k of [at(sides.ofCorner, l), at(sides.ofCorner, l === start ? start + at(me.loopTotal, f) - 1 : l - 1)]) {
+          if (split[k]) continue;
+          for (const g of sides.facesOn(k)) {
             if (g === f) continue;
             const gl = me.cornerAt(g, v);
             if (!fan.has(gl)) {
@@ -311,29 +302,20 @@ export function edgeSplit(me: MeshData, s: Settings): MeshData {
     const copies = [v];
     for (let i = 1; i < fans; i++) {
       copies.push(out.vertCount);
+      madeOf.push(v);
       out.addVert(...me.vert(v));
     }
     for (const [l, id] of fan) out.loopVert[l] = at(copies, id);
   }
   out.select = undefined;
   // The edges are those of the faces, sharp on every copy, and those that had no face
-  const used = new Set(edgeFaces.keys());
-  const loose = Array.from({ length: me.edges.length / 2 }, (_, e) => e).filter((e) => !used.has(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1))));
-  out.edges = loose.flatMap((e) => [at(me.edges, e * 2), at(me.edges, e * 2 + 1)]);
-  out.sharpEdge = loose.map((e) => at(me.sharpEdge, e));
-  out.seam = loose.map((e) => at(me.seam, e));
-  out.crease = loose.map((e) => at(me.crease, e));
+  const loose = Array.from({ length: me.edges.length / 2 }, (_, e) => e).filter((e) => !sides.edges.has(...ends(e)));
+  out.sharpEdge = out.seam = out.crease = [];
+  out.edges = loose.flatMap(ends);
   out.calcEdges();
-  const copied = new Map<number, EdgeMark>();
-  if (marks.size) me.loopTotal.forEach((n, f) => {
-    const s0 = at(me.loopStart, f);
-    for (let i = 0; i < n; i++) {
-      const [a, b] = [s0 + i, s0 + ((i + 1) % n)];
-      const mark = marks.get(edgeKey(at(me.loopVert, a), at(me.loopVert, b)));
-      if (mark) copied.set(edgeKey(at(out.loopVert, a), at(out.loopVert, b)), mark);
-    }
-  });
-  out.markEdges(copied);
+  const marks = me.edgeMarks();
+  const from = (v: number): number => (v < me.vertCount ? v : at(madeOf, v - me.vertCount));
+  out.markEdges((a, b) => marks.get(from(a), from(b)));
   if (me.hasCustomNormals) out.setNormals(me.cornerNormals());
   return out;
 }

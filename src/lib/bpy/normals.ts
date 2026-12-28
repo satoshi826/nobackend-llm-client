@@ -3,6 +3,7 @@
 import { add, angle, at, cornerWeight, cross, dot, normalize, scale, sub, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 import { Edges } from './rows';
+import { Sides } from './sides';
 
 /** Corners of one vertex whose faces are smooth across the edges between them, each reached over the edge that leaves the one before */
 interface Fan {
@@ -11,14 +12,13 @@ interface Fan {
   closed: boolean;
 }
 
-const edgeKey = (a: number, b: number): number => (a < b ? a * 0x4000000 + b : b * 0x4000000 + a);
 
 /** Of each corner, the ones after and before it around its face */
-export interface Sides {
+export interface Beside {
   next: Int32Array;
   prev: Int32Array;
 }
-export function around(me: MeshData): Sides {
+export function around(me: MeshData): Beside {
   const next = new Int32Array(me.loopCount);
   const prev = new Int32Array(me.loopCount);
   me.loopStart.forEach((s, f) => {
@@ -37,29 +37,19 @@ export function around(me: MeshData): Sides {
  */
 export function cornerFans(me: MeshData, next: Int32Array): Fan[] {
   const { loopVert, loopCount, sharpFace, sharpEdge, edges } = me;
-  const faces = me.loopFaces();
-  const flat = (l: number): boolean => Boolean(sharpFace[faces[l] ?? 0]);
-  // The corners each edge leaves: -1 for none, and for a second one where there is a third
-  const numbers = new Edges(loopCount / 2);
-  const one = new Int32Array(loopCount).fill(-1);
-  const two = new Int32Array(loopCount).fill(-1);
-  const more = new Uint8Array(loopCount);
-  for (let l = 0; l < loopCount; l++) {
-    const k = numbers.of(loopVert[l] ?? 0, loopVert[next[l] ?? 0] ?? 0);
-    if ((one[k] ?? 0) < 0) one[k] = l;
-    else if ((two[k] ?? 0) < 0) two[k] = l;
-    else more[k] = 1;
-  }
+  const { edges: numbers, faceOf, uses, first, second } = new Sides(me);
+  const flat = (l: number): boolean => Boolean(sharpFace[faceOf[l] ?? 0]);
+  const sharp = new Uint8Array(numbers.count);
   for (let e = 0; e < sharpEdge.length; e++) {
     const k = sharpEdge[e] ? numbers.at(edges[e * 2] ?? 0, edges[e * 2 + 1] ?? 0) : -1;
-    if (k >= 0) more[k] = 1;
+    if (k >= 0) sharp[k] = 1;
   }
   const after = new Int32Array(loopCount).fill(-1);
   const before = new Int32Array(loopCount).fill(-1);
   for (let k = 0; k < numbers.count; k++) {
-    const l = one[k] ?? 0;
-    const m = two[k] ?? 0;
-    if (m < 0 || more[k] || flat(l) || flat(m) || loopVert[l] === loopVert[m]) continue;
+    const l = first[k] ?? 0;
+    const m = second[k] ?? 0;
+    if (uses[k] !== 2 || sharp[k] || flat(l) || flat(m) || loopVert[l] === loopVert[m]) continue;
     const [x, y] = [next[m] ?? 0, next[l] ?? 0];
     after[l] = x;
     before[x] = l;
@@ -86,7 +76,7 @@ export function cornerFans(me: MeshData, next: Int32Array): Fan[] {
 }
 
 /** The normal of each fan: its faces' normals, weighted by their angles there */
-function fanNormals(me: MeshData, fans: Fan[], { next, prev }: Sides): Vec3[] {
+function fanNormals(me: MeshData, fans: Fan[], { next, prev }: Beside): Vec3[] {
   const normals = me.faceNormals();
   const faces = me.loopFaces();
   const { loopVert } = me;
@@ -127,7 +117,7 @@ interface Space {
 const TURN = 2 * Math.PI;
 const heading = (v: Vec3, { x, y }: Pick<Space, 'x' | 'y'>): number => (Math.atan2(dot(v, y), dot(v, x)) + TURN) % TURN;
 
-function spaceOf(me: MeshData, { loops, closed }: Fan, axis: Vec3, { next, prev }: Sides): Space {
+function spaceOf(me: MeshData, { loops, closed }: Fan, axis: Vec3, { next, prev }: Beside): Space {
   const along = (l: number, to: number): Vec3 => sub(me.vert(at(me.loopVert, to)), me.vert(at(me.loopVert, l)));
   const edges = loops.map((l) => along(l, at(next, l)));
   const first = at(loops, 0);
@@ -209,8 +199,8 @@ export function giveNormals(me: MeshData, given: Vec3[]): void {
   const normals = given.map((n, l) => (n.some(Boolean) ? normalize(n) : (shaded[l] ?? n)));
   const of = (l: number): Vec3 => normals[l] ?? [0, 0, 1];
   const { next } = around(me);
-  const marked = new Set<number>();
-  const mark = (l: number) => marked.add(edgeKey(at(me.loopVert, l), at(me.loopVert, at(next, l))));
+  const marked = new Edges();
+  const mark = (l: number) => marked.of(at(me.loopVert, l), at(me.loopVert, at(next, l)));
   for (const { loops, closed } of cornerFans(me, next)) {
     const [first = 0] = loops;
     let as = first;
@@ -222,7 +212,7 @@ export function giveNormals(me: MeshData, given: Vec3[]): void {
     // The last is beside the first around a vertex; of an open fan Blender marks the edge after its first then
     if (as !== first && dot(of(as), of(first)) <= SAME) mark(closed ? at(loops, loops.length - 1) : first);
   }
-  for (let e = 0; e < me.sharpEdge.length; e++) if (marked.has(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)))) me.sharpEdge[e] = 1;
+  for (let e = 0; e < me.sharpEdge.length; e++) if (marked.has(at(me.edges, e * 2), at(me.edges, e * 2 + 1))) me.sharpEdge[e] = 1;
   for (const { loops } of cornerFans(me, next)) {
     const n = normalize(loops.map(of).reduce(add));
     for (const l of loops) normals[l] = n;

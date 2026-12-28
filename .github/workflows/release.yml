@@ -1,7 +1,7 @@
 # Publishes a release for a version tag (v1.2.3, matching package.json): the app's build (npm run build: types, lint,
 # layers, tests, the app) as a zip, SHA256SUMS listing every file in it (the list npm run build:verify prints, so a
 # build of the same commit can be compared with diff), and a build provenance attestation for the zip and for each
-# file, so a file a site serves can be checked against the release (README, "Check a build against its source").
+# file, so a file a site serves can be checked against the release (docs/self-hosting.md, "Check a build against its source").
 # The vault and fetch page builds are not released: each deployment builds them with its own origins.
 name: Release
 on:

@@ -1,5 +1,5 @@
-// The build values of each kind of build, in one place: every VITE_* a kind sets on top of the defaults (the README
-// lists them). Builds, checks and scripts take a kind's values from here instead of keeping copies.
+// The build values of each kind of build, in one place: every VITE_* a kind sets on top of the defaults (docs/self-hosting.md
+// and docs/development.md list them). Builds, checks and scripts take a kind's values from here instead of keeping copies.
 //   web     : the defaults (one origin; the key vault at /vault/, the fetch page at /fetch/)
 //   desktop : desktop/ (Tauri). Each page on its own origin of the shell's scheme, and the fetch page fetching only
 //             through the shell's relay (model servers on this computer are the Local connection, as on the web)

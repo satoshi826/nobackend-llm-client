@@ -1,4 +1,4 @@
-/** The build values that point the app at the mock server at origin (README "Try it without real APIs"): the providers the e2e flows use */
+/** The build values that point the app at the mock server at origin (docs/development.md "Mock server"): the providers the e2e flows use */
 export const mockEnv = (origin: string) => ({
   VITE_VENICE_BASE_URL: `${origin}/api/v1`,
   VITE_ANTHROPIC_BASE_URL: `${origin}/anthropic/v1`,

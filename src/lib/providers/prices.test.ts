@@ -15,9 +15,9 @@ describe('list prices', () => {
   it('matches exact ids and dated snapshots, never a longer model name', () => {
     expect(listPrice('anthropic', 'claude-haiku-4-5-20251001')?.inputPerMTok).toBe(1);
     expect(listPrice('openai', 'gpt-4o-2024-08-06')?.inputPerMTok).toBe(2.5);
-    expect(listPrice('openai', 'gpt-5-mini')?.inputPerMTok).toBe(0.25);
-    expect(listPrice('openai', 'gpt-5')?.inputPerMTok).toBe(1.25);
-    expect(listPrice('openai', 'gpt-5-turbo-preview')).toBeUndefined();
+    expect(listPrice('openai', 'gpt-4.1-mini')?.inputPerMTok).toBe(0.4);
+    expect(listPrice('openai', 'gpt-4.1')?.inputPerMTok).toBe(2);
+    expect(listPrice('openai', 'gpt-4.1-turbo-preview')).toBeUndefined();
     expect(listPrice('anthropic', 'claude-opus-4-5-20251101')?.outputPerMTok).toBe(25);
     expect(listPrice('venice', 'anything')).toBeUndefined();
   });
@@ -33,9 +33,9 @@ describe('list prices', () => {
 
   it('keeps prices the API gave and fills in only missing ones', () => {
     const api = { inputPerMTok: 9, outputPerMTok: 9, currency: 'USD' as const };
-    const [a, b, c] = withListPrices([m('openai', 'gpt-5', api), m('openai', 'gpt-5-nano'), m('openai', 'unknown-model')]);
+    const [a, b, c] = withListPrices([m('openai', 'gpt-4.1', api), m('openai', 'gpt-4o-mini'), m('openai', 'unknown-model')]);
     expect(a!.pricing).toBe(api);
-    expect(b!.pricing?.inputPerMTok).toBe(0.05);
+    expect(b!.pricing?.inputPerMTok).toBe(0.15);
     expect(c!.pricing).toBeUndefined();
   });
 });
@@ -61,7 +61,7 @@ describe('prices read from models.dev', () => {
   });
 
   it('leave a model only the table has as it is', () => {
-    expect(listPrice('openai', 'gpt-5-mini', read('openai', 'gpt-6-sol', { input: 1, output: 4 }))).toMatchObject({ inputPerMTok: 0.25, listedAt: PRICE_LIST_DATE });
+    expect(listPrice('openai', 'gpt-4.1-mini', read('openai', 'gpt-6-sol', { input: 1, output: 4 }))).toMatchObject({ inputPerMTok: 0.4, listedAt: PRICE_LIST_DATE });
   });
 
   it('say nothing new while they give the regular price of a model that is still cheaper, or the off-peak one', () => {
@@ -74,10 +74,10 @@ describe('prices read from models.dev', () => {
   });
 
   it('never replace a price the provider gave, and take the place of the ones filled in before', () => {
-    const now = read('openai', 'gpt-5', { input: 1, output: 4 });
+    const now = read('openai', 'gpt-4.1', { input: 1, output: 4 });
     const api = { inputPerMTok: 9, outputPerMTok: 9, currency: 'USD' as const };
-    expect(withListPrices([m('openai', 'gpt-5', api)], now)[0]!.pricing).toBe(api);
-    expect(withListPrices(withListPrices([m('openai', 'gpt-5')]), now)[0]!.pricing).toMatchObject({ inputPerMTok: 1, listedBy: 'models.dev' });
+    expect(withListPrices([m('openai', 'gpt-4.1', api)], now)[0]!.pricing).toBe(api);
+    expect(withListPrices(withListPrices([m('openai', 'gpt-4.1')]), now)[0]!.pricing).toMatchObject({ inputPerMTok: 1, listedBy: 'models.dev' });
   });
 
   it('are for the providers whose lists have none', () => {
@@ -100,7 +100,7 @@ describe('cache writes', () => {
     // models.dev gives the 5-minute write alone
     const theirs = { date: '2099-01-01', prices: { anthropic: { 'claude-haiku-5-5': { input: 1, output: 5, write: 1.25 } } } };
     expect(listPrice('anthropic', 'claude-haiku-5-5', theirs)).toMatchObject({ cacheWritePerMTok: 1.25, cacheWriteHourPerMTok: 2 });
-    expect(listPrice('openai', 'gpt-5')?.cacheWritePerMTok).toBeUndefined();
+    expect(listPrice('openai', 'gpt-4.1')?.cacheWritePerMTok).toBeUndefined();
     // OpenAI bills 30-minute cache writes at 1.25x from GPT-5.6 on; GPT-6.2 Sol reads at 0.05x
     expect(listPrice('openai', 'gpt-6.2-sol')).toMatchObject({ inputPerMTok: 2, cachedInputPerMTok: 0.1, cacheWritePerMTok: 2.5 });
     expect(listPrice('openai', 'gpt-5.6-luna')?.cacheWritePerMTok).toBe(0.25);

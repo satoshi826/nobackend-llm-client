@@ -166,16 +166,17 @@ export const files: Flow = {
     }
     await phone.close();
     // A page tried with preview_page is drawn out of sight, so its requestAnimationFrame loop runs (a game's would
-    // otherwise stand still): the mock's page counts its frames for a second
+    // otherwise stand still): the mock's page takes the time between its first frames
     await send(page, 'ゲームを作って');
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     const tried = page.locator('[data-message-id]').last().getByText(/ページを試しました。/);
     await tried.waitFor();
     await settled(page);
-    const frames = Number(/frames: (\d+)/.exec((await tried.textContent()) ?? '')?.[1] ?? 0);
+    const between = Number(/ms between frames: (\d+)/.exec((await tried.textContent()) ?? '')?.[1] ?? Infinity);
     // A frame the browser does not draw gets none in Chromium and WebKit (at most one a second where hidden frames are
-    // throttled); a drawn one gets up to 60, but only 8 on a CI machine running four flows at once
-    if (frames <= 2) throw new Error(`The tried page drew ${frames} animation frames in a second, not more than 2`);
+    // throttled). The middle one of five times, not a count over a second: a busy machine may draw nothing for most of
+    // one, as the page opens, and then go on
+    if (between >= 500) throw new Error(`The tried page's animation frames came ${between} ms apart, not under 500`);
     // Tried for the first time, it was pictured for its card too
     await page.getByRole('tab', { name: 'Files' }).click();
     await page.getByRole('main').locator('[data-entry]', { hasText: 'game.html' }).locator('img').waitFor();

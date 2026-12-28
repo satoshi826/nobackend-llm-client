@@ -96,7 +96,7 @@ export const mapJoined = (me: MeshData, f: number, g: number, vertices: number[]
  */
 export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rings: Map<number, { v: number; faces: number[] }>, kept: number[], reads: Map<number, number>, past = false): void {
   out.activeUv = me.activeUv;
-  out.renderUv = me.renderUv;
+  out.renderUv = Math.max(0, me.renderUv);
   const planes = new Map<number, Plane>();
   const plane = (f: number): Plane => {
     const have = planes.get(f) ?? planeOf(me, f);

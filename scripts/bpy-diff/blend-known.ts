@@ -34,7 +34,6 @@ export const ROUND: Known[] = [
   { what: /^curves:.*\/(point_count_v|order_v|resolution_v|weight_softbody|points\/\d+\/select):/, why: 'Not in bpy, and not in the shape of the curve' },
   { what: /^meshes:.*\/attribute position: added, \["POINT","FLOAT_VECTOR",\[\]\]/, why: 'A mesh without vertices has places for none, or none, by how it was made' },
   { in: ['45', '90', '95', ...Array.from({ length: 9 }, (_, i) => `${134 + i}`), '145', '202'], what: /^images:|Texture: /, why: 'An image Blender generates anew, having saved no pixels of it, is written with those pixels as its file' },
-  { in: ['62'], what: /\/mesh\/uv:/, why: 'No UV map is the one to render: bpy takes the first' },
   { in: ['66'], what: /^node_groups:Smooth by Angle\//, why: 'The nodes of this modifier are our own, which do the same' },
   { in: ['80'], what: /\/mesh\/color:/, why: 'The name of the active color is that of none the mesh has' },
   { in: ['97'], what: /\/active_shape_key_index:/, why: 'The index left on an object whose mesh has no shape keys, which selects nothing' },

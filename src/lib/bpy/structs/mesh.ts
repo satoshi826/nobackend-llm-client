@@ -95,7 +95,8 @@ export function addUv({ data, edit }: Mesh, asked: string, filled: boolean): voi
   const name = attributeName(data, asked);
   const src = data.uvLayers[data.activeUv];
   data.uvLayers.push(new UvLayer(name, !filled ? new Float32Array(data.loopCount * 2) : (src?.uv ?? [...data.loopTotal].flatMap(wholeImage))));
-  if (data.uvLayers.length === 1) data.activeUv = data.renderUv = 0;
+  if (data.uvLayers.length === 1) [data.activeUv, data.renderUv] = [0, -1];
+  if (data.renderUv < 0) data.renderUv = data.uvLayers.length - 1;
   edit?.uvLayers.push(name);
   for (const f of edit?.faces.all ?? []) f.uv.set(name, (filled && src && f.uv.get(src.name)?.slice()) || wholeImage(f.verts.length).map((x) => (filled ? x : 0)));
 }

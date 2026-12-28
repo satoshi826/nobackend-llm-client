@@ -190,9 +190,10 @@ export function readMesh(r: Rec, m: Mesh): string[] {
   }
   const carved = r.inner('ldata').many('layers').some((l) => l.num('type') === LAYERS.sculpted && l.many('data').some((c) => Array.from(numbers(c.raw('disps'), 'FLOAT')).some((x) => Math.abs(x) > 1e-6)));
   if (carved) left.push('the sculpted detail (Multiresolution)');
-  const place = (field: string, list: { name: string }[]) => Math.max(0, list.findIndex((x) => x.name === r.line(field)));
+  const found = (field: string, list: { name: string }[]) => list.findIndex((x) => x.name === r.line(field));
+  const place = (field: string, list: { name: string }[]) => Math.max(0, found(field, list));
   me.activeUv = place('active_uv_map_attribute', me.uvLayers);
-  me.renderUv = place('default_uv_map_attribute', me.uvLayers);
+  me.renderUv = me.uvLayers.length ? found('default_uv_map_attribute', me.uvLayers) : 0;
   me.activeColor = place('active_color_attribute', me.colors);
   me.renderColor = place('default_color_attribute', me.colors);
   const props = getProps([r], rnaPlaces('Mesh'));

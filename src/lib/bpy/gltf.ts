@@ -550,7 +550,7 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
       const turn = turns.length ? Array.from(part(turnAt + t * 3, 3)) : undefined;
       return { POSITION: w.changes(moved, opt.morph.sparse, range(moved, 3)), ...(turn && { NORMAL: w.changes(turn, opt.morph.sparse) }) };
     });
-    if (m) prim.material = material(m, { names: me.uvLayers.map((l) => l.name), shown: me.renderUv });
+    if (m) prim.material = material(m, { names: me.uvLayers.map((l) => l.name), shown: Math.max(0, me.renderUv) });
     out.push(prim);
   }
   return out;

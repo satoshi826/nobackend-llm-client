@@ -147,7 +147,11 @@ export const UV_OPS: Record<string, OpFn> = {
       s.messages.push(`Warning: Cannot add more than ${MOST_MAPS} UV maps`);
       return CANCELLED;
     }
+    const { renderUv } = me.data;
+    const none = !me.edit && (!me.data.uvLayers.length || renderUv < 0);
     addUv(me, 'UVMap', true);
+    // As in Blender, renders do not take the first one until something else on the mesh is changed
+    if (none) me.data.renderUv = -1;
     me.data.activeUv = me.data.uvLayers.length - 1;
     return FINISHED;
   },

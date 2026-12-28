@@ -43,7 +43,7 @@ function planar(me: MeshData, s: Settings): MeshData {
   bm.fromMesh(me);
   const delimit = s.get('delimit');
   dissolveLimited(bm, [...bm.verts.all], [...bm.edges.all], s.num('angle_limit'), s.bool('use_dissolve_boundaries'), new Set(['NORMAL', 'MATERIAL', 'SEAM', 'SHARP', 'UV'].filter((x): x is Delimit => Array.isArray(delimit) && delimit.includes(x))));
-  return Object.assign(bm.toMesh(), { activeUv: me.activeUv, renderUv: me.renderUv, select: undefined });
+  return Object.assign(bm.toMesh(), { activeUv: me.activeUv, renderUv: Math.max(0, me.renderUv), select: undefined });
 }
 
 export function decimate(me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, { groups }: MeshData): MeshData {
@@ -76,7 +76,7 @@ export function decimate(me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, 
   out.addFaces(faces.map((f) => f.verts.map((v) => index.get(v) ?? 0)));
   out.uvLayers = me.uvLayers.map((l, k) => new UvLayer(l.name, faces.flatMap((f) => f.uv[k] ?? [])));
   out.activeUv = me.activeUv;
-  out.renderUv = me.renderUv;
+  out.renderUv = Math.max(0, me.renderUv);
   out.sharpFace = faces.map((f) => at(me.sharpFace, f.face));
   out.materialIndex = faces.map((f) => at(me.materialIndex, f.face));
   out.calcEdges();

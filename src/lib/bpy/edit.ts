@@ -40,7 +40,7 @@ export function settleMesh(me: Mesh): string[] {
   const m = edit.toMesh();
   settleShapes(m, data.shapes, edit.openedAt);
   const { activeUv, renderUv, activeColor, renderColor, activeGroup } = data;
-  Object.assign(data, m, { activeUv, renderUv, activeColor, renderColor, activeGroup, groups: settledGroups(m, data.groups) });
+  Object.assign(data, m, { activeUv, renderUv: Math.max(0, renderUv), activeColor, renderColor, activeGroup, groups: settledGroups(m, data.groups) });
   edit.opened = standing(data);
   return lost;
 }

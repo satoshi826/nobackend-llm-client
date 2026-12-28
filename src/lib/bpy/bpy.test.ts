@@ -1462,6 +1462,31 @@ result.append(said(M.uv_texture_add))`)).toEqual([
     ]);
   });
 
+  test('the toggle of pose mode and the selection of bones say what they need', () => {
+    expect(run(`import bpy
+O, P = bpy.ops.object, bpy.ops.pose
+def said(f, **options):
+    try:
+        return sorted(f(**options))
+    except (RuntimeError, TypeError) as e:
+        return str(e)
+bpy.ops.wm.read_factory_settings(use_empty=True)
+result = [said(O.posemode_toggle)]
+O.armature_add()
+result += [said(P.select_all, action="SELECT"), bpy.context.selected_pose_bones]
+bpy.context.object.hide_viewport = True
+result.append(said(O.posemode_toggle))
+bpy.context.object.hide_viewport = False
+O.posemode_toggle()
+result.append(said(P.select_all, action="ALL"))`)).toEqual([
+      'Operator bpy.ops.object.posemode_toggle.poll() Context missing active object',
+      'Operator bpy.ops.pose.select_all.poll() failed, context is incorrect',
+      null,
+      'Operator bpy.ops.object.posemode_toggle.poll() Cannot edit hidden object',
+      expect.stringContaining(`enum "ALL" not found in ('TOGGLE', 'SELECT', 'DESELECT', 'INVERT')`)
+    ]);
+  });
+
   test('a Boolean leaves a face with a hole in two parts around it', () => {
     expect(run(`import bpy
 bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=1, depth=1)

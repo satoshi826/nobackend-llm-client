@@ -5,6 +5,7 @@ import { getProps, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';
 
 const CONNECTED = 16;
+const SELECTED = 64;
 const AXES = ['x', 'y', 'z'] as const;
 /** A matrix as Blender keeps it: its columns one after another */
 export const columns = (m: Mat4): number[] => [0, 1, 2, 3].flatMap((c) => [0, 1, 2, 3].map((r) => at(m, r * 4 + c)));
@@ -48,7 +49,7 @@ export function writePose(w: BlendWriter, o: Obj, a: Armature, constraints: (bon
     const p = o.pose.find((x) => x.bone === b.id);
     const world = posedMatrix(a, o.pose, b);
     const rec = w.one('bPoseChannel', {
-      name: b.name, parent: placeOf(parentOf(a.bones, b)), constraints: constraints(b), pose_mat: columns(world), pose_head: transformPoint(world, [0, 0, 0]), pose_tail: transformPoint(world, [0, boneLength(b), 0])
+      name: b.name, flag: p?.select ? SELECTED : 0, parent: placeOf(parentOf(a.bones, b)), constraints: constraints(b), pose_mat: columns(world), pose_head: transformPoint(world, [0, 0, 0]), pose_tail: transformPoint(world, [0, boneLength(b), 0])
     });
     if (p) setProps([rec], rnaPlaces('PoseBone'), poseProps(p));
     return p ? rec.set(axisAngle(p)) : rec;
@@ -90,7 +91,7 @@ export function readPose(pose: Rec, o: Obj, a: Armature, constraints: (list: Rec
     const ik = { lock: axes('lock_ik_', (v) => v === true), limit: axes('use_ik_limit_', (v) => v === true), min: axes('ik_min_', Number), max: axes('ik_max_', Number), stiffness: axes('ik_stiffness_', Number), stretch: Number(props.get('ik_stretch')) };
     const set = ik.lock.some(Boolean) || ik.limit.some(Boolean) || ik.stiffness.some(Boolean) || ik.stretch > 0;
     o.pose.push({
-      bone: bone.id, ...(set && { ik }), location: three(c, 'loc'), rotationMode: String(props.get('rotation_mode')), rotationEuler: three(c, 'eul'), rotationQuaternion: [c.num('quat'), c.num('quat', 1), c.num('quat', 2), c.num('quat', 3)],
+      bone: bone.id, ...(set && { ik }), select: (c.num('flag') & SELECTED) !== 0, location: three(c, 'loc'), rotationMode: String(props.get('rotation_mode')), rotationEuler: three(c, 'eul'), rotationQuaternion: [c.num('quat'), c.num('quat', 1), c.num('quat', 2), c.num('quat', 3)],
       rotationAxisAngle: [c.num('rotAngle'), ...three(c, 'rotAxis')], scale: three(c, 'size')
     });
     constraints(c.list('constraints'), bone.id);

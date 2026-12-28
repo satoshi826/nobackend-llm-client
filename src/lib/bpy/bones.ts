@@ -36,6 +36,7 @@ export interface PoseBone extends Placed {
   bone: number;
   /** What IK may do with it about each of its axes, once a script says so */
   ik?: { lock: boolean[]; limit: boolean[]; min: number[]; max: number[]; stiffness: number[]; stretch: number };
+  select?: boolean;
 }
 /** An armature's bones as they are out of edit mode */
 interface Skeleton {

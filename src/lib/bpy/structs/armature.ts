@@ -235,7 +235,7 @@ export const armatureStructs = {
       lock_location: fixed([false, false, false], (v) => sequence(v, 3, ASSIGN)),
       lock_rotation: fixed([false, false, false], (v) => sequence(v, 3, ASSIGN)),
       lock_scale: fixed([false, false, false], (v) => sequence(v, 3, ASSIGN)),
-      select: fixed(false, bool),
+      select: { get: (o, p) => poseAtRef(o, p).select === true, set: (o, v, p) => (poseAtRef(o, p).select = bool(v, p.what, p.float)) },
       is_in_ik_chain: { get: (o, p) => inChain(o, armatureOf(o), posed(o, p)) },
       ...ikProps(),
     },

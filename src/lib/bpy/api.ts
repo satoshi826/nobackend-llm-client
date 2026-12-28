@@ -501,6 +501,8 @@ export class Session {
         if (name === 'active_bone') return this.ref(a ?? o, b.mode === 'EDIT' ? 'EditBone' : 'Bone', a?.active);
         return b.mode === 'POSE' ? this.ref(o, 'PoseBone', a?.active) : null;
       }
+      case 'selected_pose_bones':
+        return b.mode === 'POSE' ? objectsInMode(b).flatMap((o) => o.pose.filter((p) => p.select).map((p) => this.ref(o, 'PoseBone', p.bone))) : null;
       case 'depsgraph':
         // It shows what is edited as it is now
         settleEdits(b);

@@ -1,6 +1,6 @@
 // A mesh as a .blend file has it: attributes by name, with the weights and the Skin modifier's radii beside them, and
 // its shape keys as an ID of their own
-import { at, edgeKey, fromShares, isDomain, isOwn, isType, keptColor, MeshData, SIZES, toShares, toSrgb, UvLayer, type Domain, type Mesh, type VertexGroup } from './core';
+import { at, fromShares, isDomain, isOwn, isType, keptColor, MeshData, SIZES, toShares, toSrgb, UvLayer, type Domain, type Mesh, type VertexGroup } from './core';
 import { BrokenFile } from './bytes';
 import type { Fields, Rec } from './rec';
 import { getProps, rnaPlaces, setProps } from './tables';
@@ -21,18 +21,6 @@ const rowOf = (type: FileType, v: ArrayLike<number>): ArrayBufferView => {
   if (type === 'INT16_2D') return Int16Array.from(v);
   return type.startsWith('INT') ? Int32Array.from(v) : Float32Array.from(v);
 };
-/** The edge from each corner to the next */
-function cornerEdges(me: MeshData): Int32Array {
-  const edges = new Map<number, number>();
-  for (let e = 0; e < me.edges.length / 2; e++) edges.set(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), e);
-  const out = new Int32Array(me.loopCount);
-  me.loopStart.forEach((s, f) => {
-    const n = at(me.loopTotal, f);
-    for (let i = 0; i < n; i++) out[s + i] = edges.get(edgeKey(at(me.loopVert, s + i), at(me.loopVert, s + ((i + 1) % n)))) ?? 0;
-  });
-  return out;
-}
-
 export function writeMesh(w: BlendWriter, m: Mesh, id: Fields): Rec {
   const me = m.data;
   const all: Fields[] = [];
@@ -44,7 +32,7 @@ export function writeMesh(w: BlendWriter, m: Mesh, id: Fields): Rec {
   put('position', 'FLOAT_VECTOR', 'POINT', me.co);
   put('.edge_verts', 'INT32_2D', 'EDGE', me.edges);
   put('.corner_vert', 'INT', 'CORNER', me.loopVert);
-  put('.corner_edge', 'INT', 'CORNER', cornerEdges(me));
+  put('.corner_edge', 'INT', 'CORNER', me.cornerEdges());
   if (marked('sharp_face', me.sharpFace)) put('sharp_face', 'BOOLEAN', 'FACE', me.sharpFace);
   if (marked('sharp_edge', me.sharpEdge)) put('sharp_edge', 'BOOLEAN', 'EDGE', me.sharpEdge);
   if (marked('uv_seam', me.seam)) put('uv_seam', 'BOOLEAN', 'EDGE', me.seam);

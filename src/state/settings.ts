@@ -284,9 +284,15 @@ setLanguageTracker(() => void uiLang.value);
 export async function applyLanguage() {
   const wanted = () => (settings.value.language === 'auto' ? detectLang() : settings.value.language);
   const l = wanted();
-  await loadLanguage(l);
+  const shown = await loadLanguage(l).then(
+    () => l,
+    (e: unknown): Lang => {
+      console.warn('Could not load the language, so the app is in English', e);
+      return 'en';
+    }
+  );
   // The setting changed meanwhile: show that one
   if (l !== wanted()) return applyLanguage();
-  setLang(l);
-  uiLang.value = l;
+  setLang(shown);
+  uiLang.value = shown;
 }

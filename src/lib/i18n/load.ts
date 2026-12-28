@@ -3,6 +3,7 @@
 // English stays in each messages.ts, as text a model reads is in English whatever the UI language. loadLanguage()
 // fills the tables before the language is used. The dev server and tests keep every table in its messages.ts, and
 // have nothing to fill.
+import { loadTwice } from '../load-twice';
 import type { Lang } from '.';
 
 type Moved = Exclude<Lang, 'en'>;
@@ -20,7 +21,7 @@ export function texts(lang: Moved, file: string): Record<string, string> {
 /** Loads a language's text (English is always there) */
 export async function loadLanguage(lang: Lang): Promise<void> {
   if (lang === 'en' || loaded[lang]) return;
-  const all: Tables = (await (lang === 'ja' ? import('virtual:language/ja') : import('virtual:language/zh'))).default;
+  const all: Tables = (await loadTwice(() => (lang === 'ja' ? import('virtual:language/ja') : import('virtual:language/zh')))).default;
   loaded[lang] = all;
   for (const [file, table] of tables[lang]) Object.assign(table, all[file]);
 }

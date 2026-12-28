@@ -466,6 +466,12 @@ details[open] > summary::before { rotate: 45deg; }
   mask-repeat: no-repeat;
 }
 
+/* What index.html says when the app takes long to draw itself: out of sight for the first 5 s */
+@keyframes start-late {
+  from { visibility: hidden; }
+}
+.start-late { animation: start-late 5s step-end; }
+
 /* Tab panels cross-fade in */
 @keyframes fade-in {
   from { opacity: 0; translate: 0 4px; }

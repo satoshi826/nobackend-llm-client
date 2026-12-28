@@ -205,7 +205,7 @@
         }
         window.fetch = explainFetch(window.fetch.bind(window), NETWORK, 'Failed to fetch ', (url) => (mayRefetch(url) ? askApp({ type: 'refetch', url }) : Promise.resolve(null)));
         // What a worker this page starts begins with: sandbox/net.js and this page's network
-        const netForWorker = () => `const NETWORK = ${JSON.stringify(NETWORK)};\nconst sandboxRefuses = ${sandboxRefuses};\nconst explainFetch = ${explainFetch};\nconst explainXhr = ${explainXhr};`;
+        const netForWorker = () => `const NETWORK = ${JSON.stringify(NETWORK)};\nconst sandboxRefuses = ${sandboxRefuses};\nconst checksum = ${checksum};\nconst explainFetch = ${explainFetch};\nconst explainXhr = ${explainXhr};`;
         // A worker asks this page ({ refetch: { n, url } }), which answers it ({ refetched: { n, url, mime, data } },
         // with error, or refused: not fetched again); the job's time stops meanwhile
         const REFETCH_WORKER = `const asked = new Map();
@@ -214,7 +214,7 @@ self.fetch = explainFetch(self.fetch.bind(self), NETWORK, 'fetch failed: ', (url
   const n = ++lastAsked;
   asked.set(n, { resolve, reject });
   postMessage({ refetch: { n, url } });
-}));
+}), undefined, undefined, (url, sum) => postMessage({ answered: { url, sum } }));
 const refetched = (a) => {
   const w = asked.get(a.n);
   if (!w) return;
@@ -443,7 +443,7 @@ onmessage = async (e) => {
           // of its result (the CSP's report may come after it). Python fetches nothing again through the app: in a
           // build with a relay, a GET a site may have refused says what does
           const elsewhere = JSON.stringify(refetchOn ? "; node's fetch and curl fetch a GET a site refused again through the app, asking the user" : '');
-          const net = `(() => {\n${netForWorker()}\nconst blocked = (url) => postMessage({ blocked: url });\nself.fetch = explainFetch(self.fetch.bind(self), NETWORK, 'Failed to fetch ', null, blocked, ${elsewhere});\nself.XMLHttpRequest = explainXhr(self.XMLHttpRequest, NETWORK, blocked, ${elsewhere});\n})();\n`;
+          const net = `(() => {\n${netForWorker()}\nconst blocked = (url) => postMessage({ blocked: url });\nconst answered = (url, sum) => postMessage({ answered: { url, sum } });\nself.fetch = explainFetch(self.fetch.bind(self), NETWORK, 'Failed to fetch ', null, blocked, ${elsewhere}, answered);\nself.XMLHttpRequest = explainXhr(self.XMLHttpRequest, NETWORK, blocked, ${elsewhere}, answered);\n})();\n`;
           const url = URL.createObjectURL(new Blob([net, source], { type: 'text/javascript' }));
           const py = new Worker(url);
           // A package's wheel its Pyodide loads, or a file of bpy: asked of the app by its name (none: it fetches it from the CDN);
@@ -508,6 +508,8 @@ onmessage = async (e) => {
           /** Why it is being stopped: 'time' or 'user' */
           let stopping = null;
           const blocked = new Set();
+          /** What the web answered its python3 and node (curl's worker says so itself) */
+          const answers = webAnswers();
           /** Python workers the job's python3 started, and the workers its node runs in, by their number */
           const pythons = new Map();
           const nodes = new Map();
@@ -522,7 +524,7 @@ onmessage = async (e) => {
             // Not before: in WebKit a worker whose own URL is revoked cannot load the blob: URLs it makes
             URL.revokeObjectURL(url);
             for (const u of nearUrls) URL.revokeObjectURL(u);
-            port.postMessage({ ...m, type: 'shellResult', id: d.id, ...(blocked.size ? { blocked: [...blocked] } : {}) });
+            port.postMessage({ ...answers.marked(m), type: 'shellResult', id: d.id, ...(blocked.size ? { blocked: [...blocked] } : {}) });
           };
           const stop = (why) => {
             if (done || stopping) return;
@@ -560,7 +562,8 @@ onmessage = async (e) => {
             const host = blockedHost(uri);
             if (host) blocked.add(host);
           };
-          // A Python worker: it tells only what the CSP blocks in it; its answers go to the shell's worker over the port
+          // A Python worker: it tells only what the CSP blocks in it and what the web answered; its results go to the
+          // shell's worker over the port
           function startPython(p, given) {
             if (done || stopping || !p || typeof p.n !== 'number' || typeof p.source !== 'string' || !given || pythons.has(p.n)) return;
             const python = takePython(p.source, p.files);
@@ -568,6 +571,7 @@ onmessage = async (e) => {
             python.py.onmessage = (m) => {
               if (!m.data || typeof m.data !== 'object') return;
               if ('blocked' in m.data) noteBlocked(m.data.blocked);
+              if ('answered' in m.data) answers.note(m.data.answered);
               if ('imported' in m.data) python.imported = moduleNames(m.data.imported);
             };
             python.py.onerror = (ev) => {
@@ -600,8 +604,8 @@ onmessage = async (e) => {
             }
             time.release();
           }
-          // A run of the job's node: it asks for requests to be fetched again and tells what the CSP blocks in it; its
-          // result goes to the shell's worker
+          // A run of the job's node: it asks for requests to be fetched again and tells what the CSP blocks in it
+          // and what the web answered; its result goes to the shell's worker
           function startNode(p) {
             if (done || stopping || !p || typeof p.n !== 'number' || !p.job || typeof p.job !== 'object' || nodes.has(p.n)) return;
             const nodeUrl = URL.createObjectURL(new Blob([nodeWorker()], { type: 'text/javascript' }));
@@ -615,6 +619,7 @@ onmessage = async (e) => {
               const data = m.data && typeof m.data === 'object' ? m.data : null;
               if (data && 'refetch' in data) return refetchForWorker(w, data.refetch, d.id, time);
               if (data && 'blocked' in data) return noteBlocked(data.blocked);
+              if (data && 'answered' in data) return answers.note(data.answered);
               // Carried libraries its modules import: the run's time stops while they come
               if (data && 'libraries' in data) {
                 const l = data.libraries;

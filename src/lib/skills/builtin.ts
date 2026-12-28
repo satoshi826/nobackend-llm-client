@@ -1,5 +1,6 @@
 // Built-in skills shipped with the app (read-only; can be turned off in settings). Their bodies and
 // files come with builtin-bodies.ts, which loadBuiltinBodies loads: until then a body is empty and there are no files.
+import { loadTwice } from '../load-twice';
 import { t } from './messages';
 
 /** A file beside a built-in skill's SKILL.md: a text, at its path inside the skill's folder */
@@ -21,7 +22,7 @@ let contents: typeof import('./builtin-bodies').BUILTIN_CONTENTS | undefined;
 
 /** Load the built-in skills' bodies and files (once) */
 export async function loadBuiltinBodies(): Promise<void> {
-  contents ??= (await import('./builtin-bodies')).BUILTIN_CONTENTS;
+  contents ??= (await loadTwice(() => import('./builtin-bodies'))).BUILTIN_CONTENTS;
 }
 
 /** A built-in skill: its description and body follow the current language when read */

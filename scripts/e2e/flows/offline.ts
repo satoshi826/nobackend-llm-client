@@ -1,4 +1,4 @@
-// The flow of the Service Worker: a release served while a tab is open, and working offline
+// The flows of the Service Worker (a release served while a tab is open, and working offline), and of a start whose files do not come
 import type { Page } from 'playwright';
 import { addVenice, attachPdf, type Flow, send, settled, until, WAIT_MS } from './helpers.ts';
 
@@ -84,5 +84,47 @@ export const update: Flow = {
     await page.locator('[data-message-id]').filter({ hasText: 'この PDF を読んで' }).first().waitFor();
     // With the vault: the app also starts once it gives up on one that does not answer, whose frame it takes away
     await page.frameLocator('iframe[src*="/vault/"]').locator('#root').waitFor({ state: 'attached' });
+  }
+};
+
+export const startCut: Flow = {
+  name: 'start-cut',
+  label: "a first visit on a connection that loses files: one that the app starts with → the page says in every language that it takes long, and Reload opens the app → the browser's language, lost once → the app starts in it all the same → lost every time → the app starts in English, and in the language after a reload",
+  // What the browsers log of a file cut off
+  expected: ['net::ERR_FAILED', 'blocked http'],
+  async run({ page, url, newContext, a11y, shot }) {
+    // Before the Service Worker keeps the files, each file asked for comes from the network
+    const lose = async (p: Page, name: string, times = Infinity) => {
+      const path = new RegExp(`/assets/${name}-[^/]+\\.js$`);
+      let lost = 0;
+      await p.route(path, (r) => (lost++ < times ? r.abort() : r.continue()));
+      return { found: () => p.unroute(path), lost: () => lost };
+    };
+    const i18n = await lose(page, 'i18n');
+    await page.goto(url);
+    await page.getByText('Loading is taking a while. If it goes on, check your connection and reload.').waitFor();
+    await a11y('the start cut off');
+    await shot('the start cut off');
+    await i18n.found();
+    await page.getByRole('link', { name: 'Reload' }).click();
+    await page.getByRole('button', { name: 'New chat' }).waitFor();
+
+    for (const times of [1, Infinity]) {
+      const p = await (await newContext()).newPage();
+      await p.addInitScript(() => {
+        Object.defineProperty(navigator, 'languages', { get: () => ['ja'] });
+        // Never there: it fetches the files on its own, and the second try may already get the language from it
+        ServiceWorkerContainer.prototype.register = () => new Promise(() => {});
+      });
+      const language = await lose(p, '_language-ja', times);
+      await p.goto(url);
+      if (times === Infinity) {
+        await p.getByRole('button', { name: 'New chat' }).waitFor();
+        await language.found();
+        await p.reload();
+      }
+      await p.getByRole('button', { name: '新しいチャット' }).waitFor();
+      if (!language.lost()) throw new Error("The language's text was never asked for");
+    }
   }
 };

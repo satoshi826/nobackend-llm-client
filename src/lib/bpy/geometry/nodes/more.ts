@@ -13,6 +13,7 @@ import { EXTRUDE_NODES } from './extrude';
 import { FIELD_STATS } from './field-stats';
 import { HULL_NODES } from './hull';
 import { IMAGE_NODES } from './image';
+import { INDEX_OF_NEAREST } from './index-of-nearest';
 import { INTERPOLATE_NODES } from './interpolate';
 import { LIST_NODES } from './lists';
 import { MESH_FIELDS } from './mesh-fields';
@@ -29,4 +30,4 @@ import { TOPOLOGY_NODES } from './topology';
 import { TRANSFER_NODES } from './transfer';
 import { VALUE_NODES } from './values';
 
-export const MORE_NODES: Record<string, NodeFn> = { ...VALUE_NODES, ...CHANGE_NODES, ...MESH_FIELDS, ...SAMPLE_NODES, ...MESH_OPS, ...ELEMENT_NODES, ...SUBDIVIDE_NODES, ...EXTRUDE_NODES, ...SCALE_NODES, ...HULL_NODES, ...BOOLEAN_NODES, ...TOPOLOGY_NODES, ...SMALL_NODES, ...FIELD_STATS, ...BLUR_NODES, ...NEAR_NODES, ...CLUSTER_NODES, ...TRANSFER_NODES, ...INTERPOLATE_NODES, ...IMAGE_NODES, ...BUNDLE_NODES, ...LIST_NODES, ...CURVE_NODES, ...TEXT_NODES, ...DUAL_NODES, ...POINTS_TO_CURVES, ...SPLIT_TO_INSTANCES };
+export const MORE_NODES: Record<string, NodeFn> = { ...VALUE_NODES, ...CHANGE_NODES, ...MESH_FIELDS, ...SAMPLE_NODES, ...MESH_OPS, ...ELEMENT_NODES, ...SUBDIVIDE_NODES, ...EXTRUDE_NODES, ...SCALE_NODES, ...HULL_NODES, ...BOOLEAN_NODES, ...TOPOLOGY_NODES, ...SMALL_NODES, ...FIELD_STATS, ...BLUR_NODES, ...NEAR_NODES, ...CLUSTER_NODES, ...TRANSFER_NODES, ...INTERPOLATE_NODES, ...IMAGE_NODES, ...BUNDLE_NODES, ...LIST_NODES, ...CURVE_NODES, ...TEXT_NODES, ...DUAL_NODES, ...POINTS_TO_CURVES, ...SPLIT_TO_INSTANCES, ...INDEX_OF_NEAREST };

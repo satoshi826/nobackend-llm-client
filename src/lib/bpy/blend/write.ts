@@ -1,6 +1,6 @@
 // bpy.data as a .blend file, as Blender 5.3 writes one: the IDs, and the scene with its collections and view layer. It
 // holds no windows: Blender keeps those it has open
-import { Camera, Curve, Light, Material, Movable, SELECT_MODES, ShaderNode, type Blend, type Collection, type ID, type IdKind, type Mesh, type MetaBall, type Scene, type SelectMode, type Texture, type World } from './core';
+import { Camera, Curve, Light, Material, Movable, SELECT_MODES, ShaderNode, type Blend, type Collection, type ID, type IdKind, type Mesh, type MetaBall, type Scene, type SelectMode, type World } from './core';
 import { writeAction, writeAnimation } from './action';
 import type { Block, BlendFile } from './file';
 import { writeArmature } from './armature';
@@ -9,13 +9,13 @@ import { writeImage } from './image';
 import { writeKeys, writeMesh } from './mesh';
 import { writeLattice } from './lattice';
 import { writeMetaBall } from './metaball';
-import { EMBEDDED, writeGroup, writeTree } from './nodes';
+import { EMBEDDED, writeGroup, writeRamp, writeTree } from './nodes';
 import { writeObject } from './object';
 import { writeProps } from './props';
 import { isFields, type Fields, type Rec } from './rec';
 import { writeRender } from './render';
 import { smoothGroup } from './smooth';
-import { blenderDna, newOne, rnaPlaces, setProps, smooth, VERSION } from './tables';
+import { blenderDna, newOne, rnaPlaces, setProps, smooth, texturePlaces, VERSION } from './tables';
 import { BlendWriter, listOf, type Known } from './writer';
 
 /** The two letters each kind of ID goes by in a file */
@@ -31,7 +31,6 @@ export const CAMERA: [keyof Camera, string][] = [
 export const LIGHT: [keyof Light, string][] = [['type', 'type'], ['energy', 'energy'], ['shape', 'shape'], ['size', 'size'], ['sizeY', 'size_y'], ['useCustomDistance', 'use_custom_distance'], ['cutoffDistance', 'cutoff_distance'], ['exposure', 'exposure'], ['normalize', 'normalize']];
 export const LIGHT_PARTS = [['PointLight', [['shadowSoftSize', 'shadow_soft_size']]], ['SpotLight', [['spotSize', 'spot_size'], ['spotBlend', 'spot_blend']]], ['SunLight', [['angle', 'angle']]]] as const;
 export const MATERIAL: [keyof Material, string][] = [['metallic', 'metallic'], ['roughness', 'roughness'], ['useBackfaceCulling', 'use_backface_culling'], ['surfaceRenderMethod', 'surface_render_method']];
-export const TEXTURE: [keyof Texture, string][] = [['type', 'type'], ['noiseScale', 'noise_scale'], ['noiseDepth', 'noise_depth'], ['noiseType', 'noise_type'], ['noiseIntensity', 'noise_intensity'], ['intensity', 'intensity'], ['contrast', 'contrast']];
 export const SCENE: ['Scene' | 'RenderSettings' | 'UnitSettings', [keyof Scene, string][]][] = [
   ['Scene', [['frameStart', 'frame_start'], ['frameEnd', 'frame_end'], ['frameStep', 'frame_step']]],
   ['RenderSettings', [['resolutionX', 'resolution_x'], ['resolutionY', 'resolution_y'], ['resolutionPercentage', 'resolution_percentage'], ['pixelAspectX', 'pixel_aspect_x'], ['pixelAspectY', 'pixel_aspect_y'], ['fps', 'fps'], ['fpsBase', 'fps_base']]],
@@ -87,9 +86,8 @@ export function writeBlendFile(b: Blend, known?: Known): Written {
   put(b.lights, (l, id) => writeLight(w, l, id, left));
   put(b.images, (i, id) => writeImage(w, i, id));
   put(b.textures, (t, id) => {
-    const rec = w.one('Tex', { id });
-    setProps([rec], rnaPlaces('Clouds'), propsOf(t, TEXTURE));
-    setProps([rec], rnaPlaces('Voronoi'), [...propsOf(t, TEXTURE), ...t.weights.map((x, i): [string, unknown] => [`weight_${i + 1}`, x])]);
+    const rec = w.one('Tex', { id, coba: t.ramp ? w.data([writeRamp(w.one('ColorBand'), t.ramp)]) : 0n });
+    for (const places of texturePlaces(t.type)) setProps([rec], places, [['type', t.type], ...t.settings], w.of);
     return rec;
   });
   put(b.node_groups, (g, id) => writeGroup(w, g, id, left));

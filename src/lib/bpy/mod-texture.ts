@@ -4,7 +4,7 @@ import type { MeshData } from './mesh';
 import { targetPlace } from './mod-hook';
 import type { Settings } from './modifiers';
 import { Obj, Texture } from './scene';
-import { textureAt } from './texture';
+import { shadeOf, type Shade } from './texture';
 
 /** Where on the texture each vertex is, by the modifier's texture_coords */
 function places(me: MeshData, s: Settings, o: Obj): (v: number) => Vec3 {
@@ -29,8 +29,12 @@ function places(me: MeshData, s: Settings, o: Obj): (v: number) => Vec3 {
 
 /** The modifier's texture at a vertex, 1 everywhere without one */
 export function textureShare(me: MeshData, s: Settings, o: Obj): (v: number) => number {
+  const shade = textureShade(me, s, o);
+  return shade ? (v) => shade(v).value : () => 1;
+}
+export function textureShade(me: MeshData, s: Settings, o: Obj): ((v: number) => Shade) | undefined {
   const texture = s.get('texture');
-  if (!(texture instanceof Texture)) return () => 1;
-  const place = places(me, s, o);
-  return (v) => textureAt(texture, place(v));
+  if (!(texture instanceof Texture)) return undefined;
+  const [shade, place] = [shadeOf(texture), places(me, s, o)];
+  return (v) => shade(place(v));
 }

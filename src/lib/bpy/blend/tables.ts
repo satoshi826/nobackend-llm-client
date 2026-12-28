@@ -59,6 +59,13 @@ const once = (key: string, table: () => unknown): Places => {
 };
 export const rnaPlaces = (type: keyof typeof DNA.rna): Places => once(type, () => DNA.rna[type]);
 
+const isRna = (key: string): key is keyof typeof DNA.rna => key in DNA.rna;
+/** Where a texture has its settings: those of all, and those of its type */
+export const texturePlaces = (type: string): Places[] => {
+  const key = `${type.split('_').map((x) => x.charAt(0) + x.slice(1).toLowerCase()).join('')}Texture`;
+  return [rnaPlaces('Texture'), ...(isRna(key) ? [rnaPlaces(key)] : [])];
+};
+
 /** A type of node, modifier or constraint: its structs, what a new one holds, and where its settings are */
 export interface Kind {
   /** What the node, modifier or constraint itself holds that others do not */
@@ -127,7 +134,7 @@ export function setProps(recs: Rec[], table: Places, values: Iterable<[string, u
       }
       case 'enum at': {
         const all = r.nums(field);
-        all[p.bits] = Number(of[String(v)] ?? all[p.bits]);
+        all[p.bits] = typeof v === 'number' ? v : Number(of[String(v)] ?? all[p.bits]);
         r.set({ [field]: all });
         break;
       }
@@ -181,7 +188,8 @@ export function getProps(recs: Rec[], table: Places, id: (r: Rec, field: string)
         out.set(name, r.num(field, Number(p.values)));
         break;
       case 'enum at':
-        out.set(name, choice(r.num(field, p.bits)));
+        // A number for one of a list, such as a UV map
+        out.set(name, choice(r.num(field, p.bits)) ?? r.num(field, p.bits));
         break;
       case 'enum':
         out.set(name, choice(r.num(field)));

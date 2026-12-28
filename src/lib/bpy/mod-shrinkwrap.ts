@@ -4,6 +4,7 @@ import { add, at, dot, invert, length, mul, normalize, normalMatrix, scale, sub,
 import type { MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { Obj } from './scene';
+import { subdivided } from './mod-subsurf';
 import { TriTree, type Spot } from './tri-tree';
 
 /** A target in its own space, where all is measured */
@@ -188,12 +189,17 @@ function placed(s: Settings, { q, normal, up }: Landing, p: Vec3): Vec3 {
 }
 
 /** Along axes of the object, or the normals of the mesh, onto the first of the targets */
-function projected(me: MeshData, s: Settings, ...targets: (Target | undefined)[]): Move {
+function projected(mesh: MeshData, s: Settings, ...targets: (Target | undefined)[]): Move {
   const axis: Vec3 = [Number(s.bool('use_project_x')), Number(s.bool('use_project_y')), Number(s.bool('use_project_z'))];
-  const normals = axis.some(Boolean) ? undefined : me.vertexNormals();
+  const levels = Math.round(s.num('subsurf_levels'));
+  const straight = axis.some(Boolean);
+  // Along its normals a mesh goes from where subdividing would put its vertices, which come first in one
+  const me = levels && !straight ? subdivided(mesh, { levels, simple: false, uvSmooth: 'NONE', boundarySmooth: 'ALL', useLimit: false, quality: levels, useCreases: true }, mesh) : mesh;
+  const normals = straight ? undefined : mesh.vertexNormals();
   const ways = [...(s.bool('use_positive_direction') ? [1] : []), ...(s.bool('use_negative_direction') ? [-1] : [])];
   const [cull, limit] = [s.str('cull_face'), s.num('project_limit') || Infinity];
-  return (p, v) => {
+  return (_, v) => {
+    const p = me.vert(v);
     let [found, least]: [Vec3 | undefined, number] = [undefined, limit];
     for (const t of targets) for (const sign of t ? ways : []) {
       if (!t) continue;

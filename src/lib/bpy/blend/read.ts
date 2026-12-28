@@ -1,5 +1,5 @@
 // A .blend file as bpy.data: the IDs bpy has kinds for, in the order of their names
-import { Action, Armature, Blend, Camera, Collection, Curve, f32v, Image, isWorkedOut, Lattice, Light, Material, Mesh, MetaBall, Movable, NodeGroup, nodesOf, Obj, Scene, SELECT_MODES, TextCurve, Texture, VectorFont, World, type ID } from './core';
+import { Action, Armature, Blend, Camera, Collection, Curve, f32v, Image, isWorkedOut, Lattice, Light, Material, Mesh, MetaBall, Movable, NodeGroup, nodesOf, Obj, retype, Scene, SELECT_MODES, TextCurve, Texture, VectorFont, World, type ID } from './core';
 import { readAction, readAnimation } from './action';
 import { readArmature } from './armature';
 import { beyond, beyondMoves } from './beyond';
@@ -10,15 +10,15 @@ import { readPicture } from './image';
 import { readKeys, readMesh } from './mesh';
 import { readLattice } from './lattice';
 import { readMetaBall } from './metaball';
-import { readGroup, readTree, type Reading } from './nodes';
+import { readGroup, readRamp, readTree, type Reading } from './nodes';
 import { materialOf, readObject } from './object';
 import { readProps } from './props';
 import { Records, type Rec } from './rec';
 import { readRender } from './render';
 import { isSmoothGroup, nameOf, readSmooth } from './smooth';
-import { freshOne, getProps, rnaPlaces, smooth } from './tables';
+import { freshOne, getProps, rnaPlaces, smooth, texturePlaces } from './tables';
 import type { Known } from './writer';
-import { BASE, CAMERA, LIGHT, LIGHT_PARTS, MATERIAL, SCENE, TEXTURE, UNIT_SYSTEMS } from './write';
+import { BASE, CAMERA, LIGHT, LIGHT_PARTS, MATERIAL, SCENE, UNIT_SYSTEMS } from './write';
 
 /** Meshes are attributes by name since then; Blender itself brings older files up to it */
 const OLDEST = 500;
@@ -135,9 +135,10 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
     } else if (id instanceof VectorFont) {
       if (!readFace(r, id)) files.push(id);
     } else if (id instanceof Texture) {
-      const props = getProps([r], rnaPlaces('Voronoi'));
-      assign(id, TEXTURE, new Map([...props, ...getProps([r], rnaPlaces('Clouds'))]));
-      id.weights = [r.num('vn_w1'), r.num('vn_w2'), r.num('vn_w3'), r.num('vn_w4')];
+      retype(id, String(getProps([r], rnaPlaces('Texture')).get('type')));
+      for (const places of texturePlaces(id.type)) for (const [k, v] of getProps([r], places, (x, f) => idOf(x.id(f)))) if (k !== 'type') id.settings.set(k, v);
+      const ramp = r.to('coba');
+      if (ramp) id.ramp = readRamp(ramp);
     } else if (id instanceof NodeGroup) readGroup(r, id, idOf);
     else if (id instanceof Action) readAction(r, id);
     else if (id instanceof Armature) readArmature(r, id);

@@ -602,6 +602,27 @@ except NotImplementedError as e:
     expect(r).toMatch(/CLOTH.*not supported/);
   });
 
+  test('Remesh in BLOCKS makes steps of a shape, and leaves out its small parts', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add(size=1, location=(3, 0, 0))
+bpy.ops.mesh.primitive_cube_add(size=2)
+o = bpy.context.object
+bpy.ops.object.select_all(action="SELECT")
+bpy.ops.object.join()
+m = o.modifiers.new("", "REMESH")
+m.mode, m.octree_depth = "BLOCKS", 4
+def shape():
+    me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    size = lambda k: round(max(v.co[k] for v in me.vertices) - min(v.co[k] for v in me.vertices), 3)
+    return [len(me.vertices), len(me.polygons), size(0), size(2)]
+large = shape()
+m.use_remove_disconnected = False
+result = [large, shape()]
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual([[296, 294, 2.188, 2.188], [364, 360, 4.688, 2.188]]);
+  });
+
   test('Remesh fuses overlapping parts into one closed mesh of quads, one voxel apart as OpenVDB makes it', () => {
     const r = run(`import bpy, bmesh
 from mathutils import Matrix
@@ -627,14 +648,15 @@ def error(**settings):
     try:
         after(**settings)
     except (NotImplementedError, RuntimeError) as e:
+        bpy.context.object.modifiers.clear()
         return str(e)
-result = [after(voxel_size=0.25), after(voxel_size=0.2, use_smooth_shade=True), after(voxel_size=0)[0], error(mode="SHARP"), error(adaptivity=0.1), error(voxel_size=0.0001)]
+result = [after(voxel_size=0.25), after(voxel_size=0.2, use_smooth_shade=True), after(voxel_size=0)[0], error(mode="SHARP", sharpness=0), error(adaptivity=0.1), error(voxel_size=0.0001)]
 bpy.ops.wm.read_factory_settings()`);
     expect(r).toEqual([
       [248, true, true, false, [-0.5, -0.5, -0.5, -0.5, -0.5, -0.375]],
       [314, true, true, true, [-0.4333, -0.4333, -0.4333, -0.45, -0.45, -0.3]],
       0,
-      expect.stringMatching(/mode.*VOXEL/),
+      expect.stringMatching(/sharpness.*SMOOTH/),
       expect.stringMatching(/adaptivity.*larger voxel_size/),
       expect.stringMatching(/million/)
     ]);
@@ -715,7 +737,7 @@ result = [set(radii) == {0.1}, whole, no_root, len(me.skin_vertices), error(bpy.
     expect(r).toEqual([true, [true, true, true], expect.stringMatching(/without a root.*use_root = True/), 0, expect.stringMatching(/skin_vertices/)]);
   });
 
-  test('Displace moves vertices by a clouds texture, the same ones again from a saved file; other textures are refused', () => {
+  test('Displace moves vertices by a clouds texture, the same ones again from a saved file', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=4)
@@ -730,13 +752,69 @@ def radii():
 before = radii()
 bpy.ops.wm.save_as_mainfile(filepath="/tmp/clouds.blend")
 bpy.ops.wm.open_mainfile(filepath="/tmp/clouds.blend")
-def error(kind):
-    try:
-        bpy.data.textures.new("T", kind)
-    except NotImplementedError as e:
-        return str(e)
-result = [min(before) > 0.88, max(before) < 1.12, max(before) - min(before) > 0.08, radii() == before, bpy.data.textures["Clay"].users, error("WOOD")]`);
-    expect(r).toEqual([true, true, true, true, 1, expect.stringMatching(/WOOD.*CLOUDS.*mathutils\.noise/)]);
+result = [min(before) > 0.88, max(before) < 1.12, max(before) - min(before) > 0.08, radii() == before, bpy.data.textures["Clay"].users]`);
+    expect(r).toEqual([true, true, true, true, 1]);
+  });
+
+  test('a height image and a gradient with colors move vertices, and a curve drawn by hand says how a hook fades, all of them again from saved files', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+im = bpy.data.images.new("Height", 2, 1)
+im.pixels = [0.2, 0.2, 0.2, 1, 0.8, 0.8, 0.8, 1]
+im.pack()
+def line(name, x):
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([(a, 0, 0) for a in (-0.5, 0, 0.5)], [(0, 1), (1, 2)], [])
+    o = bpy.data.objects.new(name, me)
+    bpy.context.collection.objects.link(o)
+    o.location.x = x
+    return o
+def displaced(name, x, kind):
+    m = line(name, x).modifiers.new("D", "DISPLACE")
+    m.texture = bpy.data.textures.new(name, kind)
+    m.direction, m.mid_level = "Z", 0
+    return m.texture
+displaced("Image", 0, "IMAGE").image = im
+t = displaced("Ramp", 2, "BLEND")
+none = t.color_ramp
+t.use_color_ramp = True
+t.color_ramp.elements[0].color = (0.9, 0.9, 0.9, 1)
+h = line("Hook", 4)
+e = bpy.data.objects.new("Empty", None)
+bpy.context.collection.objects.link(e)
+e.location = (4, 0, 0)
+m = h.modifiers.new("H", "HOOK")
+m.falloff_radius = 1
+m.vertex_indices_set([0, 1, 2])
+m.object = e
+m.falloff_type = "CURVE"
+m.falloff_curve.curves[0].points[0].location = (0, 0.6)
+m.falloff_curve.curves[0].points[1].location = (1, 0.6)
+m.falloff_curve.update()
+e.location.z = 1
+def heights():
+    dg = bpy.context.evaluated_depsgraph_get()
+    return {o.name: [round(v.co.z, 2) for v in o.evaluated_get(dg).data.vertices] for o in bpy.data.objects if o.type == "MESH"}
+before = heights()
+same = []
+for path in ("/tmp/tex.blend", "/tmp/tex.glb"):
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    same.append(heights() == before)
+same.append([bpy.data.images["Height"].users, bpy.data.textures["Ramp"].color_ramp.elements[0].color[0] > 0.8])
+result = [none, before, same]`);
+    expect(r).toEqual([null, { Image: [0.2, 0.5, 0.8], Ramp: [0.92, 0.95, 0.98], Hook: [0.6, 1, 0.6] }, [true, true, [1, true]]]);
+  });
+
+  test('a mesh a Remesh was applied to saves as .blend: what was selected stayed on it as attributes, twice', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+o = bpy.context.object
+o.modifiers.new("R", "REMESH").voxel_size = 0.5
+bpy.ops.object.modifier_apply(modifier="R")
+result = [[a.name for a in o.data.attributes if "select" in a.name], str(bpy.ops.wm.save_as_mainfile(filepath="/tmp/remeshed.blend"))]`);
+    expect(r).toEqual([[], "{'FINISHED'}"]);
   });
 
   test("a group's thickness makes glass solid in the file, the same one again from a saved file", () => {
@@ -1069,11 +1147,9 @@ m.use_negative_direction = True
 result.append(heights())
 m.project_limit = 1
 result.append(heights())
-try:
-    m.subsurf_levels = 2
-except NotImplementedError as e:
-    result.append(str(e))`);
-    expect(r).toEqual([[3], [1], [1.25], [3], [1.25], [3], expect.stringContaining('Subdivision Surface modifier before it')]);
+m.subsurf_levels = 2
+result.append(heights())`);
+    expect(r).toEqual([[3], [1], [1.25], [3], [1.25], [3], [3]]);
   });
 
   test('metaballs of one family melt into the mesh of the first, which the main file shows and converting makes, and an export says they are not in it', () => {
@@ -1351,6 +1427,56 @@ bpy.ops.wm.read_factory_settings()`);
     ]);
   });
 
+  test('Data Transfer gives clothes the weights of what is under them, by the modifier and the operator', () => {
+    const r = run(`import bpy
+body = bpy.context.object
+g = body.vertex_groups.new(name="Up")
+g.add([v.index for v in body.data.vertices if v.co.z > 0], 1, "REPLACE")
+def cloth():
+    bpy.ops.mesh.primitive_plane_add(size=1, rotation=(1.5707963, 0, 0), location=(0, -1.2, 0))
+    return bpy.context.object
+weights = lambda me: [[(e.group, round(e.weight, 3)) for e in v.groups] for v in me.vertices]
+a = cloth()
+m = a.modifiers.new("Take", "DATA_TRANSFER")
+m.object = body
+m.use_vert_data = True
+m.data_types_verts = {"VGROUP_WEIGHTS"}
+m.vert_mapping = "POLYINTERP_NEAREST"
+evaluated = lambda: a.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+result = [weights(evaluated())]
+bpy.ops.object.datalayout_transfer(modifier="Take")
+result += [[x.name for x in a.vertex_groups], weights(evaluated()), weights(a.data)]
+b = cloth()
+body.select_set(True)
+bpy.context.view_layer.objects.active = body
+bpy.ops.object.data_transfer(data_type="VGROUP_WEIGHTS", vert_mapping="NEAREST", layers_select_src="ALL", layers_select_dst="NAME")
+result += [[x.name for x in b.vertex_groups], weights(b.data)]
+bpy.ops.wm.read_factory_settings()`);
+    const none = [[], [], [], []];
+    expect(r).toEqual([none, ['Up'], [[[0, 0.25]], [[0, 0.25]], [[0, 0.75]], [[0, 0.75]]], none, ['Up'], [[], [], [[0, 1]], [[0, 1]]]]);
+  });
+
+  test('Corrective Smooth can be bound to the mesh as it is, and let go of again', () => {
+    const r = run(`import bpy
+o = bpy.context.object
+twist = o.modifiers.new("", "SIMPLE_DEFORM")
+twist.angle = 1
+soft = o.modifiers.new("", "CORRECTIVE_SMOOTH")
+soft.rest_source = "BIND"
+def places():
+    return [round(x, 4) for v in o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices for x in v.co]
+twisted = places()
+bpy.ops.object.correctivesmooth_bind(modifier=soft.name)
+bound = soft.is_bind
+result = [soft.name, twist.name, bound, places() == twisted]
+twist.angle = 0
+result.append(places() == twisted)
+bpy.ops.object.correctivesmooth_bind(modifier=soft.name)
+result += [soft.is_bind, places() == [round(x, 4) for v in o.data.vertices for x in v.co]]
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual(['CorrectiveSmooth', 'SimpleDeform', true, true, false, false, true]);
+  });
+
   test('a text has its own fonts, looks per character, boxes and a curve it follows, laid out as in Blender', () => {
     fsOf(py).writeFile('/tmp/inter.otf', interFont);
     const r = run(`import bpy
@@ -1427,6 +1553,45 @@ bpy.context.view_layer.objects.active = cube
 bpy.ops.object.modifier_apply(modifier="B")
 result = [before, len(cube.data.vertices), [x.name for x in cube.modifiers], m.solver, list(mirror.use_axis), err[:39]]`);
     expect(r).toEqual([14, 14, ['M', 'Bv'], 'EXACT', [true, true, false], 'BevelModifier.vmesh_method other than "']);
+  });
+
+  test('a Boolean cuts meshes with openings, and makes one of a cutter whose parts run through each other', () => {
+    const r = run(`import bpy
+from mathutils import Matrix
+def box(name, at, size, drop=None):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=at)
+    o = bpy.context.object
+    o.name = name
+    o.data.transform(Matrix.Diagonal((*size, 1)))
+    return o
+def shape(o, cutter, how="DIFFERENCE"):
+    m = o.modifiers.new("", "BOOLEAN")
+    m.object, m.operation, m.solver = cutter, how, "EXACT"
+    me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    o.modifiers.clear()
+    return [len(me.vertices), len(me.polygons), round(sum(p.area for p in me.polygons), 3)]
+bpy.ops.mesh.primitive_plane_add(size=4)
+sheet = bpy.context.object
+window = box("Window", (0.5, 0.2, 0.1), (1, 0.6, 1))
+result = [shape(sheet, window), shape(sheet, window, "INTERSECT")]
+import bmesh
+room = box("Room", (0, 0, 0), (4, 3, 2))
+bm = bmesh.new()
+bm.from_mesh(room.data)
+bm.faces.ensure_lookup_table()
+bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.normal.z > 0.5], context="FACES_ONLY")
+bm.to_mesh(room.data)
+door = box("Door", (2, 0, -0.2), (0.5, 0.8, 1))
+result.append(shape(room, door))
+wall = box("Wall", (0, 0, 9), (4, 0.4, 3))
+cross = box("Cross", (0, 0, 9), (2, 1, 0.4))
+bar = box("Bar", (0, 0, 9), (0.4, 1.2, 2))
+bpy.context.view_layer.objects.active = cross
+cross.select_set(True)
+bpy.ops.object.join()
+result.append(shape(wall, cross))
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual([[8, 2, 15.4], [4, 1, 0.6], [16, 11, 40.9], [32, 20, 29.92]]);
   });
 
   test('a Boolean leaves a face with a hole in two parts around it', () => {

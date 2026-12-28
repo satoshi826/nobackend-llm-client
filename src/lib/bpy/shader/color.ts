@@ -1,6 +1,6 @@
 // The nodes that make and change colors
 import { at } from '../math';
-import { unsupported, type RampStop, type ShaderNode } from '../scene';
+import { unsupported, type Ramp, type RampStop, type ShaderNode } from '../scene';
 import { each, saturate, unknown } from './math';
 import type { NodeCall, NodeFn, Outputs } from './node';
 import { filled, type Column, type Columns } from './points';
@@ -23,13 +23,13 @@ function hue(r: number, g: number, b: number, most: number, spread: number): num
   const h = r === most ? (g - b) / spread : g === most ? 2 + (b - r) / spread : 4 + (r - g) / spread;
   return h < 0 ? h / 6 + 1 : h / 6;
 }
-const toHsv: Turn = (r, g, b, out) => {
+export const toHsv: Turn = (r, g, b, out) => {
   const most = max(r, g, b);
   const spread = most - min(r, g, b);
   const s = most ? spread / most : 0;
   put(out, s ? hue(r, g, b, most, spread) : 0, s, most);
 };
-const fromHsv: Turn = (h, s, v, out) => {
+export const fromHsv: Turn = (h, s, v, out) => {
   const turn = h === 1 ? 0 : h * 6;
   const i = floor(turn);
   const f = turn - i;
@@ -158,7 +158,7 @@ const SPLINES: Record<string, ((t: number) => number[]) | undefined> = {
   B_SPLINE: (t) => [(1 - t) ** 3 / 6, (3 * t ** 3 - 6 * t * t + 4) / 6, (-3 * t ** 3 + 3 * t * t + 3 * t + 1) / 6, t ** 3 / 6]
 };
 /** The color a ramp has at a place between 0 and 1 */
-function rampAt({ stops, interpolation, colorMode }: NonNullable<ShaderNode['ramp']>, x: number): number[] {
+export function rampAt({ stops, interpolation, colorMode }: Ramp, x: number): number[] {
   const after = stops.findIndex((s) => s.position > x);
   const i = after < 0 ? stops.length : after;
   const color = (k: number): RampStop['color'] => stops[min(stops.length - 1, max(0, k))]?.color ?? [];

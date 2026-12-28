@@ -102,7 +102,8 @@ interface Laid {
 }
 
 function lettersOf(c: TextCurve): Letter[] {
-  const missing = new Set<string>();
+  // Blender draws a box for what a font from a file lacks, and takes other fonts of its own for what the built-in one lacks: bpy has none of those
+  const [boxed, left] = [new Set<string>(), new Set<string>()];
   const letters = Array.from(c.body, (char, i): Letter => {
     const format = c.formats.get(i) ?? newFormat();
     const font = faceOf(format.bold ? (format.italic ? c.fontBoldItalic : c.fontBold) : format.italic ? c.fontItalic : c.font);
@@ -110,7 +111,7 @@ function lettersOf(c: TextCurve): Letter[] {
     const shown = char === '\t' || char === '\n' ? ' ' : small ? char.toUpperCase() : char;
     const drawn = font.draw(shown);
     const lacking = !font.has(shown);
-    if (lacking) missing.add(char);
+    if (lacking) (drawn ? boxed : left).add(char);
     const unit = (small ? c.smallCaps : 1) / (font.high - font.low);
     const width = (drawn?.advance ?? 0) * unit;
     // Closer than 1, a character takes that share of its width
@@ -118,7 +119,9 @@ function lettersOf(c: TextCurve): Letter[] {
     const step = width * Math.min(c.spaceCharacter, 1) + (char === ' ' ? width * (c.spaceWord - 1) : 0) + kerned;
     return { char, lacking, format, drawn, unit, width, kerned, step };
   });
-  if (missing.size) evalNotes.add(`Warning: the text "${c.name}" has letters that its font lacks, and is drawn without them: ${[...missing].slice(0, 8).join(' ')}. Give it a font that has them, from a file: curve.font = bpy.data.fonts.load(path).`);
+  const some = (chars: Set<string>): string => [...chars].slice(0, 8).join(' ');
+  if (boxed.size) evalNotes.add(`Warning: the text "${c.name}" has letters that its font lacks, drawn as boxes as in Blender: ${some(boxed)}. Give it a font that has them, from a file: curve.font = bpy.data.fonts.load(path).`);
+  if (left.size) evalNotes.add(`Warning: the text "${c.name}" has letters that the built-in font lacks here, and is drawn without them: ${some(left)}. Give it a font that has them, from a file: curve.font = bpy.data.fonts.load(path).`);
   return letters;
 }
 

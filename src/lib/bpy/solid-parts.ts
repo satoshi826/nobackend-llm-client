@@ -1,14 +1,14 @@
 // The parts of a Boolean's mesh that are inside out, which Blender counts as solid all the same
 import { at, cross, dot, length, sub, type Vec3 } from './math';
-import type { MeshData } from './mesh';
 
 /**
  * The triangles (each with its face) without the parts whose faces point inward: turned around, or left out for a mesh that
  * is taken away, where Blender cuts nothing for them. Such a part inside another is a hole and stays as it is. joined: the
  * vertex that stands for each at its place
  */
-export function facingOut(me: MeshData, tris: number[], ids: number[], joined: (v: number) => number, cutter: boolean): { tris: number[]; ids: number[]; dropped: boolean } {
-  const parent = Array.from({ length: me.vertCount }, (_, v) => joined(v));
+export function facingOut(co: number[], tris: number[], ids: number[], joined: (v: number) => number, cutter: boolean): { tris: number[]; ids: number[]; dropped: boolean } {
+  const parent = Array.from({ length: co.length / 3 }, (_, v) => joined(v));
+  const vert = (v: number): Vec3 => [at(co, v * 3), at(co, v * 3 + 1), at(co, v * 3 + 2)];
   const rootOf = (v: number) => {
     let r = v;
     for (let p = parent[r]; p !== undefined && p !== r; p = parent[r]) {
@@ -22,19 +22,22 @@ export function facingOut(me: MeshData, tris: number[], ids: number[], joined: (
     parent[rootOf(at(tris, i + 1))] = r;
     parent[rootOf(at(tris, i + 2))] = r;
   }
-  // Six times each part's volume
+  // Six times each part's volume, and that of its pieces whichever way they face
   const volumes = new Map<number, number>();
-  const corners = (i: number): [Vec3, Vec3, Vec3] => [me.vert(at(tris, i)), me.vert(at(tris, i + 1)), me.vert(at(tris, i + 2))];
+  const sizes = new Map<number, number>();
+  const corners = (i: number): [Vec3, Vec3, Vec3] => [vert(at(tris, i)), vert(at(tris, i + 1)), vert(at(tris, i + 2))];
   for (let i = 0; i < tris.length; i += 3) {
     const r = rootOf(at(tris, i));
     // From the part's own vertex, so that a part far from the origin keeps its digits
-    const o = me.vert(r);
+    const o = vert(r);
     const [a, b, c] = corners(i);
-    volumes.set(r, (volumes.get(r) ?? 0) + dot(sub(a, o), cross(sub(b, o), sub(c, o))));
+    const piece = dot(sub(a, o), cross(sub(b, o), sub(c, o)));
+    volumes.set(r, (volumes.get(r) ?? 0) + piece);
+    sizes.set(r, (sizes.get(r) ?? 0) + Math.abs(piece));
   }
   // How many times the other parts wind around a vertex of one, by the solid angles of their triangles
   const hole = (part: number) => {
-    const o = me.vert(part);
+    const o = vert(part);
     let turns = 0;
     for (let i = 0; i < tris.length; i += 3) {
       if (rootOf(at(tris, i)) === part) continue;
@@ -45,7 +48,7 @@ export function facingOut(me: MeshData, tris: number[], ids: number[], joined: (
     }
     return turns > 0.5;
   };
-  const inward = new Set([...volumes].flatMap(([part, volume]) => (volume < 0 && !hole(part) ? [part] : [])));
+  const inward = new Set([...volumes].flatMap(([part, volume]) => (volume < -1e-6 * (sizes.get(part) ?? 0) && !hole(part) ? [part] : [])));
   if (!inward.size) return { tris, ids, dropped: false };
   const out: { tris: number[]; ids: number[]; dropped: boolean } = { tris: [], ids: [], dropped: cutter };
   ids.forEach((id, t) => {

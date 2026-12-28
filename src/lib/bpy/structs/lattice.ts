@@ -2,7 +2,7 @@
 import { isDeformed, moveInner, transformLattice } from '../lattice';
 import { LATTICE_INTERPOLATIONS, unsupported, type Lattice, type LatticePoint } from '../scene';
 import { bool, int, matrix } from '../values';
-import { choice, flag, objects, onlyAs, vector, movable, type Prop, type Struct } from './struct';
+import { choice, flag, objects, text, vector, movable, type Prop, type Struct } from './struct';
 
 /** How many points an axis has: a new number puts all of them at rest */
 const count = (key: 'pointsU' | 'pointsV' | 'pointsW'): Prop<Lattice> => ({
@@ -40,7 +40,7 @@ export const latticeStructs = {
           if (o.useOutside) moveInner(o);
         }
       },
-      vertex_group: onlyAs('Lattice.vertex_group', '', "Use the Lattice modifier's vertex_group, a group of the deformed mesh.")
+      vertex_group: text('vertexGroup')
     },
     methods: {
       transform: (o, a) => transformLattice(o, matrix(a[0], 'Lattice.transform()'))
@@ -54,6 +54,13 @@ export const latticeStructs = {
       co: { get: (o, p) => p.bound('Vector', [...o.co]) },
       co_deform: vector('coDeform'),
       select: flag('select')
+    },
+    lists: {
+      groups: (o, p) => {
+        const lt = p.s.blend.lattices.find((l) => l.points.includes(o));
+        const i = lt?.points.indexOf(o) ?? -1;
+        return objects(lt?.data.groups.filter((g) => (g.w[i] ?? -1) >= 0) ?? [], (g) => (lt ? p.s.ref(lt, 'VertexGroupElement', i, g.id) : null), undefined, {});
+      }
     }
   } satisfies Struct<LatticePoint>
 };

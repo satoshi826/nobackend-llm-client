@@ -61,15 +61,16 @@ export function asMaxTokens({ max_completion_tokens: length, ...rest }: ChatBody
 }
 
 /** The parameter a connection with a flex tier (flexTier) sends */
-export const FLEX_PARAMS: ProviderPreset['params'] = { service_tier: { offered: "the connection's flex setting" } };
+export const FLEX_PARAMS: ProviderPreset['params'] = { service_tier: { offered: "the connection's flex setting, on the models that have the tier" } };
 
 /**
  * A provider's cheaper, lower-priority tier as a setting of the connection (off by default). A request it refuses is
- * sent again in the standard tier (the adapter's streamChat), and an answer it served is priced at `priceFactor` of the list price
+ * sent again in the standard tier (the adapter's streamChat), and an answer it served is priced at `priceFactor` of the list price.
+ * serves: the models it takes, where the provider says it does not take them all
  */
-export function flexTier(priceFactor: number): Pick<ProviderPreset, 'flex' | 'settings' | 'requestOptions'> {
+export function flexTier(priceFactor: number, serves?: (modelId: string) => boolean): Pick<ProviderPreset, 'flex' | 'settings' | 'requestOptions'> {
   return {
-    flex: { priceFactor },
+    flex: { priceFactor, serves },
     settings: [
       {
         key: 'flex',

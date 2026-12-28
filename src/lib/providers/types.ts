@@ -399,9 +399,10 @@ export interface ProviderPreset {
   toolsFromContext?: number;
   /**
    * The provider's cheaper, lower-priority tier (service_tier: 'flex'), offered as the setting `flex` (flexTier in
-   * presets/define.ts). priceFactor: the part of the list price it costs
+   * presets/define.ts). priceFactor: the part of the list price it costs; serves: whether it takes a model (every
+   * model when absent)
    */
-  flex?: { priceFactor: number };
+  flex?: { priceFactor: number; serves?(modelId: string): boolean };
   /** The provider reads a PDF sent in a request as a document (else a PDF goes as its pages' images, or its text) */
   pdfInput?: boolean;
   /** Provider-specific request options (passed to transformRequest as req.providerOptions[preset.id]) */

@@ -99,8 +99,8 @@ export function withoutTools(body: ChatBody, e: ProviderError): ChatBody | undef
   return rest;
 }
 
-/** Whether a request asks for the flex tier: the connection has one and its setting is on */
-export const asksFlex = (preset: ProviderPreset, req: ChatRequest) => !!preset.flex && req.providerOptions?.[preset.id]?.service_tier === 'flex';
+/** Whether a request asks for the flex tier: the connection has one that takes the model, and its setting is on */
+export const asksFlex = (preset: ProviderPreset, req: ChatRequest) => !!preset.flex && (preset.flex.serves?.(req.model) ?? true) && req.providerOptions?.[preset.id]?.service_tier === 'flex';
 
 /** POST a streaming request; a refused one is sent again as the first fallback that takes it says, each fallback once */
 export async function postStream<B>(cfg: ProviderConfig, preset: ProviderPreset, transport: Transport, auth: AuthRef | undefined, path: string, body: B, signal: AbortSignal, fallbacks: Fallback<B>[] = []): Promise<Response> {

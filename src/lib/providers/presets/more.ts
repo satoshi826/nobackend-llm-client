@@ -144,8 +144,8 @@ export const openaiPreset = definePreset(builtin('openai'), {
       return tp('openai.destinationNote');
     }
   },
-  // Flex is billed at Batch API rates, half the standard price
-  ...flexTier(0.5),
+  // Flex is billed at Batch API rates, half the standard price; no model from GPT-6.2 on has it
+  ...flexTier(0.5, (id) => !/^gpt-(6\.([2-9]|\d{2})|([7-9]|\d{2}))/.test(id)),
   params: { ...RESPONSES_PARAMS, ...FLEX_PARAMS },
   mapModel(raw, providerId) {
     const m = fieldsOf(raw);

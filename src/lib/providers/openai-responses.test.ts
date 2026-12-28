@@ -61,7 +61,7 @@ describe('Responses request', () => {
     const closed = { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false };
     const open = { type: 'object', properties: { path: { type: 'string' }, limit: { type: 'number' } }, required: ['path'] };
     const b = buildResponsesBody(preset, {
-      ...req({ tools: [{ name: 'read', description: 'Read', parameters: closed }, { name: 'list', description: 'List', parameters: open }], toolChoice: { name: 'read' }, webSearch: 'auto' }),
+      ...req({ model: 'gpt-6.1-sol', tools: [{ name: 'read', description: 'Read', parameters: closed }, { name: 'list', description: 'List', parameters: open }], toolChoice: { name: 'read' }, webSearch: 'auto' }),
       responseFormat: { type: 'json-schema', name: 'r', schema: { type: 'object' }, strict: true },
       providerOptions: { openai: { service_tier: 'flex' } }
     });
@@ -75,6 +75,12 @@ describe('Responses request', () => {
     expect(b.text).toEqual({ format: { type: 'json_schema', name: 'r', schema: { type: 'object' }, strict: true } });
     expect(b.service_tier).toBe('flex');
     expect(buildResponsesBody(preset, req({ responseFormat: { type: 'json' } })).text).toEqual({ format: { type: 'json_object' } });
+  });
+
+  it('asks for flex only of the models that have it: none from GPT-6.2 on', () => {
+    const tierOf = (model: string) => buildResponsesBody(preset, { ...req({ model }), providerOptions: { openai: { service_tier: 'flex' } } }).service_tier;
+    for (const model of ['gpt-5.4', 'gpt-6-luna', 'gpt-6.1-terra', 'o4-mini']) expect(tierOf(model), model).toBe('flex');
+    for (const model of ['gpt-6.2-sol', 'gpt-6.3-astra', 'gpt-6.10-sol', 'gpt-7-sol']) expect(tierOf(model), model).toBeUndefined();
   });
 
   it('calls a schema strict-ready only when every object in it is closed with all its properties required', () => {
@@ -280,7 +286,7 @@ describe('Responses stream', () => {
   });
 
   it('sends a request the flex tier refuses again in the standard tier, and prices an answer flex served at its share', async () => {
-    const flex = { providerOptions: { openai: { service_tier: 'flex' } } };
+    const flex = { model: 'gpt-6.1-sol', providerOptions: { openai: { service_tier: 'flex' } } };
     const t = answering(refuse(429, { message: 'Resource unavailable', type: 'invalid_request_error' }), () => sse([done({ service_tier: 'default' })]), () => sse([done({ service_tier: 'flex' })]));
     const first = await collect(openaiResponsesAdapter.chat(cfg, preset, undefined, req(flex), t));
     expect(t.bodies.map((b) => fieldsOf(b).service_tier)).toEqual(['flex', undefined]);

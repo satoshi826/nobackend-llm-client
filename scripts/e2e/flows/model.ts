@@ -1330,14 +1330,25 @@ const MOVING = withMore(BLOCKS, (json) => {
   };
 });
 
+const tools = (on: Locator, tab: string) => on.getByRole('tab', { name: tab, exact: true }).click();
+const lights = (on: Locator) => on.getByRole('group', { name: 'Light', exact: true });
+const chosen = (on: Locator) => lights(on).locator('[aria-current]').textContent();
+const choose = (on: Locator, name: string) => lights(on).getByRole('button', { name, exact: true }).click();
+/** The text of the file a press downloads */
+const downloaded = async (page: Page, press: () => Promise<void>) => {
+  const download = page.waitForEvent('download');
+  await press();
+  return readFileSync(await (await download).path(), 'utf8');
+};
+
 export const modelViewer: Flow = {
   name: 'model-viewer',
   draws3d: true,
   // What is not a model, as Chromium and WebKit say it
   expected: ['is not valid JSON', 'JSON Parse error'],
   label:
-    "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and its scenery each change the picture; the cube turns to a side, then to the one behind it; a picture of it is saved beside it; its numbers are told; Esc closes the tools and gives the focus back → one with a light and a background of its own is seen in those → one with two clips that move different things plays both at once, pauses, is put at a time and shows one alone → none of it is written to a file → beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it → a part pressed in the view, or chosen from its list, is named to the model with the next message → while an answer that wrote it goes on, its view says so, and only editing and going back wait; then it goes back to what an answer had made → a file that is no model says so → on a phone, the half sheet's tools raise it over the chat's header and closing them lowers it, the handle does the same by the keyboard, and its name's menu folds it",
-  async run({ page, url, a11y, focus, shot, newContext }) {
+    "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and its scenery each change the picture; the cube turns to a side, then to the one behind it; a picture of it is saved beside it; its numbers are told; Esc closes the tools and gives the focus back → one with a light and a background of its own is seen in those → one with two clips that move different things plays both at once, pauses, is put at a time and shows one alone → none of it is written to a file → a file that is no model says so",
+  async run({ page, url, a11y, focus, shot }) {
     await page.goto(url);
     await addVenice(page);
     await openFilesTab(page);
@@ -1371,25 +1382,13 @@ export const modelViewer: Flow = {
       // Until its first picture the canvas is empty
       await until('the first picture', async () => ((await colours(page, await picture(), [[0.5, 0.05]]))[0] ?? []).some((c) => c > 0));
     };
-    const saved = async (on: Locator) => {
-      const download = page.waitForEvent('download');
-      // Beside the chat, in the menu of the file's name
-      const menu = on.getByRole('button', { name: 'blocks.gltf', exact: true, expanded: false });
-      if (on !== layer) await menu.click();
-      await (on === layer ? on.getByRole('button', { name: 'Download', exact: true }) : page.getByRole('menuitem', { name: 'Download' })).click();
-      return readFileSync(await (await download).path(), 'utf8');
-    };
-    const unchanged = async (on: Locator, name: string, text: string) => {
-      if ((await saved(on)) !== text) throw new Error(`${name} was written by looking at it`);
+    const unchanged = async (name: string, text: string) => {
+      if ((await downloaded(page, () => layer.getByRole('button', { name: 'Download', exact: true }).click())) !== text) throw new Error(`${name} was written by looking at it`);
     };
     const close = async () => {
       await layer.getByRole('button', { name: 'Close', exact: true }).click();
       await layer.waitFor({ state: 'detached' });
     };
-    const tools = (on: Locator, tab: string) => on.getByRole('tab', { name: tab, exact: true }).click();
-    const lights = (on: Locator) => on.getByRole('group', { name: 'Light', exact: true });
-    const chosen = (on: Locator) => lights(on).locator('[aria-current]').textContent();
-    const choose = (on: Locator, name: string) => lights(on).getByRole('button', { name, exact: true }).click();
     const direction = layer.getByRole('slider', { name: 'Light direction' });
     const views = layer.getByRole('group', { name: 'Views' });
 
@@ -1451,7 +1450,7 @@ export const modelViewer: Flow = {
     await until('the focus to go back to what opened the tools', () => opener.evaluate((el) => el === document.activeElement));
     await changes('the front', () => views.getByRole('button', { name: 'Front', exact: true }).click());
     await changes('the side behind it', () => views.getByRole('button', { name: 'Back', exact: true }).click());
-    await unchanged(layer, 'blocks.gltf', BLOCKS);
+    await unchanged('blocks.gltf', BLOCKS);
     await close();
     await entryName(page, 'blocks.png').click();
     const made = layer.getByRole('img', { name: 'Image' });
@@ -1469,7 +1468,7 @@ export const modelViewer: Flow = {
     if (b < r + 60) throw new Error(`The background is not the file's blue: ${behind.join(',')}`);
     await changes('the studio', () => choose(layer, 'Studio'));
     await changes("the file's light", () => choose(layer, 'File'));
-    await unchanged(layer, 'lit.gltf', LIT);
+    await unchanged('lit.gltf', LIT);
     await close();
 
     await open('moving.gltf');
@@ -1487,17 +1486,38 @@ export const modelViewer: Flow = {
     await a11y('viewer clips');
     await shot('viewer clips');
     await changes('one clip alone', () => menu.getByText('Rise').click());
-    await unchanged(layer, 'moving.gltf', MOVING);
+    await unchanged('moving.gltf', MOVING);
     await close();
 
-    // Beside the chat, on to the editor
-    await page.getByRole('tab', { name: 'Chats' }).click();
+    await openFilesTab(page);
+    await main.locator('input[type="file"]').setInputFiles([{ name: 'broken.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from('not a model') }]);
+    await entryName(page, 'broken.glb').click();
+    await layer.getByRole('alert').getByText("This model can't be shown.").waitFor({ timeout: 30_000 });
+    await close();
+  }
+};
+
+export const modelViewerChat: Flow = {
+  name: 'model-viewer-chat',
+  draws3d: true,
+  label:
+    "beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it → a part pressed in the view, or chosen from its list, is named to the model with the next message → while an answer that wrote it goes on, its view says so, and only editing and going back wait; then it goes back to what an answer had made → on a phone, the half sheet's tools raise it over the chat's header and closing them lowers it, the handle does the same by the keyboard, and its name's menu folds it",
+  async run({ page, url, a11y, shot, newContext }) {
+    await page.goto(url);
+    await addVenice(page);
     await send(page, `#call write_file ${JSON.stringify({ path: '/user/room/blocks.gltf', content: BLOCKS })}`);
     await settled(page);
     await latest(page).getByRole('button', { name: 'Files changed: 1' }).click();
     await latest(page).getByRole('button', { name: 'Open room/blocks.gltf' }).click();
     const pane = page.getByRole('complementary', { name: 'File' });
     const editor = pane.getByRole('region', { name: '3D scene editor' });
+    const main = page.getByRole('main');
+    /** The file as it is, from the menu of its name */
+    const saved = () =>
+      downloaded(page, async () => {
+        await pane.getByRole('button', { name: 'blocks.gltf', exact: true, expanded: false }).click();
+        await page.getByRole('menuitem', { name: 'Download' }).click();
+      });
     const seenIn = pane.getByRole('button', { name: 'Light', exact: true });
     /** The tools opened at the light, once its view shows */
     const openLight = async () => {
@@ -1526,7 +1546,7 @@ export const modelViewer: Flow = {
     // Longer than the editor waits before it writes
     await page.waitForTimeout(1500);
     await done();
-    await unchanged(pane, 'room/blocks.gltf', BLOCKS);
+    if ((await saved()) !== BLOCKS) throw new Error('room/blocks.gltf was written by looking at it');
     await openLight();
     await choose(pane, 'Evening');
     await edit();
@@ -1535,7 +1555,7 @@ export const modelViewer: Flow = {
     await done();
     await openLight();
     await until("the file's own light to be the one shown", async () => (await chosen(pane)) === 'File');
-    const text = await saved(pane);
+    const text = await saved();
     // The sun as it arrives, orange (its sky is a new scene's own, which goes without saying)
     const [sun] = listOf(fieldsOf(fieldsOf(fieldsOf(JSON.parse(text)).extensions).KHR_lights_punctual).lights).map(fieldsOf);
     const [red = 0, , blue = 0] = listOf(sun?.color).map(Number);
@@ -1593,14 +1613,8 @@ export const modelViewer: Flow = {
     await working.waitFor({ state: 'detached' });
     for (const button of waiting) await until('editing and going back to wait no more', () => button.isEnabled());
     await back.click();
-    await until('the version it made to be the current one', async () => (await saved(pane)) === BLOCKS);
+    await until('the version it made to be the current one', async () => (await saved()) === BLOCKS);
     await pane.getByRole('button', { name: 'Close', exact: true }).click();
-
-    await openFilesTab(page);
-    await main.locator('input[type="file"]').setInputFiles([{ name: 'broken.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from('not a model') }]);
-    await entryName(page, 'broken.glb').click();
-    await layer.getByRole('alert').getByText("This model can't be shown.").waitFor({ timeout: 30_000 });
-    await close();
 
     // In the sheet of a phone
     const phone = await (await newContext({ phone: true })).newPage();

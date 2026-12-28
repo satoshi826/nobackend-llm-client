@@ -61,9 +61,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { browser: chromium, os: ubuntu-latest, part: 1, of: 3 }
-          - { browser: chromium, os: ubuntu-latest, part: 2, of: 3 }
-          - { browser: chromium, os: ubuntu-latest, part: 3, of: 3 }
+          - { browser: chromium, os: ubuntu-latest, part: 1, of: 5 }
+          - { browser: chromium, os: ubuntu-latest, part: 2, of: 5 }
+          - { browser: chromium, os: ubuntu-latest, part: 3, of: 5 }
+          - { browser: chromium, os: ubuntu-latest, part: 4, of: 5 }
+          - { browser: chromium, os: ubuntu-latest, part: 5, of: 5 }
           - { browser: webkit, os: macos-latest, part: 1, of: 2 }
           - { browser: webkit, os: macos-latest, part: 2, of: 2 }
     permissions:

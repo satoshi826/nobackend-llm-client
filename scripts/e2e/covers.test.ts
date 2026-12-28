@@ -79,3 +79,9 @@ it('shares the flows over machines so that each has as much to do, none left out
   expect(parts).toEqual([['a', 'unknown'], ['b', 'c', 'd']]);
   expect(shardOf(flows, covers, 'chromium', 1, 1).map((f) => f.name)).toEqual(['a', 'b', 'c', 'unknown', 'd']);
 });
+it('gives each machine its part of the flows that draw in 3D, which it runs one after another', () => {
+  const covers = { a: cover([], 100), x: cover([], 90), y: cover([], 80), b: cover([], 70), c: cover([], 20) };
+  const flows = ['a', 'b', 'c', 'x', 'y'].map((name) => ({ name, draws3d: 'xy'.includes(name) }));
+  // By the total alone x and y would go together: 170 s of drawing, while the other machine is done after 100 s
+  expect([1, 2].map((n) => shardOf(flows, covers, 'chromium', n, 2).map((f) => f.name))).toEqual([['x'], ['a', 'y', 'b', 'c']]);
+});

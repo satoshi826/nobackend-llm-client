@@ -197,6 +197,15 @@ bool advance(inout Path path, uint key, uint index, Hit hit, inout Shadow[2] lam
     return false;
   }
   SurfacePoint sp = surfaceAt(hit, direction);
+  // A surface turned inside out is lit from behind (SurfacePoint.turned): the path goes on as though it had met the
+  // far side, at the mirrored angle
+  vec3 seen = direction;
+  if (${has(FEATURE_SIDES)} && sp.turned) {
+    sp.ng = -sp.ng;
+    sp.ns = -sp.ns;
+    sp.coatNormal = -sp.coatNormal;
+    seen = reflect(direction, sp.ng);
+  }
   vec3 ng = sp.ng;
   if (solid != 0u) {
     // Beyond a pane the path crossed: up to it was taken then
@@ -271,7 +280,7 @@ bool advance(inout Path path, uint key, uint index, Hit hit, inout Shadow[2] lam
   if (emits && power > 0.0) {
     float weight = 1.0;
     if (path.lastPdf >= 0.0) {
-      float lightPdf = power * hit.t * hit.t / (totalPower * -dot(ng, direction));
+      float lightPdf = power * hit.t * hit.t / (totalPower * -dot(ng, seen));
       weight = powerHeuristic(path.lastPdf, lightPdf);
     }
     path.radiance += cameUpon(path.status, path.throughput * sp.emission * weight);
@@ -317,7 +326,7 @@ bool advance(inout Path path, uint key, uint index, Hit hit, inout Shadow[2] lam
   }
   if (bounce >= params.maxBounces) { return false; }
 
-  Shading shading = shadingAt(sp, glass, ior, thin, direction);
+  Shading shading = shadingAt(sp, glass, ior, thin, seen);
   if (!shading.ok) { return false; }
   vec3 pos = origin + direction * hit.t;
   uint dim = ${rng.DIM_BOUNCE}u + bounce * ${rng.DIMS_PER_BOUNCE}u;

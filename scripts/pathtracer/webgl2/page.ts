@@ -12,7 +12,7 @@ import type { Camera, Scene } from '../../../src/lib/pathtracer/scene.ts';
 import { RR_START, SEED } from '../../../src/lib/pathtracer/shot.ts';
 import { testScene } from '../scenes.ts';
 
-const TEST_SCENES = ['cornell', 'textured', 'materials', 'conductor_lit', 'glass_lit', 'sky_lit', 'lamps_lit', 'fog_room', 'pane_room', 'lamps_sized', 'emission_colored', 'posed'];
+const TEST_SCENES = ['cornell', 'textured', 'materials', 'conductor_lit', 'glass_lit', 'sky_lit', 'lamps_lit', 'fog_room', 'pane_room', 'lamps_sized', 'emission_colored', 'posed', 'one_sided', 'inside_out'];
 
 /** What a showcase scene's file gives (serve.ts --showcase=folder): a three.js scene, its cameras, and what the path tracer needs beside */
 interface Showcase {
@@ -94,6 +94,12 @@ function variant(name: string): { scene: Scene; camera: Camera } {
     // The Cornell box whose last mesh says where it is at rest: "Change the light" then poses it otherwise each frame
     const { scene, camera } = testScene('cornell');
     return { scene: { ...scene, meshes: scene.meshes.map((mesh, i) => (i === scene.meshes.length - 1 ? { ...mesh, rest: mesh.positions } : mesh)) }, camera };
+  }
+  if (name === 'one_sided' || name === 'inside_out') {
+    // The lit metal ball with one side only; inside_out: its normals face the other way, as a mesh exported so has them
+    const { scene, camera } = testScene('conductor_lit');
+    const meshes = scene.meshes.map((mesh, i) => (name === 'inside_out' && i === 0 && mesh.normals ? { ...mesh, normals: mesh.normals.map((n) => -n) } : mesh));
+    return { scene: { ...scene, meshes, materials: scene.materials.map((material, i) => (i === 0 ? { ...material, side: 'front' as const } : material)) }, camera };
   }
   return testScene(name);
 }

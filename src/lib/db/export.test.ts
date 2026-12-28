@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { BACKUP_ENTRY, BACKUP_ZIP_LIMITS, EXPORT_FORMAT, EXPORT_VERSION, exportBackup, importAll, importBackup, validate } from './export';
 import { registerMessageCleaner } from './message-cleaners';
 import { folderPath, resetCatalog } from './catalog';
-import { createFile, listFiles, listFolders, makeFolder, MAX_FILE_CHARS, newFile, readBytes, readText, storeBytes } from './files';
+import { createFile, listFiles, listFolders, makeFolder, MAX_FILE_CHARS, newFile, readBytes, readText, setContent, storeBytes } from './files';
 import { getConversation } from './repo';
 import { t } from './messages';
 import { db } from './schema';
@@ -162,12 +162,35 @@ describe('exportBackup', () => {
     const zipped = await exportBackup(true);
     expect(zipped.type).toBe('application/zip');
     const files = await unzip(zipped, BACKUP_ZIP_LIMITS);
-    expect([...files.keys()]).toEqual([BACKUP_ENTRY, 'media/1.webp']);
+    expect([...files.keys()]).toEqual(['media/1.webp', BACKUP_ENTRY]);
     expect(fieldsOf(JSON.parse(await files.get(BACKUP_ENTRY)!.text())).files).toMatchObject([{ id: 'i1', mime: 'image/webp', current: { data: { file: 'media/1.webp' } } }]);
     await Promise.all(db().tables.map((t) => t.clear()));
     resetCatalog();
     expect(await importBackup(zipped)).toMatchObject({ conversations: 1, tables: { files: 1 } });
     expect(await (await readBytes('i1'))!.text()).toBe('webp');
+  });
+
+  it('writes each file as it is when its turn comes, its bytes copied: one written meanwhile is not cut nor mixed', async () => {
+    await Promise.all(db().tables.map((t) => t.clear()));
+    resetCatalog();
+    const put = (id: string, name: string) => storeBytes({ id, name, mime: 'application/octet-stream', origin: { kind: 'made' } }, new Blob([`${name} one`]), false);
+    await put('b', 'b.bin');
+    await put('a', 'a.bin');
+    const parts: (Blob | Uint8Array<ArrayBuffer>)[] = [];
+    const output = {
+      async write(part: Blob | Uint8Array<ArrayBuffer>) {
+        parts.push(part);
+        // The first file's bytes are in: both change
+        if (parts.length === 2) for (const id of ['a', 'b']) await setContent(id, new Blob([`${id} the second, longer`]), 'application/octet-stream', 'user', true);
+      },
+      close: () => new Blob(parts, { type: 'application/zip' })
+    };
+    const files = await unzip(await exportBackup(true, async () => output), BACKUP_ZIP_LIMITS);
+    const rows = listOf(fieldsOf(JSON.parse(await files.get(BACKUP_ENTRY)!.text())).files).map(fieldsOf);
+    const texts = await Promise.all(rows.map(async (r) => [r.id, await files.get(String(fieldsOf(fieldsOf(r.current).data).file))!.text()]));
+    expect(texts).toEqual([['a', 'a.bin one'], ['b', 'b the second, longer']]);
+    // Never the stored Blob, whose bytes the browser reads only as the zip is saved: the two after the files are the backup's own
+    expect(parts.slice(0, 4).every((p) => p instanceof Uint8Array)).toBe(true);
   });
 
   it('refuses files that are not backups, zipped or not', async () => {

@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import { buildGenerateBody, mapImageModel, sizeFor, veniceEditCost, veniceImageProvider } from './providers/venice';
-import { fileUsage, filesTable, getFile, makeFolder, listFiles, newFile, createFile, readBytes, storeBytes, type NewBytes } from '../../../lib/db/files';
+import { fileUsage, filesTable, getFile, makeFolder, listFiles, newFile, createFile, readBytes, storeBytes, type ExportedFile, type NewBytes } from '../../../lib/db/files';
 import { resetCatalog } from '../../../lib/db/catalog';
 import { db, type Conversation, type MessageRecord } from '../../../lib/db/schema';
 import type { ImageParams } from '../records';
@@ -46,7 +46,11 @@ afterEach(async () => {
 const putImage = async (meta: Omit<NewBytes, 'origin'> & Partial<Pick<NewBytes, 'origin'>>, blob: Blob, temporary: boolean) => (await storeBytes({ origin: { kind: 'made' }, ...meta }, blob, temporary)).path;
 const listImages = async () => (await listFiles()).filter((f) => f.kind === 'image');
 const getImage = readBytes;
-const exportImages = () => filesTable.exportRows({ includeBinary: true });
+const exportImages = async () => {
+  const rows: ExportedFile[] = [];
+  for await (const row of filesTable.exportRows({ includeBinary: true })) rows.push(row);
+  return rows;
+};
 const importImages = (rows: Awaited<ReturnType<typeof exportImages>>) => filesTable.importRows(rows);
 
 describe('Venice image API', () => {

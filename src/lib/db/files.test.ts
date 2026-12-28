@@ -76,8 +76,8 @@ describe('a picture of an HTML page', () => {
     await setPageThumb('p', f.current.at, view(375, 812));
     await putFile({ ...(await getFile('p'))!, path: 'home.html' });
     expect(await thumbText('p')).toBe('222x480');
-    const [row] = await filesTable.exportRows({ includeBinary: true });
-    expect(row).not.toHaveProperty('thumbOf');
+    for await (const row of filesTable.exportRows({ includeBinary: true })) expect(row).not.toHaveProperty('thumbOf');
+    expect.assertions(2);
   });
 });
 

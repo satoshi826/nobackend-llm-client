@@ -266,7 +266,7 @@ describe('files over the limit of what comes in', () => {
     const { files } = await inFolder({ 'movie.mp4': large(), 'log.txt': new Blob(['x'.repeat(MAX_FILE_BYTES + 1)]) });
     const { exportBackup } = await import('./export');
     const names = [...(await unzip(await exportBackup(true), { entries: 10, bytes: MAX_FILE_BYTES })).keys()];
-    expect(names).toEqual(['backup.json', 'media/1.mp4']);
+    expect(names).toEqual(['media/1.mp4', 'backup.json']);
     expect((await files.leftOutOfBackup(true)).sort()).toEqual(['log.txt', 'movie.mp4']);
     expect(await files.leftOutOfBackup(false)).toEqual(['log.txt']);
   });

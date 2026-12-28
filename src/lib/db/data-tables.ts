@@ -13,8 +13,8 @@ export interface CleanContext {
 export interface DataTable<Row> {
   /** Property name in backup files (kept stable: older backups use it too) */
   key: string;
-  /** Rows for a backup; includeBinary: files other than text too (large: the user chooses) */
-  exportRows(opts: { includeBinary: boolean }): Promise<Row[]>;
+  /** Rows for a backup, each read as it is asked for: its Blobs are copied before the next one is; includeBinary: files other than text too (large: the user chooses) */
+  exportRows(opts: { includeBinary: boolean }): AsyncIterable<Row>;
   /**
    * Keep only well-formed rows from a backup file. A Blob in an exported row is written apart, as an entry of the
    * backup's zip, and the row holds { file: <entry name> } in its place: files has the entries by name

@@ -62,6 +62,14 @@ async function deleteEverything(page: Page) {
   await page.getByText('Add your first provider').waitFor();
 }
 
+/** The backups on the site's disk, there while the browser saves them (src/lib/db/backup-disk.ts) */
+const backupsOnDisk = (page: Page) =>
+  page.evaluate(async () => {
+    const names: string[] = [];
+    for await (const [name, h] of (await navigator.storage.getDirectory()).entries()) if (name.endsWith('-backups') && h.kind === 'directory') for await (const file of h.keys()) names.push(file);
+    return names;
+  });
+
 /** A skill with files in folders, zipped */
 const plannerZip = () =>
   deflatedZip({
@@ -95,6 +103,7 @@ export const backup: Flow = {
     // A zip: the skill's files are entries of their own
     const plainFile = join(tmp, 'backup.zip');
     if (!(await exportBackup(page, plainFile)).includes(message)) throw new Error('The plain backup does not hold the conversation');
+    if ((await backupsOnDisk(page)).length !== 1) throw new Error('The backup was not written on the disk, its bytes copied one file at a time');
 
     // The plain one in a browser that has never opened the app
     const other = await (await newContext()).newPage();
@@ -107,6 +116,7 @@ export const backup: Flow = {
 
     // Here, after deleting everything
     await deleteEverything(page);
+    if ((await backupsOnDisk(page)).length) throw new Error('A backup was left when everything was deleted');
     await openSettings(page, 'Privacy and data');
     await importBackup(page, plainFile);
     await restored(page, message);

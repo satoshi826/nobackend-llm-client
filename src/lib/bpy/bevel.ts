@@ -199,7 +199,8 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
     const room = widest(me, bev);
     if (asked * most > room) {
       if (most - least > 1e-4 * most) throw unsupported(`Bevel clamped at offset_type ${kind} with edges of different angles`, 'Use a smaller width, or offset_type OFFSET.');
-      width = room / most;
+      // Blender stays a step of 32 bits under the room, so that the faces left without a width do not turn over
+      width = (room * (1 - 2 ** -23)) / most;
     }
   }
   /** How far the strip of the edge from v to w reaches on the face it shares with the edge from v to `beside` */

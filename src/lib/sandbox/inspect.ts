@@ -63,6 +63,8 @@ return { view: { width: innerWidth, height: innerHeight }, laidOut: document.doc
 
 /** Run on a frame's page: the view it has, as [width, height] */
 const VIEW_CODE = 'return [innerWidth, innerHeight];';
+/** After so many ticks of this page with none of the sandbox's worker, the worker is taken to be gone */
+const GONE_TICKS = 6;
 /** A frame is sized at most this many times until its page's view is the one asked, this long apart */
 const FIT_TRIES = 10;
 const FIT_WAIT_MS = 100;
@@ -229,9 +231,11 @@ export async function inspectPage(
   // when this page is hidden and the tried one is stuck
   const ticks = new MessageChannel();
   const clock = awakeClock((tick) => {
-    const stop = ownTicks(tick);
-    // From its first on alone: where a busy page keeps this one waiting too, a tick of ours would come before those that wait
-    ticks.port1.onmessage = (e) => typeof e.data === 'number' && (stop(), tick(e.data));
+    // From the worker's first on alone: where a busy page keeps this one waiting too, a tick of ours would come before
+    // those that wait. Ours count again once several find none of the worker's between them: its process has ended
+    let alone = GONE_TICKS;
+    const stop = ownTicks((t) => (alone < GONE_TICKS ? alone++ : tick(t)));
+    ticks.port1.onmessage = (e) => typeof e.data === 'number' && ((alone = 0), tick(e.data));
     return () => (stop(), ticks.port1.close());
   });
   const done = new AbortController();

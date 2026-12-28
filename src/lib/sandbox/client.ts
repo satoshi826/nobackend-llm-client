@@ -263,6 +263,7 @@ export function callAnswerer(port: MessagePort, api: PageApi, signal: AbortSigna
 /** Wait ms of the clock's time (a stop given ends the wait at once) */
 export const sleepOn = (clock: Clock, ms: number, signal?: AbortSignal) =>
   new Promise<void>((r) => {
+    if (signal?.aborted) return r();
     const cancel = clock.after(ms, r);
     signal?.addEventListener('abort', () => (cancel(), r()), { once: true });
   });

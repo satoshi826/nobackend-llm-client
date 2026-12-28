@@ -51,7 +51,7 @@ export const SCALE_NODES: Record<string, NodeFn> = {
             co.set(single ? add(me.vert(v), scale(axis, dot(axis, from) * (size - 1))) : add(middle, scale(from, size)), v * 3);
           }
         }
-        const out = new GeoMesh(me, mesh.attrs).copy();
+        const out = new GeoMesh(me, mesh.attrs, mesh.each).copy();
         out.me.co = co;
         return out;
       })

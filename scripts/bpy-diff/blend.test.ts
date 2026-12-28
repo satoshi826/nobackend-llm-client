@@ -5,12 +5,13 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, expect, test } from 'vitest';
-import { readBlend, writeBlend } from '../../src/lib/bpy/blend/file';
+import { readBlend, writeBlend, type BlendFile } from '../../src/lib/bpy/blend/file';
 import { saveOver } from '../../src/lib/bpy/blend/keep';
 import { readBlendFile } from '../../src/lib/bpy/blend/read';
-import { writeBlendFile } from '../../src/lib/bpy/blend/write';
+import { Records } from '../../src/lib/bpy/blend/rec';
+import { CODES, writeBlendFile } from '../../src/lib/bpy/blend/write';
 import { NODES } from '../../src/lib/bpy/modifiers';
-import { Mesh, Obj, ShaderNode, type Blend } from '../../src/lib/bpy/scene';
+import { ID, Mesh, Obj, ShaderNode, type Blend } from '../../src/lib/bpy/scene';
 import { messageOf } from '../../src/lib/parse';
 import { faults, neverEmpty } from './blend-check';
 import { OURS, ROUND, type Known } from './blend-known';
@@ -22,6 +23,9 @@ type Files = Map<string, Uint8Array>;
 const TOOL = 'scripts/bpy-diff/blend.py';
 const KEPT = 'tmp/bpy-diff/blend';
 const RICH = 'blend-kept';
+const KINDS = new Set(Object.values(CODES));
+/** The source of the images Blender renders to, which every file has */
+const RENDERED = 5;
 /** Those of geometry.test.ts, which has Blender run them: they hold every node, and curves with modifiers */
 const NODE_CASES = 'geometry-';
 const cases = [...scripts(), ...scripts('scripts/bpy-diff/geometry', NODE_CASES)].map((s) => ({ ...s, name: s.name.slice(0, -3).replaceAll('/', '-') }));
@@ -50,6 +54,13 @@ const stateOf = (folder: string, name: string): unknown => JSON.parse(readFileSy
 /** How what Blender exports of a file of ours differs from what it exports of its own */
 const exported = (name: string, folder: string): string[] => compareGltf(parseGltf(read('blender', name, 'glb')), parseGltf(read(folder, name, 'glb')));
 const fromBlender = (name: string): Uint8Array => read('blender', name, 'blend');
+/** The IDs a file has, of the kinds bpy has: those without users are left out of it */
+const idsIn = (bytes: Uint8Array): string[] =>
+  new Records(readBlend(bytes)).ids.flatMap((r) => (r.has('id') && KINDS.has(r.inner('id').text('name').slice(0, 2)) && !(r.has('source') && r.num('source') === RENDERED) ? [r.inner('id').text('name')] : [])).sort();
+const differentIds = (name: string): string[] => {
+  const [theirs, ours] = [idsIn(fromBlender(name)), idsIn(read('ours', name, 'blend'))];
+  return [...theirs.filter((x) => !ours.includes(x)).map((x) => `ID ${x}: missing`), ...ours.filter((x) => !theirs.includes(x)).map((x) => `ID ${x}: extra`)];
+};
 
 let full: Set<string>;
 beforeAll(() => {
@@ -104,7 +115,7 @@ test('a script leaves the same in our file as in Blender’s', async () => {
     asked.filter((name) => !name.startsWith(NODE_CASES)),
     'ours',
     async (name) => writeBlend(writeBlendFile((await runOurs(sources.get(name) ?? '')).blend).file),
-    (name) => exported(name, 'ours')
+    (name) => [...differentIds(name), ...exported(name, 'ours')]
   );
   expect(judge('ours', OURS, found)).toEqual([]);
 });
@@ -212,11 +223,28 @@ const EDITS: Record<string, { edit: (b: Blend) => void; changes: string[] }> = {
   }
 };
 
+/** What of a file goes with an ID it shows */
+const EDITOR = new Set(['SpaceNode', 'bNodeTreePath']);
+/** A file without some IDs, and without the node editor, which may have had one of them open */
+function without(file: BlendFile, ids: Set<bigint>): BlendFile {
+  if (!ids.size) return file;
+  let isOut = false;
+  return { ...file, blocks: file.blocks.filter((b) => {
+    if (b.code !== 'DATA') isOut = ids.has(b.address);
+    return !isOut && !EDITOR.has(file.sdna.structs[b.struct]?.name ?? '');
+  }) };
+}
+
 test('a save over a file of Blender’s changes only what was changed', () => {
   const altered = [...asked, RICH].filter((name) => {
     const own = fromBlender(name);
     const { blend, known } = readBlendFile(own);
-    return !Buffer.from(writeBlend(saveOver(own, blend, known).file)).equals(writeBlend(readBlend(own)));
+    // Those that only what Blender left out of the file used, as the material of a deleted cube: they go now, as in Blender
+    const used = blend.used();
+    const unused = new Set([...known.ids].flatMap(([id, at]) => (id instanceof ID && !used.has(id) ? [at] : [])));
+    const { file } = saveOver(own, blend, known);
+    if (file.blocks.some((b) => unused.has(b.address))) return true;
+    return !Buffer.from(writeBlend(without(file, unused))).equals(writeBlend(without(readBlend(own), unused)));
   });
   console.log(`kept: every block of ${asked.length + 1 - altered.length} files, of ${asked.length + 1}`);
   expect(altered).toEqual([]);

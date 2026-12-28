@@ -2,8 +2,8 @@
 import { at } from '../../math';
 import { edgeKey } from '../../mesh';
 import { Mix, type Share } from '../curve-eval';
-import { asBytes, asVectors } from '../ops';
-import { Cloud, type Attr, type GeoMesh, type Row } from '../set';
+import { asBytes, asVectors, wholeIds } from '../ops';
+import { Cloud, isOne, oneFor, type Attr, type GeoMesh, type Row } from '../set';
 import { mixedMatrices } from './matrices';
 import { cornersOf } from './mesh-ops';
 import { anyOf, Remade } from './remade';
@@ -83,14 +83,15 @@ export function mergedCloud(points: Cloud, map: number[], takes: (i: number) => 
     first.add([at(of, 0), 1]);
   }
   const mean = (a: Attr): Row => {
+    if (isOne(a)) return oneFor(a, mix.n);
     if (a.t === 'BOOLEAN') return anyOf(mix, a);
     if (a.t === 'ROTATION') return asVectors(a, (v) => mix.of(v).a);
     if (a.as === 'BYTE_COLOR') return asBytes(a, (bytes) => mix.of(bytes).a);
-    if (a.t !== 'MATRIX') return mix.of(a).a;
+    if (a.t !== 'MATRIX') return mix.of(a, () => 64).a;
     // A matrix comes out without its shear, but for a point not looked at
     const row = mixedMatrices(a.a, (t, part) => mean({ ...a, t, a: part }));
     sets.forEach(([p], i) => takes(p) || row.set(a.a.subarray(p * 16, p * 16 + 16), i * 16));
     return row;
   };
-  return new Cloud(mix.n, new Map([...points.attrs].map(([name, a]) => [name, name === 'id' ? first.of(a) : { ...a, a: mean(a) }])));
+  return new Cloud(mix.n, new Map([...points.attrs].map(([name, a]) => [name, name === 'id' && wholeIds(points.attrs) ? first.of(a) : { ...a, a: mean(a) }])));
 }

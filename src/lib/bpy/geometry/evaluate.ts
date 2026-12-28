@@ -12,12 +12,14 @@ import { OWN_TRANSFORM } from './nodes/change';
 import { NODES } from './nodes/index';
 import { normals } from './nodes/input';
 import { itemsField, noItem, onPlaces } from './nodes/lists';
+import { NeverMade } from './nodes/near';
 import { changed, domainOf, store } from './nodes/util';
 import { joinable } from './ops';
 import { domainsOf, Geo, WIDTH, type Bundle, type InstanceRef, type Kind } from './set';
 import { shownBy } from './shown';
 import { kindOf, socketValue } from './socket';
 import type { Env } from './tree';
+import { GIVES_ON, LOOKS_AT, Zeros } from './zeros';
 
 /** The nodes that end the zones that are worked out */
 const ZONES = ['GeometryNodeRepeatOutput', 'NodeClosureOutput', 'GeometryNodeForeachGeometryElementOutput'];
@@ -35,6 +37,7 @@ const once = <T>(work: () => T): (() => T) => {
 };
 /** The value of a field at one element, as a value that is the same everywhere */
 const single = (all: Vals, i: number): Field => constant(all.t, Array.from({ length: WIDTH[all.t] }, (_, k) => pick(all, i, k)));
+const WORKS_OUT = /^(Function|Shader)Node/;
 const asField = (v: Value): Field => (v instanceof Field ? v : constant('INT', [0]));
 
 /** What all the trees of one evaluation share */
@@ -50,6 +53,19 @@ interface Zone {
   within: ReadonlySet<ShaderNode>;
 }
 const own = (sockets: SocketType[]): SocketType[] => sockets.filter((s) => !s.id.startsWith('__extend__'));
+
+/** Whether a node is a reroute nothing leads into, by way of others too: what it is linked to is as if it were not. One with a
+ * muted link counts, and gives its own value */
+function bareIn(tree: NodeGroup): (n: ShaderNode) => boolean {
+  const before = new Map(tree.links.flatMap((l) => (l.to.idname === 'NodeReroute' ? [[l.to, l.from]] : [])));
+  return (n) => {
+    // Reroutes may run in a circle
+    const seen = new Set<ShaderNode>();
+    let at: ShaderNode | undefined = n;
+    for (; at?.idname === 'NodeReroute' && !seen.has(at); at = before.get(at)) seen.add(at);
+    return !at;
+  };
+}
 
 /** The field an input of a group reads where nothing is linked or given to it, when it is not its value */
 export function fieldDefault(s: GroupSocket): Field | undefined {
@@ -80,11 +96,12 @@ export class Run {
     this.into = round?.around.into ?? new Map<ShaderNode, Map<string, NodeLink[]>>();
     if (depth > 64) throw new BpyError('RuntimeError', `Error: The node group "${tree.name}" contains itself`);
     if (round) return;
+    const bare = bareIn(tree);
     for (const l of tree.links) {
       const of = this.into.get(l.to) ?? new Map<string, NodeLink[]>();
       const [from, to] = [l.from.kind.outputs.find((s) => s.id === l.fromSocket)?.t, l.to.kind.inputs.find((s) => s.id === l.toSocket)?.t];
       // Blender reads the links into one input from the last made to the first
-      if (!l.mute && (!from || !to || joinable(from, to))) of.set(l.toSocket, [l, ...(of.get(l.toSocket) ?? [])]);
+      if (!l.mute && !bare(l.from) && (!from || !to || joinable(from, to))) of.set(l.toSocket, [l, ...(of.get(l.toSocket) ?? [])]);
       this.into.set(l.to, of);
     }
   }
@@ -128,7 +145,10 @@ export class Run {
     const all = this.made.get(from) ?? this.run(from);
     const given = all[fromSocket];
     if (given === undefined) throw unsupported(`The output "${from.kind.outputs.find((o) => o.id === fromSocket)?.n ?? fromSocket}" of the geometry node "${from.name}" (${from.idname})`, 'Use another node in its place.');
-    const made = typeof given === 'function' ? given() : given;
+    const own = typeof given === 'function' ? given() : given;
+    // Where there is nothing to look at, a node gives a single value of its own
+    const on = own instanceof Field && !own.single ? GIVES_ON[from.idname] : undefined;
+    const made = (on?.to.includes(fromSocket) ? new Call(this, from).zeros(on.from) : undefined) ?? own;
     // The bundle of the geometry a node was given goes on with what it makes of it
     const bundle = made instanceof Geo && !made.bundle && !UNLADEN.has(from.idname) ? this.carried.get(from) : undefined;
     const v = bundle && made instanceof Geo ? made.with({ bundle }) : made;
@@ -145,18 +165,23 @@ export class Run {
     if (!fn) throw unsupported(`The geometry node "${node.name}" (${node.idname})`, `Use other nodes in its place, or build the shape with bmesh. Supported: ${Object.keys(NODES).sort().join(', ')}.`);
     if (this.busy.has(node)) throw new BpyError('RuntimeError', `Error: The nodes of the group "${this.tree.name}" run in a circle through "${node.name}"`);
     this.busy.add(node);
-    const out = doing(`the geometry node "${node.name}" of "${this.tree.name}"`, () => this.itemByItem(node, fn) ?? fn(new Call(this, node)));
-    this.busy.delete(node);
-    return this.keep(node, out);
+    try {
+      return this.keep(node, doing(`the geometry node "${node.name}" of "${this.tree.name}"`, () => this.itemByItem(node, fn) ?? fn(new Call(this, node))));
+    } finally {
+      this.busy.delete(node);
+    }
   }
   /** What a node that works out numbers or texts gives for lists: a list, worked out at each place. A shorter list starts
    * anew, a field is worked out by the number of the place */
   private itemByItem(node: ShaderNode, fn: NodeFn): Record<string, Out> | undefined {
-    if (!/^(Function|Shader)Node/.test(node.idname) || node.idname === 'FunctionNodeSplitString' || !this.into.has(node)) return undefined;
+    const looks = LOOKS_AT[node.idname];
+    if ((!looks && !WORKS_OUT.test(node.idname)) || node.idname === 'FunctionNodeSplitString' || !this.into.has(node)) return undefined;
     const { inputs, outputs } = node.kind;
-    const given = inputs.flatMap((s) => (this.links(node, s.id).length && node.isOn(s) ? [{ s, v: this.input(node, s) }] : []));
+    const given = inputs.flatMap((s) => (this.links(node, s.id).length && node.isOn(s) && (!looks || looks.includes(s.id)) ? [{ s, v: this.input(node, s) }] : []));
     const lengths = given.flatMap(({ v }) => (v instanceof List ? [v.items.length] : []));
     if (!lengths.length) return undefined;
+    // Blender 5.3 stops at a list in most of these places, or crashes: none is worked out
+    if (looks) throw unsupported(`The geometry node "${node.name}" (${node.idname}) with a list for where it looks`, 'Give it a field there, or work it out for each item in a Repeat zone.');
     const n = Math.max(...lengths);
     const places = onPlaces(n);
     const work = (of: (v: List | Field, t: string) => Value): Record<string, Out> =>
@@ -358,12 +383,20 @@ class Call implements NodeCall {
     const s = this.socket(id);
     return this.run.links(this.node, s.id).map((l) => this.run.output(l));
   }
+  zeros(id: string): Zeros | undefined {
+    const v = this.raw(id);
+    return v instanceof List ? new Zeros(kindOf(this.socket(id).t) ?? 'VALUE') : v instanceof Zeros ? v : undefined;
+  }
   /** An input as a field of its socket's kind, or of the kind asked for */
   field(id: string, as?: Kind): Field {
-    const own = kindOf(this.socket(id).t);
+    const socket = this.socket(id);
+    const own = kindOf(socket.t);
     const kind = as ?? own ?? 'VALUE';
-    const v = this.raw(id);
-    // Blender takes a list for a float field of zeros
+    const zeros = this.zeros(id);
+    const v = zeros ?? this.raw(id);
+    // A node that works out numbers, a switch that picks by a field and a link to another type read past the one float:
+    // what lies there is chance
+    if (zeros && WIDTH[zeros.of] > 1 && (own !== zeros.of || WORKS_OUT.test(this.node.idname) || this.node.idname.endsWith('Switch') || LOOKS_AT[this.node.idname]?.includes(socket.id))) throw unsupported(`The input "${socket.n}" of the geometry node "${this.node.name}" (${this.node.idname}) with a list of ${zeros.of} where a field is wanted`, 'Give it a field, or one item of the list (Get List Item).');
     return v instanceof Field ? convert(own ? convert(v, own) : v, kind) : convert(number(0), kind);
   }
   /** An input that takes no field: its numbers */
@@ -403,6 +436,15 @@ class Call implements NodeCall {
   }
 }
 
+/** What work gives, or none where it asks for a value Blender never makes */
+function orNone<T>(work: () => T, none: () => T): T {
+  try {
+    return work();
+  } catch (e) {
+    if (e instanceof NeverMade) return none();
+    throw e;
+  }
+}
 /**
  * The geometry a modifier's group makes of an object's geometry: its first geometry output, given the first geometry
  * input. names: the attributes to store other outputs as, by their identifiers
@@ -413,16 +455,22 @@ export function evaluateTree(tree: NodeGroup, geometry: Geo, values: Map<string,
   if (!out) return geometry;
   const root: Root = { env, anonymous: 0, zones: new Map() };
   const run = new Run(tree, (id) => (id === first?.id ? geometry : values.get(id)), root);
-  const made = run.result(out.id);
+  const made = orNone(() => run.result(out.id), () => new Geo());
   if (!(made instanceof Geo)) return new Geo();
+  // An attribute that is never made, or of a list, is one of zeros: a float whatever its socket's type
+  const zeros = { kind: 'VALUE', v: number(0) } as const;
   const stored = tree.outputs.flatMap((s) => {
-    const [name, kind] = [names.get(s.id)?.name, kindOf(s.t)];
-    const v = name && kind ? run.result(s.id) : undefined;
-    return name && kind && v instanceof Field ? [{ name, kind, domain: s.props.get('attribute_domain') ?? 'POINT', v }] : [];
+    const [name, own] = [names.get(s.id)?.name, kindOf(s.t)];
+    if (!name || !own) return [];
+    const { kind, v } = orNone(() => {
+      const v = run.result(s.id);
+      return v instanceof List || v instanceof Zeros ? zeros : { kind: own, v };
+    }, () => zeros);
+    return v instanceof Field ? [{ name, kind, domain: s.props.get('attribute_domain') ?? 'POINT', v }] : [];
   });
   if (!stored.length) return made;
   return changed(made, (comp) => {
-    for (const { name, kind, domain, v } of stored) for (const d of domainsOf(comp)) if (d === domain) store(comp, name, kind, d, v);
+    for (const { name, kind, domain, v } of stored) for (const d of domainsOf(comp)) if (d === domain) orNone(() => store(comp, name, kind, d, v), () => store(comp, name, zeros.kind, d, zeros.v));
   });
 }
 

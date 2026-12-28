@@ -47,7 +47,8 @@ export function store(c: Comp, name: string, t: Kind, domain: Domain, value: Fie
   }
   if (as === 'FLOAT2') for (let i = 0; i < n; i++) out[i * w + 2] = 0;
   if (as === 'BYTE_COLOR') for (let i = 0; i < n; i++) out.set(keptColor(as, Array.from(out.subarray(i * w, (i + 1) * w))), i * w);
-  writeAttr(c, name, { t, domain, a: out, ...(as ? { as } : {}) });
+  const one = value.single && (!selection || (selection.single && sel && pick(sel, 0)));
+  writeAttr(c, name, { t, domain, a: out, ...(as && { as }), ...(!one && { each: true }) });
 }
 
 export { blank, taken } from '../ops';

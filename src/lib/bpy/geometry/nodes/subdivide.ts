@@ -11,7 +11,7 @@ import { ctxOf, pick } from '../field';
 import type { NodeCall, NodeFn } from '../node';
 import { GeoMesh, type Comp } from '../set';
 import { meshNode } from './mesh-ops';
-import { Remade } from './remade';
+import { Remade, type How } from './remade';
 
 /** A place in a face: shares of corners */
 type Place = Share[];
@@ -27,12 +27,13 @@ function between(four: [Place, Place, Place, Place], h: number, x: number, y: nu
   return [...out];
 }
 
-/** half: this is the first step of a further one, where every edge is divided alike */
+/** half: this is the first step of a further one, where every edge is divided alike. The middle of an edge is there twice then,
+ * from either end, as a rotation half the way from one to another comes out turned over from the other side */
 export function divided(mesh: GeoMesh, level: number, half = false): { mesh: GeoMesh; places: Places } {
   const { me } = mesh;
   const N = 2 ** level;
   // Blender divides a face that is no quad once, whole numbers rounded, and takes the rest from that
-  const once = level > 1 && me.loopTotal.some((n) => n !== 4) ? divided(mesh, 1, true) : undefined;
+  const once = !half && me.loopTotal.some((n) => n !== 4) ? divided(mesh, 1, true) : undefined;
   const src = once?.mesh ?? mesh;
   const out = new Remade(src, true);
   for (let v = 0; v < me.vertCount; v++) out.vert([v, 1]);
@@ -48,37 +49,45 @@ export function divided(mesh: GeoMesh, level: number, half = false): { mesh: Geo
       if (e !== undefined) inQuad[e] ??= n === 4;
     });
   });
+  /** In the first step's mesh, the middle of edge e from one of its ends */
+  const middleFrom = (e: number, a: number): number => me.vertCount + 2 * e + (ends(e)[0] === a ? 0 : 1);
   // The points on edge e are those from first[e] on, along it
   const first: number[] = [];
   for (let e = 0; e < me.edges.length / 2; e++) {
     const [a, b] = ends(e);
-    const mid = me.vertCount + e;
     for (let i = 1; i < N; i++) {
       const t = i / N;
-      const v = inQuad[e] && !half ? out.vert([a, 1 - t], [b, t]) : !once || inQuad[e] === undefined ? out.vertOn(a, b, t) : t <= 0.5 ? out.vert([a, 1 - 2 * t], [mid, 2 * t]) : out.vert([mid, 2 - 2 * t], [b, 2 * t - 1]);
+      const line: Share[] = [[a, 1 - t], [b, t]];
+      const v = inQuad[e] && !half ? out.vertOf({ of: line, how: 'FOUR' }) : !once || inQuad[e] === undefined ? out.vertOf({ of: line, how: 'TWO' }) : out.vertOf({ of: t <= 0.5 ? [[a, 1 - 2 * t], [middleFrom(e, a), 2 * t]] : [[middleFrom(e, b), 2 - 2 * t], [b, 2 * t - 1]], how: 'FOUR' });
       if (i === 1) first[e] = v;
+      if (half) out.vertOf({ of: [[b, t], [a, 1 - t]], how: 'TWO' });
     }
   }
   /** The point i steps from one end of an edge to the other */
   const along = (a: number, b: number, i: number): number => {
     const e = edgeOf.get(edgeKey(a, b)) ?? 0;
-    return i === 0 ? a : i === N ? b : at(first, e) + (ends(e)[0] === a ? i : N - i) - 1;
+    return i === 0 ? a : i === N ? b : half ? middleFrom(e, a) : at(first, e) + (ends(e)[0] === a ? i : N - i) - 1;
   };
   first.forEach((_, e) => {
     const [a, b] = ends(e);
     for (let i = 0; i < N; i++) out.edge(along(a, b, i), along(a, b, i + 1), [once ? 2 * e : e, 1]);
   });
   const lines: [number, number][] = [];
-  const faces: { from: number; verts: number[]; places: Place[] }[] = [];
+  const faces: { from: number; verts: number[]; places: Place[]; howOf: (of: Place) => How | undefined }[] = [];
   me.loopStart.forEach((s, f) => {
     const verts = me.faceVerts(f);
     const n = verts.length;
+    // A face that is no quad is divided once by the middles of its sides and its own
+    const howOf = (of: Place): How | undefined => {
+      if (!half || (n === 4 && of.length > 1)) return 'FOUR';
+      return of.length > 2 ? 'MIDDLE' : of.length === 2 ? 'TWO' : undefined;
+    };
     const corner = (k: number): number => (k + n) % n;
     const onSide = (k: number, i: number): number => along(at(verts, corner(k)), at(verts, corner(k + 1)), i);
-    const inner = (place: Place): number => out.vert(...place.map(([c, w]): Share => [at(src.me.loopVert, c), w]));
+    const inner = (place: Place): number => out.vertOf({ of: place.map(([c, w]) => [at(src.me.loopVert, c), w]), how: howOf(place) });
     const cells = (vert: (x: number, y: number) => number, place: (x: number, y: number) => Place) => (x: number, y: number) => {
       const square = [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]] as const;
-      faces.push({ from: once ? s : f, verts: square.map(([i, j]) => vert(i, j)), places: square.map(([i, j]) => place(i, j)) });
+      faces.push({ howOf, from: once ? s : f, verts: square.map(([i, j]) => vert(i, j)), places: square.map(([i, j]) => place(i, j)) });
     };
     if (n === 4) {
       // Divided once, the k-th of its four faces has its k-th corner as its own k-th
@@ -107,10 +116,10 @@ export function divided(mesh: GeoMesh, level: number, half = false): { mesh: Geo
     // Any other face: a grid at each corner, to the middles of its two sides and that of the face
     const h = N / 2;
     const all = verts.map((_, k): Share => [s + k, 1 / n]);
-    const half = (k: number): Place => [[s + corner(k), 0.5], [s + corner(k + 1), 0.5]];
+    const side = (k: number): Place => [[s + corner(k), 0.5], [s + corner(k + 1), 0.5]];
     const four = (k: number): [Place, Place, Place, Place] => {
       const own = (i: number): Place => [[4 * (s + k) + i, 1]];
-      return once ? [own(0), own(1), own(2), own(3)] : [[[s + k, 1]], half(k), all, half(k - 1)];
+      return once ? [own(0), own(1), own(2), own(3)] : [[[s + k, 1]], side(k), all, side(k - 1)];
     };
     const place = (k: number) => (x: number, y: number) => between(four(k), h, x, y);
     const middle = inner(four(0)[2]);
@@ -118,7 +127,7 @@ export function divided(mesh: GeoMesh, level: number, half = false): { mesh: Geo
       for (let y = 1; y < h; y++) for (let x = 1; x <= h; x++) inner(place(k)(x, y));
     });
     const vert = (k: number) => (x: number, y: number): number =>
-      y === 0 ? onSide(k, x) : x === 0 ? onSide(k - 1, N - y) : x === h && y === h ? middle : y === h ? vert(corner(k - 1))(h, x) : middle + 1 + (k * (h - 1) + y - 1) * h + x - 1;
+      y === 0 ? onSide(k, x) : x === 0 ? along(at(verts, k), at(verts, corner(k - 1)), y) : x === h && y === h ? middle : y === h ? vert(corner(k - 1))(h, x) : middle + 1 + (k * (h - 1) + y - 1) * h + x - 1;
     const sides = verts.map((_, k) => k);
     for (const k of sides) for (let y = 1; y < h; y++) {
       for (let x = 1; x < h; x++) lines.push([vert(k)(x, y), vert(k)(x + 1, y)]);
@@ -140,7 +149,7 @@ export function divided(mesh: GeoMesh, level: number, half = false): { mesh: Geo
     }
   });
   for (const [a, b] of lines) out.edge(a, b);
-  for (const { from, verts, places } of faces) out.face(verts, places, from);
+  for (const { from, verts, places, howOf } of faces) out.face(verts, places.map((of) => ({ of, how: howOf(of) })), from);
   const places = faces.flatMap((f) => f.places);
   // What was a share of the once divided mesh's corners is one of the old corners
   return { mesh: out.done(), places: once ? places.map((p) => p.flatMap(([c, w]) => (once.places[c] ?? []).map(([o, part]): Share => [o, part * w]))) : places };
@@ -192,7 +201,7 @@ function smoothed(c: NodeCall, mesh: GeoMesh, level: number): GeoMesh {
   });
   const layer = (name: string, uv: ArrayLike<number>): UvLayer => new UvLayer(name, Array.from(uv));
   own.uvLayers = [layer('\0face', Array.from(me.loopFaces()).flatMap((f) => [f, 0])), layer('\0spot', spots.flat()), ...uvs.map(([name, a]) => layer(name, Array.from({ length: me.loopCount * 2 }, (_, i) => at(a.a, (i >> 1) * 3 + (i % 2)))))];
-  const round = subdivided(own, { levels: level, simple: false, uvSmooth: uvSmooth === 'None' ? 'NONE' : 'PRESERVE_BOUNDARIES', boundarySmooth: c.text('Boundary Smooth') === 'All' ? 'ALL' : 'PRESERVE_CORNERS', useLimit: c.bool('Limit Surface'), quality: Math.max(1, c.int('Quality')), useCreases: true }, own);
+  const round = subdivided(own, { levels: level, simple: false, uvSmooth: uvSmooth === 'None' ? 'NONE' : 'PRESERVE_BOUNDARIES', boundarySmooth: c.text('Boundary Smooth') === 'Keep Corners' ? 'PRESERVE_CORNERS' : 'ALL', useLimit: c.bool('Limit Surface'), quality: Math.max(1, c.int('Quality')), useCreases: true }, own);
   // A little off, for the many places that would lie halfway between two numbers
   const key = (f: number, x: number, y: number): string => `${f} ${Math.round(x * 1e4 + 0.137)} ${Math.round(y * 1e4 + 0.137)}`;
   const [faceAt, spotAt, ...uvAt] = round.uvLayers.map((l) => l.uv);

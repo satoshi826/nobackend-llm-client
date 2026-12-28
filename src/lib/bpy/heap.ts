@@ -40,21 +40,31 @@ export class Heap<T> {
   get first(): Node<T> | undefined {
     return this.tree[0];
   }
-  update(of: T, cost: () => number): void {
+  /** Whether the element waits; its cost is asked for only then */
+  update(of: T, cost: () => number): boolean {
     const n = this.nodes.get(of);
-    if (!n) return;
+    if (!n) return false;
     const was = n.cost;
     n.cost = cost();
     if (n.cost < was) this.up(n);
     else if (n.cost > was) this.down(n);
+    return true;
   }
+  /** Taken up to the top past all above it, and out from there: that too decides the order of equal ones */
   delete(of: T): void {
     const n = this.nodes.get(of);
-    const last = n && this.tree.pop();
+    if (!n) return;
     this.nodes.delete(of);
-    if (!last || n === last) return;
-    this.place(last, n.at);
-    this.up(last);
+    while (n.at) {
+      const { at } = n;
+      const parent = this.tree[(at - 1) >> 1];
+      if (!parent) return;
+      this.place(n, parent.at);
+      this.place(parent, at);
+    }
+    const last = this.tree.pop();
+    if (!last || last === n) return;
+    this.place(last, 0);
     this.down(last);
   }
 }

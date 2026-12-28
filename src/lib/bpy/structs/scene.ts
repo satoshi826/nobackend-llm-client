@@ -7,7 +7,7 @@ import { f32 } from '../math';
 import { RENDER_RNA } from '../render-settings';
 import { retype, textureType } from '../texture';
 import { titled } from '../rna';
-import { Blend, BpyError, Camera, Collection, ID, ID_TYPES, isIdKind, isObjectData, Obj, unsupported, World, type IdKind, type Light, type LightType, type Scene, type ViewLayer } from '../scene';
+import { Blend, BpyError, Camera, Collection, ID, ID_TYPES, isIdKind, isObjectData, Obj, unsupported, World, type IdKind, type Light, type LightType, type Scene, type VectorFont, type ViewLayer } from '../scene';
 import { changeMode } from '../select';
 import { argument, ASSIGN, bool, enumOf, fromBase64, int, num, pointer, pyType, refOf, sequence, str, vec3 } from '../values';
 import { animated } from './animation';
@@ -105,11 +105,15 @@ const blendData = (p: Place, kind: IdKind): List => {
     ...(kind === 'fonts' && {
       load: (a: unknown[]) => {
         const [path, bytes] = [str(a[0], 'filepath'), fromBase64(str(a[1], 'bytes'))];
+        const given = (f: VectorFont) => {
+          p.s.blend.loadedFonts.push(f);
+          return p.s.id(f);
+        };
         const have = a[2] === true ? p.s.blend.fonts.find((f) => f.path === path) : undefined;
-        if (have) return p.s.id(have);
+        if (have) return given(have);
         const face = readFont(bytes);
         if (!face) throw String.fromCharCode(...bytes.subarray(0, 4)) === 'wOF2' ? unsupported(`Reading ${path}, a WOFF2 font,`, 'Load the .ttf or .otf file of the same font.') : new BpyError('RuntimeError', `Error: Cannot read '${path}': unsupported font format`);
-        return p.s.id(Object.assign(p.s.blend.newFont(face.name || path.replace(/^.*\//, '')), { path, bytes }));
+        return given(Object.assign(p.s.blend.newFont(face.name || path.replace(/^.*\//, '')), { path, bytes }));
       }
     }),
     remove: (a) => {

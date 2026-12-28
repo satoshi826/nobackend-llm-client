@@ -4,7 +4,10 @@ import { toLinear, toSrgb } from '../colors';
 import { edgeKey, MeshData } from '../mesh';
 import type { Collection, Material, Obj } from '../scene';
 import { hash2 } from './hash';
-import { Cloud, Curves, Geo, GeoMesh, Instances, rowOf, WIDTH, type Attr, type Attrs, type Domain, type InstanceRef, type Kind, type Row } from './set';
+import { matRotation, mixedMatrices, sheared } from './nodes/matrices';
+import { Cloud, Curves, Geo, GeoMesh, Instances, isOne, oneFor, rowOf, WIDTH, type Attr, type Attrs, type Domain, type InstanceRef, type Kind, type Row } from './set';
+
+export { matRotation };
 
 const PLAIN = ['VALUE', 'INT', 'BOOLEAN', 'VECTOR', 'RGBA'];
 /** Whether a link between sockets of two types gives anything: without a way from one to the other it is as if it were not there */
@@ -57,8 +60,6 @@ export function blank(t: Kind, n: number): Row {
   if (t === 'ROTATION') for (let i = 0; i < n; i++) a[i * 4] = 1;
   return a;
 }
-/** A matrix's rotation, by way of Euler angles as Blender takes it: a mirroring matrix gives another than Matrix.decompose */
-export const matRotation = (m: Mat4): Quat => eulerToQuat(matToEuler(m));
 
 /** Blender's types of attributes from the least to the most: what parts have in different types is joined in the most */
 const TYPES = ['BOOLEAN', 'INT8', 'INT', 'VALUE', 'FLOAT2', 'VECTOR', 'BYTE_COLOR', 'ROTATION', 'RGBA', 'MATRIX'];
@@ -73,9 +74,13 @@ interface Part {
 }
 /** The type and the domain that hold what two attributes of a name have */
 const wider = (a: Attr, b: Attr): Attr => ({ ...(typeRank(b) > typeRank(a) ? b : a), domain: DOMAINS.indexOf(b.domain) > DOMAINS.indexOf(a.domain) ? b.domain : a.domain });
-/** The attributes of several parts in a row: each by its name, with zeros where a part lacks it */
-function joinAttrs(parts: Part[]): Attrs {
-  const kinds: Attrs = new Map();
+/** Whether what is joined to a row has a value for each element: where some part has one, or another type, or has nothing there,
+ * which counts as zeros. Else it is one value if all are the same */
+const joinsEach = (parts: { each: boolean; n: number }[], row: Row): boolean => parts.some((p) => p.each) || (parts.some((p) => !p.n) && row.some(Boolean));
+/** The attributes of several parts in a row: each by its name, with zeros where a part lacks it. also: more that they get,
+ * whose types and domains count, not their values */
+function joinAttrs(parts: Part[], also?: Attrs): Attrs {
+  const kinds: Attrs = new Map(also);
   for (const p of parts) for (const [name, a] of p.attrs) kinds.set(name, wider(kinds.get(name) ?? a, a));
   const out: Attrs = new Map();
   for (const [name, kind] of kinds) {
@@ -91,9 +96,23 @@ function joinAttrs(parts: Part[]): Attrs {
       else if (start) for (let i = 0; i < n; i++) row.set(start, (from + i) * w);
       from += n;
     }
-    out.set(name, { ...kind, a: row });
+    const had = parts.map((p) => ({ have: p.attrs.get(name), n: p.size(domain) }));
+    const each = joinsEach(had.map(({ have, n }) => ({ each: !!have && (!!have.each || typeRank(have) !== typeRank(kind)), n })), row);
+    out.set(name, { t, domain, a: row, ...(kind.as && { as: kind.as }), ...(each && { each }) });
   }
   return out;
+}
+
+/** Ids that are whole numbers, on points or instances. Blender reads others only through a field, not where it makes ids */
+export function wholeIds(attrs: Attrs): Row | undefined {
+  const a = attrs.get('id');
+  return a?.t === 'INT' && !a.as && (a.domain === 'POINT' || a.domain === 'INSTANCE') ? a.a : undefined;
+}
+/** The same for parts whose elements have ids: with several, theirs are whole numbers on the points, and others are lost.
+ * also: more that they get then */
+function joinOwn(parts: Part[], also: Attrs = new Map()): Attrs {
+  if (parts.length < 2) return joinAttrs(parts);
+  return joinAttrs(parts.map((p) => (!p.attrs.has('id') || wholeIds(p.attrs) ? p : { ...p, attrs: new Map(p.attrs).set('id', { t: 'INT', domain: 'POINT', a: new Int32Array(p.size('POINT')) }) })), also);
 }
 
 /** The places of a row of points moved by a matrix */
@@ -117,8 +136,15 @@ const meshPart = ({ me, attrs }: GeoMesh): Part => ({ attrs, size: meshSize(me),
 
 const meshSize = (me: MeshData) => (d: Domain): number => (d === 'POINT' ? me.vertCount : d === 'EDGE' ? me.edges.length / 2 : d === 'FACE' ? me.faceCount : d === 'CORNER' ? me.loopCount : 0);
 
-/** Several meshes as one, each moved by its matrix: their elements in a row, their material slots together */
-export function joinMeshes(parts: { mesh: GeoMesh; m?: Mat4 }[]): GeoMesh {
+/** The one of some parts that has something in it, which Blender takes without what the others have; else all of them */
+function filled<P>(all: P[], size: (part: P) => number): P[] {
+  const some = all.filter((part) => size(part) > 0);
+  return some.length === 1 ? some : all;
+}
+/** Several meshes as one, each moved by its matrix: their elements in a row, their material slots together. also: as for
+ * the attributes of several */
+export function joinMeshes(all: { mesh: GeoMesh; m?: Mat4 }[], also?: Attrs): GeoMesh {
+  const parts = filled(all, (p) => p.mesh.me.vertCount);
   const [only] = parts;
   if (parts.length === 1 && only && !only.m) return only.mesh;
   const count = (of: (me: MeshData) => number) => parts.reduce((n, p) => n + of(p.mesh.me), 0);
@@ -163,7 +189,9 @@ export function joinMeshes(parts: { mesh: GeoMesh; m?: Mat4 }[]): GeoMesh {
   const me = new MeshData();
   Object.assign(me, { co, edges, loopStart, loopTotal, loopVert, materialIndex, sharpFace, sharpEdge });
   me.slots = slots;
-  return new GeoMesh(me, joinAttrs(parts.map((p) => meshPart(p.mesh))));
+  const flags: [string, Row, (me: MeshData) => number][] = [['sharp_face', sharpFace, (from) => from.faceCount], ['material_index', materialIndex, (from) => from.faceCount], ['sharp_edge', sharpEdge, (from) => from.edges.length]];
+  const each = flags.flatMap(([name, row, n]) => (joinsEach(parts.map((p) => ({ each: p.mesh.each.has(name), n: n(p.mesh.me) })), row) ? [name] : []));
+  return new GeoMesh(me, joinOwn(parts.map((p) => meshPart(p.mesh)), also), each);
 }
 
 const withPlaces = (attrs: Attrs, m: Mat4 | undefined, names: string[]): Attrs => {
@@ -176,13 +204,14 @@ const withPlaces = (attrs: Attrs, m: Mat4 | undefined, names: string[]): Attrs =
   return out;
 };
 
-export function joinClouds(parts: { points: Cloud; m?: Mat4 }[]): Cloud {
+export function joinClouds(parts: { points: Cloud; m?: Mat4 }[], also?: Attrs): Cloud {
   const [only] = parts;
   if (parts.length === 1 && only && !only.m) return only.points;
-  return new Cloud(parts.reduce((n, p) => n + p.points.n, 0), joinAttrs(parts.map((p) => cloudPart(p.points, withPlaces(p.points.attrs, p.m, ['position'])))));
+  return new Cloud(parts.reduce((n, p) => n + p.points.n, 0), joinOwn(parts.map((p) => cloudPart(p.points, withPlaces(p.points.attrs, p.m, ['position']))), also));
 }
 
-export function joinCurves(parts: { curves: Curves; m?: Mat4 }[]): Curves {
+export function joinCurves(all: { curves: Curves; m?: Mat4 }[], also?: Attrs): Curves {
+  const parts = filled(all, (p) => p.curves.curveCount);
   const [only] = parts;
   if (parts.length === 1 && only && !only.m) return only.curves;
   const offsets = new Int32Array(parts.reduce((n, p) => n + p.curves.curveCount, 0) + 1);
@@ -192,9 +221,7 @@ export function joinCurves(parts: { curves: Curves; m?: Mat4 }[]): Curves {
     for (let i = 0; i < curves.curveCount; i++) offsets[++c] = from + at(curves.offsets, i + 1);
     from += curves.pointCount;
   }
-  // Ids kept on whole curves are lost: Blender has them on the points
-  const attrs = (p: (typeof parts)[number]): Attrs => new Map([...withPlaces(p.curves.attrs, p.m, ['position', 'handle_left', 'handle_right'])].map(([name, a]) => [name, name === 'id' && a.domain === 'CURVE' ? { ...a, domain: 'POINT', a: rowOf(a.t, p.curves.pointCount) } : a]));
-  return new Curves(offsets, joinAttrs(parts.map((p) => curvePart(p.curves, attrs(p)))));
+  return new Curves(offsets, joinOwn(parts.map((p) => curvePart(p.curves, withPlaces(p.curves.attrs, p.m, ['position', 'handle_left', 'handle_right']))), also));
 }
 
 /** A matrix times each of a row of matrices */
@@ -204,9 +231,12 @@ export function movedTransforms(t: ArrayLike<number>, m: Mat4): Float32Array {
   return out;
 }
 
-export function joinInstances(parts: { instances: Instances; m?: Mat4 }[]): Instances {
+/** also: more attributes that they get, even one alone */
+export function joinInstances(all: { instances: Instances; m?: Mat4 }[], also?: Attrs): Instances {
+  // A part without instances is no part in Blender
+  const parts = all.filter((p) => p.instances.n);
   const [only] = parts;
-  if (parts.length === 1 && only && !only.m) return only.instances;
+  if (parts.length === 1 && only && !only.m && !also?.size) return only.instances;
   const refs: InstanceRef[] = [];
   const joined = joinAttrs(
     parts.map(({ instances, m }) => {
@@ -216,10 +246,15 @@ export function joinInstances(parts: { instances: Instances; m?: Mat4 }[]): Inst
       attrs.set('.reference_index', { t: 'INT', domain: 'INSTANCE', a: Int32Array.from(instances.index, (i) => i + base) });
       attrs.set('instance_transform', { t: 'MATRIX', domain: 'INSTANCE', a: m ? movedTransforms(instances.transforms, m) : instances.transforms });
       return instancePart(instances.n, attrs);
-    })
+    }),
+    also
   );
   return new Instances(refs, parts.reduce((n, p) => n + p.instances.n, 0), joined);
 }
+
+/** A geometry without the parts that have nothing in them: Blender leaves those out where a node takes elements away or
+ * makes points, and with them their attributes */
+export const withoutEmpty = (g: Geo): Geo => g.with({ mesh: g.mesh?.me.vertCount ? g.mesh : undefined, points: g.points?.n ? g.points : undefined, curves: g.curves?.curveCount ? g.curves : undefined, instances: g.instances?.n ? g.instances : undefined });
 
 /** Several geometries as one: each kind of part joined in the order given */
 export function joinGeos(all: Geo[]): Geo {
@@ -264,12 +299,12 @@ function spread({ attrs, size, adapt }: Part, above: Attrs, domain: Domain): Att
   }
   return out;
 }
-/** Parts made real with their ids: where any has some, each element's comes from the ids or numbers of the instances
- * above it and its own */
-function withIds<P>(parts: Real<P>[]): Real<P>[] {
-  if (!parts.some((p) => p.attrs.has('id') || p.above.attrs.has('id'))) return parts;
+/** Parts made real with their ids: where several are joined and any has some, or ids says that some instance has, each
+ * element's comes from the ids or numbers of the instances above it and its own. One alone keeps what it has */
+function withIds<P>(parts: Real<P>[], ids: boolean): Real<P>[] {
+  if (parts.length < 2 || (!ids && !parts.some((p) => p.attrs.has('id')))) return parts;
   return parts.map((p) => {
-    const own = p.attrs.get('id')?.a;
+    const own = wholeIds(p.attrs);
     return { ...p, attrs: new Map(p.attrs).set('id', { t: 'INT', domain: 'POINT', a: Int32Array.from({ length: p.n }, (_, i) => hash2(p.above.id, own ? at(own, i) : i)) }) };
   });
 }
@@ -296,6 +331,9 @@ export function realized(g: Geo, shown: (ref: InstanceRef) => Geo, levels?: Arra
   const clouds: Real<{ points: Cloud }>[] = [];
   const curves: Real<{ curves: Curves }>[] = [];
   const kept: { instances: Instances; m?: Mat4 }[] = [];
+  // What any instance made real has: the parts joined all get it, also those that no such instance shows, and so do the
+  // instances that stay
+  const seen: Attrs = new Map();
   const walk = (geo: Geo, m: Mat4 | undefined, above: Above, left: (i: number) => number, depth: number): void => {
     if (geo.mesh) meshes.push({ mesh: geo.mesh, m, attrs: spread(meshPart(geo.mesh), above.attrs, 'POINT'), n: geo.mesh.me.vertCount, above });
     if (geo.points) clouds.push({ points: geo.points, m, attrs: spread(cloudPart(geo.points), above.attrs, 'POINT'), n: geo.points.n, above });
@@ -306,13 +344,16 @@ export function realized(g: Geo, shown: (ref: InstanceRef) => Geo, levels?: Arra
       kept.push({ instances: new Instances(stay.length ? inst.refs : [], stay.length, spread(instancePart(stay.length, taken(inst.attrs, 'INSTANCE', stay)), above.attrs, 'INSTANCE')), m });
       const made = inst.refs.map((r) => ('collection' in r ? insideFirst(shown(r), r.collection) : shown(r)));
       const { index, transforms } = inst;
-      const ids = inst.attrs.get('id')?.a;
+      const ids = wholeIds(inst.attrs);
       for (let i = 0; i < inst.n; i++) {
         const ref = made[at(index, i)];
         if (!ref || left(i) <= 0) continue;
         const own = Array.from(transforms.subarray(i * 16, i * 16 + 16));
         const attrs = new Map(above.attrs);
-        for (const [name, a] of inst.attrs) if (name !== '.reference_index' && name !== 'instance_transform') attrs.set(name, { ...a, a: a.a.slice(i * WIDTH[a.t], (i + 1) * WIDTH[a.t]) });
+        for (const [name, a] of inst.attrs) if (name !== '.reference_index' && name !== 'instance_transform') {
+          attrs.set(name, { ...a, a: a.a.slice(i * WIDTH[a.t], (i + 1) * WIDTH[a.t]), each: undefined });
+          seen.set(name, wider(seen.get(name) ?? a, a));
+        }
         walk(ref, m ? mul(m, own) : own, { attrs, id: hash2(above.id, ids ? at(ids, i) : i) }, () => left(i) - 1, depth + 1);
       }
     }
@@ -320,11 +361,13 @@ export function realized(g: Geo, shown: (ref: InstanceRef) => Geo, levels?: Arra
     if (geo.curves) curves.push({ curves: geo.curves, m, attrs: spread(curvePart(geo.curves), above.attrs, toPoints ? 'POINT' : 'CURVE'), n: geo.curves.pointCount, above });
   };
   walk(g, undefined, { attrs: new Map(), id: 0 }, (i) => (levels ? at(levels, i) : Infinity), 0);
+  const also = (domain: Domain): Attrs => new Map([...seen].filter(([name]) => name !== 'id').map(([name, a]) => [name, { ...a, domain }]));
+  const ids = seen.has('id');
   return new Geo({
-    mesh: meshes.length ? joinMeshes(withIds(meshes).map(({ mesh, m, attrs }) => ({ mesh: new GeoMesh(mesh.me, attrs), m }))) : undefined,
-    points: clouds.length ? joinClouds(withIds(clouds).map(({ points, m, attrs }) => ({ points: new Cloud(points.n, attrs), m }))) : undefined,
-    curves: curves.length ? joinCurves(withIds(curves).map((c) => ({ curves: new Curves(c.curves.offsets.slice(), c.attrs), m: c.m }))) : undefined,
-    instances: kept.some((k) => k.instances.n) ? joinInstances(kept) : undefined
+    mesh: meshes.length ? joinMeshes(withIds(filled(meshes, (p) => p.n), ids).map(({ mesh, m, attrs }) => ({ mesh: new GeoMesh(mesh.me, attrs, mesh.each), m })), also('POINT')) : undefined,
+    points: clouds.length ? joinClouds(withIds(clouds, ids).map(({ points, m, attrs }) => ({ points: new Cloud(points.n, attrs), m })), also('POINT')) : undefined,
+    curves: curves.length ? joinCurves(withIds(filled(curves, (p) => p.n), ids).map((c) => ({ curves: new Curves(c.curves.offsets.slice(), c.attrs), m: c.m })), also(toPoints ? 'POINT' : 'CURVE')) : undefined,
+    instances: kept.some((k) => k.instances.n) ? joinInstances(kept, also('INSTANCE')) : undefined
   });
 }
 
@@ -344,7 +387,8 @@ export function taken(attrs: Attrs, domain: Domain, which: ArrayLike<number>, to
   return out;
 }
 
-/** Rotations mixed as Blender mixes them: as vectors, each the rotation's axis, as long as its angle. The fourth number
+/** Rotations mixed as Blender mixes them: as vectors, each the rotation's axis, as long as its angle. A rotation and its
+ * negative are not the same there, and what comes out is the one that turns less than half around. The fourth number
  * tells what nothing went into, whose rotation is all zeros: a color there is opaque */
 export function asVectors(a: Attr, mix: (vectors: Attr) => Row): Row {
   const vectors = new Float32Array(a.a.length);
@@ -356,21 +400,37 @@ export function asVectors(a: Attr, mix: (vectors: Attr) => Row): Row {
   const out = rowOf('ROTATION', mean.length / 4);
   for (let i = 0; i < mean.length; i += 4) {
     const v: Vec3 = [at(mean, i), at(mean, i + 1), at(mean, i + 2)];
-    if (!at(mean, i + 3)) out.set(axisAngleToQuat(normalize(v), Math.hypot(...v)), i);
+    if (at(mean, i + 3)) continue;
+    const q = axisAngleToQuat(normalize(v), Math.hypot(...v));
+    out.set(q[0] < 0 ? q.map((x) => -x) : q, i);
   }
   return out;
 }
 
-/** Colors kept as bytes, mixed as those bytes and cut to whole ones */
+/** Colors kept as bytes, mixed as those bytes, which go in as plain numbers, and cut to whole ones */
 export function asBytes(a: Attr, mix: (bytes: Attr) => Row): Row {
-  const mean = mix({ ...a, a: Float32Array.from(a.a, (x, i) => Math.round((i % 4 === 3 ? x : toSrgb(x)) * 255)) });
+  const mean = mix({ ...a, as: undefined, a: Float32Array.from(a.a, (x, i) => Math.round((i % 4 === 3 ? x : toSrgb(x)) * 255)) });
   return Float32Array.from(mean, (x, i) => (i % 4 === 3 ? Math.floor(x) / 255 : toLinear(Math.floor(x) / 255)));
+}
+
+/** A sum over a number as Blender divides, in 32 bits by way of 1 over the number: a byte that is cut after it may come out one lower */
+const over = (sum: number, n: number): number => f32(sum * f32(1 / n));
+
+/** The mean of values of a type that is mixed as something else; between: each is of two, halfway. None for the
+ * other types. mix: gives a color of nothing the alpha */
+function asParts(a: Attr, mix: (part: Attr, alpha?: number) => Row, between = false): Row | undefined {
+  if (a.t === 'ROTATION') return asVectors(a, mix);
+  if (a.t === 'MATRIX') return mixedMatrices(a.a, (t, part) => mix({ ...a, t, a: part }), between ? sheared : undefined);
+  if (a.as === 'BYTE_COLOR') return asBytes(a, (bytes) => mix(bytes, 255).map((x) => (between ? Math.round(x) : x)));
+  return undefined;
 }
 
 /** An attribute's values on the points of curves from the curves, or a curve's as the mean of its points' */
 export function adaptedCurve({ offsets, curveCount, pointCount }: Pick<Curves, 'offsets' | 'curveCount' | 'pointCount'>, a: Attr, to: Domain): Row {
   if (a.domain === to) return a.a;
-  if (a.t === 'ROTATION') return asVectors(a, (v) => adaptedCurve({ offsets, curveCount, pointCount }, v, to));
+  if (isOne(a)) return oneFor(a, to === 'POINT' ? pointCount : curveCount);
+  const mean = to === 'CURVE' ? asParts(a, (part) => adaptedCurve({ offsets, curveCount, pointCount }, part, to)) : undefined;
+  if (mean) return mean;
   const w = WIDTH[a.t];
   const out = rowOf(a.t, to === 'POINT' ? pointCount : curveCount);
   for (let i = 0; i < curveCount; i++) {
@@ -381,7 +441,7 @@ export function adaptedCurve({ offsets, curveCount, pointCount }: Pick<Curves, '
         let sum = 0;
         for (let p = from; p < end; p++) sum += at(a.a, p * w + k);
         // A whole number is rounded, not cut off
-        out[i * w + k] = end > from ? (a.t === 'INT' ? rounded(sum / (end - from)) : sum / (end - from)) : 0;
+        out[i * w + k] = end > from ? (a.t === 'INT' ? rounded(sum * f32(1 / (end - from))) : over(sum, end - from)) : 0;
       }
   }
   return out;
@@ -408,12 +468,28 @@ function halfway(me: MeshData, a: Row): Row {
 /** The nearest whole number, a half away from zero */
 export const rounded = (x: number): number => Math.sign(x) * Math.floor(Math.abs(x) + 0.5);
 
+/** Whether each element of a domain has some of another: one value for the whole mesh stays one only then */
+function reachesAll(me: MeshData, from: Domain, to: Domain): boolean {
+  if ((to !== 'POINT' && to !== 'EDGE') || (from === 'POINT' && to === 'EDGE')) return true;
+  const met = new Uint8Array(meshSize(me)(to));
+  for (const x of to === 'EDGE' ? edgeOfCorners(me) : from === 'EDGE' ? me.edges : me.loopVert) met[x] = 1;
+  return !met.includes(0);
+}
 /** An attribute's values on another domain of the mesh: the mean of what meets each element; a flag is on where all
  * that make the element up are (a face's corners), or any that touch it (a vertex's faces) */
 export function adapted(me: MeshData, a: Attr, to: Domain): Row {
   const from = a.domain;
   if (from === to) return a.a;
-  if (a.t === 'ROTATION') return from === 'POINT' && to === 'EDGE' ? halfway(me, a.a) : asVectors(a, (v) => adapted(me, v, to));
+  if (isOne(a) && reachesAll(me, from, to)) return oneFor(a, meshSize(me)(to));
+  const between = from === 'POINT' && to === 'EDGE';
+  if (between && a.t === 'ROTATION') return halfway(me, a.a);
+  // A corner has its vertex's or its face's as it is
+  const mean = to !== 'CORNER' || from === 'EDGE' ? asParts(a, (part, alpha) => (alpha ? spreadOver(me, part, to, alpha) : adapted(me, part, to)), between) : undefined;
+  return mean ?? spreadOver(me, a, to, 1);
+}
+/** The same of plain numbers; alpha: that of a color where nothing meets the element */
+function spreadOver(me: MeshData, a: Attr, to: Domain, alpha: number): Row {
+  const from = a.domain;
   const w = WIDTH[a.t];
   const sizes = meshSize(me);
   const n = sizes(to);
@@ -479,7 +555,7 @@ export function adapted(me: MeshData, a: Attr, to: Domain): Row {
   for (let i = 0; i < n; i++) {
     const c = at(count, i);
     if (flags) out[i] = c ? at(sum, i) : 0;
-    else for (let k = 0; k < w; k++) out[i * w + k] = c ? (a.t === 'INT' ? rounded(at(sum, i * w + k) / c) : f32(at(sum, i * w + k) / c)) : a.t === 'RGBA' && k === 3 ? 1 : 0;
+    else for (let k = 0; k < w; k++) out[i * w + k] = c ? (a.t === 'INT' ? rounded(at(sum, i * w + k) * f32(1 / c)) : over(at(sum, i * w + k), c)) : a.t === 'RGBA' && k === 3 ? alpha : 0;
   }
   return out;
 }

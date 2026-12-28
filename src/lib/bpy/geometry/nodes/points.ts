@@ -5,7 +5,7 @@ import { triangulate } from '../../polyfill';
 import { attributeField, attrOn, ctxOf, full, ID, pick, POSITION, selected, type Field } from '../field';
 import { bitsOf, draws, hash2, hash3, unit } from '../hash';
 import type { NodeCall, NodeFn } from '../node';
-import { adapted, asBytes, asVectors, joinInstances, rounded } from '../ops';
+import { adapted, asBytes, asVectors, joinInstances, rounded, withoutEmpty } from '../ops';
 import { attrsOf, Cloud, Geo, GeoMesh, Instances, rowOf, WIDTH, type Attr, type Attrs, type Comp, type Domain, type InstanceRef, type Row } from '../set';
 import { composed } from './geometry';
 import { normals } from './input';
@@ -120,7 +120,7 @@ function distribute(c: NodeCall, { mesh, points }: Geo, normalName: string, rota
   const rot = new Float32Array(n * 4);
   for (let i = 0; i < n; i++) rot.set(trackZ([at(nor, i * 3), at(nor, i * 3 + 1), at(nor, i * 3 + 2)]), i * 4);
   attrs.set(rotationName, { t: 'ROTATION', domain: 'POINT', a: rot });
-  return new Geo({ points: new Cloud(n, attrs) });
+  return withoutEmpty(new Geo({ points: new Cloud(n, attrs) }));
 }
 
 /** The points nearer than a distance to one before them that stays */
@@ -288,11 +288,11 @@ export const POINT_NODES: Record<string, NodeFn> = {
   GeometryNodeInstancesToPoints: (c) => ({
     Points: () => {
       const inst = c.geo('Instances').instances;
-      return inst ? new Geo({ points: pointsFrom({ k: 'INSTANCES', instances: inst }, 'INSTANCE', c) }) : new Geo();
+      return withoutEmpty(new Geo(inst && { points: pointsFrom({ k: 'INSTANCES', instances: inst }, 'INSTANCE', c) }));
     }
   }),
   GeometryNodeMeshToPoints: (c) => ({
-    Points: () => everywhere(c, c.geo('Mesh'), ({ mesh }) => new Geo(mesh && { points: pointsFrom({ k: 'MESH', mesh }, MODES[c.prop('mode')] ?? 'POINT', c) }))
+    Points: () => everywhere(c, c.geo('Mesh'), ({ mesh }) => withoutEmpty(new Geo(mesh && { points: pointsFrom({ k: 'MESH', mesh }, MODES[c.prop('mode')] ?? 'POINT', c) })))
   }),
   GeometryNodePoints: (c) => ({
     Geometry: () => {
@@ -301,7 +301,7 @@ export const POINT_NODES: Record<string, NodeFn> = {
       const ctx = ctxOf({ k: 'POINTCLOUD', points: cloud }, 'POINT');
       cloud.attrs.set('radius', { t: 'VALUE', domain: 'POINT', a: full(c.field('Radius').at(ctx), n) });
       cloud.attrs.set('position', { t: 'VECTOR', domain: 'POINT', a: full(c.field('Position').at(ctx), n) });
-      return new Geo({ points: cloud });
+      return withoutEmpty(new Geo({ points: cloud }));
     }
   }),
   GeometryNodePointsToVertices: (c) => ({

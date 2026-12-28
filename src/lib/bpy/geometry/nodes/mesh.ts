@@ -28,6 +28,14 @@ const alongCube = (size: number, n: number, i: number): number => (n > 1 ? f32(f
 /** What a quarter turn takes of a number to the side it turns to and leaves on its own: Blender works them out from a 32-bit quaternion */
 const [TURNED, LEFT] = [f32(2 * f32(Math.SQRT1_2) ** 2), f32(1 - 2 * f32(Math.SQRT1_2) ** 2)];
 
+/** The angles of n vertices around, the first so many steps on. In 32 bits, for the last bit decides how Triangulate cuts a cap */
+const around = (n: number, first = 0): number[] => upTo(n).map((i) => f32((i + first) * f32((2 * Math.PI) / n)));
+/** The same from 0 with the steps added up, as Blender has them in a cone */
+function aroundCone(n: number): number[] {
+  let a = 0;
+  return upTo(n).map((i) => (a = i ? f32(a + f32((2 * Math.PI) / n)) : 0));
+}
+
 /** A mesh under way: the vertices, edges and faces in the order they are added */
 class Draft {
   readonly co: number[] = [];
@@ -35,12 +43,9 @@ class Draft {
   readonly sizes: number[] = [];
   readonly corners: number[] = [];
   readonly uv: number[] = [];
-  /** A circle of n vertices, the first so many steps on from the X axis */
-  circle(n: number, radius: number, z: number, step = 0): void {
-    for (const i of upTo(n)) {
-      const a = (2 * Math.PI * (i + step)) / n;
-      this.co.push(radius * Math.cos(a), radius * Math.sin(a), z);
-    }
+  /** A circle's vertices at these angles from the X axis, scaled in a step of its own */
+  circle(angles: number[], radius: number, z: number, scale = 1): void {
+    for (const a of angles) this.co.push(f32(f32(f32(radius) * f32(Math.cos(a))) * f32(scale)), f32(f32(f32(radius) * f32(Math.sin(a))) * f32(scale)), z);
   }
   face(verts: number[], uv: [number, number][] = []): void {
     this.sizes.push(verts.length);
@@ -136,13 +141,14 @@ export function cube([sx, sy, sz]: Vec3, [vx, vy, vz]: Vec3): Made {
 }
 
 /** Circles of n vertices one below the other, with a tip before the first and after the last where a height is given,
- * and the edges between them all. Gives the number of a vertex by circle (-1: the first tip) and place in it */
-function tube(d: Draft, n: number, circles: [radius: number, z: number][], first: number | undefined, last: number | undefined, ball = false): (circle: number, i: number) => number {
+ * and the edges between them all. A ball's circles are given for a radius of 1, and start one step on. Gives the number
+ * of a vertex by circle (-1: the first tip) and place in it */
+function tube(d: Draft, n: number, circles: [radius: number, z: number][], first: number | undefined, last: number | undefined, ball?: number): (circle: number, i: number) => number {
   const from = first === undefined ? 0 : 1;
   const id = (k: number, i: number): number => (k < 0 ? 0 : from + k * n + (k < circles.length ? i % n : 0));
   if (first !== undefined) d.co.push(0, 0, first);
-  // A ball's circles start one step on
-  for (const [radius, z] of circles) d.circle(n, radius, z, Number(ball));
+  const angles = ball === undefined ? aroundCone(n) : around(n, 1);
+  for (const [radius, z] of circles) d.circle(angles, radius, z, ball);
   if (last !== undefined) d.co.push(0, 0, last);
   const all = upTo(n);
   if (first !== undefined) for (const i of all) d.edges.push(0, id(0, i));
@@ -215,8 +221,11 @@ function uvSphere(n: number, rings: number, radius: number): Made {
   const d = new Draft();
   if (n < 3 || rings < 2) return d.made();
   const last = rings - 2;
-  const circles = upTo(rings - 1).map((k): [number, number] => [radius * Math.sin((Math.PI * (k + 1)) / rings), radius * Math.cos((Math.PI * (k + 1)) / rings)]);
-  const id = tube(d, n, circles, radius, -radius, true);
+  const circles = upTo(rings - 1).map((k): [number, number] => {
+    const a = f32((k + 1) * f32(Math.PI / rings));
+    return [f32(Math.sin(a)), f32(f32(Math.cos(a)) * radius)];
+  });
+  const id = tube(d, n, circles, radius, -radius, radius);
   const add = (...corners: [circle: number, i: number][]): void => d.face(corners.map(([k, i]) => id(k, Math.floor(i))), corners.map(([k, i]) => [i / n, (k + 1) / rings]));
   const all = upTo(n);
   for (const i of all) add([-1, i + 0.5], [0, i], [0, i + 1]);
@@ -242,7 +251,7 @@ function disc(n: number, radius: number, fill: Fill): Made {
   const d = new Draft();
   if (n < 3) return d.made();
   const all = upTo(n);
-  d.circle(n, radius, 0);
+  d.circle(around(n), radius, 0);
   for (const i of all) d.edges.push(i, (i + 1) % n);
   if (fill === 'NGON') d.face(all);
   if (fill === 'TRIANGLE_FAN') {

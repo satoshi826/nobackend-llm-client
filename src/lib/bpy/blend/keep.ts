@@ -1,7 +1,7 @@
 // Saving over a file Blender made without losing what bpy has no place for: geometry nodes, simulations, sculpted
 // detail, the windows. The file is written by our writer twice, as it was read and as it is now; only where these two
 // differ is the file's own data changed, and the rest stays in the bytes Blender wrote
-import type { Blend } from './core';
+import { Image, type Blend } from './core';
 import { readBlend, type Block } from './file';
 import { readBlendFile } from './read';
 import { Rec, Records } from './rec';
@@ -32,9 +32,12 @@ const MESH_COUNTS = ['totvert', 'totedge', 'totpoly', 'totloop'];
 export function saveOver(bytes: Uint8Array, blend: Blend, known: Known): Written {
   const file = readBlend(bytes.slice());
   const was = readBlendFile(bytes);
-  const now = writeBlendFile(blend, known);
-  const merge = new Merge(file, writeBlendFile(was.blend, was.known).file, now.file);
-  return { file: { ...file, blocks: merge.blocks }, known: { ...now.known, taken: takenIn(merge.blocks) }, left: [...now.left, ...merge.lacks] };
+  const before = writeBlendFile(was.blend, { ...was.known, taken: known.taken, staying: new Set(was.known.ids.values()) }).file;
+  const now = writeBlendFile(blend, { ...known, staying: usedElsewhere(file, before, was.known.ids) });
+  const merge = new Merge(file, before, now.file);
+  // One left out may be used again, and comes back to its address
+  const taken = new Set([...takenIn(merge.blocks), ...now.known.ids.values(), ...now.known.keys.values()]);
+  return { file: { ...file, blocks: merge.blocks }, known: { ...now.known, taken }, left: [...now.left, ...merge.lacks] };
 }
 
 type Data = { blocks: Block[]; sdna: Sdna };
@@ -67,6 +70,30 @@ function eachPointer(dna: Sdna, blocks: Iterable<Block>, see: (view: DataView, a
     const all = [...pointers(dna, struct)];
     for (let i = 0; i < b.count; i++) for (const [f, at] of all) see(view, i * struct.size + at, f);
   }
+}
+
+/** The window, whose editors are no users of what they show, but for an image; and the lists of a view layer, which are none either */
+const WINDOW = new Set(['WM', 'SN', 'WS']);
+const LISTS = new Set(['Base', 'LayerCollection']);
+/** How often each address is pointed at, but for those lists */
+function pointedAt(sdna: Sdna, blocks: Block[]): Map<bigint, number> {
+  const at = new Map(blocks.map((b) => [b.address, b]));
+  const times = new Map<bigint, number>();
+  const see = (address: bigint) => times.set(address, (times.get(address) ?? 0) + 1);
+  eachPointer(sdna, blocks.filter((b) => !LISTS.has(sdna.structs[b.struct]?.name ?? '')), (view, i, f) => {
+    const address = view.getBigUint64(i, true);
+    see(address);
+    const to = f.pointer > 1 ? at.get(address) : undefined;
+    if (to) addressesIn(to).forEach(see);
+  });
+  return times;
+}
+/** The IDs of a file that something bpy does not know uses (a brush, a particle system): more leads to them than our writer makes of it */
+function usedElsewhere(file: Data, before: Data, ids: Known['ids']): Set<bigint> {
+  const part = (ofWindow: boolean) => pointedAt(file.sdna, groups(file.blocks).flatMap((g) => (WINDOW.has(g.head.code) === ofWindow ? g.all : [])));
+  const [window, rest] = [part(true), part(false)];
+  const ours = pointedAt(before.sdna, before.blocks);
+  return new Set([...ids].flatMap(([id, at]) => ((rest.get(at) ?? 0) > (ours.get(at) ?? 0) || (id instanceof Image && window.has(at)) ? [at] : [])));
 }
 
 class Merge {

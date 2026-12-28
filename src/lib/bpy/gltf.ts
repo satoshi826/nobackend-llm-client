@@ -127,8 +127,12 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   // become roots
   const inFile = (o: Obj): boolean => !(o.type === 'CAMERA' && !opt.cameras) && !(o.type === 'LIGHT' && !opt.lights);
   const shown = blend.visibleObjects();
-  const objects = blend
-    .sceneObjects()
+  // Blender's exporter goes down from the scene's objects without a parent, through every child: what hangs below an
+  // object outside the scene is left out, and an object outside the scene below one of the scene is written
+  const there = new Set(blend.sceneObjects());
+  const top = (o: Obj): Obj => (o.parent ? top(o.parent) : o);
+  const objects = [...there, ...blend.objects.filter((o) => !there.has(o))]
+    .filter((o) => there.has(top(o)))
     .filter((o) => (!opt.useSelection || blend.viewLayer.selected.has(o)) && (!opt.useVisible || shown.includes(o)))
     .filter(inFile);
   /** Objects that are placed together, with the nodes made of them and of their bones: those of the scene, and then those of each collection an object shows */

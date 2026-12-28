@@ -1,13 +1,12 @@
 // Extrude Mesh. The new elements come after the old in the node's order, which bmesh's extrusions (extrude.ts) do not follow
 import { add, at, scale, type Vec3 } from '../../math';
 import { edgeKey, type MeshData } from '../../mesh';
-import type { Share } from '../curve-eval';
 import { attributeField, ctxOf, pick } from '../field';
 import type { NodeCall, NodeFn } from '../node';
 import type { Domain, GeoMesh } from '../set';
 import { normals } from './input';
 import { cornersOf, meshNode } from './mesh-ops';
-import { Remade } from './remade';
+import { Remade, type Mixed } from './remade';
 
 interface Extruded {
   out: Remade;
@@ -18,7 +17,7 @@ interface Extruded {
   moves: Map<number, Vec3>;
 }
 
-const mean = (of: number[]): Share[] => of.map((x): Share => [x, 1 / of.length]);
+const mean = (of: number[]): Mixed => ({ of: of.map((x) => [x, 1 / of.length]), how: 'MEAN' });
 const average = (of: Vec3[]): Vec3 => scale(of.reduce(add, [0, 0, 0]), 1 / of.length);
 const ends = (me: MeshData, e: number): [number, number] => [at(me.edges, e * 2), at(me.edges, e * 2 + 1)];
 /** The selected elements of a domain, and how far each goes: along its normal where nothing says */
@@ -50,7 +49,7 @@ function vertices(c: NodeCall, mesh: GeoMesh): Extruded {
   const moves = new Map(taken.map((v) => [out.vert([v, 1]), move(v)]));
   const top = [...moves.keys()];
   const edges = around(me, Array.from({ length: me.edges.length / 2 }, (_, e) => e));
-  const side = taken.map((v, i) => out.edge(v, at(top, i), ...mean(edges[v] ?? [])));
+  const side = taken.map((v, i) => out.edgeOf(v, at(top, i), mean(edges[v] ?? [])));
   for (let f = 0; f < me.faceCount; f++) out.face(me.faceVerts(f), cornersOf(me, f), f);
   return { out, moves, top: ['POINT', top], side: ['EDGE', side] };
 }
@@ -66,7 +65,7 @@ function edges(c: NodeCall, mesh: GeoMesh): Extruded {
   const up = new Map(beside.flatMap((es, v): [number, number][] => (es.length ? [[v, out.vert([v, 1])]] : [])));
   for (const [v, u] of up) {
     moves.set(u, average((beside[v] ?? []).map(move)));
-    out.edge(v, u, ...mean(beside[v] ?? []));
+    out.edgeOf(v, u, mean(beside[v] ?? []));
   }
   const raised = (v: number): number => up.get(v) ?? v;
   const top = taken.map((e) => {
@@ -78,7 +77,8 @@ function edges(c: NodeCall, mesh: GeoMesh): Extruded {
   const side = taken.map((e) => {
     const [a, b] = ends(me, e);
     const faces = facesAt[e] ?? [];
-    const [l, m] = [a, b].map((v) => mean(faces.map((f) => cornerAt(me, f, v))));
+    // Of an edge without a face the corners are like none
+    const [l, m] = [a, b].map((v) => (faces.length ? mean(faces.map((f) => cornerAt(me, f, v))) : undefined));
     // It runs against a face that is alone on the edge
     const [only, more] = faces;
     return only === undefined || more !== undefined || forward(me, only, a, b) ? out.face([a, raised(a), raised(b), b], [l, l, m, m], mean(faces)) : out.face([a, b, raised(b), raised(a)], [l, m, m, l], mean(faces));
@@ -102,7 +102,7 @@ function facesAlone(c: NodeCall, mesh: GeoMesh): Extruded {
     const next = (i: number): number => (i + 1) % verts.length;
     return { f, verts, up, next, sides: verts.map((v, i) => edgeOf.get(edgeKey(v, at(verts, next(i)))) ?? 0) };
   });
-  for (const { verts, up, sides } of parts) verts.forEach((v, i) => out.edge(v, at(up, i), ...mean([sides.at(i - 1) ?? 0, at(sides, i)])));
+  for (const { verts, up, sides } of parts) verts.forEach((v, i) => out.edgeOf(v, at(up, i), mean([sides.at(i - 1) ?? 0, at(sides, i)])));
   for (const { up, sides, next } of parts) up.forEach((u, i) => out.edge(u, at(up, next(i)), [at(sides, i), 1]));
   const raised = new Map(parts.map(({ f, up }) => [f, up]));
   for (let f = 0; f < me.faceCount; f++) out.face(raised.get(f) ?? me.faceVerts(f), cornersOf(me, f), f);
@@ -134,7 +134,7 @@ function facesTogether(c: NodeCall, mesh: GeoMesh): Extruded {
     else out.edge(a, b, [e, 1]);
   }
   const rims = around(me, rim);
-  for (const [v, u] of up) out.edge(v, u, ...mean(rims[v] ?? []));
+  for (const [v, u] of up) out.edgeOf(v, u, mean(rims[v] ?? []));
   for (const e of rim) {
     const [a, b] = ends(me, e);
     out.edge(raised(a), raised(b), [e, 1]);

@@ -1374,6 +1374,107 @@ result.append([new.name, new.node_group.name, new.node_group.is_modifier, [n.nam
     ]);
   });
 
+  test('what a modifier gives its nodes reads as its type, and moves as it: a whole number from one to the next', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings()
+g = bpy.data.node_groups.new("G", "GeometryNodeTree")
+g.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+g.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+for t, v in (("Float", 2), ("Int", 3), ("Bool", True), ("Vector", (1, 2, 3)), ("Color", (1, 0, 0, 1)), ("Rotation", (1, 0, 0)), ("String", "a"), ("Object", None)):
+    s = g.interface.new_socket(t, in_out="INPUT", socket_type="NodeSocket" + t)
+    if v is not None:
+        s.default_value = v
+o = bpy.context.object
+mod = o.modifiers.new("N", "NODES")
+mod.node_group = g
+ids = {s.name: s.identifier for s in g.interface.items_tree if s.in_out == "INPUT"}
+def value(name):
+    return getattr(mod.properties.inputs, ids[name]).value
+def said(v):
+    return [type(x).__name__ + " " + str(x) for x in v] if hasattr(v, "__len__") and not isinstance(v, str) else type(v).__name__ + " " + str(v)
+result = [said(value(n)) for n in list(ids)[1:]]
+path = f'modifiers["N"].properties.inputs.{ids["Int"]}.value'
+for frame, v in ((1, 2), (5, 6)):
+    getattr(mod.properties.inputs, ids["Int"]).value = v
+    o.keyframe_insert(path, frame=frame)
+curve = o.animation_data.action.layers[0].strips[0].channelbags[0].fcurves[0]
+result.append([k.interpolation for k in curve.keyframe_points])
+for frame in (2, 3, 4):
+    bpy.context.scene.frame_set(frame)
+    result.append(said(value("Int")))
+result.append(said(o.modifiers.new("W", "WEIGHTED_NORMAL").weight))
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual([
+      'float 2.0', 'int 3', 'bool True', ['float 1.0', 'float 2.0', 'float 3.0'], ['float 1.0', 'float 0.0', 'float 0.0', 'float 1.0'], ['float 1.0', 'float 0.0', 'float 0.0'], 'str a', 'NoneType None',
+      ['LINEAR', 'LINEAR'], 'int 3', 'int 4', 'int 5', 'int 50'
+    ]);
+  });
+
+  test('what a modifier gives its nodes is keyed and driven on the input itself, under its own path', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings()
+g = bpy.data.node_groups.new("G", "GeometryNodeTree")
+g.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+for name, kind in (("F", "Float"), ("V", "Vector"), ("I", "Int"), ("B", "Bool")):
+    g.interface.new_socket(name, in_out="INPUT", socket_type="NodeSocket" + kind)
+ob = bpy.data.objects["Cube"]
+ob.modifiers.new("Nodes", "NODES").node_group = g
+at = lambda k: getattr(ob.modifiers["Nodes"].properties.inputs, "Socket_%d" % k)
+result = [at(1).path_from_id(), at(1).path_from_id("value")]
+result += [at(k).keyframe_insert("value", frame=3) for k in (1, 2, 3, 4)]
+result += [at(2).keyframe_insert("value", index=1, frame=7), at(1).keyframe_delete("value", frame=3)]
+d = at(1).driver_add("value")
+result += [d.data_path, d.array_index]
+a = ob.animation_data
+result.append([[c.data_path, c.array_index, [p.co[0] for p in c.keyframe_points], c.keyframe_points[0].interpolation] for c in a.action.layers[0].strips[0].channelbag(a.action_slot).fcurves])
+try:
+    at(1).keyframe_insert("nothing")
+except TypeError as e:
+    result.append(str(e))`);
+    const path = (k: number) => `modifiers["Nodes"].properties.inputs.Socket_${k}`;
+    expect(r).toEqual([
+      path(1), `${path(1)}.value`, true, true, true, true, true, true, `${path(1)}.value`, 0,
+      [[`${path(2)}.value`, 0, [3], 'BEZIER'], [`${path(2)}.value`, 1, [3, 7], 'BEZIER'], [`${path(2)}.value`, 2, [3], 'BEZIER'], [`${path(3)}.value`, 0, [3], 'LINEAR'], [`${path(4)}.value`, 0, [3], 'CONSTANT']],
+      'bpy_struct.keyframe_insert() property "nothing" not found'
+    ]);
+  });
+
+  test('users are counted as in Blender: none by what only follows an object', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings()
+D = bpy.data
+cube = D.objects["Cube"]
+def empty(name):
+    return D.objects.new(name, None)
+result = []
+# What only follows an object is no user of it
+followed = empty("Followed")
+cube.parent = followed
+cube.constraints.new("COPY_LOCATION").target = followed
+cube.modifiers.new("M", "MIRROR").mirror_object = followed
+bpy.context.scene.camera = followed
+result.append(followed.users)
+many = D.collections.new("Many")
+cut = cube.modifiers.new("B", "BOOLEAN")
+cut.operand_type = "COLLECTION"
+cut.collection = many
+result.append(many.users)
+g = D.node_groups.new("G", "GeometryNodeTree")
+g.nodes.new("GeometryNodeObjectInfo").inputs["Object"].default_value = followed
+result.append(followed.users)
+g.nodes.new("GeometryNodeInputObject").object = followed
+g.nodes.new("GeometryNodeInputCollection").collection = many
+result += [followed.users, many.users]
+scene = bpy.context.scene
+scene.collection.objects.link(cube)
+result += [scene.world.users, cube.users, scene.users]
+scene.world.use_fake_user = cube.use_fake_user = many.use_fake_user = True
+result += [scene.world.users, cube.users, many.users]
+result.append([m.users for m in (D.materials["Material"], D.meshes["Cube"], g)])
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual([0, 1, 1, 1, 1, 1, 2, 1, 2, 3, 2, [1, 1, 0]]);
+  });
+
   test('text is a mesh of its letters, laid out by its settings; a character its font lacks is told, and left out', () => {
     const r = run(`import bpy, contextlib, io
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -1527,7 +1628,7 @@ bpy.ops.object.convert(target="CURVE")
 result.append([marked.type, len(marked.data.splines), marked.data.splines[0].bezier_points[0].handle_left_type])
 bpy.ops.wm.read_factory_settings()`);
     expect(r).toEqual([
-      true, 'Inter outlines Regular', '<builtin>', '<builtin>', 0, 1, [0.009, -2.011, 2.261, 0.518], [0, -0.1, 1.053, 0.682], [true, false], [false, false, false],
+      true, 'Inter outlines Regular', '<builtin>', '<builtin>', 2, 3, [0.009, -2.011, 2.261, 0.518], [0, -0.1, 1.053, 0.682], [true, false], [false, false, false],
       [-0.518, 0.072, 0.191, 1.081], [0.005, -0.601, 1.436, 0.357], ['CURVE', 5, 'FREE']
     ]);
   });

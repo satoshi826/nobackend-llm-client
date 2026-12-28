@@ -27,8 +27,9 @@ const numbers = (v: unknown): number[] | undefined => {
   return all.every((x) => typeof x === 'number' || typeof x === 'boolean') ? all.map(Number) : undefined;
 };
 
-/** A modifier's settings are not in the lists of the types' numbers */
-const isWholeNumber = (type: string, name: string, of: object): boolean => {
+/** A modifier's settings are not in the lists of the types' numbers, and what its nodes are given marks its floats (`decimal`) */
+const isWholeNumber = (type: string, name: string, of: object, place: Place, v: unknown): boolean => {
+  if (place.ref.t === 'GeometryNodesInterfaceInput') return Number.isInteger(v);
   const rna = 'settings' in of && 'type' in of ? (MODIFIER_RNA[String(of.type)] ?? CONSTRAINT_RNA[String(of.type)])?.[name] : undefined;
   return rna ? rna.t === 'int' : type.startsWith('NodeSocket') ? type.startsWith('NodeSocketInt') : !isFloat(type, name);
 };
@@ -59,12 +60,13 @@ export function reachFrom(s: Session, from: Ref, path: string): Held | undefined
       at = refOf(read());
       continue;
     }
-    const now = read();
+    const shown = prop.get(target, place);
+    const now = plain(shown);
     const all = numbers(now);
     // A choice moves by the number each has in Blender
     if (!all) return LACKING;
     const row = Array.isArray(now) || isRecord(now);
-    const isWhole = typeof now === 'boolean' ? 'STEP' : isWholeNumber(type, name, target) ? 'INT' : undefined;
+    const isWhole = typeof now === 'boolean' ? 'STEP' : isWholeNumber(type, name, target, place, shown) ? 'INT' : undefined;
     const as = (v: number): unknown => (typeof now === 'boolean' ? v >= 1 : isWhole ? Math.trunc(v) : v);
     const get = (): number[] => numbers(read()) ?? [];
     const set = (k: number, v: number) => prop.set?.(target, row ? get().map((x, j) => (j === k ? v : x)) : as(v), place);
@@ -106,7 +108,12 @@ export function whereIs(b: Blend, { t, i = 0, j = 0 }: Ref, target: unknown): { 
   }
   for (const o of b.objects) {
     const m = o.modifiers.find((x) => x === target);
-    if (m) return { o, path: `modifiers[${JSON.stringify(m.name)}]` };
+    if (m) {
+      // What a modifier gives its nodes is named by the socket of its group
+      const group = m.settings.get('node_group');
+      const input = t === 'GeometryNodesInterfaceInput' && group instanceof NodeGroup ? group.sockets[i]?.id : undefined;
+      return { o, path: `modifiers[${JSON.stringify(m.name)}]${input === undefined ? '' : `.properties.inputs.${input}`}` };
+    }
     const c = o.constraints.find((x) => x === target || x.targets?.some((t) => t === target));
     const bone = c?.bone !== undefined && o.data instanceof Armature ? o.data.bones.find((x) => x.id === c.bone)?.name : undefined;
     if (c) return { o, path: (bone === undefined ? '' : `${bonePath(bone)}.`) + constraintPath(c.name) + (c === target ? '' : `.targets[${c.targets?.findIndex((x) => x === target) ?? 0}]`) };

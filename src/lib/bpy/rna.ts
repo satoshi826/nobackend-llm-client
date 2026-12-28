@@ -26,8 +26,10 @@ export function isAnimatable(type: string, name: string): boolean {
 }
 const FLOATS = new Set(list(names.floats));
 const INTS = new Set(list(names.ints));
-/** Whether a type's number is a float; attributes and sockets say it themselves, by their own types */
-export const isFloat = (type: string, name: string): boolean => !/^(Attribute|NodeSocket|NodeTreeInterfaceSocket)/.test(type) && FLOATS.has(name) && !INTS.has(`${type}.${name}`);
+/** What marks its floats itself (`decimal`), as only it knows which of its numbers are: attributes, sockets, modifiers and their inputs */
+const MARKED = /^(Attribute|NodeSocket|NodeTreeInterfaceSocket|GeometryNodesInterfaceInput)|Modifier$/;
+/** Whether a type's number is a float */
+export const isFloat = (type: string, name: string): boolean => !MARKED.test(type) && FLOATS.has(name) && !INTS.has(`${type}.${name}`);
 /** A type of Blender's as its classes spell it: POINT, PointLight */
 export const titled = (type: string): string => type.charAt(0) + type.slice(1).toLowerCase();
 export const isBlenderType = (name: string): boolean => list(names.classes).includes(name) || TYPES[name] !== undefined || name.startsWith('ShaderNode');

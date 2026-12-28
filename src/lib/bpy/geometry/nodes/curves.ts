@@ -1,13 +1,15 @@
 // The nodes that make curves and turn them into meshes and points
-import { add, at, cross, dot, f32, length, matToQuat, normalize, scale, sub, type Quat, type Vec3 } from '../../math';
+import { add, at, cross, dot, f32, identity, length, matToQuat, normalize, scale, sub, type Quat, type Vec3 } from '../../math';
 import { fill, type Vec2 } from '../../fill';
 import { MeshData } from '../../mesh';
 import { unsupported } from '../../scene';
 import { ALIGN, aligned, AUTO, autoHandles, BEZIER, carriedOver, Drawn, FREE, isCyclic, Mix, NURBS, numberOf, part, POLY, sharesAt, Spline, typeOf, VECTOR, type Place, type Share } from '../curve-eval';
 import { attributeField, constant, ctxOf, each, Field, full, pick, reading, selected, type Ctx } from '../field';
+import { fits } from '../known';
 import type { NodeCall, NodeFn, Out } from '../node';
-import { adapted } from '../ops';
+import { blank } from '../ops';
 import { Cloud, CURVE_TYPES, Curves, Geo, GeoMesh, rowOf, WIDTH, type Attr, type Attrs, type Comp, type Domain, type Kind, type Row } from '../set';
+import { atVertices } from './edge-paths-to-curves';
 import { dataKind, INPUT_NODES } from './input';
 import { changed, everywhere, store, taken } from './util';
 
@@ -316,7 +318,7 @@ function filleted(c: NodeCall): Geo {
   const limited = c.bool('Limit Radius');
   return remade(c.geo('Curve'), (curves) => {
     // As in Blender, with nothing chosen no curve is left
-    if (!mode) return rebuilt(curves, () => undefined);
+    if (!mode) return new Curves(undefined, new Map([...curves.attrs].map(([name, a]) => [name, { ...a, a: rowOf(a.t, 0) }])));
     const ctx = ctxOf(compOf(curves), 'POINT');
     const [radius, count] = [c.field('Radius').at(ctx), c.field('Count').at(ctx)];
     // The points of the arcs: on a Bézier curve they have straight handles, but for those into a smooth arc
@@ -553,7 +555,6 @@ function movedHandles(c: NodeCall): Geo {
   });
 }
 
-const MODES = ['Minimum Twist', 'Z Up', 'Free'];
 /** Values put on the points or the curves of a geometry's curves; other: what those not selected have when none had any */
 function put(c: NodeCall, input: string, name: string, t: Kind, domain: Domain, value: Field, other?: number): Geo {
   return changed(c.geo(input), (comp) => {
@@ -576,7 +577,8 @@ const CHANGES: Record<string, NodeFn> = {
   GeometryNodeSetSplineResolution: (c) => ({ Geometry: () => put(c, 'Geometry', 'resolution', 'INT', 'CURVE', each('INT', [c.field('Resolution')], (get, out) => out(0, Math.max(1, get(0)))), 12) }),
   GeometryNodeSetCurveNormal: (c) => ({
     Curve: () => {
-      const mode = MODES.indexOf(c.text('Mode'));
+      // Blender keeps the menu's number as it is, also one that is none of the node's (2: Free)
+      const mode = at(c.values('Mode'), 0);
       const g = put(c, 'Curve', 'normal_mode', 'INT', 'CURVE', constant('INT', [mode]));
       if (mode !== 2) return g;
       return changed(g, (comp) => {
@@ -711,10 +713,10 @@ function sampled(c: NodeCall): Record<string, Out> {
   const share = c.prop('mode') === 'FACTOR';
   const [index, far, value] = [c.field('Curve Index'), c.field(share ? 'Factor' : 'Length'), c.field('Value', kind)];
   let drawn: Drawn | undefined;
-  const at3 = (t: Kind, of: (d: Drawn, places: (Place | undefined)[]) => ArrayLike<number>): Field =>
-    new Field(t, (ctx) => {
+  const at3 = (t: Kind, of: (d: Drawn, places: (Place | undefined)[]) => ArrayLike<number>): Field => {
+    if (!curves?.curveCount) return constant(t, t === 'MATRIX' ? identity() : blank(t, 1));
+    return new Field(t, (ctx) => {
       const a = rowOf(t, ctx.n);
-      if (!curves?.curveCount) return { t, n: ctx.n, a };
       const d = (drawn ??= new Drawn(curves));
       const lengths = d.splines.map((_, i) => d.total(i));
       const whole = lengths.reduce((x, y) => x + y, 0);
@@ -731,6 +733,7 @@ function sampled(c: NodeCall): Record<string, Out> {
       a.set(of(d, places));
       return { t, n: ctx.n, a };
     });
+  };
   const vector = (of: (d: Drawn) => Float32Array, unit: boolean): Field => at3('VECTOR', (d, places) => places.flatMap((p) => (!p ? [0, 0, 0] : unit ? normalize(between(of(d), p)) : between(of(d), p))));
   return {
     Value: at3(kind, (d, places) => {
@@ -892,7 +895,7 @@ function bend(d: Drawn, start: number, rings: number, k: number, cyclic: boolean
 function fromMesh(c: NodeCall): Geo {
   const { mesh, instances } = c.geo('Mesh');
   if (!mesh) return new Geo({ instances });
-  const { me, attrs } = mesh;
+  const { me } = mesh;
   const comp: Comp = { k: 'MESH', mesh };
   const faces = c.prop('mode') === 'FACES';
   const which = selected(c.field('Selection'), comp, faces ? 'FACE' : 'EDGE');
@@ -905,14 +908,17 @@ function fromMesh(c: NodeCall): Geo {
     let n = 0;
     offsets = [0, ...which.map((f) => (n += at(me.loopTotal, f)))];
     verts = loops.map((l) => at(me.loopVert, l));
-    for (const [name, a] of [...taken(attrs, 'FACE', which, 'CURVE'), ...taken(attrs, 'CORNER', loops, 'POINT')]) out.set(name, a);
+    const attrs = new Map(mesh.attrs);
+    if (me.materialIndex.some(Boolean)) attrs.set('material_index', { t: 'INT', domain: 'FACE', a: me.materialIndex });
+    for (const [name, a] of [...taken(attrs, 'FACE', which, 'CURVE'), ...taken(attrs, 'CORNER', loops, 'POINT')]) if (fits('CURVE', name, a, a.domain)) out.set(name, a);
   } else ({ offsets, verts, open } = chains(me, which));
-  const onVerts = new Map([...attrs].filter(([name]) => !out.has(name)).map(([name, a]): [string, Attr] => [name, { ...a, domain: 'POINT', a: adapted(me, a, 'POINT') }]));
-  for (const [name, a] of taken(onVerts, 'POINT', verts)) out.set(name, a);
+  // What the faces and corners of single faces have stays with them, or is lost
+  const onVerts = [...mesh.attrs].filter(([, a]) => !faces || (a.domain !== 'FACE' && a.domain !== 'CORNER'));
+  for (const [name, a] of taken(atVertices(new GeoMesh(me, new Map(onVerts))), 'POINT', verts)) out.set(name, a);
   const n = offsets.length - 1;
-  out.set('position', vectors(verts.map((v) => me.vert(v))));
-  out.set('curve_type', kindsOf(range(n).map(() => POLY), 'CURVE'));
-  if (open < n) out.set('cyclic', perCurve(range(n).map((i) => Number(i >= open)), 'BOOLEAN'));
+  // What the faces say of their curves goes first
+  if (!out.has('curve_type')) out.set('curve_type', kindsOf(range(n).map(() => POLY), 'CURVE'));
+  if (open < n && !out.has('cyclic')) out.set('cyclic', perCurve(range(n).map((i) => Number(i >= open)), 'BOOLEAN'));
   return new Geo({ curves: n ? new Curves(Int32Array.from(offsets), out) : undefined, instances });
 }
 /** The lines some edges of a mesh make: those between ends and forks first, then the closed ones, open: how many of the first */

@@ -53,6 +53,8 @@ export interface NodeCall {
   texts(id: string): string[];
   /** Everything linked to an input that takes several, in the same order */
   raws(id: string): Value[];
+  /** What an input that takes a field makes of a list: a float of zeros, whatever its socket's kind; none: it is no list */
+  zeros(id: string): Field | undefined;
   /** An input as a field of its socket's kind, or of the kind asked for */
   field(id: string, as?: Kind): Field;
   /** An input that takes no field: its numbers */

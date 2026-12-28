@@ -2,7 +2,7 @@
 import type { BMEdge, BMesh, BMFace, BMVert } from './bmesh';
 import { angle, cross, length, sub, type Vec3 } from './math';
 import { Heap } from './heap';
-import { flatten, turnGain } from './polyfill';
+import { edgeGain } from './polyfill';
 
 export type BeautifyMethod = 'AREA' | 'ANGLE';
 
@@ -11,16 +11,12 @@ const normalOf = (a: BMVert, b: BMVert, c: BMVert): Vec3 => cross(sub(b.co, a.co
 
 /** What is gained when the edge b-d of the triangles (a, b, d) and (b, c, d) becomes a-c: more even triangles, or a smaller angle between them */
 function gain(method: BeautifyMethod, [a, b, c, d]: Four): number {
-  const now = [normalOf(a, b, d), normalOf(b, c, d)] as const;
   if (method === 'ANGLE') {
+    const now = [normalOf(a, b, d), normalOf(b, c, d)] as const;
     const then = [normalOf(a, b, c), normalOf(a, c, d)] as const;
     return [...now, ...then].some((n) => length(n) < 1e-9) ? 0 : angle(...now) - angle(...then);
   }
-  const [n, m] = now;
-  const normal: Vec3 = [n[0] + m[0], n[1] + m[1], n[2] + m[2]];
-  const size = length(normal);
-  const [p, q, r, s] = size ? flatten([a.co, b.co, c.co, d.co], [normal[0] / size, normal[1] / size, normal[2] / size]) : [];
-  const more = p && q && r && s ? turnGain(p, q, r, s) : 0;
+  const more = edgeGain(a.co, b.co, c.co, d.co);
   return Number.isFinite(more) ? more : 0;
 }
 

@@ -1,5 +1,5 @@
 // Making the blocks of a file: each ID, then the data that hangs on it
-import type { ID, ImageFile } from './core';
+import { ID, type ImageFile } from './core';
 import type { Block, BlendFile } from './file';
 import { isFields, Rec, type Fields, type Value } from './rec';
 import type { Sdna } from './sdna';
@@ -24,6 +24,8 @@ export interface Known {
   beside?: Beside;
   /** The nodes in it whose types bpy does not have */
   unknown?: ReadonlySet<object>;
+  /** The addresses of the IDs that stay in it whether bpy knows a user of theirs or not */
+  staying?: ReadonlySet<bigint>;
 }
 
 /** The files that pictures and fonts were read from, which lie beside it: they stay there */
@@ -41,11 +43,16 @@ export class BlendWriter {
   private readonly taken: ReadonlySet<bigint>;
   readonly beside: Beside;
   readonly unknown: ReadonlySet<object>;
+  private readonly used: ReadonlySet<ID>;
+  private readonly staying: ReadonlySet<bigint>;
   /** What has a block of its own, among all that is pointed at */
   private readonly heads: Set<bigint>;
-  constructor(dna: Sdna, { ids, keys, taken, beside, unknown }: Known = { ids: new Map(), keys: new Map(), taken: new Set() }) {
+  /** used: the IDs that have a user in bpy */
+  constructor(dna: Sdna, used: ReadonlySet<ID>, { ids, keys, taken, beside, unknown, staying }: Known = { ids: new Map(), keys: new Map(), taken: new Set() }) {
     this.beside = beside ?? new Map();
     this.unknown = unknown ?? new Set();
+    this.used = used;
+    this.staying = staying ?? new Set();
     this.heads = new Set(ids.values());
     this.dna = dna;
     this.known = new Map(ids);
@@ -59,8 +66,10 @@ export class BlendWriter {
     while (this.taken.has(this.last));
     return this.last;
   }
-  /** The address of an ID, or of anything else that others point at, written yet or not */
-  of = (o: object | null | undefined): bigint => (o ? this.addressOf(this.known, o) : 0n);
+  /** Whether an ID goes into the file: one without users does not, as in Blender */
+  saves = (id: ID): boolean => this.used.has(id) || this.staying.has(this.known.get(id) ?? 0n);
+  /** The address of an ID, or of anything else that others point at, written yet or not; of an ID that is left out, nowhere */
+  of = (o: object | null | undefined): bigint => (o && !(o instanceof ID && !this.saves(o)) ? this.addressOf(this.known, o) : 0n);
   has = (o: object): boolean => this.known.has(o);
   /** The address of the shape keys of a mesh */
   keysOf = (m: ID): bigint => this.addressOf(this.keys, m);

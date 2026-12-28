@@ -8,7 +8,7 @@ import { NOISE_NODES } from '../../shader/noise';
 import { PATTERN_NODES } from '../../shader/pattern';
 import type { Column, Columns } from '../../shader/points';
 import { BpyError } from '../../scene';
-import { Field, full, POSITION, type Ctx, type Vals } from '../field';
+import { constant, Field, full, POSITION, type Ctx, type Vals } from '../field';
 import type { NodeCall, NodeFn, Out } from '../node';
 import { WIDTH, type Kind } from '../set';
 
@@ -31,6 +31,13 @@ const column = (v: Vals, n: number, k: number): Column => {
   for (let i = 0; i < n; i++) out[i] = a[i * w + k] ?? 0;
   return out;
 };
+
+/** A field of nothing but single values is one too, where the node does not read a place */
+function folded(f: Field): Field {
+  const ctx: Ctx = { domain: 'POINT', n: 1, memo: new Map() };
+  const { a } = f.at(ctx);
+  return ctx.missed ? f : constant(f.t, a);
+}
 
 function bridge(fn: ShaderFn): NodeFn {
   return (c: NodeCall) => {
@@ -67,7 +74,7 @@ function bridge(fn: ShaderFn): NodeFn {
     const out: Record<string, Out> = {};
     for (const o of c.node.kind.outputs) {
       const t: Kind = o.t === 'VECTOR' ? 'VECTOR' : o.t === 'RGBA' ? 'RGBA' : 'VALUE';
-      out[o.id] = new Field(t, (ctx) => {
+      const field = new Field(t, (ctx) => {
         const all = run(ctx);
         const given = all[o.id];
         const v = typeof given === 'function' ? given() : given;
@@ -83,6 +90,7 @@ function bridge(fn: ShaderFn): NodeFn {
         } else a.set(v.subarray(0, ctx.n));
         return { t, n: ctx.n, a };
       });
+      out[o.id] = () => (c.node.kind.inputs.every((s) => !c.linked(s.id) || c.field(s.id).single) ? folded(field) : field);
     }
     return out;
   };

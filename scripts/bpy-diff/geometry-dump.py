@@ -194,7 +194,8 @@ def thing(o):
             holder = getattr(m.properties.inputs, i.identifier, None) if i.item_type == "SOCKET" and i.in_out == "INPUT" else None
             if holder is not None and hasattr(holder, "value"):
                 inputs[i.identifier] = {"v": holder["value"] if i.socket_type == "NodeSocketMenu" else plain(holder.value), **({"attribute": holder.attribute_name} if getattr(holder, "type", "VALUE") == "ATTRIBUTE" else {})}
-        mods.append({"group": m.node_group.name, "inputs": inputs})
+        outputs = {i.identifier: getattr(m.properties.outputs, i.identifier, None) for i in m.node_group.interface.items_tree if i.item_type == "SOCKET" and i.in_out == "OUTPUT"}
+        mods.append({"group": m.node_group.name, "inputs": inputs, "outputs": {k: o.attribute_name for k, o in outputs.items() if o and o.attribute_name}})
     if mods:
         out["modifiers"] = mods
     return out

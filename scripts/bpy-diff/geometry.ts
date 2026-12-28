@@ -13,7 +13,7 @@ import type { Env } from '../../src/lib/bpy/geometry/tree';
 import { MeshData } from '../../src/lib/bpy/mesh';
 import { groupOn } from '../../src/lib/bpy/mod-nodes';
 import { materialSlots, NODES } from '../../src/lib/bpy/modifiers';
-import { Blend, BUILT_IN, Collection, COLORSPACES, Curve, ID, Mesh, newBezierPoint, newSpline, newSplinePoint, NodeGroup, Obj, ShaderNode, type HandleType, type Material, type Modifier, type SocketType, type SocketValue } from '../../src/lib/bpy/scene';
+import { Blend, BUILT_IN, Collection, COLORSPACES, Curve, ID, Mesh, newBezierPoint, newSpline, newSplinePoint, NodeGroup, Obj, ShaderNode, SOCKET_CLASSES, type HandleType, type Material, type Modifier, type SocketType, type SocketValue } from '../../src/lib/bpy/scene';
 import { fieldsOf, listOf, numberOf, stringOf } from '../../src/lib/parse';
 import { BLENDER, startBlender } from './run';
 
@@ -35,6 +35,9 @@ export function blenderDump(file: string): unknown {
   const parsed: unknown = JSON.parse(readFileSync(kept, 'utf8'));
   return parsed;
 }
+
+/** The type of a group's socket by its class, after NodeSocket */
+const BY_CLASS = new Map(Object.entries(SOCKET_CLASSES).flatMap(([t, c]) => (c ? [[c, t] as const] : [])));
 
 const numbers = (v: unknown): number[] => listOf(v).map((x) => numberOf(x) ?? 0);
 
@@ -170,12 +173,14 @@ export function treesOf(dump: unknown, scene: ReturnType<typeof sceneOf>): Map<s
     const tree = trees.get(name);
     if (!tree) continue;
     const f = fieldsOf(g);
-    const KIND: Record<string, string> = { Geometry: 'GEOMETRY', Float: 'VALUE', Int: 'INT', Bool: 'BOOLEAN', Vector: 'VECTOR', Color: 'RGBA', Rotation: 'ROTATION', Matrix: 'MATRIX', String: 'STRING', Object: 'OBJECT', Collection: 'COLLECTION', Material: 'MATERIAL', Image: 'IMAGE', Menu: 'MENU' };
     tree.sockets = listOf(f.interface).map((s) => {
       const i = fieldsOf(s);
       const kind = /^NodeSocket([A-Z][a-z]+)/.exec(String(i.c))?.[1] ?? '';
+      const t = BY_CLASS.get(kind);
+      // A type taken for another would have its links dropped without a word
+      if (!t) throw new Error(`The group "${name}" has a socket of a class this comparison does not know: ${String(i.c)}`);
       const d = value(i.v);
-      return { id: String(i.id), n: String(i.n), t: KIND[kind] ?? 'VALUE', out: i.io === 'OUTPUT', props: new Map(typeof i.from === 'string' ? [['default_input', i.from]] : []), ...(d !== undefined && { d }) };
+      return { id: String(i.id), n: String(i.n), t, out: i.io === 'OUTPUT', props: new Map(typeof i.from === 'string' ? [['default_input', i.from]] : []), ...(d !== undefined && { d }) };
     });
     tree.arrange();
   }
@@ -252,7 +257,9 @@ export function dumpScene(dump: unknown): Blend {
     const given = Object.entries(fieldsOf(f.inputs)).map(([id, x]): [string, Record<string, unknown>] => [id, fieldsOf(x)]);
     const settings = new Map<string, unknown>([['node_group', trees.get(stringOf(f.group) ?? '')]]);
     settings.set('inputs', new Map(given.map(([id, x]) => [id, named(scene, trees, x.v)])));
-    settings.set('attributes', new Map(given.flatMap(([id, x]) => (typeof x.attribute === 'string' ? [[id, { name: x.attribute, on: true }]] : []))));
+    // The attributes inputs are read from, and those outputs are stored as
+    const attributes = [...given.map(([id, x]): [string, unknown] => [id, x.attribute]), ...Object.entries(fieldsOf(f.outputs))];
+    settings.set('attributes', new Map(attributes.flatMap(([id, name]) => (typeof name === 'string' ? [[id, { name, on: true }]] : []))));
     scene.objects.get(name)?.modifiers.push({ name: 'GN', type: NODES, showViewport: true, showRender: true, onSpline: false, settings });
   }
   return scene.blend;
@@ -272,6 +279,8 @@ function apart(what: string, ours: ArrayLike<number>, theirs: number[], room: nu
   return worst > room ? [`${what}: off by ${worst.toPrecision(3)} at ${Math.floor(where / width)} (${ours[where]} here, ${theirs[where]} in Blender)`] : [];
 }
 
+/** What the dump leaves out, or Blender has only once it is set */
+const UNSEEN = ['position', 'radius', 'instance_transform', 'curve_type', 'cyclic', 'tilt', 'normal_mode', 'sharp_edge', 'material_index'];
 function attrsApart(what: string, ours: Attrs, theirs: unknown, room: number): string[] {
   const out: string[] = [];
   const names = new Set<string>();
@@ -301,7 +310,7 @@ function attrsApart(what: string, ours: Attrs, theirs: unknown, room: number): s
     const mine = type === 'FLOAT2' ? Array.from({ length: (have.a.length / 3) * 2 }, (_, i) => have.a[Math.floor(i / 2) * 3 + (i % 2)] ?? 0) : have.a;
     out.push(...apart(`${what}: attribute "${name}"`, mine, numbers(v), room, type === 'FLOAT2' ? 2 : w));
   }
-  for (const name of ours.keys()) if (!name.startsWith('.') && !isAnonymous(name) && !names.has(name) && !['position', 'radius', 'instance_transform', 'curve_type', 'cyclic', 'resolution', 'tilt', 'handle_left', 'handle_right', 'handle_type_left', 'handle_type_right', 'nurbs_order', 'nurbs_weight', 'knots_mode', 'normal_mode', 'sharp_edge'].includes(name)) out.push(`${what}: attribute "${name}" is not in Blender's`);
+  for (const name of ours.keys()) if (!name.startsWith('.') && !isAnonymous(name) && !names.has(name) && !UNSEEN.includes(name)) out.push(`${what}: attribute "${name}" is not in Blender's`);
   return out;
 }
 

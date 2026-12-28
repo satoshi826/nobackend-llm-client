@@ -10,8 +10,10 @@
 // - DeepSeek: the peak price (off-peak is half), so the estimate errs high. Groq: cached input is half the
 //   input's price on gpt-oss (its prompt-caching page), and counted in full on models with no cache.
 // - Cache writes: Anthropic's 5-minute writes and OpenAI's 30-minute writes (GPT-5.6 and later), 1.25x the input
-//   (writeFactor); the other providers here, and OpenAI's earlier models, charge none. OpenAI's cached input on GPT-6.1
-//   and later (0.05x) is in the table as listed.
+//   (writeFactor), and Anthropic's writes for an hour, 2x; the other providers here, and OpenAI's earlier models, charge
+//   none. OpenAI's cached input on GPT-6.1 and later (0.05x) is in the table as listed.
+// - Gemini 4 charges cache writes 1.25x the input from 2027-01-12, but its answers do not say how many tokens were
+//   written: the estimate counts them as input.
 // - A price that starts on a date (`other`, with `from`) switches on its date.
 //
 // Sources, fetched 2026-12-23 (OpenAI's prompt-caching guide 2026-12-09):
@@ -130,6 +132,10 @@ const TABLE: Record<string, Row[]> = {
 const writeFactor = (presetId: string, modelId: string): number | undefined =>
   presetId === 'anthropic' || (presetId === 'openai' && /^gpt-(5\.([6-9]|\d{2})|([6-9]|\d{2})(\.\d+)?)-/.test(modelId)) ? 1.25 : undefined;
 
+/** What a write kept for an hour costs, as a multiple of the input price (models.dev lists the 5-minute write only) */
+const HOUR_WRITE_FACTOR = 2;
+const hourWrite = (presetId: string, input: number) => (presetId === 'anthropic' ? { cacheWriteHourPerMTok: input * HOUR_WRITE_FACTOR } : {});
+
 /** A price read from models.dev, in USD per 1M tokens; cached, write: input read from and written to the prompt cache, where priced apart */
 export interface ReadPrice {
   input: number;
@@ -190,6 +196,7 @@ export function listPrice(presetId: string, modelId: string, read?: ReadPrices, 
           outputPerMTok: theirs.output,
           ...(theirs.cached !== undefined ? { cachedInputPerMTok: theirs.cached } : {}),
           ...(theirs.write !== undefined ? { cacheWritePerMTok: theirs.write } : {}),
+          ...hourWrite(presetId, theirs.input),
           currency: 'USD',
           listedAt: read.date,
           listedBy: 'models.dev'
@@ -208,6 +215,7 @@ export function listPrice(presetId: string, modelId: string, read?: ReadPrices, 
     outputPerMTok: p.output,
     ...(p.cached != null ? { cachedInputPerMTok: p.cached } : {}),
     ...(write ? { cacheWritePerMTok: p.input * write } : {}),
+    ...hourWrite(presetId, p.input),
     currency: 'USD',
     listedAt: PRICE_LIST_DATE
   };

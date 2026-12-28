@@ -28,7 +28,7 @@ describe('list prices', () => {
   });
 
   it('carries the cache price and the list date', () => {
-    expect(listPrice('anthropic', 'claude-sonnet-5-5')).toEqual({ inputPerMTok: 2, outputPerMTok: 10, cachedInputPerMTok: 0.1, cacheWritePerMTok: 2.5, currency: 'USD', listedAt: PRICE_LIST_DATE });
+    expect(listPrice('anthropic', 'claude-sonnet-5-5')).toEqual({ inputPerMTok: 2, outputPerMTok: 10, cachedInputPerMTok: 0.1, cacheWritePerMTok: 2.5, cacheWriteHourPerMTok: 4, currency: 'USD', listedAt: PRICE_LIST_DATE });
   });
 
   it('keeps prices the API gave and fills in only missing ones', () => {
@@ -95,8 +95,11 @@ describe('prices read from models.dev', () => {
 });
 
 describe('cache writes', () => {
-  it('prices Anthropic cache writes at 1.25x the input, and no write for the others', () => {
-    expect(listPrice('anthropic', 'claude-haiku-5-5')?.cacheWritePerMTok).toBe(0.125);
+  it('prices Anthropic cache writes at 1.25x the input, those for an hour at 2x, and no write for the others', () => {
+    expect(listPrice('anthropic', 'claude-haiku-5-5')).toMatchObject({ cacheWritePerMTok: 0.125, cacheWriteHourPerMTok: 0.2 });
+    // models.dev gives the 5-minute write alone
+    const theirs = { date: '2099-01-01', prices: { anthropic: { 'claude-haiku-5-5': { input: 1, output: 5, write: 1.25 } } } };
+    expect(listPrice('anthropic', 'claude-haiku-5-5', theirs)).toMatchObject({ cacheWritePerMTok: 1.25, cacheWriteHourPerMTok: 2 });
     expect(listPrice('openai', 'gpt-5')?.cacheWritePerMTok).toBeUndefined();
     // OpenAI bills 30-minute cache writes at 1.25x from GPT-5.6 on; GPT-6.2 Sol reads at 0.05x
     expect(listPrice('openai', 'gpt-6.2-sol')).toMatchObject({ inputPerMTok: 2, cachedInputPerMTok: 0.1, cacheWritePerMTok: 2.5 });

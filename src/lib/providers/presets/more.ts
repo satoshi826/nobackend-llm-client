@@ -3,7 +3,7 @@
 import type { ModelInfo, ProviderEvent, ProviderPreset } from '../types';
 import { ANTHROPIC_PARAMS, CHAT_COMPLETIONS_PARAMS, claudeThinking, GEMINI_PARAMS, geminiLevels, openaiEfforts, RESPONSES_PARAMS } from '../apis';
 import type { Endpoint } from '../endpoints';
-import { builtin, definePreset, FLEX_PARAMS, flexTier } from './define';
+import { asMaxTokens, builtin, definePreset, FLEX_PARAMS, flexTier, MAX_TOKENS_PARAMS } from './define';
 import { t as tp } from './messages';
 import { timeOf } from './hosts';
 import { fieldsOf, isRecord, listOf, numberOf, stringOf, stringsOf } from '../../parse';
@@ -185,8 +185,10 @@ export const deepseekPreset = definePreset(builtin('deepseek'), {
       return tp('deepseek.destinationNote');
     }
   },
+  transformRequest: asMaxTokens,
   params: {
     ...CHAT_COMPLETIONS_PARAMS,
+    ...MAX_TOKENS_PARAMS,
     reasoning_effort: { offered: "the levels the model list gives (effort.supported_levels), after 'none', which turns thinking off (every model, as the docs say)" },
     thinking: { out: "reasoning_effort 'none' turns thinking off as thinking.type disabled does" },
     frequency_penalty: { out: 'no longer supported: it has no effect' },

@@ -5,7 +5,7 @@
 import type { ModelInfo, ProviderPreset } from '../types';
 import { CHAT_COMPLETIONS_PARAMS } from '../apis';
 import { fieldsOf, isRecord, listOf, numberOf, stringsOf } from '../../parse';
-import { builtin, definePreset, FLEX_PARAMS, flexTier, ownText } from './define';
+import { asMaxTokens, builtin, definePreset, FLEX_PARAMS, flexTier, MAX_TOKENS_PARAMS, ownText } from './define';
 
 const str = (x: unknown): string | undefined => (typeof x === 'string' && x ? x : undefined);
 
@@ -103,7 +103,9 @@ export const deepinfraPreset = host('deepinfra', {
   defaultModels: ['deepseek-ai/DeepSeek-V4.1-Flash-1017', 'deepseek-ai/DeepSeek-V4.1-Flash', 'openai/gpt-oss-120b'],
   // Flex is billed at 0.8 of the standard price, on the models that offer it
   flexPriceFactor: 0.8,
+  transformRequest: asMaxTokens,
   params: {
+    ...MAX_TOKENS_PARAMS,
     reasoning_effort: {
       offered: "the models the list tags reasoning_effort (a tag the docs do not explain), with the reasoning guide's levels and default (high); 'none' turns thinking off, but on gpt-oss, which always thinks"
     },
@@ -182,7 +184,9 @@ export const novitaPreset = host('novita', {
   keyUrl: 'https://novita.ai/settings/key-management',
   creditUrl: 'https://novita.ai/billing',
   defaultModels: ['deepseek/deepseek-v4.1-flash-1017', 'deepseek/deepseek-v4.1-flash'],
+  transformRequest: asMaxTokens,
   params: {
+    ...MAX_TOKENS_PARAMS,
     reasoning_effort: { out: "Novita's chat API does not take it" },
     enable_thinking: { out: "not offered: the model list cannot tell the models that turn thinking off (its 'reasoning' feature is on always-on models too)" }
   },
@@ -209,7 +213,9 @@ export const chutesPreset = host('chutes', {
   keyUrl: 'https://chutes.ai/account/access/',
   defaultModels: ['deepseek-ai/DeepSeek-V4.1-Flash-1017'],
   hasPrivateModels: true,
+  transformRequest: asMaxTokens,
   params: {
+    ...MAX_TOKENS_PARAMS,
     reasoning_effort: { out: 'not yet offered: documented for GLM-5.3 (low, high, max)' },
     chat_template_kwargs: { out: "turns thinking off on 'compatible models', which neither the docs nor the model list name" }
   },
@@ -254,11 +260,13 @@ export const togetherPreset = host('together', {
   creditUrl: 'https://api.together.ai/settings/organization/~current/billing',
   defaultModels: ['deepseek-ai/DeepSeek-V4.1-Flash-1017', 'deepseek-ai/DeepSeek-V4.1-Flash'],
   params: {
+    ...MAX_TOKENS_PARAMS,
     reasoning_effort: { offered: "the levels of the reasoning guide, by model (the model list gives none); 'none' goes as reasoning.enabled" },
     'reasoning.enabled': { offered: "false for 'none': thinking off, on the hybrid models the reasoning guide names" },
     chat_template_kwargs: { out: 'reasoning.enabled turns thinking off' }
   },
-  transformRequest(body) {
+  transformRequest(chat) {
+    const body = asMaxTokens(chat);
     if (body.reasoning_effort !== 'none') return body;
     const { reasoning_effort: _none, ...rest } = body;
     return { ...rest, reasoning: { enabled: false } };

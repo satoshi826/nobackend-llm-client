@@ -1376,6 +1376,30 @@ result = [before, len(cube.data.vertices), [x.name for x in cube.modifiers], m.s
     expect(r).toEqual([14, 14, ['M', 'Bv'], 'EXACT', [true, true, false], 'BevelModifier.vmesh_method other than "']);
   });
 
+  test('modifier_apply says so where it has nothing to work on, and applies one hidden in the viewport', () => {
+    expect(run(`import bpy
+O = bpy.ops.object
+def said(f):
+    try:
+        return sorted(f())
+    except RuntimeError as e:
+        return str(e)
+bpy.ops.mesh.primitive_cube_add()
+cube = bpy.context.object
+cube.modifiers.new("Cut", "BOOLEAN")
+cube.modifiers.new("Round", "BEVEL").show_viewport = False
+result = [said(lambda: O.modifier_apply(modifier="Cut")), said(lambda: O.modifier_apply(modifier="Round")), len(cube.data.vertices), len(cube.modifiers)]
+bpy.context.view_layer.objects.active = None
+result += [said(lambda: O.modifier_apply(modifier="Cut")), said(lambda: O.mode_set(mode="EDIT"))]`)).toEqual([
+      'Error: Modifier is disabled, skipping apply',
+      ['FINISHED'],
+      24,
+      1,
+      'Operator bpy.ops.object.modifier_apply.poll() failed, context is incorrect',
+      'Operator bpy.ops.object.mode_set.poll() Context missing active object',
+    ]);
+  });
+
   test('a Boolean leaves a face with a hole in two parts around it', () => {
     expect(run(`import bpy
 bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=1, depth=1)

@@ -2,12 +2,12 @@
 import type { Session } from '../api';
 import { BpyError, isSurfaced, Mesh, type Obj, type Surfaced } from '../scene';
 import { setSelect, flushMode } from '../select';
-import { editedMeshes, CANCELLED, FINISHED, pollFailed, type OpFn } from './operator';
+import { activeObject, editedMeshes, CANCELLED, FINISHED, pollFailed, type OpFn } from './operator';
 
 /** The active object and its data, which has slots or may */
 function slotted(s: Session, op: string, some: boolean): { o: Obj; data: Surfaced } {
-  const o = s.blend.viewLayer.active;
-  if (!o || !isSurfaced(o.data) || (some && !o.data.materials.length)) throw pollFailed(op);
+  const o = activeObject(s, op);
+  if (!isSurfaced(o.data) || (some && !o.data.materials.length)) throw pollFailed(op);
   return { o, data: o.data };
 }
 

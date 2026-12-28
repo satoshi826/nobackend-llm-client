@@ -23,7 +23,7 @@ import { voxelRemesh } from '../voxel-remesh';
 import { OpArgs } from './args';
 import { convertMeta } from './metaball';
 import { scaleCurve } from './move';
-import { addObject, CANCELLED, FINISHED, PASS_THROUGH, pollFailed, type OpFn } from './operator';
+import { activeObject, addObject, CANCELLED, FINISHED, INCORRECT, PASS_THROUGH, pollFailed, type OpFn } from './operator';
 
 /** What an operator does to every selected mesh object */
 function selectedMeshes(s: Session, run: (o: Obj, me: Mesh) => void): string[] {
@@ -101,6 +101,14 @@ function toCurves(s: Session): string[] {
   }
   return FINISHED;
 }
+
+/** What a modifier does nothing without */
+const WORKS_BY: Record<string, string> = { ARMATURE: 'object', BOOLEAN: 'object', CURVE: 'object', HOOK: 'object', LATTICE: 'object', NODES: 'node_group', SHRINKWRAP: 'target' };
+const isUnset = (m: Modifier): boolean => {
+  const { type, settings } = m;
+  const key = type === 'BOOLEAN' && settings.get('operand_type') === 'COLLECTION' ? 'collection' : WORKS_BY[type];
+  return key !== undefined && !settings.get(key) && !isSmoothByAngle(m);
+};
 
 export const OBJECT_OPS: Record<string, OpFn> = {
   'object.select_all': (s, a) => {
@@ -248,10 +256,10 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     return FINISHED;
   },
   'object.modifier_add': (s, a) => {
-    const o = s.blend.viewLayer.active;
+    const o = activeObject(s, a.op);
     const type = a.enum('type', Object.keys(MODIFIER_NAMES).filter((t) => !(o?.data instanceof Curve) || CURVE_MODIFIERS.has(t)), 'SUBSURF');
     activeOnly(a);
-    if (!o || !(o.data instanceof Mesh || o.data instanceof Curve)) throw pollFailed('object.modifier_add');
+    if (!(o.data instanceof Mesh || o.data instanceof Curve)) throw pollFailed(a.op);
     newModifier(o, MODIFIER_NAMES[type] ?? type, type);
     return FINISHED;
   },
@@ -275,9 +283,9 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     const name = a.str('modifier', '');
     a.bool('report', false);
     activeOnly(a);
-    const o = s.blend.viewLayer.active;
-    const m = o?.modifiers.find((x) => x.name === name);
-    if (!o || !m) return CANCELLED;
+    const o = activeObject(s, a.op, INCORRECT);
+    const m = o.modifiers.find((x) => x.name === name);
+    if (!m) return CANCELLED;
     removeModifiers(o, (x) => x === m);
     return FINISHED;
   },
@@ -295,11 +303,12 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     a.bool('all_keyframes', false);
     activeOnly(a);
     if (s.blend.mode === 'EDIT') throw new BpyError('RuntimeError', 'Operator bpy.ops.object.modifier_apply.poll() This modifier operation is not allowed from Edit mode');
-    const o = s.blend.viewLayer.active;
-    const m = o?.modifiers.find((x) => x.name === name);
-    if (!o || !m || !(o.data instanceof Mesh || o.data instanceof Curve)) return CANCELLED;
+    const o = activeObject(s, a.op, INCORRECT);
+    if (!o.data) throw pollFailed(a.op, 'Modifiers cannot be applied on empty object type');
+    const m = o.modifiers.find((x) => x.name === name);
+    if (!m || !(o.data instanceof Mesh || o.data instanceof Curve)) return CANCELLED;
+    if (isUnset(m)) throw new BpyError('RuntimeError', 'Error: Modifier is disabled, skipping apply');
     if (o.data instanceof Curve) return applyToCurve(s, o, o.data, m, single);
-    if (!m.showViewport) return CANCELLED;
     if (o.data.data.shapes.length) throw new BpyError('RuntimeError', 'Error: Modifier cannot be applied to a mesh with shape keys');
     if (!single && s.blend.users(o.data) > 1) throw new BpyError('RuntimeError', 'Error: Modifiers cannot be applied to multi-user data');
     const me = ownMesh(s, o, o.data);
@@ -368,8 +377,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
   'object.mode_set': (s, a) => {
     const mode = a.enum('mode', ['OBJECT', 'EDIT', 'POSE', 'SCULPT', 'VERTEX_PAINT', 'WEIGHT_PAINT', 'TEXTURE_PAINT', 'PARTICLE_EDIT', 'EDIT_GPENCIL', 'SCULPT_GPENCIL', 'PAINT_GPENCIL', 'WEIGHT_GPENCIL', 'VERTEX_GPENCIL', 'SCULPT_CURVES', 'PAINT_GREASE_PENCIL', 'SCULPT_GREASE_PENCIL', 'WEIGHT_GREASE_PENCIL', 'VERTEX_GREASE_PENCIL'], 'OBJECT', ['OBJECT', 'EDIT', 'POSE']);
     const toggle = a.bool('toggle', false);
-    const o = s.blend.viewLayer.active;
-    if (!o) throw pollFailed('object.mode_set');
+    const o = activeObject(s, a.op);
     const want = toggle && mode === o.mode ? 'OBJECT' : mode === 'EDIT' || mode === 'POSE' ? mode : 'OBJECT';
     if (want !== 'OBJECT' && o.hideViewport) throw new BpyError('RuntimeError', 'Operator bpy.ops.object.mode_set.poll() Cannot edit hidden object');
     if (want === 'EDIT' && !(o.data instanceof Armature || o.data instanceof Mesh)) throw unsupported(`Edit mode on a ${o.type.toLowerCase()} object`, 'Edit mode works on meshes and armatures here.');
@@ -507,9 +515,9 @@ export const OBJECT_OPS: Record<string, OpFn> = {
 function moveModifier(s: Session, a: OpArgs, to: (i: number) => number): unknown {
   const name = a.str('modifier', '');
   a.bool('report', false);
-  const o = s.blend.viewLayer.active;
-  const i = o ? o.modifiers.findIndex((x) => x.name === name) : -1;
-  if (!o || i < 0) return CANCELLED;
+  const o = activeObject(s, a.op, INCORRECT);
+  const i = o.modifiers.findIndex((x) => x.name === name);
+  if (i < 0) return CANCELLED;
   const j = Math.max(0, Math.min(o.modifiers.length - 1, to(i)));
   const [m] = o.modifiers.splice(i, 1);
   if (m) o.modifiers.splice(j, 0, m);

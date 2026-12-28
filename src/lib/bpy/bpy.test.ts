@@ -33,6 +33,37 @@ describe('bpy', () => {
     expect(run(`import bpy\nresult = [list(bpy.app.version), sorted(o.name for o in bpy.data.objects), bpy.context.active_object.name]`)).toEqual([[5, 3, 0], ['Camera', 'Cube', 'Light'], 'Cube']);
   });
 
+  test('a torus by its outer and inner radius has Blender\'s corners, UVs from half across the map on', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_torus_add(major_segments=10, minor_segments=3, mode="EXT_INT", abso_major_rad=2, abso_minor_rad=0.5, major_radius=9)
+me = bpy.context.object.data
+uv = me.uv_layers[0].data
+result = [[round(x, 4) for x in me.vertices[1].co], list(me.polygons[2].vertices), [[round(x, 4) for x in uv[i].uv] for i in me.polygons[0].loop_indices]]`);
+    expect(r).toEqual([[0.875, 0, 0.6495], [2, 5, 3, 0], [[0.6, 0.6667], [0.7, 0.6667], [0.7, 1], [0.6, 1]]]);
+  });
+
+  test('from_pydata adds the edges the faces lack after those given, each once, and leaves the mesh as it was when it fails', () => {
+    const r = run(`import bpy
+points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+me = bpy.data.meshes.new("Lists")
+said = []
+for to, *given in ((me, points, [(3, 2), (2, 3)], [(0, 1, 2, 3)]), (me, points, [], []), (bpy.data.meshes.new("Other"), points, [], [(0, 1, 7)])):
+    try:
+        to.from_pydata(*given)
+    except Exception as e:
+        said.append(f"{type(e).__name__}: {e}")
+result = [[list(e.vertices) for e in me.edges], [e.select for e in me.edges], me.edge_keys, me.polygons[0].edge_keys, len(me.vertices), said]`);
+    expect(r).toEqual([
+      [[3, 2], [0, 3], [0, 1], [1, 2]],
+      [false, true, true, true],
+      [[2, 3], [0, 3], [0, 1], [1, 2]],
+      [[0, 1], [1, 2], [2, 3], [0, 3]],
+      4,
+      ['RuntimeError: internal error setting the array', 'NotImplementedError: Mesh.from_pydata() with the index of a vertex that is not there is not supported by this bpy (Blender 5.3 compatible). The mesh has 4 vertices.']
+    ]);
+  });
+
   test('read_factory_settings(use_empty=True) leaves nothing', () => {
     expect(run(`import bpy\nbpy.ops.wm.read_factory_settings(use_empty=True)\nresult = [len(bpy.data.objects), len(bpy.data.meshes), bpy.context.scene.world is None]`)).toEqual([0, 0, true]);
   });

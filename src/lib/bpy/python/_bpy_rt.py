@@ -10,6 +10,7 @@ from array import array
 from base64 import b64decode, b64encode
 from errno import EISDIR
 from functools import partial
+from itertools import chain
 
 import _bpy_core
 from mathutils import Color, Euler, Matrix, Quaternion, Vector, _held, _hold, _let_go, _Live
@@ -413,8 +414,30 @@ class Object(ID):
     def original(self):
         return call("get", self._r, "original")
 
+    @property
+    def children(self):
+        return tuple(call("get", self._r, "children"))
+
+    @property
+    def users_collection(self):
+        return tuple(call("get", self._r, "users_collection"))
+
     def update_from_editmode(self):
         return call("call", self._r, "update_from_editmode", [], {})
+
+
+def edge_key(a, b):
+    """The two vertices of an edge, the lower first"""
+    return (a, b) if a < b else (b, a)
+
+
+def _all_of(code, rows):
+    """The numbers of rows one after the other, as an array of a type takes them"""
+    numbers = list(chain.from_iterable(rows.tolist() if hasattr(rows, "tolist") else rows))
+    try:
+        return array(code, numbers)
+    except (TypeError, OverflowError):
+        raise TypeError("couldn't access the py sequence") from None
 
 
 class Mesh(ID):
@@ -423,11 +446,16 @@ class Mesh(ID):
     _methods = ("update", "validate", "transform", "shade_smooth", "shade_flat", "set_sharp_from_angle", "clear_geometry", "copy", "user_remap", "calc_loop_triangles", "flip_normals", "normals_split_custom_set", "normals_split_custom_set_from_vertices", "edge_creases_ensure", "edge_creases_remove", "vertex_creases_ensure", "vertex_creases_remove")
 
     def from_pydata(self, vertices, edges, faces, shade_flat=True):
-        call("call", self._r, "from_pydata", [vertices, edges, faces, shade_flat], {})
+        """An index with no vertex and a face of fewer than 3 are not supported. Unlike Blender, a call that fails leaves the mesh as it was"""
+        points, lines, sizes = len(vertices), len(edges), array("i", [len(f) for f in faces])
+        rows = (array("i", (points, lines, len(faces))), _all_of("f", vertices), _all_of("i", edges), sizes, _all_of("i", faces))
+        call("call", self._r, "from_pydata", [bool(shade_flat), *(b64encode(r).decode() for r in rows)], {})
 
     @property
     def edge_keys(self):
-        return [e.key for e in self.edges]
+        ends = [0] * (2 * len(self.edges))
+        self.edges.foreach_get("vertices", ends)
+        return list(map(edge_key, ends[::2], ends[1::2]))
 
 
 class _Pixels:

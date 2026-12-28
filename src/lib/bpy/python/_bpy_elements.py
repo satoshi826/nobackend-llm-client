@@ -8,7 +8,7 @@ from functools import partial
 from operator import index
 
 from _bpy_core import lending, quick
-from _bpy_rt import COLLS, TYPES, bpy_prop_array, bpy_prop_collection, bpy_struct, call
+from _bpy_rt import COLLS, TYPES, bpy_prop_array, bpy_prop_collection, bpy_struct, call, edge_key
 from mathutils import Vector, _held, _hold, _let_go
 
 # The columns of meshes the core has lent, as views by the mesh's handle, for a UV map with its number. The core takes one
@@ -465,7 +465,8 @@ class MeshPolygon(_Element):
 
     @property
     def edge_keys(self):
-        return [tuple(k) for k in call("get", self._r, "edge_keys")]
+        ends = list(self.vertices)
+        return list(map(edge_key, ends, ends[1:] + ends[:1]))
 
 
 class MeshEdge(_Element):
@@ -477,7 +478,7 @@ class MeshEdge(_Element):
 
     @property
     def key(self):
-        return tuple(call("get", self._r, "key"))
+        return edge_key(*self.vertices)
 
 
 class _All(bpy_prop_collection):

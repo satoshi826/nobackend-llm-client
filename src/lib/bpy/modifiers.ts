@@ -5,6 +5,7 @@
 import { carry } from './carry';
 import { UvLayer } from './columns';
 import { curveToMesh, shapesOf } from './curve-mesh';
+import { falloffName, newFalloff } from './curve-mapping';
 import { CURVE_MODIFIERS, movedSplines, MOVES, onSpline } from './curve-modifiers';
 import { objectGeo } from './geometry/scene';
 import { Geo, meshIn } from './geometry/set';
@@ -48,7 +49,7 @@ import { wireframe } from './mod-wireframe';
 import { remesh } from './remesh';
 import { shaped, type ShapeKey } from './shapes';
 import { screw } from './screw';
-import { defaultSettings, settingsRna } from './settings';
+import { defaultSettings, Settings, settingsRna } from './settings';
 import { deform } from './skin';
 
 export const MODIFIER_RNA = settingsRna(RNA);
@@ -84,39 +85,7 @@ export interface ModifierType {
   apply(me: MeshData, s: Settings, ctx: EvalContext, o: Obj, given: MeshData): MeshData;
 }
 
-/** A modifier's settings, read by name */
-export class Settings {
-  private readonly map: Map<string, unknown>;
-  constructor(map: Map<string, unknown>) {
-    this.map = map;
-  }
-  num(k: string): number {
-    const v = this.map.get(k);
-    return typeof v === 'number' ? v : 0;
-  }
-  bool(k: string): boolean {
-    return this.map.get(k) === true;
-  }
-  str(k: string): string {
-    const v = this.map.get(k);
-    return typeof v === 'string' ? v : '';
-  }
-  nums(k: string): number[] {
-    const v = this.map.get(k);
-    return Array.isArray(v) ? v.map((x) => (typeof x === 'number' ? x : 0)) : [];
-  }
-  bools(k: string): boolean[] {
-    const v = this.map.get(k);
-    return Array.isArray(v) ? v.map((x) => x === true) : [];
-  }
-  get(k: string): unknown {
-    return this.map.get(k);
-  }
-  /** These settings with some of them otherwise */
-  with(more: Record<string, unknown>): Settings {
-    return new Settings(new Map([...this.map, ...Object.entries(more)]));
-  }
-}
+export { Settings };
 
 /** Blender's type of a modifier of geometry nodes. The one bpy.ops.object.shade_auto_smooth adds is of it: Smooth by Angle, which has an angle in place of a group */
 export const NODES = 'NODES';
@@ -154,9 +123,9 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['CORRECTIVE_SMOOTH', { fixed: {}, whole: true, apply: correctiveSmooth }],
   ['LATTICE', { fixed: {}, whole: true, apply: latticeModifier }],
   ['MULTIRES', { fixed: { use_custom_normals: 'Leave it off.' }, apply: multires }],
-  ['VERTEX_WEIGHT_EDIT', { fixed: { mask_texture: 'Mask with mask_vertex_group.' }, whole: true, apply: weightEdit }],
-  ['VERTEX_WEIGHT_MIX', { fixed: { mask_texture: 'Mask with mask_vertex_group.' }, whole: true, apply: weightMix }],
-  ['VERTEX_WEIGHT_PROXIMITY', { fixed: { mask_texture: 'Mask with mask_vertex_group.' }, whole: true, apply: weightProximity }],
+  ['VERTEX_WEIGHT_EDIT', { fixed: {}, whole: true, apply: weightEdit }],
+  ['VERTEX_WEIGHT_MIX', { fixed: {}, whole: true, apply: weightMix }],
+  ['VERTEX_WEIGHT_PROXIMITY', { fixed: {}, whole: true, apply: weightProximity }],
   ['DATA_TRANSFER', { fixed: { use_edge_data: 'Leave it off, and mark the edges of the mesh itself.', use_poly_data: 'Leave it off, and shade the faces of the mesh itself.', islands_precision: 'Leave it 0.', ray_radius: 'Leave it 0.' }, whole: true, apply: dataTransfer }],
   ['SURFACE_DEFORM', { fixed: {}, whole: true, apply: surfaceDeform }],
   ['MESH_DEFORM', { fixed: { use_dynamic_bind: 'Leave it off.' }, whole: true, apply: meshDeform }],
@@ -193,6 +162,8 @@ const MOVERS = new Set([...MOVES, 'CORRECTIVE_SMOOTH', 'DISPLACE', 'LAPLACIANDEF
 export function addModifier(o: Obj, name: string, type: string): Modifier {
   const n = numbered(name || (MODIFIER_NAMES[type] ?? type), (x) => o.modifiers.some((m) => m.name === x));
   const mod: Modifier = { name: n, type, showViewport: true, showRender: true, onSpline: false, settings: defaultSettings(MODIFIER_RNA[type]) };
+  const curve = falloffName(type);
+  if (curve) mod.settings.set(curve, newFalloff());
   if (type === 'SKIN' && o.data instanceof MeshID) o.data.data.skin ??= Array.from({ length: o.data.data.vertCount }, (_, v) => ({ radius: [0.25, 0.25], root: v === 0 }));
   const made = MESH_FIRST.has(type) ? o.modifiers.findIndex((m) => !MOVERS.has(m.type)) : -1;
   const end = ((last) => last !== undefined && isSmoothByAngle(last))(o.modifiers.at(-1)) ? o.modifiers.length - 1 : o.modifiers.length;

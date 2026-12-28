@@ -59,6 +59,13 @@ const once = (key: string, table: () => unknown): Places => {
 };
 export const rnaPlaces = (type: keyof typeof DNA.rna): Places => once(type, () => DNA.rna[type]);
 
+const isRna = (key: string): key is keyof typeof DNA.rna => key in DNA.rna;
+/** Where a texture has its settings: those of all, and those of its type */
+export const texturePlaces = (type: string): Places[] => {
+  const key = `${type.split('_').map((x) => x.charAt(0) + x.slice(1).toLowerCase()).join('')}Texture`;
+  return [rnaPlaces('Texture'), ...(isRna(key) ? [rnaPlaces(key)] : [])];
+};
+
 /** A type of node, modifier or constraint: its structs, what a new one holds, and where its settings are */
 export interface Kind {
   /** What the node, modifier or constraint itself holds that others do not */

@@ -737,7 +737,7 @@ result = [set(radii) == {0.1}, whole, no_root, len(me.skin_vertices), error(bpy.
     expect(r).toEqual([true, [true, true, true], expect.stringMatching(/without a root.*use_root = True/), 0, expect.stringMatching(/skin_vertices/)]);
   });
 
-  test('Displace moves vertices by a clouds texture, the same ones again from a saved file; other textures are refused', () => {
+  test('Displace moves vertices by a clouds texture, the same ones again from a saved file', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=4)
@@ -752,13 +752,69 @@ def radii():
 before = radii()
 bpy.ops.wm.save_as_mainfile(filepath="/tmp/clouds.blend")
 bpy.ops.wm.open_mainfile(filepath="/tmp/clouds.blend")
-def error(kind):
-    try:
-        bpy.data.textures.new("T", kind)
-    except NotImplementedError as e:
-        return str(e)
-result = [min(before) > 0.88, max(before) < 1.12, max(before) - min(before) > 0.08, radii() == before, bpy.data.textures["Clay"].users, error("WOOD")]`);
-    expect(r).toEqual([true, true, true, true, 1, expect.stringMatching(/WOOD.*CLOUDS.*mathutils\.noise/)]);
+result = [min(before) > 0.88, max(before) < 1.12, max(before) - min(before) > 0.08, radii() == before, bpy.data.textures["Clay"].users]`);
+    expect(r).toEqual([true, true, true, true, 1]);
+  });
+
+  test('a height image and a gradient with colors move vertices, and a curve drawn by hand says how a hook fades, all of them again from saved files', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+im = bpy.data.images.new("Height", 2, 1)
+im.pixels = [0.2, 0.2, 0.2, 1, 0.8, 0.8, 0.8, 1]
+im.pack()
+def line(name, x):
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([(a, 0, 0) for a in (-0.5, 0, 0.5)], [(0, 1), (1, 2)], [])
+    o = bpy.data.objects.new(name, me)
+    bpy.context.collection.objects.link(o)
+    o.location.x = x
+    return o
+def displaced(name, x, kind):
+    m = line(name, x).modifiers.new("D", "DISPLACE")
+    m.texture = bpy.data.textures.new(name, kind)
+    m.direction, m.mid_level = "Z", 0
+    return m.texture
+displaced("Image", 0, "IMAGE").image = im
+t = displaced("Ramp", 2, "BLEND")
+none = t.color_ramp
+t.use_color_ramp = True
+t.color_ramp.elements[0].color = (0.9, 0.9, 0.9, 1)
+h = line("Hook", 4)
+e = bpy.data.objects.new("Empty", None)
+bpy.context.collection.objects.link(e)
+e.location = (4, 0, 0)
+m = h.modifiers.new("H", "HOOK")
+m.falloff_radius = 1
+m.vertex_indices_set([0, 1, 2])
+m.object = e
+m.falloff_type = "CURVE"
+m.falloff_curve.curves[0].points[0].location = (0, 0.6)
+m.falloff_curve.curves[0].points[1].location = (1, 0.6)
+m.falloff_curve.update()
+e.location.z = 1
+def heights():
+    dg = bpy.context.evaluated_depsgraph_get()
+    return {o.name: [round(v.co.z, 2) for v in o.evaluated_get(dg).data.vertices] for o in bpy.data.objects if o.type == "MESH"}
+before = heights()
+same = []
+for path in ("/tmp/tex.blend", "/tmp/tex.glb"):
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    same.append(heights() == before)
+same.append([bpy.data.images["Height"].users, bpy.data.textures["Ramp"].color_ramp.elements[0].color[0] > 0.8])
+result = [none, before, same]`);
+    expect(r).toEqual([null, { Image: [0.2, 0.5, 0.8], Ramp: [0.92, 0.95, 0.98], Hook: [0.6, 1, 0.6] }, [true, true, [1, true]]]);
+  });
+
+  test('a mesh a Remesh was applied to saves as .blend: what was selected stayed on it as attributes, twice', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+o = bpy.context.object
+o.modifiers.new("R", "REMESH").voxel_size = 0.5
+bpy.ops.object.modifier_apply(modifier="R")
+result = [[a.name for a in o.data.attributes if "select" in a.name], str(bpy.ops.wm.save_as_mainfile(filepath="/tmp/remeshed.blend"))]`);
+    expect(r).toEqual([[], "{'FINISHED'}"]);
   });
 
   test("a group's thickness makes glass solid in the file, the same one again from a saved file", () => {

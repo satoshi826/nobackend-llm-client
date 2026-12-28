@@ -10,7 +10,7 @@ import { EXTRAPOLATIONS, newStrip, newTrack, slotOfStrip, stripEnd, tracksOf } f
 import { Action, BpyError, EASINGS, INTERPOLATIONS, KEY_HANDLES, kindOfLetters, Mesh, MOVED_KINDS, NLA_BLENDS, numbered, Obj, unsupported, type ActionSlot, type Animated, type Animation, type EnvelopePoint, type FCurve, type FModifier, type Key, type NlaStrip, type NlaTrack, type Side } from '../scene';
 import { argument, ASSIGN, bool, enumOf, floats, int, mathValue, num, pointer, pyType, refOf, str } from '../values';
 import { driverList, driverMethods } from './driver';
-import { settingProp } from './modifier';
+import { settingProp } from './setting';
 import { placeOf, whereIs } from './reach';
 import { always, choice, datablock, fixed, flag, float, objects, onlyAs, text, type List, type Method, type Place, type Prop, type Props, type Struct } from './struct';
 

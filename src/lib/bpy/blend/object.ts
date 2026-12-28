@@ -1,9 +1,10 @@
 // Objects with their modifiers and constraints
-import { Armature, carries, CONSTRAINT_RNA, Curve, defaultSettings, hookMatrix, hookVertices, isObjectData, Material, Mesh, MetaBall, MODIFIER_RNA, NODES, Obj, isSmoothByAngle, type Constraint, type ConstraintTarget, type ID, type Modifier, type ObjectType, type PropRna } from './core';
+import { Armature, carries, CONSTRAINT_RNA, Curve, defaultSettings, falloffName, hookMatrix, hookVertices, isMapping, isObjectData, Material, Mesh, MetaBall, MODIFIER_RNA, newFalloff, NODES, Obj, isSmoothByAngle, type Constraint, type ConstraintTarget, type ID, type Modifier, type ObjectType, type PropRna } from './core';
 import { readBind, writeBind } from './binds';
 import { columns, fromColumns, readPose, three, writePose } from './armature';
 import { LIGHT_SEEN } from './beyond';
-import type { Fields, Rec } from './rec';
+import { isFields, type Fields, type Rec } from './rec';
+import { mappingFields, readMapping } from './nodes';
 import { readNodes, writeNodes } from './nodes-modifier';
 import { readSmooth, writeSmooth } from './smooth';
 import { constraintKind, constraintType, getProps, modifierKind, modifierType, rnaPlaces, setProps } from './tables';
@@ -47,6 +48,16 @@ function otherName({ type, settings }: Modifier): string | undefined {
   if (type === 'SIMPLE_DEFORM') return ['TWIST', 'BEND'].includes(String(settings.get('deform_method'))) ? 'factor' : 'angle';
   return undefined;
 }
+/** Where modifiers have the curve of their falloff */
+const FALLOFFS = ['curfalloff', 'cmap_curve'];
+/** The curve of a modifier's falloff, over what a new one has there */
+function drawnOf(m: Modifier, data: Fields): Fields {
+  const curve = m.settings.get(falloffName(m.type) ?? '');
+  const field = FALLOFFS.find((f) => f in data);
+  const start = field && data[field];
+  if (!isMapping(curve) || !field || !isFields(start) || !Array.isArray(start.of)) return {};
+  return { [field]: { ...start, of: start.of.filter(isFields).map((x) => ({ ...x, ...mappingFields(curve) })) } };
+}
 /** uid: what Blender tells the modifiers of an object apart by; not 0 */
 function writeModifier(w: BlendWriter, m: Modifier, uid: number, left: Set<string>): Rec | undefined {
   if (m.type === NODES) return named(isSmoothByAngle(m) ? writeSmooth(w, m) : writeNodes(w, m), m, uid);
@@ -55,7 +66,7 @@ function writeModifier(w: BlendWriter, m: Modifier, uid: number, left: Set<strin
     left.add(`the modifier ${m.name}`);
     return undefined;
   }
-  const rec = w.fill(w.one(kind.struct), kind.data);
+  const rec = w.fill(w.one(kind.struct), { ...kind.data, ...drawnOf(m, kind.data) });
   const other = otherName(m);
   setProps([rec], kind.places, [...m.settings].filter(([k]) => k !== other), w.of);
   if (m.type === 'HOOK') {
@@ -173,6 +184,9 @@ function readModifier(m: Rec, idOf: (r: Rec | undefined) => ID | null, left: Set
     const which = m.raw('indexar');
     settings.set('vertex_indices', [...new Int32Array(which.slice(0, which.length & ~3).buffer)].slice(0, m.num('totindex')));
   }
+  const curve = falloffName(type);
+  const field = FALLOFFS.find((f) => m.has(f));
+  if (curve) settings.set(curve, ((r) => (r ? readMapping(r, newFalloff()) : newFalloff()))(field && m.to(field)));
   const { bound, told } = readBind(type, m);
   if (bound) settings.set('bound', bound);
   if (told) left.add(`${told} of the modifier ${common.name} of ${o.name}`);

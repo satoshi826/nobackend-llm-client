@@ -1,7 +1,7 @@
 // The Hook modifier, as Blender 5.3 computes it: the vertices it names, or those of its group, follow another object or
 // a bone of it from where that stood when it was given (matrix_inverse)
 import { posedAt } from './stands';
-import { falloffWeight } from './falloff';
+import { falloffOf } from './falloff';
 import { groupNamed, influence } from './influence';
 import { add, at, identity, invert, length, mul, scale, sub, transformDir, transformPoint, type Mat4, type Vec3 } from './math';
 import type { MeshData } from './mesh';
@@ -32,7 +32,7 @@ export function hook(me: MeshData, s: Settings, _: EvalContext, o: Obj): MeshDat
   if (!(target instanceof Obj) || (!named.length && !groupNamed(me.groups, s))) return me;
   const move = mul(invert(o.matrixWorld), mul(targetPlace(target, s.get('subtarget')), hookMatrix(s.get('matrix_inverse'))));
   const center: Vec3 = [at(s.nums('center'), 0), at(s.nums('center'), 1), at(s.nums('center'), 2)];
-  const weight = falloffWeight(s, 'Hook');
+  const falloff = falloffOf(s);
   const radius = s.num('falloff_radius');
   const uniform = s.bool('use_falloff_uniform');
   const share = influence(me.groups, s);
@@ -41,10 +41,12 @@ export function hook(me: MeshData, s: Settings, _: EvalContext, o: Obj): MeshDat
     if (v >= me.vertCount) continue;
     const p = me.vert(v);
     let f = s.num('strength') * share(v);
-    if (radius > 0) {
+    if (falloff && radius > 0) {
       const from = sub(p, center);
       // Uniform: as far as it is in the world's sizes, not the object's own
-      f *= weight(length(uniform ? transformDir(o.matrixWorld, from) : from), radius);
+      const far = length(uniform ? transformDir(o.matrixWorld, from) : from);
+      // What lies at the center goes all the way, whatever the falloff
+      if (far) f *= far > radius ? 0 : falloff(1 - far / radius);
     }
     if (f) out.setVert(v, add(p, scale(sub(transformPoint(move, p), p), f)));
   }

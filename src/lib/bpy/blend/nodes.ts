@@ -1,6 +1,6 @@
 // The trees of nodes that materials, worlds and lights have, and the groups of shader and geometry nodes
 import { writeAnimation } from './action';
-import { type CurveMapping, menuAt, menuOf, nameIn, onward, holderOf, ID, Image, itemKind, Material, newItem, NODE_TYPES, NodeGroup, nodesOf, ShaderNode, socketClass, World, type GroupSocket, type NodeItems, type NodeLink, type NodeTree, type Sockets, type SocketType, type SocketValue, typesOf } from './core';
+import { type CurveMapping, menuAt, menuOf, nameIn, onward, holderOf, ID, Image, itemKind, Material, newItem, NODE_TYPES, NodeGroup, nodesOf, ShaderNode, socketClass, World, type GroupSocket, type NodeItems, type NodeLink, type Ramp, type NodeTree, type Sockets, type SocketType, type SocketValue, typesOf } from './core';
 import { isFields, type Fields, type Rec } from './rec';
 import { getProps, nodeKind, rnaPlaces, setProps, socketKind, socketType } from './tables';
 import type { BlendWriter } from './writer';
@@ -73,12 +73,27 @@ function readItems(storage: Rec, n: ShaderNode): void {
   }
 }
 
-/** What the storage of a node with curves holds. Blender works the curves out as it opens the file */
-const mappingFields = ({ curves, useClip, clip: [xmin, ymin, xmax, ymax], extend, tone, black, white }: CurveMapping): Fields => ({
+/** The colors of a Color Ramp node or a texture, in a ColorBand */
+export function writeRamp(band: Rec, { stops, interpolation, colorMode }: Ramp): Rec {
+  band.set({ tot: stops.length, data: stops.map(({ position, color: [r, g, b, a] }) => ({ r, g, b, a, pos: position })) });
+  setProps([band], rnaPlaces('ColorRamp'), [['interpolation', interpolation], ['color_mode', colorMode]]);
+  return band;
+}
+export function readRamp(band: Rec): Ramp {
+  const props = getProps([band], rnaPlaces('ColorRamp'));
+  return {
+    stops: Array.from({ length: Math.min(32, band.num('tot')) }, (_, k) => band.inner('data', k)).map((s) => ({ position: s.num('pos'), color: ['r', 'g', 'b', 'a'].map((c) => s.num(c)) })),
+    interpolation: String(props.get('interpolation')),
+    colorMode: String(props.get('color_mode'))
+  };
+}
+
+/** The curves of a node or a modifier. Blender works the curves out as it opens the file */
+export const mappingFields = ({ curves, useClip, clip: [xmin, ymin, xmax, ymax], extend, tone, black, white }: CurveMapping): Fields => ({
   flag: (useClip ? MAPPING.clipped : 0) | (extend === 'EXTRAPOLATED' ? MAPPING.extended : 0), clipr: { xmin, ymin, xmax, ymax }, tone: tone === 'FILMLIKE' ? MAPPING.filmlike : 0, black, white,
   cm: curves.map((ps): Fields => ({ totpoint: ps.length, curve: { $: 'CurveMapPoint', of: ps.map(({ x, y, handle, select }) => ({ x, y, flag: (select ? CURVE_POINT.selected : 0) | (handle === 'VECTOR' ? CURVE_POINT.vector : handle === 'AUTO_CLAMPED' ? CURVE_POINT.clamped : 0) })) } }))
 });
-function readMapping(r: Rec, { curves }: CurveMapping): CurveMapping {
+export function readMapping(r: Rec, { curves }: CurveMapping): CurveMapping {
   const flag = r.num('flag');
   const clip = r.inner('clipr');
   return {
@@ -151,10 +166,7 @@ function treeOf(w: BlendWriter, tree: NodeTree, where: string, left: Set<string>
     });
     if (kind) setProps(storage ? [rec, storage] : [rec], kind.places, n.props, w.of, (s) => w.raw(s));
     if (n.idname === INPUT_MENU) storage?.set({ value: onward(tree, n)?.get(String(n.props.get('value'))) ?? NO_CHOICE });
-    if (n.ramp && storage) {
-      storage.set({ tot: n.ramp.stops.length, data: n.ramp.stops.map(({ position, color: [r, g, b, a] }) => ({ r, g, b, a, pos: position })) });
-      setProps([storage], rnaPlaces('ColorRamp'), [['interpolation', n.ramp.interpolation], ['color_mode', n.ramp.colorMode]]);
-    }
+    if (n.ramp && storage) writeRamp(storage, n.ramp);
     if (n.items && storage) writeItems(w, storage, n.idname, n.items);
     if (n.end && storage) storage.set({ output_node_id: (n.pair && uidOf[number.get(n.pair) ?? -1]) ?? 0 });
     if (storage?.struct.name === 'NodeReroute') storage.set({ type_idname: type.inputs.map(socketClass)[0] });
@@ -264,14 +276,7 @@ export function readTree(tree: Rec, { idOf, left, unknown }: Reading, group?: No
     if (idname === INPUT_MENU && storage) n.props.set('value', storage.num('value'));
     if (id instanceof Image) n.props.set('image', id);
     if (id instanceof NodeGroup) n.props.set('node_tree', id);
-    if (n.ramp && storage) {
-      const props = getProps([storage], rnaPlaces('ColorRamp'));
-      n.ramp = {
-        stops: Array.from({ length: storage.num('tot') }, (_, k) => storage.inner('data', k)).map((s) => ({ position: s.num('pos'), color: ['r', 'g', 'b', 'a'].map((c) => s.num(c)) })),
-        interpolation: String(props.get('interpolation')),
-        colorMode: String(props.get('color_mode'))
-      };
-    }
+    if (n.ramp && storage) n.ramp = readRamp(storage);
     if (n.mapping && storage) n.mapping = readMapping(storage, n.mapping);
     if (storage) readItems(storage, n);
     nodes.push(n);

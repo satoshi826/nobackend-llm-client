@@ -20,7 +20,7 @@ def table(name):
         return json.load(f)
 
 
-NODES, MODIFIERS, CONSTRAINTS, RENDER = table("shader-nodes.json"), table("modifier-rna.json"), table("constraint-rna.json"), table("render-rna.json")
+NODES, MODIFIERS, CONSTRAINTS, TEXTURES, RENDER = table("shader-nodes.json"), table("modifier-rna.json"), table("constraint-rna.json"), table("texture-rna.json"), table("render-rna.json")
 # Those that every kind of tree has: COMMON_NODES in scene.ts
 NODES.update({"NodeGroupInput": {"props": {}}, "NodeGroupOutput": {"props": {"is_active_output": {}}}, "NodeReroute": {"props": {}}, "NodeFrame": {"props": {"shrink": {}, "label_size": {}}}})
 
@@ -166,7 +166,9 @@ image = D.images.new("I", 1, 1)
 mat = D.materials.new("Mat")
 world = D.worlds.new("W")
 texture = D.textures.new("T", "CLOUDS")
-voronoi = D.textures.new("TV", "VORONOI")
+textures = {t: D.textures.new(t, t) for t in TEXTURES}
+# What all of them have
+ALL_TEXTURES = [p for p in TEXTURES["NOISE"] if all(p in own for own in TEXTURES.values())]
 collection = D.collections.new("Col")
 scene.collection.children.link(collection)
 curve, text = D.curves.new("C", "CURVE"), D.curves.new("CT", "FONT")
@@ -517,8 +519,8 @@ rna = {
     "Mesh": mapped("Mesh", mesh, "remesh_voxel_size use_remesh_fix_poles use_remesh_preserve_volume use_remesh_preserve_attributes".split(), Memory(mesh.as_pointer(), "Mesh")),
     "World": mapped("World", world, [], Memory(world.as_pointer(), "World")),
     "Material": mapped("Material", mat, "metallic roughness use_backface_culling surface_render_method".split(), Memory(mat.as_pointer(), "Material")),
-    "Clouds": mapped("Clouds", texture, "type noise_scale noise_depth noise_type intensity contrast".split(), Memory(texture.as_pointer(), "Tex")),
-    "Voronoi": mapped("Voronoi", voronoi, "type noise_scale noise_intensity weight_1 weight_2 weight_3 weight_4 intensity contrast".split(), Memory(voronoi.as_pointer(), "Tex")),
+    "Texture": mapped("Texture", texture, ["type", *ALL_TEXTURES], Memory(texture.as_pointer(), "Tex")),
+    **{t.bl_rna.identifier: mapped(t.bl_rna.identifier, t, [p for p in TEXTURES[k] if p not in ALL_TEXTURES], Memory(t.as_pointer(), "Tex")) for k, t in textures.items()},
     "Collection": mapped("Collection", collection, "hide_viewport hide_render instance_offset".split(), Memory(collection.as_pointer(), "Collection")),
     "LayerCollection": mapped("LayerCollection", bpy.context.view_layer.layer_collection.children[0], "exclude hide_viewport".split(), Memory(bpy.context.view_layer.layer_collection.children[0].as_pointer(), "LayerCollection")),
     "MetaBall": mapped("MetaBall", metaball, "resolution render_resolution threshold update_method".split(), Memory(metaball.as_pointer(), "MetaBall")),

@@ -1,10 +1,15 @@
 // The Vertex Weight Edit, Mix and Proximity modifiers: they give the vertices of a group other weights, which what
 // comes after them in the stack goes by
+import { drawn } from './falloff';
+import { toLinear } from './colors';
 import { groupNamed } from './influence';
 import { at, dot, f32, invert, length, mul, sub, transformPoint, type Vec3 } from './math';
 import type { MeshData, VertexGroup } from './mesh';
+import { textureShade } from './mod-texture';
 import type { EvalContext, Settings } from './modifiers';
-import { Obj, unsupported } from './scene';
+import { Image, Obj, Texture, unsupported } from './scene';
+import { toHsv } from './shader/color';
+import type { Shade } from './texture';
 import { TriTree } from './tri-tree';
 
 /** The weight a weight becomes, by falloff_type */
@@ -21,15 +26,41 @@ const clamp = (x: number): number => Math.min(1, Math.max(0, x));
 
 function falloff(s: Settings, of: string): (w: number) => number {
   const type = s.str('falloff_type');
-  const shape = SHAPES[type];
-  // A file may hold a curve drawn by hand, which this bpy does not read
+  const shape = type === 'CURVE' ? drawn(s.get('map_curve')) : SHAPES[type];
   if (!shape) throw unsupported(`${of}Modifier.falloff_type '${type}'`, 'Use LINEAR, SMOOTH or another falloff_type.');
   return s.bool('invert_falloff') ? (w) => 1 - shape(w) : shape;
 }
 
+const hsv = ({ rgb }: Shade, k: number): number => {
+  const out = new Float64Array(3);
+  toHsv(...rgb, out);
+  return at(out, k);
+};
+/** What of a texture counts, by mask_tex_use_channel */
+const CHANNELS: Record<string, ((shade: Shade) => number) | undefined> = {
+  RED: ({ rgb }) => rgb[0],
+  GREEN: ({ rgb }) => rgb[1],
+  BLUE: ({ rgb }) => rgb[2],
+  HUE: (shade) => hsv(shade, 0),
+  SAT: (shade) => hsv(shade, 1),
+  VAL: (shade) => hsv(shade, 2),
+  ALPHA: ({ alpha }) => alpha
+};
 /** How far each vertex goes from its old weight to its new one */
-function masked(me: MeshData, s: Settings): (v: number) => number {
+function masked(me: MeshData, s: Settings, o: Obj): (v: number) => number {
   const constant = s.num('mask_constant');
+  const shade = textureShade(me, s.with({ texture: s.get('mask_texture'), texture_coords: s.str('mask_tex_mapping'), texture_coords_object: s.get('mask_tex_map_object'), texture_coords_bone: s.str('mask_tex_map_bone'), uv_layer: s.str('mask_tex_uv_layer') }), o);
+  if (shade) {
+    const channel = CHANNELS[s.str('mask_tex_use_channel')] ?? (({ value }) => value);
+    const texture = s.get('mask_texture');
+    const image = texture instanceof Texture && texture.type === 'IMAGE' && texture.settings.get('image');
+    // An image's colors count as light, their mean as it is in the file
+    const light = image instanceof Image && image.colorspace === 'sRGB' ? toLinear : (x: number) => x;
+    return (v) => {
+      const { rgb: [r, g, b], ...rest } = shade(v);
+      return constant * channel({ ...rest, rgb: [light(r), light(g), light(b)] });
+    };
+  }
   const mask = groupNamed(me.groups, s, 'mask_vertex_group');
   if (!mask) return () => constant;
   const inverted = s.bool('invert_mask_vertex_group');
@@ -49,11 +80,11 @@ function give(group: VertexGroup, weights: Map<number, number>, normalize: boole
   for (const [v, x] of weights) group.w[v] = f32(clamp(x));
 }
 
-export function weightEdit(me: MeshData, s: Settings): MeshData {
+export function weightEdit(me: MeshData, s: Settings, _: EvalContext, o: Obj): MeshData {
   const group = groupNamed(me.groups, s);
   if (!group) return me;
   const shape = falloff(s, 'VertexWeightEdit');
-  const factor = masked(me, s);
+  const factor = masked(me, s, o);
   const start = s.num('default_weight');
   const adds = s.bool('use_add') && start >= s.num('add_threshold');
   const weights = new Map<number, number>();
@@ -81,13 +112,13 @@ const MIXES: Record<string, (a: number, b: number) => number> = {
   MAX: Math.max
 };
 
-export function weightMix(me: MeshData, s: Settings): MeshData {
+export function weightMix(me: MeshData, s: Settings, _: EvalContext, o: Obj): MeshData {
   const a = groupNamed(me.groups, s, 'vertex_group_a');
   if (!a) return me;
   const b = groupNamed(me.groups, s, 'vertex_group_b');
   const mix = MIXES[s.str('mix_mode')] ?? ((x: number) => x);
   const set = s.str('mix_set');
-  const factor = masked(me, s);
+  const factor = masked(me, s, o);
   const read = (group: VertexGroup | undefined, which: 'a' | 'b'): ((v: number) => number) => {
     const missing = s.num(`default_weight_${which}`);
     const inverted = s.bool(`invert_vertex_group_${which}`);
@@ -115,7 +146,7 @@ export function weightProximity(me: MeshData, s: Settings, ctx: EvalContext, o: 
   const target = s.get('target');
   if (!group || !(target instanceof Obj)) return me;
   const shape = falloff(s, 'VertexWeightProximity');
-  const factor = masked(me, s);
+  const factor = masked(me, s, o);
   const [min, max] = [s.num('min_dist'), s.num('max_dist')];
   const distance = s.str('proximity_mode') === 'GEOMETRY' ? toGeometry(me, s, target, ctx, o) : betweenObjects(target, o);
   const weights = new Map<number, number>();

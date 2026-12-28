@@ -466,6 +466,12 @@ export interface RampStop {
   color: number[];
 }
 
+export interface Ramp {
+  stops: RampStop[];
+  interpolation: string;
+  colorMode: string;
+}
+
 /** A node of a tree: its inputs' values by identifier, and its settings */
 export class ShaderNode {
   inputs = new Map<string, SocketValue>();
@@ -473,7 +479,7 @@ export class ShaderNode {
   /** The outputs given a value: an RGB or Value node's */
   outputs = new Map<string, SocketValue>();
   /** A Color Ramp node's stops, with its interpolation */
-  ramp: { stops: RampStop[]; interpolation: string; colorMode: string } | undefined;
+  ramp: Ramp | undefined;
   /** The curves of a Float Curve, RGB Curves or Vector Curves node */
   mapping: CurveMapping | undefined;
   location: [number, number] = [0, 0];
@@ -731,19 +737,14 @@ export class Light extends Movable {
   }
 }
 
-/** A texture, which the Displace modifier moves vertices by */
+/** A texture, which modifiers go by */
 export class Texture extends Movable {
   readonly kind = 'textures';
-  type: 'CLOUDS' | 'VORONOI' = 'CLOUDS';
-  noiseScale = 0.25;
-  /** Clouds */
-  noiseDepth = 2;
-  noiseType: 'SOFT_NOISE' | 'HARD_NOISE' = 'SOFT_NOISE';
-  /** Voronoi */
-  weights: [number, number, number, number] = [1, 0, 0, 0];
-  noiseIntensity = 1;
-  intensity = 1;
-  contrast = 1;
+  type = 'NONE';
+  /** The settings of its type, and of those it had before, by Blender's names (texture-rna.json) */
+  settings = new Map<string, unknown>();
+  /** The colors use_color_ramp gives it */
+  ramp: Ramp | undefined;
 }
 
 export class World extends Movable {
@@ -1501,6 +1502,7 @@ export class Blend {
       else if (v === id) m.set(k, to);
     };
     for (const n of this.shaderNodes()) for (const m of [n.inputs, n.props]) inMap(m);
+    for (const t of this.textures) inMap(t.settings);
     for (const g of this.node_groups) for (const x of g.sockets) if (x.d === id) x.d = to;
     for (const o of this.objects) {
       for (const m of [...o.modifiers, ...o.constraints]) inMap(m.settings);
@@ -1561,12 +1563,12 @@ export class Blend {
     if (isObjectData(id)) return this.objects.filter((o) => o.data === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof Material) return this.surfaced.reduce((n, m) => n + m.materials.filter((x) => x === id).length, 0) + this.objects.reduce((n, o) => n + o.slotMaterial.filter((x) => x === id).length, 0) + this.shaderNodes().filter((n) => n.props.get('material') === id).length + this.given(id) + (id.useFakeUser ? 1 : 0);
     if (id instanceof Obj) return this.everyCollection().filter((c) => c.objects.includes(id)).length + this.given(id);
-    if (id instanceof Image) return this.shaderNodes().filter((n) => n.props.get('image') === id).length + this.given(id) + (id.useFakeUser ? 1 : 0);
+    if (id instanceof Image) return this.shaderNodes().filter((n) => n.props.get('image') === id).length + this.textures.filter((t) => t.settings.get('image') === id).length + this.given(id) + (id.useFakeUser ? 1 : 0);
     if (id instanceof NodeGroup) return this.shaderNodes().filter((n) => n.props.get('node_tree') === id).length + this.objects.flatMap((o) => o.modifiers).filter((m) => m.settings.get('node_group') === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof Action) return this.animated.flatMap(({ animation }) => (animation ? [animation, ...stripsOf(animation)] : [])).filter((x) => x.action === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof VectorFont) return this.curves.flatMap((c) => (c instanceof TextCurve ? FONTS_OF_TEXT.filter((k) => c[k] === id) : [])).length + this.given(id) + (id.useFakeUser ? 1 : 0);
     if (id instanceof World) return this.scene.world === id ? 1 : 0;
-    if (id instanceof Texture) return this.objects.flatMap((o) => o.modifiers).filter((m) => m.settings.get('texture') === id).length + (id.useFakeUser ? 1 : 0);
+    if (id instanceof Texture) return this.objects.flatMap((o) => o.modifiers.flatMap((m) => [m.settings.get('texture'), m.settings.get('mask_texture')])).filter((t) => t === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof Collection) return this.everyCollection().filter((c) => c.children.includes(id)).length + this.objects.filter((o) => o.instanceCollection === id).length + this.given(id);
     return 1;
   }

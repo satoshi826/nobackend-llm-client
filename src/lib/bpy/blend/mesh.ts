@@ -36,10 +36,13 @@ function cornerEdges(me: MeshData): Int32Array {
 export function writeMesh(w: BlendWriter, m: Mesh, id: Fields): Rec {
   const me = m.data;
   const all: Fields[] = [];
-  // An empty mesh has none of its own
-  const put = (name: string, type: FileType, domain: Domain, v: ArrayLike<number>) =>
-    (v.length || !name.startsWith('.')) &&
+  const named = new Set<string>();
+  const put = (name: string, type: FileType, domain: Domain, v: ArrayLike<number>) => {
+    // An empty mesh has none of its own, and no file two of one name
+    if ((!v.length && name.startsWith('.')) || named.has(name)) return;
+    named.add(name);
     all.push({ name: w.raw(name), data_type: TYPES[type], domain: DOMAIN_NUMBERS[domain], storage_type: 0, data: w.data('AttributeArray', { data: w.raw(rowOf(type, v)), size: v.length / WIDTH[type] }) });
+  };
   const marked = (name: string, v: ArrayLike<number>) => Array.prototype.some.call(v, Boolean) || me.attributes.some((a) => a.name === name);
   put('position', 'FLOAT_VECTOR', 'POINT', me.co);
   put('.edge_verts', 'INT32_2D', 'EDGE', me.edges);

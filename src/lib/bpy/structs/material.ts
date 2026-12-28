@@ -5,20 +5,24 @@ import { missing, titled } from '../rna';
 import { writeExr } from '../pictures/write-exr';
 import { BpyError, Collection, COLORSPACES, copyInto, ID, Image, leadsTo, linkedInput, Material, NODE_TYPES, NodeGroup, nodesOf, numbered, Obj, outputIn, ShaderNode, socketClass, unsupported, VectorFont, type GroupPanel, type GroupSocket, type NodeLink, type NodeTree, type RampStop, type SocketType, type SocketValue, toByte, type Surfaced, type Texture, type World } from '../scene';
 import { firstOr, menuAt, menuOf, onward, startMenus, type Menu } from '../menus';
-import { textureAt } from '../texture';
+import { newRamp, retype, shadeOf, TEXTURE_RNA, textureType } from '../texture';
 import { itemLists, linkedItem, NodeItemStruct, refit, zones } from './node-items';
 import { argument, ASSIGN, bool, decimal, enumOf, floats, fromBase64, int, mathValue, num, pointer, pyType, refOf, sequence, str, toBase64, vec3, type Ref } from '../values';
-import { always, animationData, choice, color, datablock, fixed, flag, float, ids, integer, itemOf, nothing, objects, ofKind, onlyAs, places, text, movable, type List, type Place, type Prop, type Props, type Struct } from './struct';
+import { settingProp } from './setting';
+import { always, animationData, choice, color, datablock, fixed, flag, float, ids, itemOf, nothing, objects, places, text, movable, type List, type Place, type Prop, type Props, type Struct } from './struct';
 
-const TEXTURES = ['NONE', 'BLEND', 'CLOUDS', 'DISTORTED_NOISE', 'IMAGE', 'MAGIC', 'MARBLE', 'MUSGRAVE', 'NOISE', 'STUCCI', 'VORONOI', 'WOOD'];
-export const textureType = (v: unknown, what: string): Texture['type'] => {
-  const type = enumOf(v, TEXTURES, what);
-  if (type === 'CLOUDS' || type === 'VORONOI') return type;
-  throw unsupported(`A ${type} texture`, "Use 'CLOUDS' or 'VORONOI', or move the vertices yourself with mathutils.noise.");
+const textureClass = (o: { type: string }): string => (o.type === 'NONE' ? 'Texture' : `${o.type.split('_').map(titled).join('')}Texture`);
+const TEXTURE_SETTINGS = [...new Set(Object.values(TEXTURE_RNA).flatMap((rna) => Object.keys(rna ?? {})))];
+/** A setting that only some types of textures have, or have otherwise */
+const textureProp = (k: string): Prop<Texture> => {
+  const byType = new Map(Object.entries(TEXTURE_RNA).flatMap(([type, rna]) => (rna?.[k] ? [[type, settingProp<Texture>(k, rna[k], textureClass({ type }))]] : [])));
+  const of = (o: Texture): Prop<Texture> => {
+    const prop = byType.get(o.type);
+    if (!prop) throw missing(textureClass(o), k);
+    return prop;
+  };
+  return { get: (o, p) => of(o).get(o, p), set: (o, v, p) => of(o).set?.(o, v, p) };
 };
-const weight = (i: number): Prop<Texture> => ({ get: (o) => o.weights[i], set: (o, v, p) => (o.weights[i] = f32(Math.min(2, Math.max(-2, num(v, p.what))))) });
-const textureClass = (o: Texture): string => `${titled(o.type)}Texture`;
-const ofTexture = ofKind(textureClass);
 /** The materials of a mesh, curve or metaball */
 export const materials = (p: Place, o: Surfaced, ops: List['ops'] = {}): List =>
   ids(p, o.materials, {
@@ -764,7 +768,7 @@ export const materialStructs = {
         });
       }
     }
-  } satisfies Struct<ShaderNode>,
+  } satisfies Struct<ShaderNode | Texture>,
 
   ColorRampElement: {
     props: {
@@ -791,7 +795,7 @@ export const materialStructs = {
         }
       }
     }
-  } satisfies Struct<ShaderNode>,
+  } satisfies Struct<ShaderNode | Texture>,
 
   Image: datablock<Image>((b, name) => b.newImage(name), {
     props: {
@@ -897,28 +901,22 @@ export const materialStructs = {
   Texture: movable<Texture>((b, name) => b.newTexture(name), {
     type: textureClass,
     props: {
-      type: { get: (o) => o.type, set: (o, v) => (o.type = textureType(v, ASSIGN)) },
-      noise_scale: float('noiseScale', 0.0001),
-      intensity: float('intensity', 0, 2),
-      contrast: float('contrast', 0, 5),
-      use_clamp: onlyAs('Texture.use_clamp', false, 'Leave it off.'),
-      use_color_ramp: onlyAs('Texture.use_color_ramp', false, 'Leave it off, and change strength and mid_level of the modifier.'),
-      noise_depth: ofTexture(integer('noiseDepth', 0, 30)),
-      noise_type: ofTexture(choice('noiseType', ['SOFT_NOISE', 'HARD_NOISE'])),
-      noise_basis: ofTexture(onlyAs('CloudsTexture.noise_basis', 'BLENDER_ORIGINAL', 'Leave it as it is.')),
-      cloud_type: ofTexture(onlyAs('CloudsTexture.cloud_type', 'GRAYSCALE', 'Leave it as it is.')),
-      weight_1: ofTexture(weight(0)),
-      weight_2: ofTexture(weight(1)),
-      weight_3: ofTexture(weight(2)),
-      weight_4: ofTexture(weight(3)),
-      noise_intensity: ofTexture(float('noiseIntensity', 0.01, 10)),
-      distance_metric: ofTexture(onlyAs('VoronoiTexture.distance_metric', 'DISTANCE', 'Leave it as it is.')),
-      color_mode: ofTexture(onlyAs('VoronoiTexture.color_mode', 'INTENSITY', 'Leave it as it is.'))
+      type: { get: (o) => o.type, set: (o, v) => retype(o, textureType(v, ASSIGN)) },
+      ...Object.fromEntries(TEXTURE_SETTINGS.map((k) => [k, textureProp(k)])),
+      use_color_ramp: {
+        get: (o) => o.settings.get('use_color_ramp') === true,
+        set: (o, v, p) => {
+          const on = bool(v, p.what, p.float);
+          o.settings.set('use_color_ramp', on);
+          if (on) o.ramp ??= newRamp();
+        }
+      },
+      color_ramp: { get: (o, p) => (o.ramp ? p.s.ref(o, 'ColorRamp') : null) }
     },
     methods: {
       evaluate: (o, a, kw) => {
-        const v = f32(textureAt(o, vec3(a[0] ?? kw.value, 'Texture.evaluate()')));
-        return mathValue('Vector', [0, 0, 0, v]);
+        const { rgb, colored, intensity } = shadeOf(o)(vec3(a[0] ?? kw.value, 'Texture.evaluate()'));
+        return mathValue('Vector', [...(colored ? rgb : [0, 0, 0]), intensity].map(f32));
       },
     }
   })

@@ -6,7 +6,7 @@ export { boneLength, childrenOf, INHERITED, newBone, parentOf, posedMatrix, rest
 export { keptColor, toLinear, toSrgb } from '../colors';
 export { UvLayer } from '../columns';
 export { carries, CONSTRAINT_RNA, type Constraint, type ConstraintTarget } from '../constraints';
-export { type CurveMapping } from '../curve-mapping';
+export { falloffName, isMapping, newFalloff, type CurveMapping } from '../curve-mapping';
 export { AMPLITUDE, BACK, PERIOD } from '../easing';
 export { handlesOf, handleType } from '../fcurve';
 export { FMODIFIER_RNA } from '../fmodifiers';
@@ -26,6 +26,7 @@ export { pack, png, unpack } from '../png';
 export { RENDER_RNA } from '../render-settings';
 export { isWorkedOut } from '../geometry/evaluate';
 export { attributesOf, inputsOf, isSocketValue, type SocketAttribute } from '../mod-nodes';
-export { Action, ALIGN_X, ALIGN_Y, Armature, Blend, BpyError, BUILT_IN, Camera, Collection, COLORSPACES, Curve, DRIVER_VARIABLES, DRIVERS, EASINGS, ID, ID_KINDS, Image, INTERPOLATIONS, isObjectData, KEY_HANDLES, kindOfLetters, Lattice, Light, Material, Mesh, MetaBall, Movable, FONTS_OF_TEXT, newFormat, newMetaElement, newSpline, NLA_BLENDS, NODE_TYPES, NodeGroup, nodesOf, Obj, OVERFLOWS, Scene, ShaderNode, TextCurve, Texture, VectorFont, World, type ActionSlot, type Animation, type BezierPoint, type CharFormat, type Driver, type DriverTarget, type FCurve, type FModifier, type IdKind, type Keyed, type ImageFile, type Key, type MetaElement, type Modifier, type NlaStrip, socketClass, type GroupSocket, type NodeLink, type NodeTree, type ObjectType, type Sockets, type SocketType, type SocketValue, type Spline } from '../scene';
+export { Action, ALIGN_X, ALIGN_Y, Armature, Blend, BpyError, BUILT_IN, Camera, Collection, COLORSPACES, Curve, DRIVER_VARIABLES, DRIVERS, EASINGS, ID, ID_KINDS, Image, INTERPOLATIONS, isObjectData, KEY_HANDLES, kindOfLetters, Lattice, Light, Material, Mesh, MetaBall, Movable, FONTS_OF_TEXT, newFormat, newMetaElement, newSpline, NLA_BLENDS, NODE_TYPES, NodeGroup, nodesOf, Obj, OVERFLOWS, Scene, ShaderNode, TextCurve, Texture, VectorFont, World, type ActionSlot, type Animation, type BezierPoint, type CharFormat, type Driver, type DriverTarget, type FCurve, type FModifier, type IdKind, type Keyed, type ImageFile, type Key, type MetaElement, type Modifier, type NlaStrip, socketClass, type GroupSocket, type NodeLink, type NodeTree, type ObjectType, type Ramp, type Sockets, type SocketType, type SocketValue, type Spline } from '../scene';
 export { defaultSettings, type PropRna } from '../settings';
+export { retype } from '../texture';
 export { decimal, isRecord, plain } from '../values';

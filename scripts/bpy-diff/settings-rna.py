@@ -1,4 +1,4 @@
-"""Writes src/lib/bpy/modifier-rna.json, constraint-rna.json and fmodifier-rna.json: the settings of each type, with Blender's defaults and limits.
+"""Writes src/lib/bpy/modifier-rna.json, constraint-rna.json, fmodifier-rna.json and texture-rna.json: the settings of each type, with Blender's defaults and limits.
 Blender -b --factory-startup --python scripts/bpy-diff/settings-rna.py"""
 import json
 import os
@@ -12,11 +12,12 @@ CONSTRAINTS = """IK COPY_LOCATION COPY_ROTATION COPY_SCALE COPY_TRANSFORMS LIMIT
 FOLLOW_PATH FLOOR LIMIT_DISTANCE MAINTAIN_VOLUME PIVOT SHRINKWRAP TRANSFORM CLAMP_TO SPLINE_IK ACTION ARMATURE""".split()
 # Those of F-curves
 CURVE_MODIFIERS = "CYCLES NOISE GENERATOR FNGENERATOR LIMITS STEPPED ENVELOPE SMOOTH".split()
+TEXTURES = "BLEND CLOUDS DISTORTED_NOISE IMAGE MAGIC MARBLE MUSGRAVE NOISE STUCCI VORONOI WOOD".split()
 # What a type has of its own under the name of one that all have
 OWN = {("FModifierStepped", "frame_start"), ("FModifierStepped", "frame_end")}
 KINDS = {"BOOLEAN": "bool", "INT": "int", "FLOAT": "float", "STRING": "str", "ENUM": "enum", "POINTER": "ptr"}
 # What a bpy.types.Object can be pointed to by
-IDS = {"Object", "Collection", "Texture", "Action"}
+IDS = {"Object", "Collection", "Texture", "Action", "Image"}
 
 
 def settings(holder, base):
@@ -59,10 +60,13 @@ constraints = bpy.types.Constraint.bl_rna.properties.keys()
 mesh.keyframe_insert("location", index=0)
 [curve] = mesh.animation_data.action.layers[0].strips[0].channelbags[0].fcurves
 common = bpy.types.FModifier.bl_rna.properties.keys()
+# What a texture is, not how it looks
+of_texture = [*bpy.types.ID.bl_rna.properties.keys(), "type", "use_nodes", "use_preview_alpha"]
 for name, types, made, base in (
     ("modifier", MODIFIERS, lambda t: mesh.modifiers.new(t, t), modifiers),
     ("constraint", CONSTRAINTS, mesh.constraints.new, constraints),
     ("fmodifier", CURVE_MODIFIERS, curve.modifiers.new, common),
+    ("texture", TEXTURES, lambda t: bpy.data.textures.new(t, t), of_texture),
 ):
     path = os.path.join(OUT, f"{name}-rna.json")
     table = {t: settings(made(t), base) for t in types}

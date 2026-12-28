@@ -9,7 +9,7 @@ import { add, at, dot, f32, invert, length, mul, scale, sub, transformPoint, UP,
 import { edgeKey, MeshData, type EdgeMark } from './mesh';
 import type { Settings } from './modifiers';
 import { Obj } from './scene';
-import { textureShare } from './mod-texture';
+import { textureShade } from './mod-texture';
 import { splitNgon, splitsFromFirst, type QuadMethod } from './triangulate';
 import { nearX, weld } from './weld';
 
@@ -130,18 +130,24 @@ export function displace(me: MeshData, s: Settings, _: unknown, o: Obj): MeshDat
   const dir = s.str('direction');
   // Without a texture there are no colors to go by
   if (dir === 'RGB_TO_XYZ' && !s.get('texture')) return me;
-  const textured = textureShare(me, s, o);
+  const textured = textureShade(me, s, o);
   const out = me.copy();
   const normals = dir === 'NORMAL' || dir === 'CUSTOM_NORMAL' ? me.vertexNormals(dir === 'NORMAL') : undefined;
   const axis = 'XYZ'.indexOf(dir);
-  // The textures here are gray: the three of a color are one number
-  const own: Vec3 = axis < 0 ? [1, 1, 1] : [Number(axis === 0), Number(axis === 1), Number(axis === 2)];
+  const own: Vec3 = [Number(axis === 0), Number(axis === 1), Number(axis === 2)];
   // An axis of the world as Blender takes it into the object: longer by the object's scale, where it should be shorter
-  const along = (k: number) => dot(own, [at(o.matrixWorld, k), at(o.matrixWorld, 4 + k), at(o.matrixWorld, 8 + k)]);
-  const way: Vec3 = s.str('space') === 'GLOBAL' ? [along(0), along(1), along(2)] : own;
+  const along = (way: Vec3, k: number) => dot(way, [at(o.matrixWorld, k), at(o.matrixWorld, 4 + k), at(o.matrixWorld, 8 + k)]);
+  const inside = (way: Vec3): Vec3 => (s.str('space') === 'GLOBAL' ? [along(way, 0), along(way, 1), along(way, 2)] : way);
+  const way = inside(own);
   const share = influence(me.groups, s);
+  const middle = s.num('mid_level');
   for (let v = 0; v < me.vertCount; v++) {
-    const d = (textured(v) - s.num('mid_level')) * s.num('strength') * share(v);
+    const [shade, much] = [textured?.(v), s.num('strength') * share(v)];
+    if (dir === 'RGB_TO_XYZ' && shade) {
+      out.setVert(v, add(me.vert(v), scale(inside([shade.rgb[0] - middle, shade.rgb[1] - middle, shade.rgb[2] - middle]), much)));
+      continue;
+    }
+    const d = ((shade?.value ?? 1) - middle) * much;
     out.setVert(v, add(me.vert(v), scale(normals ? (normals[v] ?? [0, 0, 0]) : way, d)));
   }
   return out;

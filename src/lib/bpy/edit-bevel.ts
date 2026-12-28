@@ -22,7 +22,7 @@ export function bevelEdges(bm: BMesh, edges: BMEdge[], offset: number, segments:
   if (!edges.length || offset <= 0) return { faces: [], edges: [], verts: [] };
   const { me: before, restore } = carry(bm.toMesh());
   const untouched = bm.verts.size - new Set(edges.flatMap((e) => [e.v1, e.v2])).size;
-  const r = bevel(before, edges.map((e) => e.index), offset, segments, { kind, profile: f32(profile), slide, clamp, across, material });
+  const r = bevel(before, edges.map((e) => e.index), offset, segments, { kind, profile: f32(profile), slide, clamp, across, material, editing: true });
   bm.clear();
   bm.fromMesh(restore(r.mesh));
   const faces = r.newFaces.map((i) => bm.faces.all[i]).filter((f): f is BMFace => f !== undefined);
@@ -33,7 +33,7 @@ export function bevelEdges(bm: BMesh, edges: BMEdge[], offset: number, segments:
 export function bevelVerts(bm: BMesh, verts: BMVert[], offset: number, segments: number, { kind, profile, clamp, material }: Bevel): { faces: BMFace[]; edges: BMEdge[]; verts: BMVert[] } {
   if (!verts.length || offset <= 0) return { faces: [], edges: [], verts: [] };
   const { me: before, restore } = carry(bm.toMesh());
-  const { mesh, from } = bevelVertices(before, verts.map((v) => v.index), offset, segments, { percent: kind === 'PERCENT', profile: f32(profile), clamp, material });
+  const { mesh, from } = bevelVertices(before, verts.map((v) => v.index), offset, segments, { percent: kind === 'PERCENT', profile: f32(profile), clamp, material, editing: true });
   bm.clear();
   bm.fromMesh(restore(mesh));
   const together = (of: BMVert[]) => of.every((v) => from.has(v.index) && from.get(v.index) === from.get(of[0]?.index ?? -1));

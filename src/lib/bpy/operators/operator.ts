@@ -11,7 +11,15 @@ export const FINISHED = ['FINISHED'];
 export const CANCELLED = ['CANCELLED'];
 export const PASS_THROUGH = ['PASS_THROUGH'];
 
-export const pollFailed = (op: string, why = 'failed, context is incorrect'): BpyError => new BpyError('RuntimeError', `Operator bpy.ops.${op}.poll() ${why}`);
+export const INCORRECT = 'failed, context is incorrect';
+export const pollFailed = (op: string, why = INCORRECT): BpyError => new BpyError('RuntimeError', `Operator bpy.ops.${op}.poll() ${why}`);
+
+/** The active object, without which the operator says what is missing */
+export function activeObject(s: Session, op: string, why = 'Context missing active object'): Obj {
+  const o = s.blend.viewLayer.active;
+  if (!o) throw pollFailed(op, why);
+  return o;
+}
 
 /** A mesh in edit mode, and the object by which it is */
 export interface Edited {

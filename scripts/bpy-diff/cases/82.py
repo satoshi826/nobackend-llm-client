@@ -91,6 +91,8 @@ for picked in ((0, 1, 2), (0, 2, 4), (0, 3), (0, 1, 2, 3), (0, 1), (1, 2, 4, 5))
 for i, (width, segments, slide) in enumerate(((0.2, 1, True), (0.2, 3, True), (0.2, 2, False), (5, 2, True))):
     bm = bmesh.new()
     pts = [(0, 0), (2, 0), (2.3, 0.7), (1.2, 1.1), (1, 2), (-0.2, 1.8)]
+    if width == 5:  # A corner inwards would fold the clamped border over itself, and the cut of that hangs on rounding
+        pts = [(0, 0), (2, 0), (2.3, 0.7), (1.6, 1.7), (-0.2, 1.8)]
     face = bm.faces.new([bm.verts.new((x, y, 0)) for x, y in pts])
     made = bmesh.ops.extrude_face_region(bm, geom=[face])["geom"]
     for v in made:

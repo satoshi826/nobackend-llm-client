@@ -356,7 +356,7 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
   const [tray, setTray] = useState<string | null>(null);
   const showReq = settings.value.developerMode && sentRequestsOf(m.id).length > 0;
   return (
-    <div class="group">
+    <div>
       {m.parts.map((p, i) => {
         if (p.type === 'reasoning') return <Reasoning key={i} part={p} streaming={streaming} />;
         if (p.type === 'text') return <Markdown key={i} text={p.text} streaming={streaming && p.state === 'streaming'} citations={citations} place={{ conv: m.conversationId }} answer={m.id} />;
@@ -404,7 +404,7 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
       )}
       <Sources parts={sources} />
       {!streaming && (
-        <div class="mt-1.5 flex flex-wrap items-center gap-0.5 text-xs text-muted opacity-70 transition group-hover:opacity-100 focus-within:opacity-100">
+        <div class="mt-1.5 flex flex-wrap items-center gap-0.5 text-xs text-faint">
           <SiblingNav m={m} />
           {textOf(m) && (
             <IconButton label={t('msg.copy')} onClick={() => copyText(textOf(m))}>

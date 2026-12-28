@@ -203,7 +203,7 @@ function AttachmentChip({ a }: { a: NonNullable<MessageRecord['attachments']>[nu
     <>
       <Icon name="paperclip" class="size-3" />
       <span class="truncate">{a.name}</span>
-      <span class="tabular-nums opacity-70">{file ? formatBytes(file.bytes) : exists ? '' : t('msg.fileDeleted')}</span>
+      <span class="tabular-nums text-muted">{file ? formatBytes(file.bytes) : exists ? '' : t('msg.fileDeleted')}</span>
     </>
   );
   if (!exists) return <span class="inline-flex max-w-full items-center gap-1 rounded-full border border-line px-2 py-0.5 text-xs text-muted" data-tip={title}>{inner}</span>;

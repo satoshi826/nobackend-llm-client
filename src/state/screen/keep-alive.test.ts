@@ -88,6 +88,13 @@ describe('keeping the app alive while an answer runs', () => {
     expect(browser.session).toEqual({ metadata: null, playbackState: 'none' });
   });
 
+  it("leaves a temporary chat's title out, as its notifications do", () => {
+    settings.value = { ...settings.value, keepAnswering: true };
+    conversations.value = [...conversations.value, fake<Conversation>({ id: 'secret', title: 'My diagnosis', temporary: true })];
+    beginRun('secret');
+    expect(browser.session.metadata).toEqual({ title: 'Writing an answer…', artist: '' });
+  });
+
   it('stops while every run waits for the approval of the user, and when the setting is turned off', () => {
     settings.value = { ...settings.value, keepAnswering: true };
     beginRun('a');

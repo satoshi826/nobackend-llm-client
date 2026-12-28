@@ -3,6 +3,7 @@ import { signal } from '@preact/signals';
 import { render as renderInto } from 'preact';
 import { cx } from './ui';
 import { settings } from '../state/settings';
+import { loadTwice } from '../lib/load-twice';
 import { isOneOf } from '../lib/parse';
 import { CodeRun, RUN_KINDS } from './CodeRun';
 import { fileLink } from './extensions';
@@ -17,7 +18,7 @@ import { drawStreaming, type Drawn } from './markdown-stream';
  */
 const renderer = signal<typeof import('../lib/markdown/render') | null>(null);
 export const markdownSettled = signal(false);
-import('../lib/markdown/render')
+loadTwice(() => import('../lib/markdown/render'))
   .then(
     (m) => (renderer.value = m),
     (e: unknown) => console.warn('Could not load the Markdown renderer', e)

@@ -8,7 +8,7 @@ import { newId } from '../../../lib/db/repo';
 import { baseName, folderOf, isInside } from '../../../lib/paths';
 import { isRecord } from '../../../lib/parse';
 import { settledIn } from '../../../lib/sandbox/client';
-import { lookAt, orbitPage, parseViewSaid, teller, viewModel, type ModelFiles, type ModelViews, type OrbitLook, type ViewSaid } from '../../../lib/sandbox/view-3d.on-use';
+import { canTrace, heardLost, lookAt, orbitPage, parseViewSaid, teller, tracerTold, viewModel, type ModelFiles, type ModelViews, type OrbitLook, type ViewSaid } from '../../../lib/sandbox/view-3d.on-use';
 import type { Viewing } from '../../../lib/scene/view-light';
 import { isModel, type Over, type ViewsAsked } from '../../../lib/sandbox/view-3d-options';
 
@@ -28,8 +28,18 @@ export async function modelView(f: FileEntry, look: OrbitLook, viewing: Readonly
       const told = teller(own);
       let shown: Viewing['direction'];
       let resting: ReturnType<typeof setTimeout> | undefined;
+      // The path tracer's modules, fetched and told once the user chooses its style
+      let tracer = false;
+      let ended = false;
       const end = effect(() => {
         const now = viewing.value;
+        if (now.style === 'traced' && !tracer) {
+          tracer = true;
+          void tracerTold().then(
+            (files) => files && !ended && send({ tracer: files }),
+            () => (tracer = false)
+          );
+        }
         clearTimeout(resting);
         // While the light is turned its sky is a small one, and the whole one follows once it rests
         const turning = now.direction !== shown && now.direction !== undefined;
@@ -38,6 +48,7 @@ export async function modelView(f: FileEntry, look: OrbitLook, viewing: Readonly
         if (turning) resting = setTimeout(() => send(told(now)), RESTS_MS);
       });
       return () => {
+        ended = true;
         clearTimeout(resting);
         end();
         // Who waits for a picture of a view that is gone gets none
@@ -45,11 +56,12 @@ export async function modelView(f: FileEntry, look: OrbitLook, viewing: Readonly
       };
     },
     hear: (raw) => {
+      heardLost(raw);
       const said = parseViewSaid(raw);
       if (said) heard(said);
     }
   });
-  return { ...shown, ...seen };
+  return { ...shown, ...seen, traces: await canTrace() };
 }
 
 /** A picture the user made of a model's view, saved beside it under its name */

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createFile, getFile, newFile } from '../../lib/db/files';
-import { isTemporary } from '../../lib/db/catalog';
+import { createFile, getFile, newFile, readText, setText } from '../../lib/db/files';
+import { isTemporary, resetCatalog, userFs } from '../../lib/db/catalog';
+import { db } from '../../lib/db/schema';
 import { saveConversation } from '../../state/conversations';
 import { currentConv, currentId, deleteConversation, isDraft, openConversation, startNewChat } from '../../state/screen/open';
 import { changeDraft, draftOf, takeDraft } from '../../state/drafts';
@@ -69,6 +70,34 @@ describe('files uploaded from the input box', () => {
     expect((await getFile(id))?.conversationId).toBe(conv.id);
     await deleteConversation(conv.id);
     expect(await getFile(id)).toBeUndefined();
+  });
+
+  it('attached before the chat was made temporary leave the database once it is sent, and go with it', async () => {
+    startNewChat();
+    const id = await upload('later-secret.md');
+    await setText(id, 'changed', 'user');
+    startNewChat(true);
+    const { conv } = await send();
+    expect(isTemporary(id)).toBe(true);
+    expect(await readText(id)).toBe('changed');
+    expect(await db().nodes.get(id)).toBeUndefined();
+    expect(await db().fileData.where('fileId').equals(id).count()).toBe(0);
+    expect(await db().versions.where('fileId').equals(id).count()).toBe(0);
+    expect((await userFs.listVersions(id)).map((v) => v.by)).toEqual(['user', 'upload']);
+    await deleteConversation(conv.id);
+    expect(await getFile(id)).toBeUndefined();
+  });
+
+  it('attached while the chat was temporary are stored once it is sent as one that is kept', async () => {
+    startNewChat(true);
+    const id = await upload('kept-after-all.md');
+    startNewChat();
+    const { conv } = await send();
+    expect(isTemporary(id)).toBe(false);
+    expect(await db().nodes.get(id)).toBeDefined();
+    resetCatalog();
+    expect(await readText(id)).toBe('text of kept-after-all.md');
+    await deleteConversation(conv.id, true);
   });
 });
 

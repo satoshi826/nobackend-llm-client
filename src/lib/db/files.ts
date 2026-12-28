@@ -7,9 +7,9 @@
 // node in a folder, and a path's folders are made as a file is put there. Lists and path checks read the catalog, which
 // the filesystem keeps up to date; a content is read only when it is needed. A deleted file goes into the trash
 // (trash.ts), from which it can be restored. The files of temporary chats are held in memory only.
-import { PREVIEW_CHARS, textBytes, type FileRecord, type Origin, type SavedBy, type Stamp } from './schema';
+import { PREVIEW_CHARS, textBytes, type FileRecord, type Origin, type SavedBy, type Stamp, type TrashRecord } from './schema';
 import type { DataTable } from './data-tables';
-import { allFiles, allFolders, catalogFile, ensureCatalog, folderAt, isTemporary, recordOf, THUMB_MIME, tree, userFs, withTakenPaths, type FileEntry, type FolderEntry, type TextEntry } from './catalog';
+import { allFiles, allFolders, catalogFile, catalogLoaded, ensureCatalog, folderAt, isTemporary, recordOf, THUMB_MIME, tree, userFs, withTakenPaths, type FileEntry, type FolderEntry, type TextEntry } from './catalog';
 import { nodeOf } from './nodes';
 import { inMemory } from './bytes';
 import { formatNumber, TranslatedError } from '../i18n';
@@ -415,27 +415,30 @@ export function restoreFile(id: string): Promise<FileEntry | undefined> {
   return withTakenPaths(async (space) => {
     const got = await trashed(id);
     if (!got) return undefined;
-    const { record, current } = got;
-    if (current === undefined) throw new Error(`${record.path} has no content in the trash`);
-    const path = freePath(record.path, space);
-    const { parent, made } = folderFor(folderOf(path), Date.now());
-    const node: FileNode = { ...record.node, parent, name: baseName(path) };
-    await userFs.commit([...made.map((d) => ({ op: 'put' as const, node: d })), { op: 'put', node, contents: { current } }]);
-    await leaveTrash(id);
-    return written(id);
+    if (got.current === undefined) throw new Error(`${got.record.path} has no content in the trash`);
+    return outOfTrash(got.record, got.current, space);
   });
+}
+
+async function outOfTrash(record: TrashRecord, current: Content, space: PathSpace): Promise<FileEntry> {
+  const path = freePath(record.path, space);
+  const { parent, made } = folderFor(folderOf(path), Date.now());
+  const node: FileNode = { ...record.node, parent, name: baseName(path) };
+  await userFs.commit([...made.map((d) => ({ op: 'put' as const, node: d })), { op: 'put', node, contents: { current } }]);
+  await leaveTrash(record.id);
+  return written(record.id);
 }
 
 /**
  * A change to the Files tab's files and folders, by node (a command line's, as lib/session.ts sorts them): a folder
- * made, a file made with its content (text, or bytes of `mime`), a file's new content and the type it makes it, a node
+ * made, a file made with its content (text, or bytes of `mime`), a file's new content and the type it makes it (origin: content from outside, which marks a file made here), a node
  * put in another folder or under another name (a file of bytes with the type its bytes and that name make), a node
  * removed (a folder with all that was in it, which come as changes of their own)
  */
 export type NodeChange =
   | { op: 'mkdir'; id: NodeId; parent: NodeId | null; name: string }
   | { op: 'create'; id: NodeId; parent: NodeId | null; name: string; data: string | Blob; mime: string; origin: Origin; conversationId?: string }
-  | { op: 'write'; id: NodeId; data: string | Blob; mime: string }
+  | { op: 'write'; id: NodeId; data: string | Blob; mime: string; origin?: Origin }
   | { op: 'move'; id: NodeId; parent: NodeId | null; name: string; mime?: string }
   | { op: 'remove'; id: NodeId };
 
@@ -473,7 +476,9 @@ export async function changeFiles(changes: readonly NodeChange[], o: { by: Saved
       if (n.kind !== 'file') throw new VfsError('EISDIR', tree.pathOf(c.id));
       checkSize(tree.pathOf(c.id), c.data);
       const w = await withContent(n, c.data, c.mime, o.by, now);
-      nodes.set(c.id, w.node);
+      const marks = c.origin && c.origin.kind !== 'made' && (n.attrs.origin?.kind ?? 'made') === 'made';
+      const outside = marks ? { attrs: { ...w.node.attrs, origin: c.origin } } : {};
+      nodes.set(c.id, { ...w.node, ...outside });
       contents.set(c.id, w.contents);
     }
   }
@@ -698,7 +703,8 @@ export function cleanFiles(raw: unknown, entries: ReadonlyMap<string, Blob>): Ex
 
 /**
  * Add the files that do not exist yet, each at its path, or with a number when that is in use (principles §3: what the
- * user brings in gets the number); returns how many were added. One whose path has no room for a number is left out
+ * user brings in gets the number); returns how many were added. One in the trash comes back from there, as it was
+ * deleted: the backup may be older than what was written since. One whose path has no room for a number is left out
  */
 function importFiles(files: ExportedFile[]): Promise<number> {
   return withTakenPaths(async (space) => {
@@ -707,6 +713,12 @@ function importFiles(files: ExportedFile[]): Promise<number> {
       if (catalogFile(f.id)) continue;
       let path: string;
       try {
+        const inTrash = await trashed(f.id);
+        if (inTrash?.current !== undefined) {
+          await outOfTrash(inTrash.record, inTrash.current, space);
+          added++;
+          continue;
+        }
         path = freePath(f.path, space);
       } catch (e) {
         if (e instanceof TranslatedError) continue;
@@ -748,6 +760,11 @@ export const filesTable: DataTable<ExportedFile> = {
   clean: (raw, { files }) => cleanFiles(raw, files),
   importRows: (rows) => importFiles(rows),
   countMadeIn: async (id) => (await storedMadeIn(id)).length,
+  // The new chat may have been made temporary, or kept after all, since a file was brought into it. (A file brought into
+  // a chat not saved yet was so since the app started, with the catalog loaded)
+  async onConversationAdded(id, { temporary }) {
+    if (catalogLoaded()) await userFs.keep(allFiles().flatMap((f) => (f.conversationId === id ? [f.id] : [])), temporary);
+  },
   // Files outlive the conversation they were made in unless the user deletes them with it; a temporary chat's go with it
   async onConversationDeleted(id, { temporary, withItems }) {
     if (temporary) await forgetTemporaryFiles(id);

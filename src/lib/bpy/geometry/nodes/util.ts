@@ -4,7 +4,7 @@ import { keptColor } from '../../colors';
 import { attrOn, convert, ctxOf, Field, pick, type Ctx } from '../field';
 import type { NodeCall } from '../node';
 import { unsupported } from '../../scene';
-import { adapted, adaptedCurve, blank, joinInstances } from '../ops';
+import { adapted, adaptedCurve, blank, converted, joinInstances } from '../ops';
 import { domainsOf, Geo, Instances, sizeOf, WIDTH, writeAttr, type Attr, type Comp, type Domain, type Kind, type Row } from '../set';
 
 /** A geometry with each of its parts copied and changed; kinds: only those parts */
@@ -39,7 +39,7 @@ export function store(c: Comp, name: string, t: Kind, domain: Domain, value: Fie
   const v = convert(value, t).at(ctx);
   const had = attrOn(ctx, name);
   const w = WIDTH[t];
-  const out = had?.t === t ? had.a.slice() : blank(t, n);
+  const out = had ? converted(had.a, had.t, t, had.as).slice() : blank(t, n);
   for (let i = 0; i < n; i++) {
     if (sel && !pick(sel, i)) continue;
     const from = v.n === 1 ? 0 : i * w;

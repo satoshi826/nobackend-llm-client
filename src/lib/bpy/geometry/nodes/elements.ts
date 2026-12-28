@@ -1,17 +1,16 @@
 // The nodes that make several of an element, or one of several: Duplicate Elements, Merge by Distance
-import { UvLayer } from '../../columns';
 import { add, at, length, scale, sub } from '../../math';
 import { edgeKey, MeshData } from '../../mesh';
 import { unsupported } from '../../scene';
-import { nearX, weld } from '../../weld';
+import { nearX } from '../../weld';
 import { attributeField, ctxOf, pick } from '../field';
-import { Mix, type Share } from '../curve-eval';
 import { hash2 } from '../hash';
 import type { NodeCall, NodeFn, Out } from '../node';
 import { adapted } from '../ops';
 import { Cloud, Curves, domainsOf, Geo, GeoMesh, Instances, type Attrs, type Comp, type Domain } from '../set';
+import { mergedCloud, mergedMesh } from './merged';
 import { cornersOf } from './mesh-ops';
-import { anyOf, Remade } from './remade';
+import { Remade } from './remade';
 import { changed, everywhere, taken } from './util';
 
 /** The attributes with those of other domains brought to one; UV maps and ids go */
@@ -131,69 +130,15 @@ function targets(me: MeshData, dist: number, takes: (v: number) => boolean): { m
   for (let v = 0; v < map.length; v++) if (map[v] === v && takes(v)) for (const u of near(v)) if (u > v && map[u] === u) map[u] = v;
   return { map, clear: map.every((to, v) => !takes(v) || near(v).every((u) => map[u] === to)) };
 }
-/** The numbers of the elements that go to the same place, by it */
-function gathered(n: number, to: (i: number) => number): Map<number, number[]> {
-  const out = new Map<number, number[]>();
-  for (let i = 0; i < n; i++) {
-    const have = out.get(to(i));
-    if (have) have.push(i);
-    else out.set(to(i), [i]);
-  }
-  return out;
-}
-const even = (of: number[]): Share[] => of.map((i): Share => [i, 1 / of.length]);
-
-/** A face that comes back to a vertex, as the faces it falls into there: what is left when each ring that closes is taken off, then those rings */
-function ringsOf(verts: number[]): number[][] {
-  const rest: number[] = [];
-  const closed: number[][] = [];
-  for (const v of verts) {
-    const back = rest.indexOf(v);
-    if (back >= 0) closed.push(rest.splice(back));
-    rest.push(v);
-  }
-  return [rest, ...closed];
-}
-
-/** A mesh with each vertex moved into the one it goes to: each of what is left has the mean of what went into it */
-export function merged(mesh: GeoMesh, map: number[]): GeoMesh {
-  const { me } = mesh;
-  const sets = gathered(me.vertCount, (v) => at(map, v));
-  const now = new Map([...sets.keys()].sort((a, b) => a - b).map((v, i): [number, number] => [v, i]));
-  const place = (v: number): number => now.get(at(map, v)) ?? 0;
-  const out = new Remade(mesh, true);
-  for (const v of now.keys()) out.vert(...even(sets.get(v) ?? []));
-  // What is left of the edges and faces is for weld to say; a layer of the corners tells which face each was
-  const bare = me.copy();
-  bare.uvLayers = [new UvLayer('\0face', Array.from(me.loopFaces(), (f) => [f, 0]).flat())];
-  const left = weld(bare, map);
-  const edges = gathered(me.edges.length / 2, (e) => edgeKey(place(at(me.edges, e * 2)), place(at(me.edges, e * 2 + 1))));
-  for (let e = 0; e < left.edges.length; e += 2) {
-    const [a, b] = [at(left.edges, e), at(left.edges, e + 1)];
-    out.edge(a, b, ...even(edges.get(edgeKey(a, b)) ?? []));
-  }
-  const rings = Array.from({ length: left.faceCount }, (_, f) => {
-    const [rest = [], ...closed] = ringsOf(left.faceVerts(f));
-    return { from: Math.round(at(left.uvLayers[0]?.uv ?? [], at(left.loopStart, f) * 2)), rest, closed };
-  });
-  const faces = [...rings.map((r) => ({ verts: r.rest, from: r.from })), ...rings.flatMap((r) => r.closed.map((verts) => ({ verts, from: r.from })))];
-  for (const { verts, from } of faces) {
-    if (verts.length < 3) continue;
-    const own = cornersOf(me, from);
-    out.face(verts, verts.map((v) => even(own.filter((l) => place(at(me.loopVert, l)) === v))), from);
-  }
-  return out.done();
-}
-
 function mergeByDistance(c: NodeCall): Geo {
-  const dist = c.num('Distance');
+  const dist = Math.abs(c.num('Distance'));
   const connected = c.text('Mode') === 'Connected';
   return everywhere(c, c.geo('Geometry'), (g) => changed(g, (comp) => {
     const sel = c.field('Selection').at(ctxOf(comp, 'POINT'));
     const takes = (v: number) => pick(sel, v) !== 0;
     if (comp.k === 'MESH') {
       const map = connected ? joined(comp.mesh.me, dist, takes) : targets(comp.mesh.me, dist, takes).map;
-      if (map.some((to, v) => to !== v)) Object.assign(comp.mesh, merged(comp.mesh, map));
+      if (map.some((to, v) => to !== v)) Object.assign(comp.mesh, mergedMesh(comp.mesh, map));
     } else if (comp.k === 'POINTCLOUD' && !connected) {
       const places = new MeshData();
       places.co = comp.points.attrs.get('position')?.a ?? [];
@@ -201,11 +146,7 @@ function mergeByDistance(c: NodeCall): Geo {
       const all = map.map((_, v) => v);
       // Of more than 32 points Blender takes others first, in an order that cannot be seen from outside
       if (!clear && all.filter(takes).length > 32) throw unsupported('Merge by Distance of points that are each near some but not all of the others', 'Put Points to Vertices before it and Mesh to Points after it.');
-      // The points not selected come first
-      const sets = [...gathered(comp.points.n, (v) => at(map, v))].sort(([p], [q]) => Number(takes(p)) - Number(takes(q)) || p - q);
-      const mix = new Mix();
-      for (const [, of] of sets) mix.add(...even(of));
-      Object.assign(comp.points, new Cloud(mix.n, new Map([...comp.points.attrs].map(([name, a]) => [name, a.t === 'BOOLEAN' ? { ...a, a: anyOf(mix, a) } : mix.of(a)]))));
+      Object.assign(comp.points, mergedCloud(comp.points, map, takes));
     }
   }, ['MESH', 'POINTCLOUD']));
 }

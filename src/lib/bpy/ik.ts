@@ -258,7 +258,7 @@ function step(ways: number[][], goals: number[], turning: boolean[]): number[] {
 }
 
 /** The directions a symmetric matrix only stretches, and by how much each (Jacobi) */
-function principal(m: number[][]): { value: number; vector: number[] }[] {
+export function principal(m: number[][]): { value: number; vector: number[] }[] {
   const n = m.length;
   const a = m.map((r) => [...r]);
   const v = m.map((_, i) => m.map((_x, j) => (i === j ? 1 : 0)));

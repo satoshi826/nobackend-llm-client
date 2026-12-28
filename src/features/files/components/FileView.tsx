@@ -254,7 +254,7 @@ function TextFile({ f, saved }: { f: TextEntry; saved: string }) {
 function ViewOf({ view, f, text, ext, tools, box }: { view: TextView; f: TextEntry; text: string; ext: string; tools: HTMLElement | null; box: RefObject<HTMLDivElement | null> }) {
   if (view === 'markdown')
     return (
-      <div class="scroll-thin absolute inset-0 overflow-y-auto px-2 sm:px-3">
+      <div tabIndex={0} class="scroll-thin absolute inset-0 overflow-y-auto px-2 focus-visible:-outline-offset-2 sm:px-3">
         <div ref={box} class="glass rise mx-auto mb-3 w-full max-w-3xl rounded-[22px] px-5 py-6 sm:mb-4 sm:px-8">
           <Markdown text={text} place={{ folder: folderOfFile(f) }} />
         </div>
@@ -262,7 +262,7 @@ function ViewOf({ view, f, text, ext, tools, box }: { view: TextView; f: TextEnt
     );
   if (view === 'table')
     return (
-      <div class="scroll-thin absolute inset-0 overflow-auto px-2 pb-2 sm:px-3 sm:pb-3">
+      <div tabIndex={0} class="scroll-thin absolute inset-0 overflow-auto px-2 focus-visible:-outline-offset-2 pb-2 sm:px-3 sm:pb-3">
         <div ref={box}>
           <Table text={text} tsv={ext === 'tsv'} />
         </div>
@@ -386,7 +386,7 @@ function PageView({ file, text, svg, tools }: { file: TextEntry; text: string; s
       )}
       {logOpen && (
         <Modal title={t('file.logTitle')} onClose={() => setLogOpen(false)} wide>
-          <ul class="max-h-[60vh] space-y-1 overflow-y-auto font-mono text-xs">
+          <ul tabIndex={0} class="max-h-[60vh] space-y-1 overflow-y-auto font-mono text-xs">
             {log.entries.map((l, i) => (
               <li key={i} class={cx('flex gap-2 rounded-md px-2 py-1 break-all whitespace-pre-wrap', isProblem(l) ? 'bg-danger-soft text-danger' : l.level === 'warn' ? 'bg-warn-soft text-warn' : 'text-ink')}>
                 <span class="shrink-0 opacity-70">{LOG_LABELS[l.level]()}</span>

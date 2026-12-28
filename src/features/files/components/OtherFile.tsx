@@ -39,7 +39,7 @@ export function OtherFile({ f }: { f: FileEntry }) {
       {f.kind === 'pdf' && !large ? (
         <PdfBody f={f} />
       ) : (
-        <div class="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 sm:px-3">
+        <div tabIndex={0} class="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 focus-visible:-outline-offset-2 sm:px-3">
           <div class="glass rise mx-auto my-3 w-full max-w-xl rounded-[22px] px-5 py-6 sm:my-4 sm:px-8">
             <div class="flex items-center gap-3">
               <Icon name={KIND_ICONS[f.kind]} class="size-10 shrink-0 text-muted" />

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fetchableUrl, nameFor, parseFailure, parseFromFetcher } from './protocol';
-import { appCsp, appHeadersFile, appPagePolicies, cspMetaTag, fetchCsp, LIBRARY_HOSTS, SANDBOX_NETWORKS, sandboxCsp, sandboxPage, sandboxPageCsp, vaultCsp } from '../../../csp.config';
+import { appCsp, appHeadersFile, appPagePolicies, cspMetaTag, fetchCsp, LIBRARY_HOSTS, SANDBOX_NETWORKS, sandboxCsp, sandboxPage, sandboxPageCsp, serviceOrigins, vaultCsp } from '../../../csp.config';
 
 describe('fetch page', () => {
   it("takes a failure from the fetch page only in its shape", () => {
@@ -53,6 +53,20 @@ describe('fetch page', () => {
     const headers = appHeadersFile({});
     expect(headers).toContain('/fetch/*');
     expect(appCsp({}, undefined, 'https://fetch.example')).toContain("frame-src 'self' https://fetch.example");
+  });
+  it('lets the pages with the data, the keys and the web run only their own scripts and styles, load nothing by default, and post no form', () => {
+    for (const p of [appCsp({}), vaultCsp({}, ["'self'"]), fetchCsp({}, ["'self'"])]) {
+      const rules = p.split('; ');
+      expect(rules).toEqual(expect.arrayContaining(["default-src 'none'", "script-src 'self'", "style-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'none'", "require-trusted-types-for 'script'"]));
+      expect(p).not.toMatch(/unsafe-|(?<!:)\*|http:\/\/(?!localhost|127\.0\.0\.1|\[::1\])/);
+    }
+  });
+  it('keeps the vault to the providers a key is for, and the app away from those', () => {
+    const { keyedProviders, tavily } = serviceOrigins({});
+    const reaches = (p: string) => p.split('; ').find((d) => d.startsWith('connect-src '))!.split(' ').slice(1);
+    expect(reaches(vaultCsp({}, ["'self'"]))).toEqual([...keyedProviders, tavily]);
+    const both = new Set(serviceOrigins({}).appProviders);
+    for (const o of [...keyedProviders, tavily]) if (!both.has(o)) expect(reaches(appCsp({}))).not.toContain(o);
   });
   it('leaves out the same-origin vault and fetch page once both have their own origins', () => {
     const env = { VITE_VAULT_URL: 'https://vault.example/', VITE_FETCH_URL: 'https://fetch.example/' };

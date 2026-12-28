@@ -156,7 +156,7 @@ export function ModelButton({
         <Popover anchor={ref.current} onClose={() => setOpen(false)} placement="top-end" label={label} class="w-80">
           {error && (
             <>
-              <p class="px-2.5 py-1.5 text-xs text-danger">{t('model.failed', { error })}</p>
+              <p role="alert" class="px-2.5 py-1.5 text-xs text-danger">{t('model.failed', { error })}</p>
               <MenuItem icon={<Icon name="refresh" class="mt-0.5 size-4 shrink-0" />} onSelect={retry}>
                 {t('model.retry')}
               </MenuItem>

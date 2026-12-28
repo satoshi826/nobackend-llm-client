@@ -24,15 +24,21 @@ uniform float uSamples;
 uniform float uCount;
 // The part of the targets that is drawn
 uniform ivec2 uSize;
+// The lens: x, the radius in pixels of the disc a point far away is spread to; y, the distance kept sharp (x 0: none)
+uniform vec2 uLens;
 
 // The first surface's colour, as what the light is divided by: never nothing
 vec3 colourAt(ivec2 p) { return max(texelFetch(uAlbedo, p, 0).rgb / uSamples, vec3(0.02)); }
+
+// How far out of focus what is seen at a distance is: 0 sharp, 1 spread over some pixels by the lens. There each
+// sample meets another surface, the guides are means of several, and a pixel's light belongs to its neighbours too
+float blurredAt(float reach) { return smoothstep(1.0, 3.0, uLens.x * abs(reach - uLens.y) / max(reach, 1e-6)); }
 `;
 
 /**
  * The light over the first surface's colour (rgb), and how far the pixel's mean may be from the truth (a: its
- * luminance's variance). A pixel far brighter than every pixel around it is held to the brightest of those, less
- * so as its samples add up: one sample that found a small bright thing by chance is a speck, not the picture.
+ * luminance's variance). A pixel far brighter than every pixel around it is held to the brightest of those where
+ * its own samples disagree: one sample that found a small bright thing by chance is a speck, not the picture.
  * With uWorth, the picture carried while the camera moved (uHistory, a: its frames) counts beside the samples,
  * each of its frames as uWorth samples: the picture goes over from the one into the other when the camera stops.
  */
@@ -70,8 +76,13 @@ void main() {
   float scale = luminance(colour);
   vec3 light = texelFetch(uLight, here, 0).rgb / uSamples / colour;
   float bright = luminance(light);
-  float limit = 4.0 * most * (1.0 + own / 8.0) + 1e-3;
-  if (bright > limit) light *= limit / bright;
+  // How far the pixel's own mean may be off, as a part of it: 1 where one sample is all of it, little where its
+  // samples agree, as on a small thing that is bright itself
+  vec4 mine = texelFetch(uLight, here, 0);
+  float mean = luminance(mine.rgb) / uSamples;
+  float doubt = sqrt(max(max(mine.a / uSamples - mean * mean, 0.0) / (own * max(mean * mean, 1e-12)), 1.0 / own));
+  float limit = 4.0 * most + 1e-3;
+  if (bright > limit) light *= mix(1.0, limit / bright, smoothstep(0.3, 0.7, doubt));
   variance /= scale * scale;
   if (uWorth > 0.0) {
     vec4 carried = texelFetch(uHistory, here, 0);
@@ -234,13 +245,13 @@ void main() {
   vec4 normal = texelFetch(uNormal, here, 0) / uSamples;
   float lamp = texelFetch(uAlbedo, here, 0).a / uSamples;
   float bright = luminance(centre.rgb);
+  float blurred = blurredAt(normal.a);
   // How much the reach changes from pixel to pixel on this surface
   // (from the pixels beside: the derivative the device offers is one for each block of 2 × 2 pixels, which shows as stripes)
   float slope = max(
     min(abs(texelFetch(uNormal, min(here + ivec2(1, 0), uSize - 1), 0).a / uSamples - normal.a), abs(texelFetch(uNormal, max(here - ivec2(1, 0), ivec2(0)), 0).a / uSamples - normal.a)),
     min(abs(texelFetch(uNormal, min(here + ivec2(0, 1), uSize - 1), 0).a / uSamples - normal.a), abs(texelFetch(uNormal, max(here - ivec2(0, 1), ivec2(0)), 0).a / uSamples - normal.a))
   );
-  float spread = 4.0 * sqrt(max(centre.a, 0.0)) + 1e-4;
   vec4 sum = vec4(0.0);
   float weights = 0.0;
   float squares = 0.0;
@@ -252,9 +263,15 @@ void main() {
       vec4 other = texelFetch(uFrom, p, 0);
       vec4 otherNormal = texelFetch(uNormal, p, 0) / uSamples;
       float otherLamp = texelFetch(uAlbedo, p, 0).a / uSamples;
-      float byNormal = pow(max(dot(normalize(normal.xyz + 1e-6), normalize(otherNormal.xyz + 1e-6)), 0.0), 64.0);
-      float byDistance = exp(-abs(normal.a - otherNormal.a) / (slope * length(vec2(x, y)) * float(uStep) + 1e-3 * normal.a));
-      float byLight = exp(-abs(bright - luminance(other.rgb)) / spread);
+      // Two pixels both out of focus are not held apart by their surfaces: the lens mixes those
+      float soft = min(blurred, blurredAt(otherNormal.a));
+      float byNormal = mix(pow(max(dot(normalize(normal.xyz + 1e-6), normalize(otherNormal.xyz + 1e-6)), 0.0), 64.0), 1.0, soft);
+      float byDistance = mix(exp(-abs(normal.a - otherNormal.a) / (slope * length(vec2(x, y)) * float(uStep) + 1e-3 * normal.a)), 1.0, soft);
+      // By how far both may be from the truth: against this pixel's own doubt alone, a pixel no bright sample has
+      // reached yet shuts out its neighbours that one has, and the picture loses that light. The other's doubt counts
+      // up to three times this one's: a speck, far less sure than all around it, stays out
+      float doubt = max(centre.a, 0.0);
+      float byLight = exp(-abs(bright - luminance(other.rgb)) / (4.0 * sqrt(doubt + min(max(other.a, 0.0), 3.0 * doubt)) + 1e-4));
       float byLamp = exp(-40.0 * abs(lamp - otherLamp));
       float weight = KERNEL[abs(x)] * KERNEL[abs(y)] * byNormal * byDistance * byLight * byLamp;
       sum.rgb += weight * other.rgb;
@@ -268,13 +285,15 @@ void main() {
 
 /**
  * The picture on the canvas: the filtered light (uFrom; with uPlain the samples' own mean) times the first surface's
- * colour, by the look (exposure, Khronos PBR Neutral), as sRGB. The part drawn is stretched over the canvas.
+ * colour, by the look (exposure, Khronos PBR Neutral), as sRGB; with uLinear the light as it is. The part drawn is
+ * stretched over the canvas.
  */
 export const SHOW = /* glsl */ `${HEAD}${GUIDES}
 uniform sampler2D uFrom;
 uniform bool uPlain;
 uniform vec2 uCanvas;
 uniform vec2 uLook;
+uniform bool uLinear;
 out vec4 oColor;
 
 vec3 neutral(vec3 light) {
@@ -304,6 +323,10 @@ void main() {
   vec2 p = gl_FragCoord.xy / uCanvas * vec2(uSize);
   ivec2 here = min(ivec2(p), uSize - 1);
   vec3 c = uPlain ? texelFetch(uLight, here, 0).rgb / uSamples : lightAt(p) * colourAt(here);
+  if (uLinear) {
+    oColor = vec4(max(c, vec3(0.0)), 1.0);
+    return;
+  }
   c = max(c * uLook.x, vec3(0.0));
   if (uLook.y != 0.0) c = neutral(c);
   c = clamp(c, 0.0, 1.0);

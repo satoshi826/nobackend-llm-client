@@ -167,7 +167,16 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     if (${has(FEATURE_PUNCTUAL)}) { (*path).radiance += (*path).throughput * sunsSeen((*path).status, (*path).lastPdf, origin, direction, beam); }
     return false;
   }
-  let sp = surfaceAt(hit, direction);
+  var sp = surfaceAt(hit, direction);
+  // A surface turned inside out is lit from behind (SurfacePoint.turned): the path goes on as though it had met the
+  // far side, at the mirrored angle
+  var seen = direction;
+  if (${has(FEATURE_SIDES)} && sp.turned) {
+    sp.ng = -sp.ng;
+    sp.ns = -sp.ns;
+    sp.coatNormal = -sp.coatNormal;
+    seen = reflect(direction, sp.ng);
+  }
   let ng = sp.ng;
   if (solid != 0u) {
     // Beyond a pane the path crossed: up to it was taken then
@@ -236,10 +245,10 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   if (emits && power > 0.0) {
     var weight = 1.0;
     if ((*path).lastPdf >= 0.0) {
-      let lightPdf = power * hit.t * hit.t / (totalPower * -dot(ng, direction));
+      let lightPdf = power * hit.t * hit.t / (totalPower * -dot(ng, seen));
       weight = select(powerHeuristic((*path).lastPdf, lightPdf), 0.0, beam * lightPdf > 1.0);
     }
-    (*path).radiance += (*path).throughput * sp.emission * (weight * causticOwn((*path).status, origin + direction * hit.t, -direction, dot(ng, direction), power));
+    (*path).radiance += (*path).throughput * sp.emission * (weight * causticOwn((*path).status, origin + direction * hit.t, -seen, dot(ng, seen), power));
   }
   // Solid glass takes from the light that crosses it, by the length of the way inside (Beer's law). A ray that meets
   // the glass from behind has come that way.
@@ -298,7 +307,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     link = causticLink(sp.material);
   }
 
-  var shading = shadingAt(sp, glass, ior, thin, direction);
+  var shading = shadingAt(sp, glass, ior, thin, seen);
   if (!shading.ok) { return false; }
   let pos = origin + direction * hit.t;
   let dim = ${rng.DIM_BOUNCE}u + bounce * ${rng.DIMS_PER_BOUNCE}u;

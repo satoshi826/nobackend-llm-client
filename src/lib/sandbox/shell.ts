@@ -30,10 +30,10 @@ const MAX_SCRIPT_CHARS = 10 * 1024 * 1024;
  */
 export type ShellChange =
   | { op: 'mkdir'; id: string; parent: string; name: string; path: string }
-  | { op: 'create'; id: string; parent: string; name: string; path: string; data: Uint8Array }
+  | { op: 'create'; id: string; parent: string; name: string; path: string; data: Uint8Array; url?: string }
   | { op: 'copy'; id: string; parent: string; name: string; path: string; of: string }
   | { op: 'move'; id: string; parent: string; name: string; path: string; from: string }
-  | { op: 'write'; id: string; path: string; data: Uint8Array }
+  | { op: 'write'; id: string; path: string; data: Uint8Array; url?: string }
   | { op: 'remove'; id: string; path: string };
 
 export interface ShellRun {
@@ -47,7 +47,7 @@ export interface ShellRun {
   changes: ShellChange[];
   /** What its python3 and node commands, and bash's script files, were given to run (none when it was stopped or failed) */
   scripts: CodeScript[];
-  /** A command of it reaches the web (curl): in a 'dry' job it reached nothing, and the line runs again for real */
+  /** A command of it reaches the web (curl): in a 'dry' job it reached nothing, and the line runs again for real; in a run, an answer came from there */
   reachesWeb?: true;
   /** The videos to make once its changes are made (none when it was stopped or failed), and the numbers of the tasks to stop */
   starts: VideoJob[];
@@ -197,7 +197,7 @@ const unexpected = (what: string): Cleaned => ({ ...nothing, error: `The sandbox
 export function cleanResult(d: Record<string, unknown>, tree: Tree): Cleaned {
   const stopped = stoppedOf(d);
   const blocked = cleanHosts(d.blocked);
-  const sites = blocked.length ? { blocked } : {};
+  const sites = { ...(blocked.length ? { blocked } : {}), ...(d.reachesWeb === true ? { reachesWeb: true as const } : {}) };
   if (stopped) {
     const changes = cleanChanges(d.changes, tree);
     return { ...nothing, ...outputOf(d), ...(typeof changes === 'string' ? {} : { changes }), stopped, ...sites };
@@ -212,7 +212,7 @@ export function cleanResult(d: Record<string, unknown>, tree: Tree): Cleaned {
   const starts = listOf(d.starts).flatMap((v) => parseVideoJob(v) ?? []);
   const stops = listOf(d.stops).filter((n) => isCount(n, 1));
   if (starts.length !== listOf(d.starts).length) return unexpected('what it starts');
-  return { ...out, changes, scripts, starts, stops, ...(d.reachesWeb === true ? { reachesWeb: true as const } : {}), ...sites };
+  return { ...out, changes, scripts, starts, stops, ...sites };
 }
 
 /** A run's exit code and what it printed, where they were cut; undefined when they are not there in their shape */

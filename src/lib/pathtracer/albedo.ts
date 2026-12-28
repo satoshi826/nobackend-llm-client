@@ -105,8 +105,8 @@ export function albedoTable(): Float32Array {
 }
 
 // Sheen (glTF's): the lobe of a cloth's fibres, brightest where the light skims the surface. "Charlie", Estevez &
-// Kulla 2017, with the numbers three.js and three-gpu-pathtracer give it: a roughness of 0.07 at least, and the
-// roughness squared where the paper's fit of the shadowing takes the roughness.
+// Kulla 2017, with the numbers three-gpu-pathtracer gives it (its sheen.wgsl.js; MIT, NOTICE.txt): the paper's fit
+// of the shadowing, a roughness of 0.07 at least, and the roughness squared where the fit takes the roughness.
 const SHEEN_FIT_ROUGH = [21.5473, 3.82987, 0.19823, -1.9776, -4.32054];
 const SHEEN_FIT_SMOOTH = [25.3245, 3.32435, 0.16801, -1.27393, -4.85967];
 

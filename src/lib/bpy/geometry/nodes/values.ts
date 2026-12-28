@@ -1,10 +1,10 @@
 // The nodes that put colors and matrices together and take them apart, turn axes into a rotation, and pick by a menu
 import { at, cross, det3, f32v, identity, invert, matToQuat, mul, normalize, scale, transformDir, transformPoint, type Mat4, type Vec3 } from '../../math';
 import { unsupported } from '../../scene';
-import { each, flag, type Field, type Get } from '../field';
+import { each, type Field, type Get } from '../field';
 import type { NodeCall, NodeFn } from '../node';
 import type { Kind } from '../set';
-import { nothing } from './fn';
+import { switched } from './fn';
 
 const vec = (get: Get, j: number): Vec3 => [get(j, 0), get(j, 1), get(j, 2)];
 const mat = (get: Get, j: number): Mat4 => Array.from({ length: 16 }, (_, k) => get(j, k));
@@ -116,11 +116,10 @@ export const VALUE_NODES: Record<string, NodeFn> = {
     })
   }),
   GeometryNodeMenuSwitch: (c) => {
-    const items = c.node.kind.inputs.filter((s) => s.id !== 'Menu' && s.id !== '__extend__');
-    const name = c.text('Menu');
-    // A menu nobody set is Blender's number 0: the item a new node begins with, wherever it has been moved, if it is still there
-    const now = items.find((s) => (name ? s.n === name : s.id === 'Item_0'));
-    if (!now && name) throw unsupported(`The geometry node "${c.node.name}" with the menu "${name}", which none of its items has`, `Use one of ${items.map((s) => s.n).join(', ')}.`);
-    return { Output: () => (now ? c.raw(now.id) : nothing(c.prop('data_type'))), ...Object.fromEntries(items.map((s) => [s.id, flag(s === now)])) };
+    const items = c.node.kind.inputs.filter((s) => s.id.startsWith('Item_')).map((s) => s.id);
+    const numbers = items.map((id) => Number(id.slice(5)));
+    // The place of the item with the menu's number, -1 where that has gone
+    const place = each('INT', [c.field('Menu')], (get, put) => put(0, numbers.indexOf(get(0))));
+    return { Output: switched(c, place, items, c.prop('data_type')), ...Object.fromEntries(items.map((id, i) => [id, each('BOOLEAN', [place], (get, put) => put(0, Number(get(0) === i)))])) };
   }
 };

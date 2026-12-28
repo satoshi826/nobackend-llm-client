@@ -5,19 +5,21 @@
 import { readingFace } from './bevel-uv';
 import { carriedOf, carry, colorLayers, groupOf, isOfVertices, restoreCarried, type Carried } from './carry';
 import { UvLayer } from './columns';
-import { angle, at, cross, dot, length, normalize, sub, type Vec3 } from './math';
+import { angle, at, cross, dot, length, normalize, polygonNormal, sub, type Vec3 } from './math';
 import { MeshData, type EdgeMark } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { evalNotes } from './eval-notes';
+import { lidsOf, openResult, type Cut } from './boolean-open';
 import { facingOut } from './solid-parts';
 import { triangulate } from './polyfill';
 import { EdgeMap } from './rows';
+import { TriTree } from './tri-tree';
 import { BpyError, Collection, Obj, unsupported, type Material } from './scene';
 
 /** What this uses of Manifold's module */
 export interface ManifoldLib {
   Mesh: new (o: { numProp: number; vertProperties: Float32Array; triVerts: Uint32Array; faceID?: Uint32Array; mergeFromVert?: Uint32Array; mergeToVert?: Uint32Array }) => ManifoldMesh;
-  Manifold: { new (m: ManifoldMesh): Solid; union(a: Solid, b: Solid): Solid };
+  Manifold: { new (m: ManifoldMesh): Solid; union(solids: Solid[]): Solid };
 }
 interface ManifoldMesh {
   merge(): unknown;
@@ -34,6 +36,7 @@ interface Solid {
   status(): string;
   isEmpty(): boolean;
   volume(): number;
+  decompose(): Solid[];
   delete(): void;
 }
 
@@ -41,6 +44,8 @@ interface Solid {
 export function isManifoldLib(m: unknown): m is ManifoldLib {
   return typeof m === 'object' && m !== null && 'Mesh' in m && typeof m.Mesh === 'function' && 'Manifold' in m && typeof m.Manifold === 'function';
 }
+
+const EMPTY: Cut = { numTri: 0, vertProperties: new Float32Array(), triVerts: new Uint32Array(), faceID: new Uint32Array() };
 
 let lib: ManifoldLib | undefined;
 export function setManifold(m: ManifoldLib): void {
@@ -86,20 +91,22 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o: Obj, giv
   }
   const solver = s.str('solver');
   const white = new Set(solver === 'FLOAT' ? [...own.colors, ...beside.colors].flatMap(colorLayers) : []);
-  const out = combined(me, operands, { operation: s.str('operation'), transfer: s.str('material_mode') === 'TRANSFER', simple: solver === 'MANIFOLD', exact: solver === 'EXACT', white, slots: ctx.slotsOf(me) }, ` on ${o.name}`);
+  const out = combined(me, operands, { operation: s.str('operation'), self: s.bool('use_self'), transfer: s.str('material_mode') === 'TRANSFER', simple: solver === 'MANIFOLD', exact: solver === 'EXACT', white, slots: ctx.slotsOf(me) }, o ? ` on ${o.name}` : '');
   restoreCarried(out, { ...beside, attributes: beside.attributes.filter((a) => a.domain !== 'EDGE') });
   return out;
 }
 
 /**
- * How meshes are combined. simple: vertices the meshes had go too where nothing bends at them. exact: as Blender's exact
- * solver, which gives a vertex of a later mesh what the one of its number has, counted from the first mesh on. white: the
- * layers of colors, which are 1 where there is none to take, not 0. slots: the first mesh's materials
+ * How meshes are combined. self: the first mesh's parts are made one too, where they run through each other, as those of
+ * the others always are. simple: vertices the meshes had go too where nothing bends at them. exact: as Blender's exact
+ * solver, which gives a vertex of a later mesh what the one of its number has, counted from the first mesh on. white:
+ * the layers of colors, which are 1 where there is none to take, not 0. slots: the first mesh's materials
  */
 export interface Combination {
   operation: string;
   transfer: boolean;
   simple: boolean;
+  self?: boolean;
   exact?: boolean;
   white?: Set<string>;
   slots: (Material | null)[];
@@ -113,8 +120,10 @@ export function combined(me: MeshData, operands: MeshData[], how: Combination, w
   const sources: Source[] = [];
   let base = 0;
   let inward = false;
+  let open = false;
   const op = how.operation;
-  const solid = (m: MeshData, cutter: boolean): Solid[] => {
+  const solid = (m: MeshData, other: boolean): Solid[] => {
+    const cutter = other && op === 'DIFFERENCE';
     sources.push({ me: m, base, materials: new Map() });
     const tris: number[] = [];
     const ids: number[] = [];
@@ -123,40 +132,81 @@ export function combined(me: MeshData, operands: MeshData[], how: Combination, w
       for (const l of t) tris.push(at(m.loopVert, l));
       for (let i = 0; i < t.length / 3; i++) ids.push(base + f);
     }
-    base += m.faceCount;
     // Vertices at one place count as one: a text's front, back and sides meet without sharing any
     const [mergeFromVert, mergeToVert] = coincident(m);
     const same = new Map([...mergeFromVert].map((v, i) => [v, at(mergeToVert, i)]));
-    const out = facingOut(m, tris, ids, (v) => same.get(v) ?? v, cutter);
+    // Lids over the openings make a solid of it, and are left out of the result
+    const lids = lidsOf(m, tris, (v) => same.get(v) ?? v);
+    lids.forEach((l, i) => l.tris.forEach((v, k) => {
+      tris.push(v);
+      if (k % 3 === 0) ids.push(base + m.faceCount + i);
+    }));
+    base += m.faceCount + lids.length;
+    open ||= lids.length > 0;
+    const places = [...m.co, ...lids.flatMap((l) => l.top)];
+    const out = facingOut(places, tris, ids, (v) => same.get(v) ?? v, cutter && !lids.length);
     inward ||= out.dropped;
     if (out.dropped && !out.tris.length) return [];
-    const mesh = new L.Mesh({ numProp: 3, vertProperties: Float32Array.from(m.co), triVerts: Uint32Array.from(out.tris), faceID: Uint32Array.from(out.ids), mergeFromVert, mergeToVert });
+    const mesh = new L.Mesh({ numProp: 3, vertProperties: Float32Array.from(places), triVerts: Uint32Array.from(out.tris), faceID: Uint32Array.from(out.ids), mergeFromVert, mergeToVert });
     mesh.merge();
-    const open = (why: string) => new BpyError('RuntimeError', `Boolean: a mesh is not closed (${why}); this bpy's Boolean works on closed meshes only. Close the mesh (fill its holes) or build the shape without a Boolean.`);
+    const failed = (why: string) => new BpyError('RuntimeError', `Boolean: a mesh cannot be cut (${why}): some of its edges have more than two faces, or two that face opposite ways. bmesh.ops.recalc_face_normals turns those.`);
     let r: Solid;
     try {
       r = new L.Manifold(mesh);
     } catch (e) {
-      throw open(e instanceof Error ? e.message : String(e));
+      throw failed(e instanceof Error ? e.message : String(e));
     }
-    if (r.status() !== 'NoError') throw open(r.status());
-    return [r];
+    if (r.status() !== 'NoError') throw failed(r.status());
+    return [lids.length || (!other && !how.self) ? r : asOne(L, r)];
   };
   const [a] = solid(me, false);
-  const others = operands.flatMap((m) => solid(m, op === 'DIFFERENCE'));
+  const others = operands.flatMap((m) => solid(m, true));
   // Not Blender's: a Boolean that leaves nothing or cuts nothing is most likely a cutter in the wrong place
   if (inward) evalNotes.add(`Warning: the Boolean${who} does not cut where the cutter's faces point inward. bmesh.ops.recalc_face_normals or reverse_faces turns them.`);
-  const [first, ...rest] = others;
   if (!a) return me;
-  const b = first && rest.reduce((x, y) => L.Manifold.union(x, y), first);
-  const r = !b ? a : op === 'UNION' ? a.add(b) : op === 'INTERSECT' ? a.intersect(b) : a.subtract(b);
-  if (r.isEmpty()) evalNotes.add(`Warning: the Boolean${who} leaves nothing.`);
-  else if (!inward && op === 'DIFFERENCE' && Math.abs(a.volume() - r.volume()) <= 1e-6 * Math.max(a.volume(), 1e-12)) evalNotes.add(`Warning: the Boolean${who} cuts nothing: the cutter does not reach the mesh.`);
+  const b = others.length > 1 ? L.Manifold.union(others) : others[0];
+  const alike = (x: number, y: number) => Math.abs(x - y) <= 1e-6 * Math.max(x, 1e-12);
+  const done: Solid[] = [];
+  const by = (kind: string): Solid => {
+    const r = !b ? a : kind === 'UNION' ? a.add(b) : kind === 'INTERSECT' ? a.intersect(b) : a.subtract(b);
+    done.push(r);
+    return r;
+  };
+  let [cut, idle]: [Cut, boolean] = [EMPTY, false];
+  if (open && b) {
+    const ownerOf = (id: number) => {
+      const k = sources.findLastIndex((x) => id >= x.base);
+      const f = id - (sources[k]?.base ?? 0);
+      const src = sources[k]?.me;
+      return src && f < src.faceCount ? { mesh: k && 1, normal: polygonNormal(src.faceVerts(f).map((v) => src.vert(v))) } : undefined;
+    };
+    let split = false;
+    ({ cut, idle, split } = openResult(by('UNION').getMesh(), by('INTERSECT').getMesh(), op, ownerOf, [[new TriTree(me)], operands.map((m) => new TriTree(m))]));
+    if (split) evalNotes.add(`Note: the Boolean${who} goes through an opening of a mesh, and what goes through is taken or left as a whole. Blender may choose otherwise: close the mesh.`);
+  } else {
+    const r = by(op);
+    cut = r.getMesh();
+    idle = alike(a.volume(), r.volume());
+  }
+  if (!cut.numTri) evalNotes.add(`Warning: the Boolean${who} leaves nothing.`);
+  else if (!inward && op === 'DIFFERENCE' && idle) evalNotes.add(`Warning: the Boolean${who} cuts nothing: the cutter does not reach the mesh.`);
   const slots = joinSlots(sources, how.slots, how.transfer);
-  const out = fromManifold(r.getMesh(), sources, me, how);
+  const out = fromManifold(cut, sources, me, how);
   out.slots = slots;
-  for (const x of new Set([a, b, r, ...others])) x?.delete();
+  for (const x of new Set([a, b, ...done, ...others])) x?.delete();
   return out;
+}
+
+/** A solid whose parts run through each other as one. A hollow one stays as it is, whose inside is a part of its own */
+function asOne(L: ManifoldLib, solid: Solid): Solid {
+  const parts = solid.decompose();
+  if (parts.length < 2 || parts.some((p) => p.volume() < 0)) {
+    for (const p of parts) p.delete();
+    return solid;
+  }
+  const one = L.Manifold.union(parts);
+  for (const p of [solid, ...parts]) p.delete();
+  return one;
 }
 
 /** The vertices at the place of an earlier one, and which that is */
@@ -201,7 +251,7 @@ function joinSlots([self, ...operands]: Source[], own: (Material | null)[], tran
 }
 
 /** The result as faces */
-function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData, { simple, exact, white }: Combination): MeshData {
+function fromManifold(m: Cut, sources: Source[], self: MeshData, { simple, exact, white }: Combination): MeshData {
   const out = new MeshData();
   out.co = m.vertProperties;
   // The mesh's own UV maps, then those only the others have
@@ -219,7 +269,7 @@ function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData, { simp
   const tv = (t: number, i: number) => at(m.triVerts, t * 3 + i);
   const parts = [...groups].sort((x, y) => x[0] - y[0]).flatMap(([id, tris]) => {
     const src = sources.findLast((x) => id >= x.base);
-    return src ? [{ src, f: id - src.base, faces: joinTriangles(delaunay(tris.map((t) => [tv(t, 0), tv(t, 1), tv(t, 2)]), (v) => out.vert(v)), (a, b) => length(sub(out.vert(a), out.vert(b)))) }] : [];
+    return src && id - src.base < src.me.faceCount ? [{ src, f: id - src.base, faces: joinTriangles(delaunay(tris.map((t) => [tv(t, 0), tv(t, 1), tv(t, 2)]), (v) => out.vert(v)), (a, b) => length(sub(out.vert(a), out.vert(b)))) }] : [];
   });
   // The sources' own vertices, by their place: the first of each source, the second of each, ...
   const place = (v: Vec3) => v.join();
@@ -322,7 +372,7 @@ function marksOn(me: MeshData, f: number, marks?: EdgeMap<EdgeMark>): ((p: Vec3,
 }
 
 /**
- * Takes out the vertices between two faces only where their edge runs almost straight on, as it does where it crosses
+ * Takes out the vertices of a border or between two faces only where their edge runs almost straight on, as it does where it crosses
  * the cut of a source face into triangles
  */
 function dropStraight(m: MeshData, faces: number[][], stays: (v: number) => boolean): void {
@@ -333,12 +383,12 @@ function dropStraight(m: MeshData, faces: number[][], stays: (v: number) => bool
     else around.set(v, [f]);
   }
   for (const [v, [f, g, more]] of around) {
-    if (!f || !g || more || f === g || f.length < 4 || g.length < 4 || stays(v)) continue;
+    if (!f || more || f === g || f.length < 4 || (g && g.length < 4) || stays(v)) continue;
     const i = f.indexOf(v);
     const [a, b] = [at(f, (i + f.length - 1) % f.length), at(f, (i + 1) % f.length)];
     if (dot(normalize(sub(m.vert(v), m.vert(a))), normalize(sub(m.vert(b), m.vert(v)))) <= 0.9999) continue;
     f.splice(i, 1);
-    g.splice(g.indexOf(v), 1);
+    g?.splice(g.indexOf(v), 1);
   }
 }
 

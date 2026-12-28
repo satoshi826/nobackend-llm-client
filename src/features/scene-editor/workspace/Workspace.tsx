@@ -497,7 +497,7 @@ function Dock({ editor, panels, panel, panes, head, children }: { editor: Editor
               <Fragment key={p.id}>
                 <section class="flex min-h-0 flex-col" style={{ height: `${paneHeight}px` }} aria-label={p.title()}>
                   <PaneHead icon={<CommandIcon icon={p.icon} />} title={p.title()} />
-                  <div class="scroll-thin min-h-0 flex-1 overflow-y-auto outline-none" tabIndex={0} aria-label={p.title()}>
+                  <div class="scroll-thin min-h-0 flex-1 overflow-y-auto focus-visible:-outline-offset-2" tabIndex={0} role="group" aria-label={p.title()}>
                     <p.view editor={editor} />
                   </div>
                 </section>
@@ -506,7 +506,7 @@ function Dock({ editor, panels, panel, panes, head, children }: { editor: Editor
             ))}
             <section class="flex min-h-0 flex-1 flex-col" aria-label={panel?.title()}>
               {head}
-              <div class="scroll-thin min-h-0 flex-1 overflow-y-auto outline-none" tabIndex={0} aria-label={panel?.title()}>
+              <div class="scroll-thin min-h-0 flex-1 overflow-y-auto focus-visible:-outline-offset-2" tabIndex={0} role="group" aria-label={panel?.title()}>
                 {children}
               </div>
             </section>
@@ -540,7 +540,7 @@ function Sheet({ editor, panels, panel, head, room, children }: { editor: Editor
       {!fold.out && (
         <div class={cx('flex min-h-0 flex-col border-t border-line', MOVES, !fold.shown && 'translate-y-full opacity-0')} style={{ height: `${height}px` }} onTransitionEnd={fold.end}>
           {head}
-          <div class="scroll-thin min-h-0 flex-1 overflow-y-auto outline-none" tabIndex={0} aria-label={panel?.title()}>
+          <div class="scroll-thin min-h-0 flex-1 overflow-y-auto focus-visible:-outline-offset-2" tabIndex={0} role="group" aria-label={panel?.title()}>
                 {children}
               </div>
         </div>

@@ -56,11 +56,12 @@ const asUsed = (ctx: ToolProviderContext): ToolProviderContext =>
 /**
  * Whether a call runs without asking, asks, or is not used: the user's setting, else the tool's default. "Don't use"
  * (deny) holds for every tool; otherwise a call that always asks asks, and a tool that asks the user itself (in the
- * fetch page) is not asked about again. Without the call's input only "Don't use" is decided (whether to offer the tool)
+ * fetch page) is not asked about again. One that uses the web is not used while models may not (Settings → Web), also
+ * in a reply that began before. Without the call's input only "Don't use" is decided (whether to offer the tool)
  */
 export function permissionOf(tool: Tool, input?: unknown): Permission {
   const set = settings.value.toolPermissions[tool.name] ?? tool.defaultPermission ?? 'ask';
-  if (set === 'deny') return 'deny';
+  if (set === 'deny' || (tool.usesWeb && !settings.value.modelWeb)) return 'deny';
   return input !== undefined && tool.alwaysAsk?.(input) ? 'ask' : tool.confirmsItself ? 'allow' : set;
 }
 

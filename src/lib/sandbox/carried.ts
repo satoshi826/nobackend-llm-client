@@ -52,6 +52,8 @@ function source(path: string): () => Promise<string> {
 export const view3dSource = source(carried.view3d);
 /** The path tracer's module (src/lib/pathtracer, bundled), as text: what the 3D view draws a scene's shot with */
 export const pathtracerSource = source(carried.pathtracer);
+/** The same for a browser without WebGPU (src/lib/pathtracer/webgl2.ts, bundled), as text */
+export const pathtracerWebgl2Source = source(carried.pathtracerWebgl2);
 /** What plays a scene's animation in the 3D view (src/lib/scene/play.ts, bundled), as text */
 export const playSource = source(carried.play);
 

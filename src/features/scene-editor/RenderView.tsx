@@ -30,6 +30,7 @@ export function RenderView({ store, renderer, onClose }: { store: EditorStore; r
     return { width: render.width, height: render.height, samples: render.samples, name: store.fileName.value.replace(/\.gl(b|tf)$/i, '') + frame + '.png' };
   });
   const [samples, setSamples] = useState(0);
+  const [simpler, setSimpler] = useState(false);
   const [running, setRunning] = useState(true);
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<{ text: string; detail?: string } | null>(null);
@@ -54,6 +55,7 @@ export function RenderView({ store, renderer, onClose }: { store: EditorStore; r
     const progress = (p: RenderProgress) => {
       last.current = p;
       setSamples(p.samples);
+      setSimpler(p.simpler === true);
       if (!frame) frame = requestAnimationFrame(() => ((frame = 0), show()));
     };
     if (!look) {
@@ -64,7 +66,7 @@ export function RenderView({ store, renderer, onClose }: { store: EditorStore; r
     }
     const background = state.background.type === 'color' ? new Color().setRGB(...state.background.color) : null;
     renderer
-      .render({ models: store.models.root, look, sun: renderSun(state), background, camera: renderCamera(store.shot()), width: size.width, height: size.height, samples: size.samples, bounces: state.render.bounces }, progress, abort.signal)
+      .render({ models: store.models.root, look, sun: renderSun(state), background, camera: renderCamera(store.shot()), width: size.width, height: size.height, samples: size.samples, bounces: state.render.bounces, exposure: 2 ** exposureOf(state) }, progress, abort.signal)
       .catch((e: unknown) => setError(e instanceof NoRenderer ? { text: t('render.noWebgpu') } : { text: t('render.failed'), detail: e instanceof Error ? e.message : String(e) }))
       .finally(() => {
         setRunning(false);
@@ -107,6 +109,7 @@ export function RenderView({ store, renderer, onClose }: { store: EditorStore; r
           </p>
           <Slider class="min-w-44 flex-1" label={t('render.exposure')} value={exposure} min={-5} max={5} step={0.1} format={(v) => `${v > 0 ? '+' : ''}${formatNumber(v, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} EV`} onChange={(v) => set({ exposure: v }, 'exposure')} />
           <Segmented size="sm" label={t('render.toneMapping')} items={TONE_MAPPINGS.map((id) => ({ id, label: t(`tone.${id}`) }))} value={toneMapping} onChange={(m) => set({ toneMapping: m }, 'tone')} />
+          {simpler && <p class="basis-full text-sm text-muted">{t('render.simpler')}</p>}
           <div class="ml-auto flex gap-2">
             <Button variant="outline" disabled={!running} onClick={() => stop.current?.abort()}>
               <Icon name="stop" />

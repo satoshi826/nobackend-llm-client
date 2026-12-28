@@ -7,15 +7,17 @@ import source from './net.js?raw';
 type Fetch = (input: unknown, init?: RequestInit) => Promise<Response>;
 type Network = { network: string; hosts: string[] };
 type Again = ((url: string) => Promise<{ url: string; mime: string; data: ArrayBuffer } | null>) | null;
+type Answered = (url: string, sum?: string) => void;
 interface Script {
   sandboxRefuses(href: string, network: Network): string;
-  explainFetch(plain: Fetch, network: Network, lead: string, again: Again, blocked?: ((url: string) => void) | null, elsewhere?: string): Fetch;
-  explainXhr(xhr: unknown, network: Network, blocked?: ((url: string) => void) | null, elsewhere?: string): new () => { open(method: string, url: string, sync?: boolean): void; send(body?: unknown): void };
+  explainFetch(plain: Fetch, network: Network, lead: string, again: Again, blocked?: ((url: string) => void) | null, elsewhere?: string, answered?: Answered): Fetch;
+  webAnswers(): { note(a: unknown): void; marked(result: object): object };
+  explainXhr(xhr: unknown, network: Network, blocked?: ((url: string) => void) | null, elsewhere?: string, answered?: Answered): new () => { open(method: string, url: string, sync?: boolean): void; send(body?: unknown): void };
 }
-const isScript = (v: unknown): v is Script => isRecord(v) && typeof v.sandboxRefuses === 'function' && typeof v.explainFetch === 'function' && typeof v.explainXhr === 'function';
-const script: unknown = Reflect.apply(new Function(`${source}\nreturn { sandboxRefuses, explainFetch, explainXhr };`), undefined, []);
+const isScript = (v: unknown): v is Script => isRecord(v) && typeof v.sandboxRefuses === 'function' && typeof v.explainFetch === 'function' && typeof v.explainXhr === 'function' && typeof v.webAnswers === 'function';
+const script: unknown = Reflect.apply(new Function(`${source}\nreturn { sandboxRefuses, explainFetch, explainXhr, webAnswers };`), undefined, []);
 assert(isScript(script));
-const { explainFetch, explainXhr } = script;
+const { explainFetch, explainXhr, webAnswers } = script;
 
 const ASK = { network: 'allowlist', hosts: ['open.example', 'nocors.example', 'down.example'] };
 const failed = () => Promise.reject(new TypeError('Failed to fetch'));
@@ -128,5 +130,47 @@ describe('explainXhr', () => {
     expect(told('POST', 'https://nocors.example/c')).toMatch(/cannot tell which$/);
     expect(told('GET', 'https://other.example/b')).not.toContain('node can');
     vi.unstubAllGlobals();
+  });
+});
+
+describe('webAnswers', () => {
+  const bytes = (s: string) => new TextEncoder().encode(s);
+  const from = (url: string, res: Response) => Object.defineProperty(res, 'url', { value: url });
+
+  it("says a line's output comes from the web once its code got an answer, and which files hold one as it came", async () => {
+    const answers = webAnswers();
+    const result = { stdout: bytes('x'), changes: [{ op: 'create', id: 'n1', parent: '', name: 'a.json', data: bytes('[1, 2]') }, { op: 'write', id: 'f', data: bytes('made here') }, { op: 'remove', id: 'g' }] };
+    expect(answers.marked(result)).toBe(result);
+    const fetch = explainFetch(async (u) => from(String(u), new Response('[1, 2]', { status: 201, headers: { 'content-type': 'application/json' } })), ASK, '', null, null, '', (url, sum) => answers.note({ url, sum }));
+    const res = await fetch('https://open.example/a.json');
+    expect([res.url, res.status, res.headers.get('content-type')]).toEqual(['https://open.example/a.json', 201, 'application/json']);
+    // An answer not read whole yet is one already, but no file's
+    expect(answers.marked(result)).toEqual({ ...result, reachesWeb: true });
+    expect(await res.json()).toEqual([1, 2]);
+    expect(answers.marked(result)).toEqual({ ...result, reachesWeb: true, changes: [{ ...result.changes[0], url: 'https://open.example/a.json' }, result.changes[1], result.changes[2]] });
+  });
+
+  it('knows an answer to an XMLHttpRequest, and counts neither what no site sent nor a package Python loads itself', async () => {
+    const answers = webAnswers();
+    const note: Answered = (url, sum) => answers.note({ url, sum });
+    const plain: Fetch = async (u) => from(String(u), new Response('own'));
+    await (await explainFetch(plain, ASK, '', null, null, '', note)('blob:null/1')).text();
+    await (await explainFetch(plain, ASK, '', null, null, '', note)('https://cdn.jsdelivr.net/pyodide/v1/full/numpy.whl')).text();
+    const file = { op: 'create', data: bytes('a,b') };
+    expect(answers.marked({ changes: [file] })).toEqual({ changes: [file] });
+    class Xhr extends EventTarget {
+      responseURL = '';
+      response: unknown = '';
+      open(_: string, url: string) {
+        this.responseURL = url;
+      }
+      send() {
+        this.response = bytes('a,b').buffer;
+      }
+    }
+    const xhr = new (explainXhr(Xhr, ASK, null, '', note))();
+    xhr.open('GET', 'https://open.example/b.csv', false);
+    xhr.send();
+    expect(answers.marked({ changes: [file] })).toEqual({ reachesWeb: true, changes: [{ ...file, url: 'https://open.example/b.csv' }] });
   });
 });

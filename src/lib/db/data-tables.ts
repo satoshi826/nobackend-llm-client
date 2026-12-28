@@ -24,6 +24,8 @@ export interface DataTable<Row> {
   importRows(rows: Row[]): Promise<number>;
   /** How many rows were made in (or brought into) a conversation: the delete confirmation offers to delete them too */
   countMadeIn?(conversationId: string): Promise<number>;
+  /** A conversation is about to be saved for the first time. temporary: it lives in memory only, and so does what was brought into it */
+  onConversationAdded?(conversationId: string, o: { temporary: boolean }): void | Promise<void>;
   /**
    * A conversation was deleted. temporary: it only lived in memory (its rows go with it); withItems: the user chose
    * to delete what was made in it too
@@ -39,7 +41,7 @@ export interface CleanedRows {
 }
 
 /** A table as the backup code and the rest use it: its rows' type stays inside */
-export interface StoredTable extends Pick<DataTable<unknown>, 'key' | 'exportRows' | 'countMadeIn' | 'onConversationDeleted'> {
+export interface StoredTable extends Pick<DataTable<unknown>, 'key' | 'exportRows' | 'countMadeIn' | 'onConversationAdded' | 'onConversationDeleted'> {
   cleanRows(raw: unknown, ctx: CleanContext): CleanedRows;
 }
 

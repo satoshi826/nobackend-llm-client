@@ -106,7 +106,7 @@ function brick(c: NodeCall): ReturnType<NodeFn> {
 }
 
 /** What each step of the Magic Texture's depth puts in the place of one of its three numbers: which, the wave and its sign, and the signs of the three in it */
-const MAGIC = [
+export const MAGIC = [
   [1, Math.cos, -1, 1, -1, 1],
   [0, Math.cos, 1, 1, -1, -1],
   [2, Math.sin, -1, 1, 1, 1],

@@ -3,7 +3,7 @@
 import { restMatrix, type Bone } from './bones';
 import { carried, inEnvelope } from './deform';
 import { influence } from './influence';
-import { add, at, invert, mul, scale, sub, transformPoint } from './math';
+import { add, at, invert, mul, scale, sub, transformPoint, type Vec3 } from './math';
 import type { MeshData, VertexGroup } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { Armature, Obj } from './scene';
@@ -13,7 +13,7 @@ import { atOnce, posedAt } from './stands';
 export const skinBones = (me: MeshData, armature: Armature): { bone: Bone; group: VertexGroup }[] =>
   armature.bones.flatMap((bone) => (bone.deform ? me.groups.filter((g) => g.name === bone.name).map((group) => ({ bone, group })) : []));
 
-export function deform(me: MeshData, s: Settings, _ctx: EvalContext, o: Obj): MeshData {
+export function deform(me: MeshData, s: Settings, ctx: EvalContext, o: Obj): MeshData {
   const by = s.get('object');
   if (!(by instanceof Obj) || !(by.data instanceof Armature)) return me;
   const armature = by.data;
@@ -27,9 +27,12 @@ export function deform(me: MeshData, s: Settings, _ctx: EvalContext, o: Obj): Me
     return [bone, { rest: mul(back, rest), move: mul(mul(back, mul(posedAt(by, armature, bone), invert(rest))), into) }] as const;
   })));
   const share = influence(me.groups, s);
+  // With use_multi_modifier it moves what an Armature modifier right before it was given, and mixes that with what that one made of it
+  const given = s.bool('use_multi_modifier') && ctx.skinned?.out === me ? ctx.skinned.co : me.co.slice();
+  ctx.skinned = { out: me, co: given };
   const keepsVolume = s.bool('use_deform_preserve_volume');
   for (let v = 0; v < me.vertCount; v++) {
-    const p = me.vert(v);
+    const p: Vec3 = [at(given, v * 3), at(given, v * 3 + 1), at(given, v * 3 + 2)];
     const here = byGroup.filter(({ group }) => at(group.w, v) > 0).map(({ bone, group }) => ({ bone, weight: at(group.w, v) }));
     // An envelope takes what no group does
     if (!here.length && near.length) {
@@ -44,7 +47,8 @@ export function deform(me: MeshData, s: Settings, _ctx: EvalContext, o: Obj): Me
     if (!m) continue;
     const to = transformPoint(m, p);
     const w = share(v);
-    me.setVert(v, w === 1 ? to : add(p, scale(sub(to, p), w)));
+    const was = me.vert(v);
+    me.setVert(v, w === 1 ? to : add(was, scale(sub(to, was), w)));
   }
   return me;
 }

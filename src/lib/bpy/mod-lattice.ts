@@ -1,10 +1,10 @@
 // The Lattice modifier, as Blender 5.3 computes it: a vertex moves as the lattice's points around it were moved from
 // where they rest
 import { influence } from './influence';
-import { add, invert, mul, scale, sub, transformPoint, type Vec3 } from './math';
+import { add, at, invert, mul, scale, sub, transformPoint, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
-import { Lattice, Obj, unsupported } from './scene';
+import { Lattice, Obj } from './scene';
 
 /** The weights of the points before the place and after it (two each), `f` of the way between the middle two */
 function weights(kind: Lattice['interpolationU'], f: number): number[] {
@@ -23,15 +23,15 @@ function along(x: number, count: number, start: number, step: number, kind: Latt
   return weights(kind, u - i).map((w, k): [number, number] => [Math.min(count - 1, Math.max(0, i + k - 1)), w]);
 }
 
-export function latticeModifier(me: MeshData, s: Settings, _: EvalContext, o: Obj): MeshData {
+export function latticeModifier(me: MeshData, s: Settings, ctx: EvalContext, o: Obj): MeshData {
   const target = s.get('object');
   if (!(target instanceof Obj) || !(target.data instanceof Lattice)) return me;
   const lt = target.data;
-  if (target.modifiers.some((m) => m.showViewport)) throw unsupported('A Lattice modifier with a lattice object that has modifiers of its own', 'Move the points with co_deform instead.');
-  if (lt.vertexGroup) throw unsupported('A lattice with a vertex_group', "Use the Lattice modifier's vertex_group, a group of the deformed mesh.");
   const space = mul(invert(target.matrixWorld), o.matrixWorld);
   const back = invert(space);
-  const moved = lt.points.map((p) => sub(p.coDeform, p.co));
+  const points = ctx.latticeOf(target, lt);
+  const moved = lt.points.map((p, i) => sub(points.vert(i), p.co));
+  const pull = points.groups.find((g) => g.name === lt.vertexGroup);
   const share = influence(me.groups, s);
   const out = me.copy();
   for (let v = 0; v < me.vertCount; v++) {
@@ -41,12 +41,17 @@ export function latticeModifier(me: MeshData, s: Settings, _: EvalContext, o: Ob
     const us = along(p[0], lt.pointsU, lt.start[0], lt.step[0], lt.interpolationU);
     const vs = along(p[1], lt.pointsV, lt.start[1], lt.step[1], lt.interpolationV);
     let delta: Vec3 = [0, 0, 0];
+    let pulled = pull ? 0 : 1;
     for (const [k, c] of along(p[2], lt.pointsW, lt.start[2], lt.step[2], lt.interpolationW)) {
       for (const [j, b] of vs) {
-        for (const [i, a] of us) delta = add(delta, scale(moved[i + lt.pointsU * (j + lt.pointsV * k)] ?? [0, 0, 0], a * b * c));
+        for (const [i, a] of us) {
+          const n = i + lt.pointsU * (j + lt.pointsV * k);
+          delta = add(delta, scale(moved[n] ?? [0, 0, 0], a * b * c));
+          if (pull) pulled += Math.max(0, at(pull.w, n)) * a * b * c;
+        }
       }
     }
-    out.setVert(v, transformPoint(back, add(p, scale(delta, w))));
+    out.setVert(v, transformPoint(back, add(p, scale(delta, w * pulled))));
   }
   return out;
 }

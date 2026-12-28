@@ -26,7 +26,7 @@ import { builtFor, Kernels, paramsBlock, type Built } from './kernels.ts';
 import { chooseLight, gatherStart, halfMean, judgedAt, judgedLight, judgedRows, LIGHT_CHOSEN_AT, LIGHT_HALF, LightWork, type LightChoice, type LightSaved } from './light.ts';
 import { Pace, Pool, type Schedule } from './pool.ts';
 import { moveScene, uploadScene, type GpuScene } from './scene.ts';
-import { LOOK, MEAN, PRESENT, SHOWN, SIZE } from './wgsl/present.ts';
+import { LOOK, MEAN, PRESENT, SHOWN, SIZE, TONES } from './wgsl/present.ts';
 import { KEPT_HEADER_BYTES, PARAMS, PATH_BYTES, PATH_HEADER_BYTES, RENDER } from './wgsl/storage.ts';
 
 export type { Schedule };
@@ -531,9 +531,10 @@ export class Renderer {
 
   /**
    * Shows a picture held on the device (r, g, b, 1 for each pixel, linear) on the canvas the renderer was made with,
-   * whatever the canvas's size: its light times `exposure`, tone mapped (Khronos PBR Neutral) where asked, as sRGB
+   * whatever the canvas's size: its light times `exposure`, tone mapped where asked (Khronos PBR Neutral, or `tone`
+   * in its place), as sRGB
    */
-  show(picture: GPUBuffer, width: number, height: number, look: { exposure: number; neutral: boolean }): void {
+  show(picture: GPUBuffer, width: number, height: number, look: { exposure: number; neutral: boolean; tone?: 'agx' | 'aces' }): void {
     const { device, canvas } = this;
     if (!canvas) throw new Error('show needs a canvas');
     if (!canvas.shown) {
@@ -541,7 +542,7 @@ export class Renderer {
       canvas.shown = device.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'corner' }, fragment: { module, entryPoint: 'show', targets: [{ format: canvas.format }] } });
     }
     const block = new ArrayBuffer(16);
-    put(new Uint32Array(block), 0, LOOK, { width, height, neutral: look.neutral ? 1 : 0 });
+    put(new Uint32Array(block), 0, LOOK, { width, height, tone: look.tone ? TONES[look.tone] : look.neutral ? TONES.neutral : TONES.none });
     new Float32Array(block)[LOOK.exposure] = look.exposure;
     const uniform = device.createBuffer({ size: 16, usage: UNIFORM | COPY_DST });
     device.queue.writeBuffer(uniform, 0, block);

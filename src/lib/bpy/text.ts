@@ -60,6 +60,8 @@ export function faceOf(font: VectorFont | null): Face {
 /** A character, at size 1 */
 interface Letter {
   char: string;
+  /** Its font lacks it: one from a file draws a frame */
+  lacking: boolean;
   format: CharFormat;
   drawn: Drawn | undefined;
   /** Of the font's units */
@@ -100,23 +102,26 @@ interface Laid {
 }
 
 function lettersOf(c: TextCurve): Letter[] {
-  const missing = new Set<string>();
+  // Blender draws a box for what a font from a file lacks, and takes other fonts of its own for what the built-in one lacks: bpy has none of those
+  const [boxed, left] = [new Set<string>(), new Set<string>()];
   const letters = Array.from(c.body, (char, i): Letter => {
     const format = c.formats.get(i) ?? newFormat();
     const font = faceOf(format.bold ? (format.italic ? c.fontBoldItalic : c.fontBold) : format.italic ? c.fontItalic : c.font);
     const small = format.smallCaps && char !== char.toUpperCase();
     const shown = char === '\t' || char === '\n' ? ' ' : small ? char.toUpperCase() : char;
-    const face = font.has(shown) ? font : own();
-    const drawn = face.draw(shown);
-    if (!drawn) missing.add(char);
-    const unit = (small ? c.smallCaps : 1) / (face.high - face.low);
+    const drawn = font.draw(shown);
+    const lacking = !font.has(shown);
+    if (lacking) (drawn ? boxed : left).add(char);
+    const unit = (small ? c.smallCaps : 1) / (font.high - font.low);
     const width = (drawn?.advance ?? 0) * unit;
     // Closer than 1, a character takes that share of its width
     const kerned = format.kerning * KERNING * width;
     const step = width * Math.min(c.spaceCharacter, 1) + (char === ' ' ? width * (c.spaceWord - 1) : 0) + kerned;
-    return { char, format, drawn, unit, width, kerned, step };
+    return { char, lacking, format, drawn, unit, width, kerned, step };
   });
-  if (missing.size) evalNotes.add(`Warning: the text "${c.name}" has letters that none of the fonts here has, and is drawn without them: ${[...missing].slice(0, 8).join(' ')}. Give it a font that has them, from a file: curve.font = bpy.data.fonts.load(path).`);
+  const some = (chars: Set<string>): string => [...chars].slice(0, 8).join(' ');
+  if (boxed.size) evalNotes.add(`Warning: the text "${c.name}" has letters that its font lacks, drawn as boxes as in Blender: ${some(boxed)}. Give it a font that has them, from a file: curve.font = bpy.data.fonts.load(path).`);
+  if (left.size) evalNotes.add(`Warning: the text "${c.name}" has letters that the built-in font lacks here, and is drawn without them: ${some(left)}. Give it a font that has them, from a file: curve.font = bpy.data.fonts.load(path).`);
   return letters;
 }
 
@@ -335,7 +340,7 @@ export function letters(c: TextCurve, o?: Obj): Spline[][] {
 
 /** A letter's outlines */
 const outlinesOf = (c: TextCurve, l: Letter, size: number, put: Put): Spline[] =>
-  (l.char === '\t' || l.char === '\n' ? [] : (l.drawn?.outlines ?? [])).filter((o) => o.points.length > 1).map((o) => spline(c, o, l, (x, y) => put((x + y * c.shear) * l.unit * size, y * l.unit * size)));
+  (l.char === '\t' || l.char === '\n' ? [] : (l.drawn?.outlines ?? [])).map((o) => spline(c, o, l, (x, y) => put((x + y * c.shear) * l.unit * size, y * l.unit * size)));
 
 /** Where a text in no curve's way starts each of its characters, its line and how many words end before it, with its outlines from there; and what its boxes cut off */
 export function placed(c: TextCurve): { places: { char: string; x: number; y: number; line: number; word: number; outlines: () => Spline[] }[]; rest: string } {
@@ -344,11 +349,15 @@ export function placed(c: TextCurve): { places: { char: string; x: number; y: nu
     places: places.slice(0, shown).flatMap(({ x, line: row, word }, i) => {
       const [l, line, y] = [all[i], lines[row], heights[row]];
       if (!l || !line || y === undefined) return [];
-      return [{ char: l.char, x: startOf(c, line, size) + x * size, y, line: row, word, outlines: () => outlinesOf(c, l, size, (px, py) => [f32(px), f32(py), 0]) }];
+      const outlines = (): Spline[] => outlinesOf(c, l, size, (px, py) => [f32(px), f32(py), 0]);
+      return [{ char: l.char, x: startOf(c, line, size) + x * size, y, line: row, word, outlines: l.lacking ? () => outlines().map(unhandled) : outlines }];
     }),
     rest: all.slice(shown).map((l) => l.char).join('')
   };
 }
+
+/** As Blender leaves the frame of a character a font lacks: its handles are of straight lines, but not placed */
+const unhandled = (s: Spline): Spline => ({ ...s, bezierPoints: s.bezierPoints.map((p) => ({ ...p, handleLeft: [0, 0, 0], handleRight: [0, 0, 0] })) });
 
 function startOf(c: TextCurve, { box, width }: Line, size: number): number {
   const free = box.width - width * size;
@@ -402,7 +411,8 @@ const NEAR = 1e-3;
 type Spot = Outline['points'][number];
 const isSmooth = (a: Spot, p: Spot, b: Spot, unit: number): boolean => {
   const [ux, uy, vx, vy] = [p.x - a.x, p.y - a.y, b.x - p.x, b.y - p.y];
-  return ux * vx + uy * vy > 0 && Math.abs(ux * vy - uy * vx) * unit < NEAR * Math.hypot(vx, vy);
+  // So is one that is all its outline has
+  return (ux * vx + uy * vy > 0 || !(ux || uy || vx || vy)) && Math.abs(ux * vy - uy * vx) * unit <= NEAR * Math.hypot(vx, vy);
 };
 
 /** An outline as Bézier curves, whatever kind the font has */

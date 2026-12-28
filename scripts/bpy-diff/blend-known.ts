@@ -10,7 +10,7 @@ export interface Known {
 
 /** What Blender exports of our file and of its own, of the same script */
 export const OURS: Known[] = [
-  { in: ['45', '64', '90', '95', '134', '135', '136', '137', '138', '140', '141', '142', '310'], what: /\.picture: /, why: 'Blender does not save the pixels a script gave an image that is neither packed nor saved; ours holds them' },
+  { in: ['45', '90', '95', '134', '135', '136', '137', '138', '140', '141', '142', '310'], what: /\.picture: /, why: 'Blender does not save the pixels a script gave an image that is neither packed nor saved; ours holds them' },
   { in: ['60'], what: /^(node|mesh) Text\b/, why: 'bpy lays out and fills text a little apart from Blender, with letters of another font' },
   { in: ['219'], what: /^animation\.Action\.01[234]:/, why: 'Blender leaves what nothing uses out of a file, as the actions a later bake took the place of; ours keeps it' },
   { in: ['69', '76'], what: new RegExp(SAME_SURFACE.replace(/[()]/g, '\\$&')), why: 'Boolean cuts its faces into other triangles' },
@@ -41,5 +41,4 @@ export const ROUND: Known[] = [
   { in: ['119'], what: /custom_normals?:/, why: 'Custom normals of a mesh without faces, which are none' },
   { in: ['174'], what: /\/modifiers\/\d+\/seed: 1, not 0/, why: 'A new Build has a seed below the least there is, which does nothing until it is random' },
   { in: ['geometry-40'], what: /^node_groups:compares\/nodes\/\d+\/operation: "", /, why: 'Set to what Blender itself has no name for' },
-  { in: ['geometry-93'], what: /^node_groups:[^/]*\/nodes\/\d+\/(paired_output\/)?outputs\/\d+\/default_value: "", not "A"$/, why: 'What a menu that a node gives holds in itself, which nothing reads: we write that nothing is chosen' },
 ];

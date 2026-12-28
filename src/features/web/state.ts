@@ -118,9 +118,8 @@ registerToolProvider({
   label: () => t('tabLabel'),
   tools: ({ conv, model }) => [
     ...(searchRouteFor(conv.providerId, conv.modelId) === 'tools' ? [webSearchTool] : []),
-    // Only for models that call tools, while models may use the web: for the others web offers no tool, and keeps its
-    // own search when fetch_url is off
-    ...(model?.capabilities.tools && settings.value.modelWeb ? [makeFetchUrlTool(pageReader(conv), resultScale(model.contextLength))] : [])
+    // Only for models that call tools: for the others web offers no tool, and keeps its own search when fetch_url is off
+    ...(model?.capabilities.tools ? [makeFetchUrlTool(pageReader(conv), resultScale(model.contextLength))] : [])
   ],
   // The provider's own search is not a tool sent to the model; the chat can still turn it off, as web_search
   switches: ({ conv }) => (searchRouteFor(conv.providerId, conv.modelId) === 'native' ? [{ name: webSearchTool.name, label: webSearchTool.label }] : []),

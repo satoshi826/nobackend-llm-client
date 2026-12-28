@@ -1,7 +1,7 @@
 // render: a scene (.gltf or .glb) drawn through its cameras into PNGs, added to the shell's commands by its worker
 // (shell-host.ts) as gltf-transform is. It reads the scene and the files a .gltf names through the shell's
 // filesystem, and the app draws its shots with the 3D view (src/lib/sandbox/view-3d.on-use.ts, sandbox/view-3d.js),
-// lit and finished as the scene editor's preview has it: by the path tracer where the browser has WebGPU, as far as
+// lit and finished as the scene editor's preview has it: by the path tracer where the browser can run it, as far as
 // the line's time goes, else by three.js, and it says which. What it writes comes back as the line's change. With
 // --frames and an & it takes the scene as it is for a video of its animation, which the app makes once the line has
 // ended (the files feature's render task).
@@ -16,7 +16,7 @@ const VIDEO_FPS = 24;
 
 const USAGE = `render <scene.gltf|scene.glb> [--shot <camera>[,<camera>…]] [--size <width>x<height>] [-o <out.png>]
        render <scene> --frames all|<first>-<last> [--fps <n>] [--clip <name>] [--samples <n>] [--shot <camera>] [--size <width>x<height>] -o <out.mp4> &`;
-const SUMMARY = "draw a scene through its cameras into PNGs, path traced where the browser has WebGPU and rasterized elsewhere, lit as the scene editor's preview";
+const SUMMARY = "draw a scene through its cameras into PNGs, path traced where the browser can and rasterized elsewhere, lit as the scene editor's preview";
 const VIDEO_HELP = `With --frames and an & after it, it makes an H.264 video of the scene's animation instead, as a task that goes on after the line and after your answer: you are told when it ends (jobs lists the tasks, kill <n> stops one).
   --frames   the frames, both ends in it; frame n is n / fps seconds into the animation. all: from its first key to its last
   --fps      frames a second (default: the scene's, else ${VIDEO_FPS})
@@ -132,12 +132,14 @@ const even = ([w, h]: readonly [number, number]): [number, number] => [w - (w % 
 
 /**
  * How the picture was drawn, after its size. Fewer samples than the scene asks for name what gives more; what
- * three.js's picture lacks is said, so it is not taken for the scene's fault
+ * three.js's picture lacks, or what the WebGL2 path tracer left out of the scene, is said, so it is not taken for the
+ * scene's fault
  */
 function howOf(drawn: DrawnBy): string {
   if ('rasterized' in drawn) return `rasterized, without shadows or refraction${drawn.rasterized ? `: ${drawn.rasterized}` : ''}`;
-  const { samples, of } = drawn;
-  return samples < of ? `path traced with ${samples} of its ${of} samples: the line's timeout allowed no more` : `path traced with ${samples} sample${samples === 1 ? '' : 's'}`;
+  const { samples, of, webgl2 } = drawn;
+  const how = samples < of ? `path traced with ${samples} of its ${of} samples: the line's timeout allowed no more` : `path traced with ${samples} sample${samples === 1 ? '' : 's'}`;
+  return webgl2?.length ? `${how}, the scene's ${webgl2.join(' and ')} left out` : how;
 }
 
 /** Where the scene's objects fall outside the picture, as a clause after its size; nothing when all are in it */

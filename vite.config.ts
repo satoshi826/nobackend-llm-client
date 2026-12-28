@@ -1,6 +1,7 @@
 import { build, defineConfig, loadEnv, parseSync, Visitor, type ESTree, type Plugin } from 'vite';
 import preact from '@preact/preset-vite';
 import tailwindcss from '@tailwindcss/vite';
+import { configDefaults } from 'vitest/config';
 import { relative, resolve, sep } from 'node:path';
 import { readdirSync, readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
@@ -454,12 +455,17 @@ export default defineConfig(({ mode, command }) => {
       testTimeout: 120_000,
       hookTimeout: 120_000,
       setupFiles: ['src/test-setup.ts'],
+      // A stylesheet read as text (src/styles.test.ts) is its text: vitest gives every other one as empty
+      css: { include: [/\.css\?raw$/] },
       globalSetup: ['scripts/python-packages.ts'],
       // npm run test:changed runs the test files whose imports reach a changed file (this config's and the setup files'
       // included), and all of them for these, which no import names; src/test-setup.ts refuses a test's read of any other file by path
       forceRerunTriggers: ['**/package.json', '**/package-lock.json', '**/tsconfig*.json', '**/{vitest,vite}.config.*'],
+      // Not in CI and in a deploy's build: the reference path tracer, which draws on the CPU for the tests alone and is slow.
+      // No user gets it, and npm test runs its tests where it is worked on
+      exclude: [...configDefaults.exclude, ...(process.env.CI ? ['src/lib/pathtracer/cpu/**'] : [])],
       // Not scripts/shell-diff, which holds only on one system's programs (npm run shell-diff runs it there)
-      include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'vault/**/*.test.ts', 'fetch/**/*.test.ts', 'relay/**/*.test.ts', 'sandbox/**/*.test.ts', 'cli/*.test.ts', 'scripts/ax/**/*.test.ts', 'scripts/playground/**/*.test.ts', 'scripts/variants.test.ts', 'scripts/sw-lists.test.ts', 'scripts/sizes.test.ts', 'scripts/e2e/covers.test.ts']
+      include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'vault/**/*.test.ts', 'fetch/**/*.test.ts', 'relay/**/*.test.ts', 'sw/**/*.test.ts', 'sandbox/**/*.test.ts', 'cli/*.test.ts', 'scripts/ax/**/*.test.ts', 'scripts/playground/**/*.test.ts', 'scripts/variants.test.ts', 'scripts/sw-lists.test.ts', 'scripts/sizes.test.ts', 'scripts/e2e/covers.test.ts', 'scripts/carried.test.ts']
     }
   };
 });

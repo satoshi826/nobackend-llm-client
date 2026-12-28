@@ -77,7 +77,7 @@ export function RunOutput({ line, place, class: className }: { line: string; pla
     return (
       <div class={cx('space-y-2 rounded-xl border border-accent bg-accent-soft p-3 text-xs', className)}>
         <p class="text-ink">{t('run.install', { version: PYODIDE_VERSION, size: formatBytes(PYTHON_SIZE) })}</p>
-        {installFailed && <p class="text-danger">{t('run.installFailed', { detail: installFailed })}</p>}
+        {installFailed && <p role="alert" class="text-danger">{t('run.installFailed', { detail: installFailed })}</p>}
         <Button variant="primary" onClick={install}>
           {t('run.installButton')}
         </Button>

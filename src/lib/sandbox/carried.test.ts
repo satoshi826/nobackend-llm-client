@@ -43,6 +43,12 @@ describe('what the 3D view sends back', () => {
     expect(shots).toMatchObject([{ samples: 48, of: 256, past: ['top'] }, { rasterized: 'no WebGPU' }, { samples: 300, of: 300 }]);
     expect(typeof shots === 'string' ? [] : shots.map((s) => s.png.type)).toEqual(['image/png', 'image/png', 'image/png']);
     expect(parseShots(JSON.stringify({ shots: [{ image, rasterized: 'x'.repeat(500) }] }))).toMatchObject([{ rasterized: 'x'.repeat(200) }]);
+    // What the WebGL2 path tracer left out: only what it can name
+    expect(parseShots(JSON.stringify({ shots: [{ image, samples: 40, of: 64, webgl2: ['dispersion', 'shadows', 'caustics'] }, { image, samples: 64, of: 64, webgl2: [] }, { image, rasterized: 'slow', webgl2: [] }] }))).toEqual([
+      expect.objectContaining({ samples: 40, webgl2: ['caustics', 'dispersion'] }),
+      expect.objectContaining({ samples: 64, webgl2: [] }),
+      expect.not.objectContaining({ webgl2: [] })
+    ]);
     expect(parseShots(JSON.stringify({ error: 'the scene has no camera' }))).toBe('the scene has no camera');
     for (const none of ['not json', '{}', JSON.stringify({ shots: [] }), JSON.stringify({ shots: [{ image }, { image: 'data:image/webp;base64,AAAA' }] })]) expect(parseShots(none)).toBe('the 3D view sent back no picture');
   });

@@ -44,8 +44,9 @@ fn is_public(ip: IpAddr) -> bool {
     }
     IpAddr::V6(v6) => {
       let s = v6.segments();
-      // Unspecified, loopback, unique local (fc00::/7), link-local (fe80::/10), multicast, IPv4-mapped, NAT64 (64:ff9b::/32)
-      !(v6.is_unspecified() || v6.is_loopback() || s[0] & 0xfe00 == 0xfc00 || s[0] & 0xffc0 == 0xfe80 || s[0] & 0xff00 == 0xff00 || v6.to_ipv4_mapped().is_some() || (s[0] == 0x64 && s[1] == 0xff9b))
+      // ::/16 (unspecified, loopback, and an IPv4 address written in one), unique local (fc00::/7), link-local and
+      // site-local (fe80::/9), multicast, NAT64 (64:ff9b::/32) and 6to4 (2002::/16)
+      !(s[0] == 0 || s[0] & 0xfe00 == 0xfc00 || s[0] & 0xff80 == 0xfe80 || s[0] & 0xff00 == 0xff00 || (s[0] == 0x64 && s[1] == 0xff9b) || s[0] == 0x2002)
     }
   }
 }

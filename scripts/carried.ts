@@ -1,7 +1,7 @@
 // The libraries the app carries (sandbox/libraries.json; the sandbox resolves them in sandbox/libraries.js), and the
 // app's own 3D files that go with them: glTF-Transform's command line (sandbox/gltf-engine.ts, bundled into one ES
 // module), the 3D view (sandbox/view-3d.js, as it is), the path tracer the view draws a scene's shot with
-// (src/lib/pathtracer, bundled into one ES module), what plays a scene's animation in it as the scene editor does
+// (src/lib/pathtracer, bundled into one ES module, and another for a browser without WebGPU), what plays a scene's animation in it as the scene editor does
 // (src/lib/scene/play.ts, bundled into one ES module that leaves three.js to the view) and the denoiser of the path
 // tracer's pictures (sandbox/denoiser.ts, bundled with oidn-webgpu and its weights into one ES module). All are served
 // under lib/ (vite.config.ts carriedPlugin), out of the files the Service Worker caches at install
@@ -67,7 +67,7 @@ interface OwnFile {
 /** The app's own files, each under its hashed name ('lib/gltf-transform-1a2b3c4d.js'), and those names */
 export interface OwnFiles {
   files: Map<string, OwnFile>;
-  names: { gltfTransform: string; view3d: string; gltfLibrary: string; gltfApp: string; canvas: string; svg: string; pathtracer: string; play: string; denoiser: string };
+  names: { gltfTransform: string; view3d: string; gltfLibrary: string; gltfApp: string; canvas: string; svg: string; pathtracer: string; pathtracerWebgl2: string; play: string; denoiser: string };
 }
 
 const hashed = (name: string, { code }: OwnFile) => `lib/${name}-${createHash('sha256').update(code).digest('hex').slice(0, 8)}.js`;
@@ -87,17 +87,20 @@ async function bundled(entry: string, minify: boolean, external: RegExp[]): Prom
 
 /** The path tracer's entry: the one place it joins the app, as a file of its own that only the 3D view imports */
 const PATHTRACER = 'src/lib/pathtracer/index.ts';
+/** The same for a browser without WebGPU: only such a browser fetches it, and never the other */
+const PATHTRACER_WEBGL2 = 'src/lib/pathtracer/webgl2.ts';
 
 export async function ownFiles(minify: boolean): Promise<OwnFiles> {
   // The command line's glTF-Transform's NodeIO names node:fs and node:path, which its bundle leaves empty: its
   // PlatformIO is the one used. A script's NodeIO uses them: left for the script's node to give
-  const [engine, library, appExtensions, canvas, svg, pathtracer, play, denoiser] = await Promise.all([
+  const [engine, library, appExtensions, canvas, svg, pathtracer, pathtracerWebgl2, play, denoiser] = await Promise.all([
     bundled('sandbox/gltf-engine.ts', minify, []),
     bundled('sandbox/gltf-library.ts', minify, [/^node:/]),
     bundled('sandbox/gltf-app.ts', minify, [/^@gltf-transform\/core$/]),
     bundled('sandbox/canvas-library.ts', minify, [/^node:/]),
     bundled('sandbox/svg-engine.ts', minify, []),
     bundled(PATHTRACER, minify, []),
+    bundled(PATHTRACER_WEBGL2, minify, []),
     bundled('src/lib/scene/play.ts', minify, [/^three$/]),
     bundled('sandbox/denoiser.ts', minify, [])
   ]);
@@ -111,6 +114,7 @@ export async function ownFiles(minify: boolean): Promise<OwnFiles> {
     canvas: hashed('canvas', canvas),
     svg: hashed('svg', svg),
     pathtracer: hashed('pathtracer', pathtracer),
+    pathtracerWebgl2: hashed('pathtracer-webgl2', pathtracerWebgl2),
     play: hashed('play', play),
     denoiser: hashed('denoiser', denoiser)
   };
@@ -123,6 +127,7 @@ export async function ownFiles(minify: boolean): Promise<OwnFiles> {
       [names.canvas, canvas],
       [names.svg, svg],
       [names.pathtracer, pathtracer],
+      [names.pathtracerWebgl2, pathtracerWebgl2],
       [names.play, play],
       [names.denoiser, denoiser]
     ]),
@@ -148,9 +153,13 @@ export function carriedParts({ files, names }: OwnFiles): CarriedPart[] {
   }));
   // The 3D view draws with three.js, its path tracer draws what three.js loaded, the player moves it, and the
   // denoiser finishes the path tracer's pictures: all go with it
-  for (const l of libraries) if (l.id === 'three') l.files.push(own(names.view3d), own(names.pathtracer), own(names.play), own(names.denoiser));
+  for (const l of libraries) if (l.id === 'three') l.files.push(own(names.view3d), own(names.pathtracer), own(names.pathtracerWebgl2), own(names.play), own(names.denoiser));
   return [...libraries, { id: 'gltf-transform', name: 'glTF-Transform', version: installedVersion('@gltf-transform/core'), files: [own(names.gltfTransform), own(names.gltfLibrary), own(names.gltfApp)] }, { id: 'pictures', name: 'canvas, rsvg-convert', files: [own(names.canvas), own(names.svg)] }];
 }
+
+/** What the denoiser holds of Intel's, as the licenses name it above the Apache-2.0 text */
+export const INTEL_PARTS =
+  'Intel Open Image Denoise: the reader of its weights in oidn-webgpu (lib/tza.js, Copyright 2018 Intel Corporation, Apache-2.0), and its weights (rt_hdr_alb_nrm_small.tza, unchanged from RenderKit/oidn-weights 28883d17, Copyright Intel Corporation, Apache-2.0)';
 
 /** The licenses of what is carried, as one text */
 export function carriedLicenses(): string {
@@ -158,10 +167,15 @@ export function carriedLicenses(): string {
   // What the app's own files hold (gltf-transform; the pictures' deflate, in three.js's copy), with their license files
   for (const [p, file] of [['@gltf-transform/core', 'LICENSE.md'], ['@gltf-transform/extensions', 'LICENSE.md'], ['property-graph', 'LICENSE'], ['ktx-parse', 'LICENSE'], ['fflate', 'LICENSE']] as const)
     parts.push(`${p} ${installedVersion(p)}\n\n${readFileSync(resolve(root, 'node_modules', p, file), 'utf8').trim()}`);
+  // The path tracer (src/lib/pathtracer): what it has written after three.js and three-gpu-pathtracer
+  parts.push(`The path tracer\n\n${readFileSync(resolve(root, 'src/lib/pathtracer/NOTICE.txt'), 'utf8').trim()}`);
   // The denoiser (sandbox/denoiser.ts): oidn-webgpu, what it is built with, and the weights of Open Image Denoise
   for (const [p, file] of [['oidn-webgpu', 'LICENSE'], ['@petamoriken/float16', 'LICENSE']] as const)
     parts.push(`${p} ${installedVersion(p)}\n\n${readFileSync(resolve(root, 'node_modules', p, file), 'utf8').trim()}`);
-  parts.push(`Intel Open Image Denoise weights (rt_hdr_alb_nrm_small, RenderKit/oidn-weights 28883d17)\n\n${readFileSync(resolve(root, 'sandbox/denoiser/LICENSE.txt'), 'utf8').trim()}`);
+  // Two things of Intel's under Apache-2.0, whose text upstream gives without a copyright line of its own
+  // (RenderKit/oidn-weights' LICENSE.txt, which sandbox/denoiser/LICENSE.txt is): the reader of the weights' file
+  // inside oidn-webgpu (lib/tza.js, headed "Copyright 2018 Intel Corporation"), and the weights, unchanged
+  parts.push(`${INTEL_PARTS}\n\n${readFileSync(resolve(root, 'sandbox/denoiser/LICENSE.txt'), 'utf8').trim()}`);
   // Which bpy's reader of OpenEXR pictures follows (src/lib/bpy/pictures)
   parts.push(`OpenEXR\n\n${readFileSync(resolve(root, 'src/lib/bpy/pictures/LICENSE-OpenEXR.txt'), 'utf8').trim()}`);
   return `${parts.join('\n\n---\n\n')}\n`;

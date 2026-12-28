@@ -1,6 +1,7 @@
 // The command search (⌘K): every command that can run now, every settings row and every panel, found by their names
 // as typed (kana as either script). Enter runs the chosen one; a settings row opens its panel and takes the focus there.
 import { useState } from 'preact/hooks';
+import { touchDevice } from '../../../components/device';
 import { cx, Modal, SearchField } from '../../../components/ui';
 import type { Command, Editor, IconSpec } from '../core/editor';
 import { keyLabel } from '../core/keys';
@@ -78,7 +79,7 @@ export function CommandSearch({ editor }: { editor: Editor }) {
       >
         <div class="border-b border-line p-3">
           <SearchField
-            autoFocus
+            autoFocus={!touchDevice}
             value={query}
             label={t('search.title')}
             placeholder={t('search.placeholder')}

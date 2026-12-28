@@ -159,7 +159,7 @@ async function plansOf(changes: ShellChange[], entry: (id: string) => ShellEntry
       const after = asText(c.data);
       const was = c.op === 'write' ? await before(c.id) : null;
       const old = was && (asText(was) ?? `[${was.length} bytes]`);
-      out.push(planText(c.path, old, after ?? `[${c.data.length} bytes]`));
+      out.push(after === undefined ? { kind: 'text', path: c.path, before: old, after: `[${c.data.length} bytes]`, bytes: c.data.length } : planText(c.path, old, after));
     } else if (c.op === 'copy') {
       const of = entry(c.of);
       out.push({ kind: 'copy', from: of.path, to: c.path, bytes: of.size, replaces: false, ...(isText(of.path) ? { text: textOf(c.of) } : {}) });
@@ -242,6 +242,15 @@ async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, 
     if (c === undefined) throw new VfsError('EAGAIN', entry.get(id)?.path ?? id);
     return { data: c, origin: catalogFile(id)?.origin ?? { kind: 'made' } };
   };
+  /** Where a content the line gave a file came from: the web, or a file from outside it read, held as it was; else made here */
+  const originOf = (c: { data: Uint8Array; url?: string }): Origin => {
+    if (c.url !== undefined) return { kind: 'web', url: c.url };
+    for (const [id, data] of got.served) {
+      const origin = catalogFile(id)?.origin;
+      if (origin && origin.kind !== 'made' && data.length && data.length === c.data.length && data.every((x, i) => x === c.data[i])) return origin;
+    }
+    return { kind: 'made' };
+  };
   let changes: fdb.NodeChange[] = [];
   let deleted: FileEntry[] = [];
   let workDir: NodeId | undefined;
@@ -258,7 +267,7 @@ async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, 
       counts.folders++;
     } else if (c.op === 'create') {
       const { data, mime } = await contentFor(c.name, c.data);
-      changes.push({ op: 'create', id: idOf(c.id), parent: parentOf(c.parent), name: c.name, data, mime, origin: { kind: 'made' }, conversationId: d.convId });
+      changes.push({ op: 'create', id: idOf(c.id), parent: parentOf(c.parent), name: c.name, data, mime, origin: originOf(c), conversationId: d.convId });
       counts.made++;
     } else if (c.op === 'copy') {
       expects(c.of);
@@ -273,7 +282,7 @@ async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, 
       // Over a change another program made, only after the model read it (this line reading it counts)
       if (!got.served.has(c.id)) d.checkRead(f);
       const { data, mime } = await contentFor(c.path, c.data);
-      changes.push({ op: 'write', id: c.id, data, mime });
+      changes.push({ op: 'write', id: c.id, data, mime, origin: originOf(c) });
       counts.written++;
     } else if (c.op === 'move') {
       expects(c.id);

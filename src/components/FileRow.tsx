@@ -40,7 +40,7 @@ export function FileRow({ path, bytes, status, text }: { path: string; bytes: nu
       )}
       {text && (
         <Collapse open={open} class="pt-2">
-          <pre class="max-h-72 overflow-auto rounded-lg bg-sunken p-2 font-mono text-xs leading-5 whitespace-pre-wrap">{content ?? ''}</pre>
+          <pre tabIndex={0} class="max-h-72 overflow-auto rounded-lg bg-sunken p-2 font-mono text-xs leading-5 whitespace-pre-wrap">{content ?? ''}</pre>
         </Collapse>
       )}
     </li>

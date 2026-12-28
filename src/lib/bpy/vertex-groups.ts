@@ -1,8 +1,13 @@
-// The vertex groups of a mesh as they are changed: those the mesh has, and in edit mode the weights beside them
-import type { BMVert } from './bmesh';
+// The vertex groups of a mesh or a lattice as they are changed: those it has, and in edit mode the weights beside them
+import type { BMesh, BMVert } from './bmesh';
 import { groupLayer } from './carry';
-import type { VertexGroup } from './mesh';
-import type { Mesh } from './scene';
+import type { MeshData, VertexGroup } from './mesh';
+
+/** What has the groups: a mesh, being edited or not, or a lattice, whose points they are of */
+export interface Grouped {
+  data: MeshData;
+  edit?: BMesh | null;
+}
 
 /** The weight a vertex that is being edited has in the group of an index; undefined when it is not in it */
 export function weightIn(v: BMVert, i: number): number | undefined {
@@ -25,10 +30,10 @@ export function weigh(v: BMVert, i: number, weight?: number): void {
   if (g) bm.setOfVert(v, groupLayer(g), weight === undefined ? [0, 0] : [weight, 1]);
 }
 
-export const namedGroups = ({ data }: Mesh): VertexGroup[] => data.groups.filter((g) => g.name !== undefined);
+export const namedGroups = ({ data }: Grouped): VertexGroup[] => data.groups.filter((g) => g.name !== undefined);
 
 /** Takes a group away with its weights; of the active one, the group before it becomes that */
-export function removeGroup(me: Mesh, gone: VertexGroup): void {
+export function removeGroup(me: Grouped, gone: VertexGroup): void {
   const { data, edit } = me;
   const i = data.groups.indexOf(gone);
   data.groups.splice(i, 1);

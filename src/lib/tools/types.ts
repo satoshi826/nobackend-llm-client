@@ -51,6 +51,8 @@ export interface Tool<I = unknown, P = unknown> {
    * fetch page): the app does not ask again, but "deny" in the settings still blocks it
    */
   confirmsItself?: boolean;
+  /** It is a model's use of the web: neither offered nor run while the user has that off (Settings → Web) */
+  usesWeb?: true;
   /**
    * Its calls change nothing, ask the user nothing while they run and need no earlier call's result (reading, listing,
    * searching): one the settings let run without asking runs at the same time as the calls of its step next to it

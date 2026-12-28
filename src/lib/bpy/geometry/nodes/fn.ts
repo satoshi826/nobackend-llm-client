@@ -113,7 +113,7 @@ const isFieldType = (type: string): boolean => type !== 'GEOMETRY' && !THINGS.in
 export const nothing = (type: string): Value => (kindOf(type) || type === 'FLOAT' ? constant(dataKind(type), type === 'MATRIX' ? identity() : blank(dataKind(type), 1)) : socketValue(type, undefined));
 /** One of several inputs: whole when the number that picks it is one value, element by element when it is a
  * field. A number past the ends gives nothing: zeros, no geometry */
-function switched(c: NodeCall, which: Field, options: string[], type: string): Out {
+export function switched(c: NodeCall, which: Field, options: string[], type: string): Out {
   return () => {
     if (which.single || !isFieldType(type)) {
       const id = options[which.value[0] ?? 0];

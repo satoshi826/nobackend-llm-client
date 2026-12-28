@@ -2,7 +2,7 @@
 
 **English** | [日本語](security.ja.md)
 
-How nobackend-llm-client protects your API keys, your conversations and your money: what the design is, what each part stops, and where it stops. It is for users who want to know what they can rely on, and for reviewers who want to check it against the code. The rules every change must keep are in [principles.md](principles.md) §2–§3; deployment steps are in the [README](../README.md).
+How nobackend-llm-client protects your API keys, your conversations and your money: what the design is, what each part stops, and where it stops. It is for users who want to know what they can rely on, and for reviewers who want to check it against the code. The rules every change must keep are in [principles.md](principles.md) §2–§3; deployment steps are in [self-hosting.md](self-hosting.md).
 
 ## 1. What is protected, and from whom
 
@@ -50,7 +50,7 @@ flowchart LR
 
 The sandbox's arrow out is the user's choice: only the sites on the user's list, asking about others (the default), any https address, or none. In a build with a relay, a GET that a site refused the sandbox goes over the port to the app, which has the fetch page fetch it and ask you (§3.4). The app never reaches arbitrary addresses or Jina Reader itself (`connect-src` in `appCsp`, `csp.config.ts`).
 
-**Two deployments.** By default the vault and the fetch page are served from the app's own origin (`/vault/`, `/fetch/`). In the strict setup (README, "Strict setup") each has an origin of its own, and the app build leaves out its same-origin copies (`separateOrigins`, `csp.config.ts`). Several protections against XSS below hold only in the strict setup; they are marked **(strict setup only)**.
+**Two deployments.** By default the vault and the fetch page are served from the app's own origin (`/vault/`, `/fetch/`). In the strict setup ([self-hosting.md](self-hosting.md), "Strict setup") each has an origin of its own, and the app build leaves out its same-origin copies (`separateOrigins`, `csp.config.ts`). Several protections against XSS below hold only in the strict setup; they are marked **(strict setup only)**.
 
 ## 3. Design, and what each part prevents
 
@@ -101,7 +101,7 @@ Also on every response: `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-
 - **Markdown** (`src/lib/markdown/render.ts`): raw HTML in a model's answer is shown as text; links keep only `http(s)`, `mailto` and `#` and open in a new tab with `noopener noreferrer`; images from addresses are not loaded but shown as links; DOMPurify sanitizes with a short list of tags and attributes and returns DOM nodes, so no HTML string is parsed into the page.
 - **Other links from outside the app** (sources of an answer, search results, the address a file was fetched from; `WebLink` in `src/components/ui/web-link.tsx`): only an `http(s)` address is a link, opened in a new tab with `noopener noreferrer`; any other shows as text.
 
-*Prevents:* script injection in the first place; an answer that loads an image from `https://attacker/?data=…` (it is never fetched); scripts injected by the host (Cloudflare Web Analytics, Rocket Loader and the like are blocked, and the README says to turn them off).
+*Prevents:* script injection in the first place; an answer that loads an image from `https://attacker/?data=…` (it is never fetched); scripts injected by the host (Cloudflare Web Analytics, Rocket Loader and the like are blocked, and [self-hosting.md](self-hosting.md) says to turn them off).
 
 ### 3.4 The sandbox
 
@@ -196,7 +196,7 @@ Only one tab uses the data at a time (Web Locks, `src/state/tab.ts`). Another ta
 
 ### 3.12 Limiting what a leaked key or a runaway costs
 
-- The README tells you how to make a spend-limited key at each provider.
+- [guide.md](guide.md) tells you how to make a spend-limited key at each provider.
 - Costs are shown as reported, estimates are marked as estimates.
 - A reply's tool loop stops after the steps set in Settings → Chat (25 by default) until you press Continue; a page using the page API may call the model at most 20 times a minute.
 
@@ -210,13 +210,13 @@ When an answer ends (done, stopped by an error or at the tool limit) or a tool w
 
 ## 4. Limits: what is not protected
 
-- **The code you are served.** Whoever hosts the app (or controls the domain or the CDN) can serve different code at any time, and the next load uses it. Nothing signs what a site serves. Each release publishes its build with the SHA-256 of every file and a build provenance attestation, and builds are reproducible (README, "Check a build against its source"), so the files a site serves you can be checked against a release (when the site serves a release build unchanged) or against a build of source you have read, but only at the moment you check. Run your own deployment from source you have read if this matters to you.
+- **The code you are served.** Whoever hosts the app (or controls the domain or the CDN) can serve different code at any time, and the next load uses it. Nothing signs what a site serves. Each release publishes its build with the SHA-256 of every file and a build provenance attestation, and builds are reproducible ([self-hosting.md](self-hosting.md), "Check a build against its source"), so the files a site serves you can be checked against a release (when the site serves a release build unchanged) or against a build of source you have read, but only at the moment you check. Run your own deployment from source you have read if this matters to you.
 - **The default deployment and XSS.** With the vault and the fetch page on the app's origin (the default), a script running in the app could read your keys and fetch any address. Only the strict setup keeps the keys' values and arbitrary fetching out of its reach.
 - **XSS even in the strict setup.** A script running in the app can read your conversations and files, use your keys through the vault (§3.2), and ask the vault to delete all keys. The CSP does not stop it from sending data out by navigating the tab or opening a window, nor through peer connections (WebRTC) in browsers that do not enforce the `webrtc` directive (Chrome). The design relies on preventing XSS in the first place (§3.3).
 - **Your browser, extensions and operating system.** Anything that can read the page or your keyboard can read keys and conversations.
 - **Providers see what you send.** Every prompt, file and image you send goes to the provider in plain text over HTTPS. Their logging and training policies apply (the README notes some).
 - **Metadata seen by services.** Tavily sees your search queries; Jina Reader and your relay see the addresses they fetch; sites see your IP address when fetched directly; providers see your IP address and timing; models.dev sees your IP address and that someone refreshed the list on this site (§3.1).
-- **Images you share.** A downloaded image made in the app carries its prompt and settings in the file (README, "Privacy") unless that is turned off in Settings → Images; giving someone the file gives them the prompt.
+- **Images you share.** A downloaded image made in the app carries its prompt and settings in the file (README, "What is sent, and to whom") unless that is turned off in Settings → Images; giving someone the file gives them the prompt.
 - **Prompt injection that convinces you.** Approval only helps if you read what you approve. A model can put your data into an address you then confirm, or into a link in its answer that you click.
 - **Sites you chose not to be asked about again** (§3.5). Any address on such a site is fetched without asking, so a prompt-injected model can send text of the conversation inside an address there (its path or its query) without a question; with every site chosen, to any site. Redirects to other sites are asked about (with every site chosen, followed), but Jina Reader fetches pages itself and follows their redirects: a page read through it can lead anywhere without asking. The fetch log (§3.5) shows afterwards what was fetched, and whether you were asked.
 - **Untrusted content still reaches models.** Marking content as untrusted, the separate reader and the system prompt reduce prompt injection; they do not remove it.
@@ -233,7 +233,7 @@ When an answer ends (done, stopped by an error or at the tool limit) or a tool w
 
 **For users**
 
-- Use **spend-limited keys** that can only make requests (for Venice, an INFERENCE key with a daily limit; see the README for each provider). Set a spending limit at the provider where it offers one.
+- Use **spend-limited keys** that can only make requests (for Venice, an INFERENCE key with a daily limit; see [guide.md](guide.md) for each provider). Set a spending limit at the provider where it offers one.
 - Never store an admin, management or provisioning key (such as an OpenRouter provisioning key or an OpenAI admin key). The vault sends a key only to the API paths the app uses, but in the same-origin setup a script running in the app can read the key itself and use whatever it is allowed to do (§3.2).
 - Keep **backups** where only you can read them.
 - **Read what you approve**: the address in the fetch page, the code or skill script before you run it, the files a script wrote before you save them, the skill draft before you save it.
@@ -245,8 +245,8 @@ When an answer ends (done, stopped by an error or at the tool limit) or a tool w
 
 **For people who deploy it**
 
-- Use the **strict setup**: the vault and the fetch page on origins of their own, as subdomains of one custom domain you control (README). Different `*.workers.dev` / `*.pages.dev` sites count as different sites, so the vault's storage may be partitioned.
-- Use a **host that sends the headers** (Cloudflare Workers or Pages) and check that each page gets exactly one CSP (README, "Verify").
+- Use the **strict setup**: the vault and the fetch page on origins of their own, as subdomains of one custom domain you control ([self-hosting.md](self-hosting.md)). Different `*.workers.dev` / `*.pages.dev` sites count as different sites, so the vault's storage may be partitioned.
+- Use a **host that sends the headers** (Cloudflare Workers or Pages) and check that each page gets exactly one CSP ([self-hosting.md](self-hosting.md), "Verify the deployment").
 - Turn **off host features that inject scripts**: Web Analytics, Rocket Loader, Email Address Obfuscation, Zaraz.
 - On a **custom domain, turn on HSTS** at the host. The app does not send it itself; `*.workers.dev` and `*.pages.dev` are under `.dev`, which browsers always load over HTTPS.
 - Build from **source you have read**, pin it, and review dependency updates.

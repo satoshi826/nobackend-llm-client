@@ -3,7 +3,7 @@ import { angle32, at, dot, eulerToQuat, polygonArea, sub, UP } from '../../math'
 import type { MeshData } from '../../mesh';
 import { triangulate } from '../../polyfill';
 import { constant, ctxOf, pick, reading, type Ctx, type Field } from '../field';
-import { Thing, type NodeFn } from '../node';
+import type { NodeFn } from '../node';
 import { adapted } from '../ops';
 import { rowOf, WIDTH, type Domain, type Kind } from '../set';
 
@@ -115,5 +115,5 @@ export const MESH_FIELDS: Record<string, NodeFn> = {
     const [x = 0, y = 0, z = 0] = Array.isArray(v) ? v.map(Number) : [];
     return { Rotation: constant('ROTATION', eulerToQuat([x, y, z])) };
   },
-  FunctionNodeInputMenu: (c) => ({ Menu: new Thing(c.prop('value')) })
+  FunctionNodeInputMenu: (c) => ({ Menu: constant('MENU', [Number(c.node.props.get('value'))]) })
 };

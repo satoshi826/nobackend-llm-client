@@ -1,5 +1,5 @@
-// The curves of Float Curve, RGB Curves and Vector Curves: their points, and what they give, read as in Blender from a
-// table of 257 values that is made of the curve when it is updated
+// The curves of Float Curve, RGB Curves and Vector Curves, and of a modifier's falloff: their points, and what they
+// give, read as in Blender from a table of 257 values that is made of the curve when it is updated
 import { f32 } from './math';
 
 export const POINT_HANDLES = ['AUTO', 'AUTO_CLAMPED', 'VECTOR'] as const;
@@ -42,10 +42,18 @@ const newPoint = (): CurvePoint => ({ x: 0, y: 0, handle: 'AUTO', select: false 
 /** The curves a new node of a type has */
 export function startMapping(idname: string): CurveMapping | undefined {
   const [count, low] = idname === 'ShaderNodeFloatCurve' ? [1, 0] : idname === 'ShaderNodeRGBCurve' ? [4, 0] : idname === 'ShaderNodeVectorCurve' ? [3, -1] : [0, 0];
-  if (!count) return undefined;
+  return count ? newMapping(count, low) : undefined;
+}
+function newMapping(count: number, low: number): CurveMapping {
   const curves = Array.from({ length: count }, () => [{ ...newPoint(), x: low, y: low }, { ...newPoint(), x: 1, y: 1 }]);
   return { curves, useClip: true, clip: [low, low, 1, 1], extend: 'EXTRAPOLATED', tone: 'STANDARD', black: [0, 0, 0], white: [1, 1, 1] };
 }
+
+/** The setting of a modifier that is a curve drawn by hand, by the modifier's type: what falloff_type CURVE goes by */
+const FALLOFFS: Record<string, string | undefined> = { HOOK: 'falloff_curve', WARP: 'falloff_curve', VERTEX_WEIGHT_EDIT: 'map_curve', VERTEX_WEIGHT_PROXIMITY: 'map_curve' };
+export const falloffName = (type: string): string | undefined => FALLOFFS[type];
+export const newFalloff = (): CurveMapping => newMapping(1, 0);
+export const isMapping = (v: unknown): v is CurveMapping => typeof v === 'object' && v !== null && 'curves' in v && 'useClip' in v;
 
 /** How many pieces a table has */
 export const STEPS = 256;

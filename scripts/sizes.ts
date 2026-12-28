@@ -32,7 +32,7 @@ const MEASURES = {
   firstScreenJsGzipBytesEn: { what: 'The same, UI in English', margin: 1024 },
   firstScreenJsGzipBytesZh: { what: 'The same, UI in Chinese', margin: 1024 },
   editorOpenedGzipBytes: { what: 'What opening the scene editor loads (scripts/editor-size.ts), in the layout mode it opens in: its JS and CSS gzipped, without the path tracer, which only Render needs, nor the other modes, and without the UI text', margin: 1024 },
-  editorWithPathTracerGzipBytes: { what: 'The same with everything it loads later: the path tracer, which the first Render loads, and the modes', margin: 1024 },
+  editorWithPathTracerGzipBytes: { what: 'The same with everything it loads later: the path tracers, of which the first Render loads the one the browser runs (the WebGPU one, or the WebGL2 one), and the modes', margin: 1024 },
   editorAnimationModeGzipBytes: { what: 'What opening the animation mode adds to the editor opened: its timeline and the code that animates, gzipped', margin: 1024 }
 } as const;
 

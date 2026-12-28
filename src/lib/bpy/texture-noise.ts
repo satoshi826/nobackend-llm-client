@@ -1,0 +1,97 @@
+// The noises of Blender's textures, of our own making: the values at a place are not Blender's, but their range, their
+// spread and the size of their features are, measured of each noise_basis
+import { dot, length, scale, sub, type Vec3 } from './math';
+
+/** A noise at a place, 0 to 1 but for the Voronoi ones, which pass 1 where the points lie far */
+export type Noise = (p: Vec3) => number;
+
+/** The noise of a texture's noise_basis */
+export const noiseOf = (basis: string): Noise => BASES[basis] ?? slopes(1.9);
+
+/** The noise summed over octaves, each twice as fine and half as strong; hard folds it at the middle, which gives creases */
+export function octaves(noise: Noise, size: number, depth: number, hard: boolean): Noise {
+  return (p) => {
+    let [sum, weight] = [0, 0];
+    for (let i = 0; i <= depth; i++) {
+      const v = noise(scale(p, 2 ** i / size));
+      sum += (hard ? Math.abs(2 * v - 1) : v) / 2 ** i;
+      weight += 1 / 2 ** i;
+    }
+    return sum / weight;
+  };
+}
+
+type Distance = (d: Vec3) => number;
+const power = (e: number): Distance => ([x, y, z]) => (Math.abs(x) ** e + Math.abs(y) ** e + Math.abs(z) ** e) ** (1 / e);
+/** How far a point is, by a Voronoi texture's distance_metric */
+export function distanceOf(metric: string, exponent: number): Distance {
+  if (metric === 'DISTANCE_SQUARED') return (d) => dot(d, d);
+  if (metric === 'MANHATTAN') return ([x, y, z]) => Math.abs(x) + Math.abs(y) + Math.abs(z);
+  if (metric === 'CHEBYCHEV') return ([x, y, z]) => Math.max(Math.abs(x), Math.abs(y), Math.abs(z));
+  if (metric === 'MINKOVSKY_HALF') return power(0.5);
+  if (metric === 'MINKOVSKY_FOUR') return power(4);
+  return metric === 'MINKOVSKY' ? power(exponent) : length;
+}
+
+/** The four nearest of the points strewn over a grid, one in each cell, with a color each */
+export function nearest(p: Vec3, far: Distance = length): { far: number; color: Vec3 }[] {
+  const cell: Vec3 = [Math.floor(p[0]), Math.floor(p[1]), Math.floor(p[2])];
+  const near: { far: number; h: number }[] = [];
+  for (let c = 0; c < 27; c++) {
+    const [i, j, k] = [cell[0] + (c % 3) - 1, cell[1] + (Math.floor(c / 3) % 3) - 1, cell[2] + Math.floor(c / 9) - 1];
+    const h = hash(i, j, k);
+    const [x, y, z] = parts(h);
+    near.push({ far: far(sub(p, [i + x, j + y, k + z])), h });
+  }
+  near.sort((a, b) => a.far - b.far);
+  return near.slice(0, 4).map((n) => ({ far: n.far, color: parts(mixed(n.h)) }));
+}
+/** Three numbers from 0 to 1 of a hash: ten bits for each */
+const parts = (h: number): Vec3 => [(h & 1023) / 1024, ((h >>> 10) & 1023) / 1024, ((h >>> 20) & 1023) / 1024];
+
+/** Smooth noise: between the corners of the cell the place is in, each with its own slope. gain brings it to the spread Blender's has */
+function slopes(gain: number): Noise {
+  return (p) => {
+    const [x, y, z] = [Math.floor(p[0]), Math.floor(p[1]), Math.floor(p[2])];
+    const f: Vec3 = [p[0] - x, p[1] - y, p[2] - z];
+    const [u = 0, v = 0, w = 0] = f.map((t) => t * t * t * (t * (t * 6 - 15) + 10));
+    let sum = 0;
+    for (let c = 0; c < 8; c++) {
+      const [i, j, k] = [c & 1, (c >> 1) & 1, c >> 2];
+      const share = (i ? u : 1 - u) * (j ? v : 1 - v) * (k ? w : 1 - w);
+      sum += share * dot(slope(x + i, y + j, z + k), [f[0] - i, f[1] - j, f[2] - k]);
+    }
+    return (Math.max(-1, Math.min(1, sum * gain)) + 1) / 2;
+  };
+}
+const ranked = (n: number): Noise => (p) => nearest(p)[n]?.far ?? 0;
+const between: Noise = (p) => ranked(1)(p) - ranked(0)(p);
+/** Any number for each cell of the grid */
+export const cells: Noise = (p) => (hash(Math.floor(p[0]), Math.floor(p[1]), Math.floor(p[2])) >>> 0) / 2 ** 32;
+const BASES: Record<string, Noise | undefined> = {
+  ORIGINAL_PERLIN: slopes(1.46),
+  IMPROVED_PERLIN: slopes(1.39),
+  VORONOI_F1: ranked(0),
+  VORONOI_F2: ranked(1),
+  VORONOI_F3: ranked(2),
+  VORONOI_F4: ranked(3),
+  VORONOI_F2_F1: between,
+  VORONOI_CRACKLE: (p) => Math.min(1, 10 * between(p)),
+  CELL_NOISE: cells
+};
+
+/** 32 bits for a corner of the grid, always the same ones */
+const hash = (i: number, j: number, k: number): number => mixed(Math.imul(i, 0x27d4eb2f) ^ Math.imul(j, 0x165667b1) ^ Math.imul(k, 0x5bd1e995));
+function mixed(from: number): number {
+  let h = Math.imul(from ^ (from >>> 15), 0x2c1b3c6d);
+  h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
+  return h ^ (h >>> 15);
+}
+
+/** A direction for a corner of the grid */
+function slope(i: number, j: number, k: number): Vec3 {
+  const h = hash(i, j, k);
+  const z = (h & 0xffff) / 0x8000 - 1;
+  const [a, r] = [((h >>> 16) / 0x8000) * Math.PI, Math.sqrt(Math.max(0, 1 - z * z))];
+  return [r * Math.cos(a), r * Math.sin(a), z];
+}

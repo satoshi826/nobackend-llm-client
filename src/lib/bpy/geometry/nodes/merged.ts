@@ -2,8 +2,9 @@
 import { at } from '../../math';
 import { edgeKey } from '../../mesh';
 import { Mix, type Share } from '../curve-eval';
-import { asVectors } from '../ops';
-import { Cloud, type Attr, type GeoMesh } from '../set';
+import { asBytes, asVectors } from '../ops';
+import { Cloud, type Attr, type GeoMesh, type Row } from '../set';
+import { mixedMatrices } from './matrices';
 import { cornersOf } from './mesh-ops';
 import { anyOf, Remade } from './remade';
 
@@ -19,16 +20,16 @@ function gathered(n: number, to: (i: number) => number): Map<number, number[]> {
   return out;
 }
 
-/** A face that comes back to a vertex, as the faces it falls into there: what is left when each ring that closes is taken off, then those rings */
+/** A face that comes back to a vertex, as the faces it falls into there. The first is what is left when each ring that closes
+ * is taken off, or the ring that leaves too little; the rings that are faces of their own follow */
 function ringsOf(verts: number[]): number[][] {
-  const rest: number[] = [];
-  const closed: number[][] = [];
-  for (const v of verts) {
-    const back = rest.indexOf(v);
-    if (back >= 0) closed.push(rest.splice(back));
-    rest.push(v);
-  }
-  return [rest, ...closed];
+  const from = verts.findIndex((v, i) => verts.includes(v, i + 1));
+  if (from < 0) return [verts];
+  const to = verts.indexOf(at(verts, from), from + 1);
+  const [ring, rest] = [verts.slice(from, to), [...verts.slice(0, from), ...verts.slice(to)]];
+  if (rest.length < 3) return ringsOf(ring);
+  const [first = [], ...later] = ringsOf(rest);
+  return [first, ...(ring.length < 3 ? [] : ringsOf(ring)), ...later];
 }
 /** A face by its corners whichever it starts from and whichever way it runs */
 function ringKey(verts: number[]): string {
@@ -51,24 +52,24 @@ export function mergedMesh(mesh: GeoMesh, map: number[]): GeoMesh {
     const [a, b] = ends(at(of, 0));
     if (a !== b) out.edge(a, b, ...even(of));
   }
-  // The rings that close come after all that is left of the faces
-  const rest: { verts: number[]; from: number }[] = [];
+  // The rings that become faces come after all the others, and have nothing of their face but its corners
+  const rest: { verts: number[]; from: number; like?: number }[] = [];
   const closed: typeof rest = [];
   for (let f = 0; f < me.faceCount; f++) {
     // Corners that come together are one, the last with the first too
     const verts = me.faceVerts(f).map(place).filter((v, i, all) => !i || v !== all[i - 1]);
     while (verts.length > 1 && verts[0] === verts.at(-1)) verts.pop();
     const [first = [], ...others] = ringsOf(verts);
-    rest.push({ verts: first, from: f });
+    rest.push({ verts: first, from: f, like: f });
     closed.push(...others.map((ring) => ({ verts: ring, from: f })));
   }
   const seen = new Set<string>();
-  for (const { verts, from } of [...rest, ...closed]) {
+  for (const { verts, from, like } of [...rest, ...closed]) {
     const key = ringKey(verts);
     if (verts.length < 3 || seen.has(key)) continue;
     seen.add(key);
     const own = cornersOf(me, from);
-    out.face(verts, verts.map((v) => even(own.filter((l) => place(at(me.loopVert, l)) === v))), from);
+    out.face(verts, verts.map((v) => even(own.filter((l) => place(at(me.loopVert, l)) === v))), like);
   }
   return out.done();
 }
@@ -81,6 +82,15 @@ export function mergedCloud(points: Cloud, map: number[], takes: (i: number) => 
     mix.add(...even(of));
     first.add([at(of, 0), 1]);
   }
-  const mean = (name: string, a: Attr): Attr => (name === 'id' ? first.of(a) : a.t === 'BOOLEAN' ? { ...a, a: anyOf(mix, a) } : a.t === 'ROTATION' ? { ...a, a: asVectors(a, (v) => mix.of(v).a) } : mix.of(a));
-  return new Cloud(mix.n, new Map([...points.attrs].map(([name, a]) => [name, mean(name, a)])));
+  const mean = (a: Attr): Row => {
+    if (a.t === 'BOOLEAN') return anyOf(mix, a);
+    if (a.t === 'ROTATION') return asVectors(a, (v) => mix.of(v).a);
+    if (a.as === 'BYTE_COLOR') return asBytes(a, (bytes) => mix.of(bytes).a);
+    if (a.t !== 'MATRIX') return mix.of(a).a;
+    // A matrix comes out without its shear, but for a point not looked at
+    const row = mixedMatrices(a.a, (t, part) => mean({ ...a, t, a: part }));
+    sets.forEach(([p], i) => takes(p) || row.set(a.a.subarray(p * 16, p * 16 + 16), i * 16));
+    return row;
+  };
+  return new Cloud(mix.n, new Map([...points.attrs].map(([name, a]) => [name, name === 'id' ? first.of(a) : { ...a, a: mean(a) }])));
 }

@@ -25,6 +25,18 @@ bool inCone(vec3 direction, vec4 cone) {
   return cone.w >= 2.0 || (dot(direction, cone.xyz) > 0.0 && dot(across, across) <= cone.w * (2.0 - cone.w));
 }
 
+// The light a path came upon by itself (a lamp, the sky or a sun's disc met by its next direction), weighed by the
+// path. After a rough surface (RENDER.clear) it is held to params.most: a path that reaches a small bright light that
+// way, by a mirror or through glass, is one in very many, and its light a white dot the samples do not even out.
+// The lights' own paths, which this renderer leaves out, are what finds that light.
+vec3 cameUpon(uint status, vec3 light) {
+  if (${renders(RENDER.clear)} && (status & ROUGH) != 0u && params.most > 0.0) {
+    float brightest = max(light.x, max(light.y, light.z));
+    if (brightest > params.most) { light *= params.most / brightest; }
+  }
+  return light;
+}
+
 // What the suns with a size send along a ray that goes 'direction' and meets nothing. Each is weighed against looking
 // for it from the ray's start in its disc as though it were the light always picked: the two weights still add up to
 // 1, since a disc that rises above a surface is always among the lights picked there (the chance itself counts in
@@ -93,7 +105,7 @@ bool advance(inout Path path, uint key, uint index, Hit hit, inout Shadow[2] lam
       if (!(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > start && t < reach)) { continue; }
       vec3 emission = ${vec3f('lb', EMITTER.emission)};
       float lightPdf = luminance(emission) * t * t / (${f32('', HEADER.totalPower)} * -dot(normalize(cross(e1, e2)), direction));
-      path.radiance += path.throughput * emission * powerHeuristic(path.lastPdf, lightPdf);
+      path.radiance += cameUpon(path.status, path.throughput * emission * powerHeuristic(path.lastPdf, lightPdf));
     }
   }
   // The environment map, where the scene has one: a point on a light is looked for there with the chance skyShare
@@ -179,12 +191,21 @@ bool advance(inout Path path, uint key, uint index, Hit hit, inout Shadow[2] lam
       seenColor = vec4(lookTint * min(unweighed, vec3(1.0)), 0.0);
       looking = false;
     }
-    path.radiance += path.throughput * arriving;
+    path.radiance += cameUpon(path.status, path.throughput * arriving);
     // (RENDER.clear: not the sun that lit a rough surface through a clear thing, which the way from there has counted)
-    if (${has(FEATURE_PUNCTUAL)} && !(${renders(RENDER.clear)} && (path.status & (ROUGH | THROUGH)) == (ROUGH | THROUGH))) { path.radiance += path.throughput * sunsSeen(path.lastPdf, direction); }
+    if (${has(FEATURE_PUNCTUAL)} && !(${renders(RENDER.clear)} && (path.status & (ROUGH | THROUGH)) == (ROUGH | THROUGH))) { path.radiance += cameUpon(path.status, path.throughput * sunsSeen(path.lastPdf, direction)); }
     return false;
   }
   SurfacePoint sp = surfaceAt(hit, direction);
+  // A surface turned inside out is lit from behind (SurfacePoint.turned): the path goes on as though it had met the
+  // far side, at the mirrored angle
+  vec3 seen = direction;
+  if (${has(FEATURE_SIDES)} && sp.turned) {
+    sp.ng = -sp.ng;
+    sp.ns = -sp.ns;
+    sp.coatNormal = -sp.coatNormal;
+    seen = reflect(direction, sp.ng);
+  }
   vec3 ng = sp.ng;
   if (solid != 0u) {
     // Beyond a pane the path crossed: up to it was taken then
@@ -259,10 +280,10 @@ bool advance(inout Path path, uint key, uint index, Hit hit, inout Shadow[2] lam
   if (emits && power > 0.0) {
     float weight = 1.0;
     if (path.lastPdf >= 0.0) {
-      float lightPdf = power * hit.t * hit.t / (totalPower * -dot(ng, direction));
+      float lightPdf = power * hit.t * hit.t / (totalPower * -dot(ng, seen));
       weight = powerHeuristic(path.lastPdf, lightPdf);
     }
-    path.radiance += path.throughput * sp.emission * weight;
+    path.radiance += cameUpon(path.status, path.throughput * sp.emission * weight);
   }
   // Solid glass takes from the light that crosses it, by the length of the way inside (Beer's law). A ray that meets
   // the glass from behind has come that way.
@@ -305,7 +326,7 @@ bool advance(inout Path path, uint key, uint index, Hit hit, inout Shadow[2] lam
   }
   if (bounce >= params.maxBounces) { return false; }
 
-  Shading shading = shadingAt(sp, glass, ior, thin, direction);
+  Shading shading = shadingAt(sp, glass, ior, thin, seen);
   if (!shading.ok) { return false; }
   vec3 pos = origin + direction * hit.t;
   uint dim = ${rng.DIM_BOUNCE}u + bounce * ${rng.DIMS_PER_BOUNCE}u;

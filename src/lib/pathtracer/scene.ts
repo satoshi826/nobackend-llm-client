@@ -174,7 +174,7 @@ export interface Material {
   ior?: number;
   /**
    * Glass that is a thin wall (glTF without a volume): light crosses it without bending, as it crosses a slab with
-   * two boundaries and bounces between them (Cycles' thin wall; glTF's has one boundary), tinted by the base colour
+   * two boundaries and bounces between them (as Cycles draws a thin wall; glTF's has one boundary), tinted by the base colour
    * on each way through. Without it the surface bounds a solid whose triangles' fronts face outwards: light bends
    * going in and coming out.
    */

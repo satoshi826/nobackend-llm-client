@@ -185,7 +185,7 @@ export function SideTabs<T extends string>({ tabs, value, onChange, label, class
 export function CautionDot({ id, label }: { id: string; label: string }) {
   return (
     <>
-      <span class="ml-auto size-2 shrink-0 rounded-full bg-warn" aria-hidden="true" title={label} />
+      <span class="ml-auto size-2 shrink-0 rounded-full bg-warn" aria-hidden="true" data-tip={label} />
       <span id={id} hidden>
         {label}
       </span>

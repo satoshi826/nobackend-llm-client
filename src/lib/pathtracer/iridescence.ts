@@ -1,6 +1,6 @@
 // Iridescence (glTF's): a thin film over the surface, whose two sides reflect light that then adds or cancels by
 // colour, so the surface's reflection takes colours that change with the angle. Belcour & Barla 2017 as three.js
-// has it, without polarization.
+// has it (after its iridescence_fragment.glsl.js; MIT, NOTICE.txt), without polarization.
 //
 // As three.js draws it, the film is worked out once for a point, for the direction the surface is seen from, and
 // stands in for what the surface reflects head-on (f0): the rest of the surface's formulas stay as they are, and

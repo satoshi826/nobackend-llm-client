@@ -91,7 +91,7 @@ function closedText(c: NonNullable<PageInspection['closed']>, script: boolean): 
     script: 'while the script ran: the script, or what it set off on the page (an event handler, say),',
     reading: `after ${script ? 'the script ended' : 'the wait'}, as it was read: its own scripts`
   }[c.stuck];
-  return `The page stopped answering ${when} kept it busy for ${STUCK_MS / 1000} s with nothing else able to run (a loop that does not end, or work that takes that long), so it was closed. Its log until then is below; to find where it hangs, log progress with console.log.`;
+  return `The page stopped answering ${when} kept it busy for ${STUCK_MS / 1000} s with nothing else able to run (a loop that does not end, work that takes that long, or memory that ran out), so it was closed. Its log until then is below; to find where it hangs, log progress with console.log.`;
 }
 
 /** The codes a stand-in's error reply may give, as the page reads them */

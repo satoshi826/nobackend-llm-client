@@ -8,7 +8,7 @@ import { Geo, rowOf, type Kind } from '../set';
 import { instancesOf } from '../shown';
 import { blank } from './util';
 
-const DATA: Record<string, Kind | undefined> = { FLOAT: 'VALUE', INT: 'INT', BOOLEAN: 'BOOLEAN', FLOAT_VECTOR: 'VECTOR', FLOAT_COLOR: 'RGBA', QUATERNION: 'ROTATION', FLOAT4X4: 'MATRIX', FLOAT2: 'VECTOR', INT8: 'INT', BYTE_COLOR: 'RGBA', VALUE: 'VALUE', RGBA: 'RGBA', VECTOR: 'VECTOR', ROTATION: 'ROTATION', MATRIX: 'MATRIX' };
+const DATA: Record<string, Kind | undefined> = { FLOAT: 'VALUE', INT: 'INT', BOOLEAN: 'BOOLEAN', FLOAT_VECTOR: 'VECTOR', FLOAT_COLOR: 'RGBA', QUATERNION: 'ROTATION', FLOAT4X4: 'MATRIX', FLOAT2: 'VECTOR', INT8: 'INT', BYTE_COLOR: 'RGBA', VALUE: 'VALUE', RGBA: 'RGBA', VECTOR: 'VECTOR', ROTATION: 'ROTATION', MATRIX: 'MATRIX', MENU: 'MENU' };
 /** The kind of values a node's data_type setting, or a socket's type, asks for */
 export function dataKind(type: string): Kind {
   const kind = DATA[type];

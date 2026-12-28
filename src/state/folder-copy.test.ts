@@ -34,6 +34,22 @@ it('keeps what a backup is writing for the next one until it is written, also wh
   expect(kept()).toEqual(['conversations/c2', 'conversations/c1']);
 });
 
+it('writes the copy whole after a table was emptied, also when the page was closed before', async () => {
+  const { tableWritten } = await import('../lib/db/changes');
+  const first = await import('./folder-copy');
+  first.watchFolderCopy();
+  tableWritten('usage', null);
+  vi.resetModules();
+  const copy = await import('../lib/db/folder-copy');
+  const { backUpCopy } = await import('./folder-copy');
+  const write = vi.spyOn(copy, 'writeCopy').mockResolvedValue({ at: 1 });
+  await backUpCopy(fake<FileSystemDirectoryHandle>({}), false);
+  expect(write.mock.calls[0]?.[1]).toBe('all');
+  // Once
+  await backUpCopy(fake<FileSystemDirectoryHandle>({}), false);
+  expect(write.mock.calls[1]?.[1]).toEqual([]);
+});
+
 it("deletes the folder's copy with all data, and names the folder where it cannot", async () => {
   const { folderChoice } = await import('../lib/db/files');
   const copy = await import('../lib/db/folder-copy');

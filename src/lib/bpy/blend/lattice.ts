@@ -1,5 +1,6 @@
 // Lattices
 import { Lattice } from './core';
+import { groupsOf, readWeights, weightsOf } from './mesh';
 import type { Fields, Rec } from './rec';
 import { getProps, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';
@@ -14,7 +15,7 @@ const SELECTED = 1;
 export function writeLattice(w: BlendWriter, l: Lattice, id: Fields): Rec {
   const [fu, fv, fw] = l.start;
   const [du, dv, dw] = l.step;
-  const rec = w.one('Lattice', { id, fu, fv, fw, du, dv, dw, def: w.data('BPoint', l.points.map((p) => ({ vec: p.coDeform, f1: p.select ? SELECTED : 0 }))) });
+  const rec = w.one('Lattice', { id, fu, fv, fw, du, dv, dw, def: w.data('BPoint', l.points.map((p) => ({ vec: p.coDeform, f1: p.select ? SELECTED : 0 }))), ...(l.data.groups.length && { dvert: w.data(weightsOf(w, l.data)) }), ...groupsOf(w, l.data) });
   setProps([rec], rnaPlaces('Lattice'), LATTICE.map(([k, name]) => [name, l[k]]));
   return rec;
 }
@@ -34,5 +35,6 @@ export function readLattice(r: Rec, l: Lattice): string[] {
     const point = l.points[i];
     if (point) Object.assign(point, { coDeform: [p.num('vec'), p.num('vec', 1), p.num('vec', 2)], select: (p.num('f1') & SELECTED) !== 0 });
   });
-  return [...(r.pointer('key') ? ['the shape keys'] : []), ...(r.pointer('dvert') ? ['the weights'] : [])];
+  readWeights(r.many('dvert'), most, l.data, r);
+  return r.pointer('key') ? ['the shape keys'] : [];
 }

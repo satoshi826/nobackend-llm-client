@@ -80,3 +80,6 @@ changed.pixels = pixels
 notes["changed"] = [str(changed.is_dirty), changed.source]
 plane("Changed", changed)
 bpy.ops.export_scene.gltf(filepath=out + "64.glb", export_format="GLB", export_extras=True)
+# What is saved of the scene holds the pictures: their files are gone when it is opened
+for img in bpy.data.images:
+    img.pack()

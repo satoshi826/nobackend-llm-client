@@ -229,11 +229,14 @@ export function parseVideoJob(v: unknown): VideoJob | undefined {
 /** The edges of a picture */
 export const SIDES = ['left', 'right', 'top', 'bottom'] as const;
 export type Side = (typeof SIDES)[number];
+/** What the WebGL2 path tracer leaves out of a scene that has it */
+export const LEFT_OUT = ['caustics', 'dispersion'] as const;
 /**
  * How a shot was drawn: by the path tracer, with `samples` samples for each pixel `of` those the scene's render
- * settings ask for (fewer where the line's time allowed no more); or by three.js, and why ('' when it is not known)
+ * settings ask for (fewer where the line's time allowed no more), `webgl2` where the WebGL2 one drew it, for want of
+ * WebGPU: what it names of the scene is left out; or by three.js, and why ('' when it is not known)
  */
-export type DrawnBy = { samples: number; of: number } | { rasterized: string };
+export type DrawnBy = { samples: number; of: number; webgl2?: (typeof LEFT_OUT)[number][] } | { rasterized: string };
 /**
  * A shot drawn: its picture, a PNG, how it was drawn, and where the scene's objects fall outside it: the edges they go
  * past, or 'all' when none of them is in the picture (none: all are in it)
@@ -244,10 +247,10 @@ export type RenderAnswer = { n: number; drawn: Drawn[] } | { n: number; error: s
 
 /** A shot drawn, as it arrives with its picture: a reason is kept to its first 200 characters */
 export function parseDrawn(png: Blob, v: Record<string, unknown>): Drawn {
-  const { samples, of, rasterized } = v;
+  const { samples, of, rasterized, webgl2 } = v;
   const count = (n: unknown) => (typeof n === 'number' && n >= 1 ? Math.floor(n) : undefined);
   const traced = count(samples);
-  const by: DrawnBy = traced === undefined ? { rasterized: typeof rasterized === 'string' ? rasterized.slice(0, 200) : '' } : { samples: traced, of: Math.max(traced, count(of) ?? 0) };
+  const by: DrawnBy = traced === undefined ? { rasterized: typeof rasterized === 'string' ? rasterized.slice(0, 200) : '' } : { samples: traced, of: Math.max(traced, count(of) ?? 0), ...(Array.isArray(webgl2) ? { webgl2: LEFT_OUT.filter((x) => webgl2.includes(x)) } : {}) };
   const past = parsePast(v.past);
   return { png, ...by, ...(past ? { past } : {}) };
 }
@@ -391,31 +394,32 @@ export function parseNodeResult(v: unknown): NodeResult | undefined {
  */
 export type WireChange =
   | { op: 'mkdir'; id: string; parent: string; name: string }
-  /** A new file with this content */
-  | { op: 'create'; id: string; parent: string; name: string; data: Uint8Array }
+  /** A new file with this content. url: it is what curl brought from there */
+  | { op: 'create'; id: string; parent: string; name: string; data: Uint8Array; url?: string }
   /** A new file with the content of the tree's file `of`, which the run did not change or necessarily read */
   | { op: 'copy'; id: string; parent: string; name: string; of: string }
   /** A node of the tree in another folder or under another name */
   | { op: 'move'; id: string; parent: string; name: string }
-  /** A file of the tree with a new content */
-  | { op: 'write'; id: string; data: Uint8Array }
+  /** A file of the tree with a new content (url: as for create) */
+  | { op: 'write'; id: string; data: Uint8Array; url?: string }
   | { op: 'remove'; id: string };
 
 /** A change as the app takes it from the worker, in its shape only (whether it fits the tree is the app's to check) */
 export function parseWireChange(v: unknown): WireChange | undefined {
   if (!isRecord(v) || typeof v.id !== 'string') return undefined;
   const { op, id, parent, name, data, of } = v;
+  const from = typeof v.url === 'string' ? { url: v.url } : {};
   const placed = typeof parent === 'string' && typeof name === 'string';
   switch (op) {
     case 'mkdir':
     case 'move':
       return placed ? { op, id, parent, name } : undefined;
     case 'create':
-      return placed && data instanceof Uint8Array ? { op, id, parent, name, data } : undefined;
+      return placed && data instanceof Uint8Array ? { op, id, parent, name, data, ...from } : undefined;
     case 'copy':
       return placed && typeof of === 'string' ? { op, id, parent, name, of } : undefined;
     case 'write':
-      return data instanceof Uint8Array ? { op, id, data } : undefined;
+      return data instanceof Uint8Array ? { op, id, data, ...from } : undefined;
     case 'remove':
       return { op, id };
   }
@@ -424,7 +428,8 @@ export function parseWireChange(v: unknown): WireChange | undefined {
 
 /**
  * Worker → sandbox page → app at the end of a run (blocked: added by the page, the sites its code asked for that it may
- * not reach). reachesWeb: a command of the line reaches the web (curl), so the line runs again for real. starts and stops:
+ * not reach). reachesWeb: a command of the line reaches the web: a 'dry' line (curl's) runs again for real, a run got an answer from there
+ * (curl; for python3 and node the page says so, and which files hold an answer: webAnswers in sandbox/net.js). starts and stops:
  * the videos the line starts, and the numbers of the tasks it stops, once its changes are made
  */
 export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array; cut: { stdout?: Gap; stderr?: Gap }; changes: WireChange[]; scripts: CodeScript[]; reachesWeb?: true; starts: VideoJob[]; stops: number[] } | { error: string };

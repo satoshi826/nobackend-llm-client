@@ -6,6 +6,7 @@ import { isOwn } from './attributes';
 import { carry } from './carry';
 import { UvLayer } from './columns';
 import { curveToMesh, shapesOf } from './curve-mesh';
+import { falloffName, newFalloff } from './curve-mapping';
 import { CURVE_MODIFIERS, movedSplines, MOVES, onSpline } from './curve-modifiers';
 import { objectGeo } from './geometry/scene';
 import { Geo, meshIn } from './geometry/set';
@@ -15,8 +16,9 @@ import { MeshData } from './mesh';
 import { doing } from './doing';
 import { evalNotes } from './eval-notes';
 import { det3, invert, mul } from './math';
-import { BpyError, copyInto, Curve, ID, Mesh as MeshID, numbered, unsupported, type Material, type Mesh, type Modifier, type Obj } from './scene';
+import { BpyError, copyInto, Curve, ID, Lattice, Mesh as MeshID, numbered, unsupported, type Material, type Mesh, type Modifier, type Obj } from './scene';
 import { isBlenderModifier } from './rna';
+import { meshDeform, surfaceDeform } from './mod-bound';
 import { mask } from './mod-mask';
 import { mirror } from './mod-mirror';
 import { curveModifier } from './mod-curve';
@@ -39,6 +41,7 @@ import { subsurf } from './mod-subsurf';
 import { multires } from './mod-multires';
 import { displace, edgeSplit, simpleDeform, smooth, triangulateModifier, weldModifier } from './mod-other';
 import { build } from './mod-build';
+import { dataTransfer } from './mod-data-transfer';
 import { uvWarp } from './mod-uv-warp';
 import { normalEdit } from './mod-normal-edit';
 import { weightEdit, weightMix, weightProximity } from './mod-weight';
@@ -47,7 +50,7 @@ import { wireframe } from './mod-wireframe';
 import { remesh } from './remesh';
 import { shaped, type ShapeKey } from './shapes';
 import { screw } from './screw';
-import { defaultSettings, settingsRna } from './settings';
+import { defaultSettings, Settings, settingsRna } from './settings';
 import { deform } from './skin';
 
 export const MODIFIER_RNA = settingsRna(RNA);
@@ -58,12 +61,16 @@ export interface EvalContext {
   meshOf(other: Obj): MeshData | null;
   /** The same in its own space */
   ownMeshOf(other: Obj): MeshData | null;
+  /** Another object's lattice, as its modifiers leave the points */
+  latticeOf(other: Obj, lt: Lattice): MeshData;
   /** The materials of the object being evaluated, slot by slot, at this mesh of its stack */
   slotsOf(me: MeshData): (Material | null)[];
   /** What geometry nodes read of the scene, and another object's geometry whole, in its own space */
   env: Env;
   /** What the geometry nodes above left beside the mesh: instances, points, curves */
   beside?: Geo;
+  /** What the last Armature modifier made, and where the vertices were before it */
+  skinned?: { out: MeshData; co: ArrayLike<number> };
 }
 
 export interface ModifierType {
@@ -79,39 +86,7 @@ export interface ModifierType {
   apply(me: MeshData, s: Settings, ctx: EvalContext, o: Obj, given: MeshData): MeshData;
 }
 
-/** A modifier's settings, read by name */
-export class Settings {
-  private readonly map: Map<string, unknown>;
-  constructor(map: Map<string, unknown>) {
-    this.map = map;
-  }
-  num(k: string): number {
-    const v = this.map.get(k);
-    return typeof v === 'number' ? v : 0;
-  }
-  bool(k: string): boolean {
-    return this.map.get(k) === true;
-  }
-  str(k: string): string {
-    const v = this.map.get(k);
-    return typeof v === 'string' ? v : '';
-  }
-  nums(k: string): number[] {
-    const v = this.map.get(k);
-    return Array.isArray(v) ? v.map((x) => (typeof x === 'number' ? x : 0)) : [];
-  }
-  bools(k: string): boolean[] {
-    const v = this.map.get(k);
-    return Array.isArray(v) ? v.map((x) => x === true) : [];
-  }
-  get(k: string): unknown {
-    return this.map.get(k);
-  }
-  /** These settings with some of them otherwise */
-  with(more: Record<string, unknown>): Settings {
-    return new Settings(new Map([...this.map, ...Object.entries(more)]));
-  }
-}
+export { Settings };
 
 /** Blender's type of a modifier of geometry nodes. The one bpy.ops.object.shade_auto_smooth adds is of it: Smooth by Angle, which has an angle in place of a group */
 export const NODES = 'NODES';
@@ -121,7 +96,7 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['MIRROR', { fixed: { use_mirror_udim: 'Leave it off; flip the UVs with use_mirror_u or use_mirror_v.' }, apply: mirror }],
   ['ARRAY', { fixed: {}, apply: array }],
   ['SOLIDIFY', { fixed: { solidify_mode: 'Use the EXTRUDE mode.', use_thickness_angle_clamp: 'Leave it off.', bevel_convex: 'Leave it 0.' }, apply: solidify }],
-  ['BOOLEAN', { fixed: { use_self: 'Leave it off.', use_hole_tolerant: 'Leave it off.', debug_options: 'Leave it empty.' }, apply: boolean }],
+  ['BOOLEAN', { fixed: { debug_options: 'Leave it empty.' }, apply: boolean }],
   ['BEVEL', { fixed: { profile_type: 'Use SUPERELLIPSE.', face_strength_mode: 'Leave it FSTR_NONE.', miter_outer: 'Leave it MITER_SHARP.', miter_inner: 'Leave it MITER_SHARP.', vmesh_method: 'Leave it ADJ.' }, apply: bevelModifier }],
   ['TRIANGULATE', { fixed: {}, apply: triangulateModifier }],
   ['WELD', { fixed: {}, whole: true, apply: weldModifier }],
@@ -129,14 +104,14 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['SIMPLE_DEFORM', { fixed: {}, whole: true, apply: simpleDeform }],
   ['SMOOTH', { fixed: {}, whole: true, apply: smooth }],
   ['SUBSURF', { fixed: { use_custom_normals: 'Leave it off.', use_adaptive_subdivision: 'Leave it off.' }, apply: subsurf }],
-  ['SHRINKWRAP', { fixed: { subsurf_levels: 'Put a Subdivision Surface modifier before it.' }, whole: true, apply: shrinkwrap }],
-  ['REMESH', { fixed: { mode: 'Use VOXEL with voxel_size.', adaptivity: 'Leave it 0; a larger voxel_size gives fewer faces.' }, bare: true, apply: remesh }],
+  ['SHRINKWRAP', { fixed: {}, whole: true, apply: shrinkwrap }],
+  ['REMESH', { fixed: { adaptivity: 'Leave it 0; a larger voxel_size gives fewer faces.' }, bare: true, apply: remesh }],
   ['DECIMATE', { fixed: { use_symmetry: 'Leave it off, and put a Mirror modifier after it on half of the mesh.' }, apply: decimate }],
   ['WEIGHTED_NORMAL', { fixed: {}, whole: true, apply: weightedNormal }],
   ['EDGE_SPLIT', { fixed: {}, apply: edgeSplit }],
   [NODES, { fixed: {}, whole: true, apply: nodesModifier }],
   ['SKIN', { fixed: { branch_smoothing: 'Leave it 0; a Subdivision Surface modifier after the skin rounds the branches.' }, groups: 'none', bare: true, apply: skin }],
-  ['ARMATURE', { fixed: { use_multi_modifier: 'Use one Armature modifier.' }, whole: true, apply: deform }],
+  ['ARMATURE', { fixed: {}, whole: true, apply: deform }],
   ['WIREFRAME', { fixed: {}, apply: wireframe }],
   ['MASK', { fixed: { mode: 'Use VERTEX_GROUP with a group of the vertices to keep.', armature: 'Use VERTEX_GROUP with a group of the vertices to keep.' }, whole: true, apply: mask }],
   ['SCREW', { fixed: {}, apply: screw }],
@@ -146,13 +121,16 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['WARP', { fixed: {}, whole: true, apply: warp }],
   ['WAVE', { fixed: {}, whole: true, apply: wave }],
   ['LAPLACIANSMOOTH', { fixed: {}, whole: true, apply: laplacianSmooth }],
-  ['CORRECTIVE_SMOOTH', { fixed: { rest_source: 'Use ORCO: the rest is the mesh without its modifiers and shape keys.' }, whole: true, apply: correctiveSmooth }],
+  ['CORRECTIVE_SMOOTH', { fixed: {}, whole: true, apply: correctiveSmooth }],
   ['LATTICE', { fixed: {}, whole: true, apply: latticeModifier }],
   ['MULTIRES', { fixed: { use_custom_normals: 'Leave it off.' }, apply: multires }],
-  ['VERTEX_WEIGHT_EDIT', { fixed: { mask_texture: 'Mask with mask_vertex_group.' }, whole: true, apply: weightEdit }],
-  ['VERTEX_WEIGHT_MIX', { fixed: { mask_texture: 'Mask with mask_vertex_group.' }, whole: true, apply: weightMix }],
-  ['VERTEX_WEIGHT_PROXIMITY', { fixed: { mask_texture: 'Mask with mask_vertex_group.' }, whole: true, apply: weightProximity }],
-  ['UV_WARP', { fixed: { bone_from: 'Leave it empty, and use an object.', bone_to: 'Leave it empty, and use an object.' }, whole: true, apply: uvWarp }],
+  ['VERTEX_WEIGHT_EDIT', { fixed: {}, whole: true, apply: weightEdit }],
+  ['VERTEX_WEIGHT_MIX', { fixed: {}, whole: true, apply: weightMix }],
+  ['VERTEX_WEIGHT_PROXIMITY', { fixed: {}, whole: true, apply: weightProximity }],
+  ['DATA_TRANSFER', { fixed: { use_edge_data: 'Leave it off, and mark the edges of the mesh itself.', use_poly_data: 'Leave it off, and shade the faces of the mesh itself.', islands_precision: 'Leave it 0.', ray_radius: 'Leave it 0.' }, whole: true, apply: dataTransfer }],
+  ['SURFACE_DEFORM', { fixed: {}, whole: true, apply: surfaceDeform }],
+  ['MESH_DEFORM', { fixed: { use_dynamic_bind: 'Leave it off.' }, whole: true, apply: meshDeform }],
+  ['UV_WARP', { fixed: {}, whole: true, apply: uvWarp }],
   ['BUILD', { fixed: { use_random_order: 'Leave it off: the faces come in the order of the mesh.' }, apply: build }],
   ['NORMAL_EDIT', { fixed: {}, whole: true, apply: normalEdit }]
 ]);
@@ -163,7 +141,7 @@ export const MODIFIER_NAMES: Record<string, string> = {
   DECIMATE: 'Decimate', DISPLACE: 'Displace', SCREW: 'Screw', SIMPLE_DEFORM: 'SimpleDeform', SKIN: 'Skin', TRIANGULATE: 'Triangulate', WELD: 'Weld', WIREFRAME: 'Wireframe',
   CAST: 'Cast', CURVE: 'Curve', LATTICE: 'Lattice', SMOOTH: 'Smooth', EDGE_SPLIT: 'EdgeSplit', ARMATURE: 'Armature', NODES: 'GeometryNodes', WEIGHTED_NORMAL: 'WeightedNormal',
   MASK: 'Mask', HOOK: 'Hook', WARP: 'Warp', WAVE: 'Wave', LAPLACIANSMOOTH: 'LaplacianSmooth', CORRECTIVE_SMOOTH: 'CorrectiveSmooth', DATA_TRANSFER: 'DataTransfer', NORMAL_EDIT: 'NormalEdit', UV_WARP: 'UVWarp',
-  BUILD: 'Build', VERTEX_WEIGHT_EDIT: 'VertexWeightEdit', VERTEX_WEIGHT_MIX: 'VertexWeightMix', VERTEX_WEIGHT_PROXIMITY: 'VertexWeightProximity', OCEAN: 'Ocean', MULTIRES: 'Multires'
+  BUILD: 'Build', VERTEX_WEIGHT_EDIT: 'VertexWeightEdit', VERTEX_WEIGHT_MIX: 'VertexWeightMix', VERTEX_WEIGHT_PROXIMITY: 'VertexWeightProximity', SURFACE_DEFORM: 'SurfaceDeform', MESH_DEFORM: 'MeshDeform', OCEAN: 'Ocean', MULTIRES: 'Multires'
 };
 
 export function newModifier(o: Obj, name: string, type: string): Modifier {
@@ -172,6 +150,7 @@ export function newModifier(o: Obj, name: string, type: string): Modifier {
     if (!isBlenderModifier(type)) throw new BpyError('TypeError', `ObjectModifiers.new(): error with argument 2, "type" -  enum "${type}" not found in (${types.map((k) => `'${k}'`).join(', ')}, and others not supported here)`);
     throw unsupported(`Modifier '${type}'`, `Supported: ${types.join(', ')}; otherwise build the shape with bmesh.`);
   }
+  if (o.data instanceof Lattice && !MOVES.has(type)) throw unsupported(`Modifier '${type}' on a lattice`, `Blender has none there either, but those that only move points: ${[...MOVES].join(', ')}.`);
   if (o.data instanceof Curve && !CURVE_MODIFIERS.has(type)) throw unsupported(`Modifier '${type}' on a ${o.type} object`, "Blender has none there either: convert it to a mesh first, bpy.ops.object.convert(target='MESH').");
   return addModifier(o, name, type);
 }
@@ -182,8 +161,10 @@ const MESH_FIRST = new Set(['HOOK', 'MULTIRES']);
 const MOVERS = new Set([...MOVES, 'CORRECTIVE_SMOOTH', 'DISPLACE', 'LAPLACIANDEFORM', 'LAPLACIANSMOOTH', 'MESH_CACHE', 'MESH_DEFORM', 'SMOOTH', 'SURFACE_DEFORM']);
 /** Smooth by Angle stays last: others go in before it */
 export function addModifier(o: Obj, name: string, type: string): Modifier {
-  const n = numbered(name, (x) => o.modifiers.some((m) => m.name === x));
+  const n = numbered(name || (MODIFIER_NAMES[type] ?? type), (x) => o.modifiers.some((m) => m.name === x));
   const mod: Modifier = { name: n, type, showViewport: true, showRender: true, onSpline: false, settings: defaultSettings(MODIFIER_RNA[type]) };
+  const curve = falloffName(type);
+  if (curve) mod.settings.set(curve, newFalloff());
   if (type === 'SKIN' && o.data instanceof MeshID) o.data.data.skin ??= Array.from({ length: o.data.data.vertCount }, (_, v) => ({ radius: [0.25, 0.25], root: v === 0 }));
   const made = MESH_FIRST.has(type) ? o.modifiers.findIndex((m) => !MOVERS.has(m.type)) : -1;
   const end = ((last) => last !== undefined && isSmoothByAngle(last))(o.modifiers.at(-1)) ? o.modifiers.length - 1 : o.modifiers.length;
@@ -262,6 +243,10 @@ export function evalContext(self: Obj, busy = new Set<Obj>()): EvalContext {
       if (busy.has(other) || other === self) throw new BpyError('RuntimeError', `Modifier dependency cycle through "${other.name}"`);
       return evaluatedMesh(other, other.data, true, new Set([...busy, self]));
     },
+    latticeOf(other, lt) {
+      if (busy.has(other) || other === self) throw new BpyError('RuntimeError', `Modifier dependency cycle through "${other.name}"`);
+      return evaluatedLattice(other, lt, new Set([...busy, self]));
+    },
     meshOf(other) {
       const m = this.ownMeshOf(other);
       if (!m) return null;
@@ -304,6 +289,17 @@ export function evaluatedCurve(o: Obj, c: Curve, busy = new Set<Obj>()): MeshDat
 /** The object's mesh with its stack applied (the viewport's modifiers, as the exporter evaluates them), posed by its armature or not */
 export function evaluatedMesh(o: Obj, me: Mesh, posed = true, busy = new Set<Obj>()): MeshData {
   return evaluated(o, shaped(me.data), posed, busy);
+}
+/** Where the modifiers of a lattice object put its points: a vertex for each */
+export function evaluatedLattice(o: Obj, lt: Lattice, busy: Set<Obj>): MeshData {
+  const points = lt.data.copy();
+  lt.points.forEach((p, i) => points.setVert(i, p.coDeform));
+  return evaluated(o, points, true, busy);
+}
+/** The mesh one of an object's modifiers gets */
+export function givenTo(o: Obj, me: Mesh, mod: Modifier): MeshData {
+  const ctx = evalContext(o);
+  return o.modifiers.slice(0, o.modifiers.indexOf(mod)).reduce((data, m) => (m.showViewport ? attempted(data, m, o, ctx) : data), shaped(me.data));
 }
 /** What an object with a surface of its own shows */
 export const evaluatedSurface = (o: Obj, d: Mesh | Curve, posed = true): MeshData => (d instanceof Curve ? evaluatedCurve(o, d) : evaluatedMesh(o, d, posed));

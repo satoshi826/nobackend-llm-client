@@ -1,15 +1,20 @@
-// The curves of Float Curve, RGB Curves and Vector Curves nodes. A curve is its node's by its number, a point its
-// curve's by its own
-import { EXTENDS, initialize, POINT_HANDLES, readersOf, TONES, update, type CurveMapping, type CurvePoint } from '../curve-mapping';
+// The curves of Float Curve, RGB Curves and Vector Curves nodes, and those of modifiers. A curve is its holder's by its
+// number, a point its curve's by its own
+import { EXTENDS, falloffName, initialize, isMapping, POINT_HANDLES, readersOf, TONES, update, type CurveMapping, type CurvePoint } from '../curve-mapping';
 import { at, f32 } from '../math';
-import { BpyError, type ShaderNode } from '../scene';
+import { BpyError, ShaderNode, type Modifier } from '../scene';
 import { ASSIGN, bool, decimal, floats, num, pyType, refOf } from '../values';
 import { choice, color, flag, itemOf, ofItem, places, type Place, type Prop, type Struct } from './struct';
 
-const mapping = (o: ShaderNode): CurveMapping | undefined => o.mapping;
-const point = (o: ShaderNode, p: Place): CurvePoint | undefined => o.mapping?.curves[p.j]?.[p.i];
+type Holder = ShaderNode | Modifier;
+function mapping(o: Holder): CurveMapping | undefined {
+  if (o instanceof ShaderNode) return o.mapping;
+  const v = o.settings.get(falloffName(o.type) ?? '');
+  return isMapping(v) ? v : undefined;
+}
+const point = (o: Holder, p: Place): CurvePoint | undefined => mapping(o)?.curves[p.j]?.[p.i];
 /** One side of the clipping bounds, which stops at the side across from it */
-const bound = (k: 0 | 1 | 2 | 3): Prop<ShaderNode> =>
+const bound = (k: 0 | 1 | 2 | 3): Prop<Holder> =>
   ofItem(mapping, {
     get: (m) => m.clip[k],
     set: (m, v, p) => {
@@ -51,9 +56,13 @@ export const curveMappingStructs = {
       white_level: ofItem(mapping, color('white', 3))
     },
     methods: {
-      update: (o) => o.mapping && update(o.mapping),
+      update: (o) => {
+        const m = mapping(o);
+        if (m) update(m);
+      },
       initialize: (o) => {
-        if (o.mapping) initialize(o.mapping);
+        const m = mapping(o);
+        if (m) initialize(m);
       },
       // Turns the part of the curves that the interface shows back to all of them: there is none here
       reset_view: () => undefined,
@@ -63,18 +72,22 @@ export const curveMappingStructs = {
         const raw = a[0] === null ? null : a.length ? p.raw : undefined;
         part(raw, 'CurveMap', fn, 'curve');
         const x = number(a[1] ?? kw.position, fn, 'position', 2);
-        const curve = o.mapping && a[0] === o ? (initialize(o.mapping), readersOf(o.mapping)[itemOf(raw, 'CurveMap')]) : undefined;
+        const m = mapping(o);
+        const curve = m && a[0] === o ? (initialize(m), readersOf(m)[itemOf(raw, 'CurveMap')]) : undefined;
         if (!curve) throw new BpyError('RuntimeError', 'Error: CurveMapping does not own CurveMap');
         return decimal(f32(curve.at(x)));
       }
     },
-    lists: { curves: (o, p) => o.mapping && places(p, o.mapping.curves.length, o, 'CurveMap') }
-  } satisfies Struct<ShaderNode>,
+    lists: { curves: (o, p) => {
+      const m = mapping(o);
+      return m && places(p, m.curves.length, o, 'CurveMap');
+    } }
+  } satisfies Struct<Holder>,
 
   CurveMap: {
     lists: {
       points: (o, p) => {
-        const points = o.mapping?.curves[p.i];
+        const points = mapping(o)?.curves[p.i];
         const ref = (i: number): unknown => p.s.ref(o, 'CurveMapPoint', i, p.i);
         return points && {
           size: points.length,
@@ -99,7 +112,7 @@ export const curveMappingStructs = {
         };
       }
     }
-  } satisfies Struct<ShaderNode>,
+  } satisfies Struct<Holder>,
 
   CurveMapPoint: {
     props: {
@@ -113,5 +126,5 @@ export const curveMappingStructs = {
       handle_type: ofItem(point, choice('handle', POINT_HANDLES)),
       select: ofItem(point, flag('select'))
     }
-  } satisfies Struct<ShaderNode>
+  } satisfies Struct<Holder>
 };

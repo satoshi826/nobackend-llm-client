@@ -10,9 +10,10 @@ import { EMPTY_SCENE, NODE_PATHS, type Vec3 } from '../scene/model';
 import type { ModelPart } from '../scene/named-parts';
 import type { Played } from '../scene/play';
 import { previewLook } from '../scene/preview-look';
+import { untoned } from '../scene/tone';
 import { FINAL_SKY_WIDTH, litStudioPicture, skyPicture, type HdrPicture } from '../scene/sky';
 import { firstLight, litBy, underSky, type Viewing } from '../scene/view-light';
-import { denoiserFile, gltfEngineFile, pathtracerSource, playSource, view3dSource } from './carried';
+import { denoiserFile, gltfEngineFile, pathtracerSource, pathtracerWebgl2Source, playSource, view3dSource } from './carried';
 import { inspectPage } from './inspect';
 import type { SandboxPage } from './client';
 import type { Over, ViewsAsked } from './view-3d-options';
@@ -106,6 +107,9 @@ export function teller(own: LightSettings): (viewing: Viewing, draft?: boolean) 
       ...(day && seen.sun ? { sun: { ...seen.sun, color: day.sun.irradiance, intensity: 1 }, disc: day.sun.angle } : {}),
       soft: lit.sun.angularDiameter,
       shade: seen.sun ? (day ? shadeOf(luminance(day.sun.irradiance) * seen.sun.direction[1], luminance(day.sky)) : 0.8 * shareOf(seen.sun.intensity * Math.max(...seen.sun.color) * seen.sun.direction[1], 1.6 * intensity)) : 0,
+      // The plain colour behind the model as light: what the path tracer's picture, tone mapped as a whole, holds for
+      // it to come out as it is (three.js leaves it out of its tone mapping)
+      ...('color' in seen.background ? { behind: untoned(seen.background.color, seen.toneMapping).map((v) => v / seen.exposure) } : {}),
       // The file's own light shows what the file holds, and no ground it does not
       ground: !ofFile,
       plain: lit.background.type === 'color' && own.background?.type !== 'color'
@@ -191,9 +195,26 @@ const PICTURES_MS = 120_000;
 
 /**
  * The path tracer's module, and the denoiser's that finishes its pictures (as it is: nothing in it is the page's to
- * resolve), where the browser gives a GPU to WebGPU: they are fetched only there
+ * resolve), where the browser gives a GPU to WebGPU; where it has no WebGPU, the WebGL2 path tracer's module, which
+ * draws stills only (still). Each is fetched only where it is used
  */
-const tracerFiles = async (): Promise<{ tracer: string; denoiser: Blob } | undefined> => ((await canTrace()) ? { tracer: await pathtracerSource(), denoiser: await denoiserFile() } : undefined);
+async function tracerFiles(still?: { each: number }): Promise<{ by: 'webgpu' | 'webgl2'; tracer: string; denoiser?: Blob } | undefined> {
+  const by = await tracerHere();
+  if (by === 'webgpu') return { by, tracer: await pathtracerSource(), denoiser: await denoiserFile() };
+  return by === 'webgl2' && still && still.each > (slow?.each ?? 0) ? { by, tracer: await pathtracerWebgl2Source() } : undefined;
+}
+
+/**
+ * The most time for each pixel, in ms, in which the WebGL2 path tracer gave up a picture here as too slow, and what it
+ * said: it is tried again only with more, so that a slow device waits for it once
+ */
+let slow: { each: number; why: string } | undefined;
+
+/** What the user's view is told as `tracer` when its style is first the path tracer's (sandbox/view-3d.js tracedOver()); nothing where it cannot draw */
+export const tracerTold = async (): Promise<{ source: string; denoiser: Blob } | undefined> => {
+  const files = await tracerFiles();
+  return files?.denoiser && { source: files.tracer, denoiser: files.denoiser };
+};
 
 /**
  * Why the path tracer draws nothing more here: the GPU was lost while it drew. Each such loss may take the browser's GPU
@@ -201,6 +222,11 @@ const tracerFiles = async (): Promise<{ tracer: string; denoiser: Blob } | undef
  * until the app is opened anew
  */
 let lost: string | undefined;
+
+/** Remembers a loss a view tells of ({ lost }: the user's view to turn says it so, a view that draws shots with its pictures) */
+export function heardLost(v: unknown): void {
+  if (isRecord(v) && typeof v.lost === 'string') lost ??= `${v.lost.slice(0, 110)} (path tracing an earlier picture; it is not tried again until the app is reloaded)`;
+}
 
 /** Remembers a loss the view tells of; gives what it told, where it is an object */
 function told(text: string): Record<string, unknown> {
@@ -210,47 +236,64 @@ function told(text: string): Record<string, unknown> {
   } catch {
     return {};
   }
-  if (!isRecord(v)) return {};
-  if (typeof v.lost === 'string') lost ??= `${v.lost.slice(0, 110)} (path tracing an earlier picture; it is not tried again until the app is reloaded)`;
-  return v;
+  heardLost(v);
+  return isRecord(v) ? v : {};
 }
 
 /** How long the browser may take to say whether it has WebGPU, in ms: one whose GPU process is busy may never say */
 const ADAPTER_MS = 5000;
 
-/** Whether the path tracer draws here, not three.js */
-export const canTrace = async (): Promise<boolean> =>
-  lost === undefined && 'gpu' in navigator && !!(await Promise.race([navigator.gpu.requestAdapter().catch(() => null), new Promise<null>((r) => setTimeout(r, ADAPTER_MS, null))]));
+/**
+ * Which path tracer draws here: the WebGPU one, the WebGL2 one where the browser says it has no WebGPU, or none
+ * (three.js draws): after a lost GPU, and where the browser never says
+ */
+async function tracerHere(): Promise<'webgpu' | 'webgl2' | undefined> {
+  if (lost !== undefined) return undefined;
+  if (!('gpu' in navigator)) return 'webgl2';
+  const adapter = await Promise.race([navigator.gpu.requestAdapter().catch(() => null), new Promise<undefined>((r) => setTimeout(r, ADAPTER_MS, undefined))]);
+  return adapter ? 'webgpu' : adapter === null ? 'webgl2' : undefined;
+}
+
+/** Whether the WebGPU path tracer draws here: a video is path traced only by it */
+export const canTrace = async (): Promise<boolean> => (await tracerHere()) === 'webgpu';
 
 /**
  * A scene drawn through its cameras called in `shots` (none: its first), each `width` × `height` px, as PNGs (the
- * shell's render), in the order asked: by the app's path tracer where the browser has WebGPU, as far as the time goes
- * that is left (left(): the ms until the line's time is over, asked once the scene is ready), else by three.js; fails
- * saying why. signal: the line ended
+ * shell's render), in the order asked: by the app's path tracer where the browser has WebGPU or, without it, a WebGL2
+ * that draws them well in the time, as far as the time goes that is left (left(): the ms until the line's time is
+ * over, asked once the scene is ready), else by three.js; fails saying why. signal: the line ended
  */
 export async function shotPictures(shots: Shots, left: () => number, signal: AbortSignal): Promise<Drawn[]> {
   const free = holdGpu();
   try {
-    const { html, files } = await scenePage(shots, false, () => ({ mode: 'shot', ...(shots.shots ? { shots: shots.shots } : {}) }));
+    const each = left() / (shots.width * shots.height * (shots.shots?.length ?? 1));
+    const { html, files } = await scenePage(shots, { each }, () => ({ mode: 'shot', ...(shots.shots ? { shots: shots.shots } : {}) }));
     const clock = (await import('../../../sandbox/clock.js?raw')).default;
     const api = { files: { list: async () => [], read: async () => String(left()), write: async () => {} } };
     const r = await inspectPage(html, { path: 'index.html', files: { ...files, 'clock.js': clock }, api }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: left() + PICTURES_MS, scriptAlone: true, reach: 'none', signal });
     if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? (r.scriptTimedOut || (r.closed && 'stuck' in r.closed) ? 'drawing took too long: ask for fewer or smaller pictures, or make the scene of fewer triangles' : 'the 3D view did not answer'));
     const drawn = parseShots(r.scriptResult);
     if (typeof drawn === 'string') throw new Error(drawn);
+    const gaveUp = told(r.scriptResult).slow;
+    const why = drawn.flatMap((d) => ('rasterized' in d ? d.rasterized : []))[0] ?? '';
+    if (gaveUp === 'always') slow = { each: Infinity, why };
+    else if (gaveUp === true) slow = { each: Math.max(slow?.each ?? 0, each), why: `${why} (path tracing an earlier picture)` };
     return drawn;
   } finally {
     free();
   }
 }
 
-/** The page that draws a scene, and its files. plays: with its animation; more: what else it is told, given whether the path tracer draws it */
-async function scenePage(scene: Pick<VideoScene, 'path' | 'files' | 'width' | 'height' | 'environment'>, plays: boolean, more: (traces: boolean) => Record<string, unknown>): Promise<{ html: string; files: Record<string, string | Blob> }> {
-  const [view, traced, light] = await Promise.all([view3dSource(), tracerFiles(), sceneLight(scene, plays)]);
-  const html = pageHtml({ model: scene.path, width: scene.width, height: scene.height, ...(traced ? { tracer: true } : {}), ...(lost === undefined ? {} : { lost }), ...light.options, ...more(!!traced) });
+/**
+ * The page that draws a scene, and its files. still: its shots, with the time each pixel has, in ms; else it plays its
+ * animation; more: what else it is told, given whether the path tracer draws it
+ */
+async function scenePage(scene: Pick<VideoScene, 'path' | 'files' | 'width' | 'height' | 'environment'>, still: { each: number } | undefined, more: (traces: boolean) => Record<string, unknown>): Promise<{ html: string; files: Record<string, string | Blob> }> {
+  const [view, traced, light] = await Promise.all([view3dSource(), tracerFiles(still), sceneLight(scene, !still)]);
+  const html = pageHtml({ model: scene.path, width: scene.width, height: scene.height, ...(traced ? { tracer: traced.by } : {}), ...(lost === undefined ? {} : { lost }), ...(still && !traced && slow ? { slow: slow.why } : {}), ...light.options, ...more(!!traced) });
   const files: Record<string, string | Blob> = Object.fromEntries(Object.entries(scene.files).map(([k, v]) => [k, new Blob([v.slice().buffer])]));
   const own = { [VIEW_FILE]: view, ...(traced ? { [TRACER_FILE]: traced.tracer } : {}), ...(light.files[STATE_FILE] ? { [PLAY_FILE]: await playSource() } : {}) };
-  return { html, files: { ...siteFiles({ path: scene.path, files }, own), ...(traced ? { [DENOISER_FILE]: traced.denoiser } : {}), ...light.files } };
+  return { html, files: { ...siteFiles({ path: scene.path, files }, own), ...(traced?.denoiser ? { [DENOISER_FILE]: traced.denoiser } : {}), ...light.files } };
 }
 
 /** The lines drawing pictures now, for which a video being made waits between two frames */
@@ -302,7 +345,7 @@ export async function sceneVideo(job: VideoScene, made: (n: number) => void, sig
   if (!h264) throw new Error('this browser cannot make an H.264 video of that size');
   const { from, to, fps, samples, shot, clip } = job;
   const tried = lost === undefined;
-  const { html, files } = await scenePage(job, true, () => ({ mode: 'video', from, to, fps, samples, shot, clip, ...h264 }));
+  const { html, files } = await scenePage(job, undefined, () => ({ mode: 'video', from, to, fps, samples, shot, clip, ...h264 }));
   let encoded = '';
   const api = {
     files: {

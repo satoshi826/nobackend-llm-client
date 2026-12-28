@@ -1,6 +1,6 @@
 // The point a ray hit, as shading takes it (gpu/wgsl/surface.ts)
 import { ATTRIBUTE, ATTRIBUTE_WORDS, HEADER, INSTANCE, MATERIAL, TEXTURE, TEXTURE_WORDS, TRIANGLE, TRIANGLE_WORDS } from '../../layout.ts';
-import { FEATURE_ANISOTROPY, FEATURE_COAT_NORMAL, FEATURE_LAYER_MAPS, FEATURE_MAPS, FEATURE_PANES, FEATURE_UV2, FEATURE_UV_TRANSFORM } from '../../prepare.ts';
+import { FEATURE_ANISOTROPY, FEATURE_COAT_NORMAL, FEATURE_LAYER_MAPS, FEATURE_MAPS, FEATURE_PANES, FEATURE_SIDES, FEATURE_UV2, FEATURE_UV_TRANSFORM } from '../../prepare.ts';
 import { f32, has, u32, vec3f, vec4f, vec4u } from './storage.ts';
 
 export const SURFACE = /* glsl */ `
@@ -25,6 +25,9 @@ struct SurfacePoint {
   // The triangle, and where the point is on it (the weights of its second and third corners)
   uint triangle;
   vec2 on;
+  // The surface has one side and its normals face the other (a mesh wound inside out): lit from behind, as three.js
+  // lights it (gpu/wgsl/surface.ts)
+  bool turned;
 };
 
 // One of the textures of a material's layers (its number + 1) at a surface point
@@ -61,9 +64,11 @@ SurfacePoint surfaceAt(Hit hit, vec3 direction) {
   vec3 nLocal = ${vec3f('ab', ATTRIBUTE.normals[0], 'attributes')} * (1.0 - hit.u - hit.v) + ${vec3f('ab', ATTRIBUTE.normals[1], 'attributes')} * hit.u + ${vec3f('ab', ATTRIBUTE.normals[2], 'attributes')} * hit.v;
   // To world space by the transpose of world-to-object
   vec3 ns = normalize(${vec4f('ib', INSTANCE.toObject[0])}.xyz * nLocal.x + ${vec4f('ib', INSTANCE.toObject[1])}.xyz * nLocal.y + ${vec4f('ib', INSTANCE.toObject[2])}.xyz * nLocal.z);
+  uint material = materialAt(ib, hit.triangle);
+  bool turned = false;
+  if (${has(FEATURE_SIDES)}) { turned = ${f32('material', MATERIAL.side)} != 0.0 && dot(ns, face) < 0.0; }
   if (dot(ns, ng) < 0.0) { ns = -ns; }
   vec3 unbent = ns;
-  uint material = materialAt(ib, hit.triangle);
   float metallic = ${f32('material', MATERIAL.metallic)};
   float roughness = ${f32('material', MATERIAL.roughness)};
   if (${has(FEATURE_MAPS)}) {
@@ -99,7 +104,7 @@ SurfacePoint surfaceAt(Hit hit, vec3 direction) {
       along = e1 * (last.z - uv0.y) - e2 * (last.x - uv0.y);
     }
   }
-  return SurfacePoint(ng, ns, front, material, baseColorAt(material, hit.triangle, hit.u, hit.v).rgb, metallic, roughness, emissionAt(material, hit.triangle, hit.u, hit.v), along, coatNormal, hit.triangle, vec2(hit.u, hit.v));
+  return SurfacePoint(ng, ns, front, material, baseColorAt(material, hit.triangle, hit.u, hit.v).rgb, metallic, roughness, emissionAt(material, hit.triangle, hit.u, hit.v), along, coatNormal, hit.triangle, vec2(hit.u, hit.v), turned);
 }
 
 // A normal texture's normal at a hit, the texture's x and y scaled: in the frame of the texture on the triangle

@@ -9,7 +9,7 @@ export function Diff({ before, after }: { before: string; after: string }) {
   const changed = lines.some((l) => l.type !== 'same');
   if (!changed) return <p class="text-xs text-muted">{t('diff.noChange')}</p>;
   return (
-    <pre class="max-h-72 overflow-auto rounded-lg border border-line bg-glass p-2 font-mono text-xs leading-5" aria-label={t('diff.label')}>
+    <pre tabIndex={0} role="region" class="max-h-72 overflow-auto rounded-lg border border-line bg-glass p-2 font-mono text-xs leading-5" aria-label={t('diff.label')}>
       {lines.map((l, i) => (
         <div
           key={i}

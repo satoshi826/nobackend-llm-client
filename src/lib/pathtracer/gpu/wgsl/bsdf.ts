@@ -59,7 +59,7 @@ fn thinAlpha(alpha: f32, ior: f32) -> f32 {
   return clamp(alpha * 3.4 * (ior - 1.0) * (ior - 0.5) * (ior - 0.5) / (ior * ior * ior), ${LEAST_ALPHA}, 1.0);
 }
 
-// A thin wall of glass: a slab of two boundaries, with all the bounces between them (Cycles' thin wall). Of the light
+// A thin wall of glass: a slab of two boundaries, with all the bounces between them (cpu/bsdf.ts). Of the light
 // that meets it at 'cosine', for r, g and b: what it reflects and what it lets through, where each boundary reflects
 // 'reflected' and each way through the inside leaves 'base' at its slant there; and the chance with which a path
 // is reflected, what the slab reflects without a colour

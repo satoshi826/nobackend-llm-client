@@ -24,7 +24,9 @@ const upTo = (n: number): number[] => Array.from({ length: Math.max(0, n) }, (_,
  * 32-bit steps, here from the middle: where faces are folded, a vertex's normal can turn a thousand times as far as the last bit */
 const along = (size: number, n: number, i: number): number => (n > 1 ? f32((i - (n - 1) / 2) * f32(size / (n - 1))) : 0);
 /** The same along a side of a cube: from its start */
-const alongCube = (size: number, n: number, i: number): number => f32(f32(-size / 2) + f32(i * f32(size / (n - 1))));
+const alongCube = (size: number, n: number, i: number): number => (n > 1 ? f32(f32(-size / 2) + f32(i * f32(size / (n - 1)))) : 0);
+/** What a quarter turn takes of a number to the side it turns to and leaves on its own: Blender works them out from a 32-bit quaternion */
+const [TURNED, LEFT] = [f32(2 * f32(Math.SQRT1_2) ** 2), f32(1 - 2 * f32(Math.SQRT1_2) ** 2)];
 
 /** A mesh under way: the vertices, edges and faces in the order they are added */
 class Draft {
@@ -98,8 +100,11 @@ function edgesOf(sizes: number[], corners: number[]): number[] {
 export function cube([sx, sy, sz]: Vec3, [vx, vy, vz]: Vec3): Made {
   if (vx < 1 || vy < 1 || vz < 1) return new Draft().made();
   if (vx === 1 || vy === 1 || vz === 1) {
-    const [flat, stood] = vz === 1 ? [grid(sx, sy, vx, vy), (x: number, y: number) => [x, y, 0]] : vy === 1 ? [grid(sx, sz, vx, vz), (x: number, y: number) => [x, 0, y]] : [grid(sz, sy, vz, vy), (x: number, y: number) => [0, y, -x]];
-    flat.me.co = upTo(flat.me.vertCount).flatMap((i) => stood(at(flat.me.co, i * 3), at(flat.me.co, i * 3 + 1)));
+    // A grid that Blender turns upright, or a line it makes from its start
+    const line = [vx, vy, vz].filter((n) => n === 1).length > 1;
+    const flat = vz === 1 ? grid(sx, sy, vx, vy) : vy === 1 ? grid(sx, sz, vx, vz) : grid(sz, sy, vz, vy);
+    const stood = (a: number, b: number): Vec3 => (vz === 1 ? [a, b, 0] : vy === 1 ? [a, f32(LEFT * b), f32(TURNED * b)] : [f32(LEFT * a), b, f32(-TURNED * a)]);
+    flat.me.co = upTo(flat.me.vertCount).flatMap((i) => (line ? [alongCube(sx, vx, i), alongCube(sy, vy, i), alongCube(sz, vz, i)] : stood(at(flat.me.co, i * 3), at(flat.me.co, i * 3 + 1))));
     return flat;
   }
   const d = new Draft();

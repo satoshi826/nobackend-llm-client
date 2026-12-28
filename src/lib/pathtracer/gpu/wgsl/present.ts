@@ -65,13 +65,16 @@ fn mean(@builtin(global_invocation_id) id: vec3u) {
 }
 `;
 
-/** The fields of SHOWN's uniform block: the picture's size, how many times its light counts, and whether it is tone mapped */
-const LOOK_FIELDS = { width: 'u32', height: 'u32', exposure: 'f32', neutral: 'u32' } as const;
+/** The fields of SHOWN's uniform block: the picture's size, how many times its light counts, and how it is tone mapped (TONES) */
+const LOOK_FIELDS = { width: 'u32', height: 'u32', exposure: 'f32', tone: 'u32' } as const;
 export const LOOK = offsets(LOOK_FIELDS);
+/** The tone mappings SHOWN has, by their numbers in its block */
+export const TONES = { none: 0, neutral: 1, agx: 2, aces: 3 } as const;
 
 /**
  * Shows a picture held in a buffer (r, g, b, 1 a pixel, linear) on a canvas of any size: exposed, tone mapped
- * (Khronos PBR Neutral) where asked, as sRGB
+ * where asked (Khronos PBR Neutral, AgX or ACES filmic, each after three.js's tonemapping_pars_fragment.glsl.js, so
+ * that a picture shown here and one three.js draws have one look; MIT, ../../NOTICE.txt), as sRGB
  */
 export const SHOWN = /* wgsl */ `
 struct Look { ${members(LOOK_FIELDS)} }
@@ -97,11 +100,36 @@ fn neutral(light: vec3f) -> vec3f {
   return mix(c, vec3f(to), 1.0 - 1.0 / (0.15 * (peak - to) + 1.0));
 }
 
+// AgX as three.js has it (after Filament's, on Rec. 2020 primaries, with a fitted curve)
+fn agx(light: vec3f) -> vec3f {
+  let toRec2020 = mat3x3f(vec3f(0.6274, 0.0691, 0.0164), vec3f(0.3293, 0.9195, 0.0880), vec3f(0.0433, 0.0113, 0.8956));
+  let fromRec2020 = mat3x3f(vec3f(1.6605, -0.1246, -0.0182), vec3f(-0.5876, 1.1329, -0.1006), vec3f(-0.0728, -0.0083, 1.1187));
+  let inset = mat3x3f(vec3f(0.856627153315983, 0.137318972929847, 0.11189821299995), vec3f(0.0951212405381588, 0.761241990602591, 0.0767994186031903), vec3f(0.0482516061458583, 0.101439036467562, 0.811302368396859));
+  let outset = mat3x3f(vec3f(1.1271005818144368, -0.1413297634984383, -0.14132976349843826), vec3f(-0.11060664309660323, 1.157823702216272, -0.11060664309660294), vec3f(-0.016493938717834573, -0.016493938717834257, 1.2519364065950405));
+  let least = -12.47393;
+  let most = 4.026069;
+  let x = clamp((log2(max(inset * (toRec2020 * light), vec3f(1e-10))) - least) / (most - least), vec3f(0.0), vec3f(1.0));
+  let x2 = x * x;
+  let x4 = x2 * x2;
+  let curved = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+  return fromRec2020 * pow(max(vec3f(0.0), outset * curved), vec3f(2.2));
+}
+
+// ACES filmic as three.js has it (its light over 0.6, for a brighter room)
+fn aces(light: vec3f) -> vec3f {
+  let into = mat3x3f(vec3f(0.59719, 0.07600, 0.02840), vec3f(0.35458, 0.90834, 0.13383), vec3f(0.04823, 0.01566, 0.83777));
+  let out = mat3x3f(vec3f(1.60475, -0.10208, -0.00327), vec3f(-0.53108, 1.10813, -0.07276), vec3f(-0.07367, -0.00605, 1.07602));
+  let v = into * (light / 0.6);
+  return out * ((v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.4329510) + 0.238081));
+}
+
 @fragment
 fn show(corner: Corner) -> @location(0) vec4f {
   let at = min(vec2u(corner.uv * vec2f(f32(look.width), f32(look.height))), vec2u(look.width, look.height) - 1u);
   var c = max(light[at.y * look.width + at.x].rgb, vec3f(0.0)) * look.exposure;
-  if (look.neutral != 0u) { c = neutral(c); }
+  if (look.tone == ${TONES.neutral}u) { c = neutral(c); }
+  if (look.tone == ${TONES.agx}u) { c = agx(c); }
+  if (look.tone == ${TONES.aces}u) { c = aces(c); }
   c = clamp(c, vec3f(0.0), vec3f(1.0));
   return vec4f(select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, 12.92 * c, c <= vec3f(0.0031308)), 1.0);
 }

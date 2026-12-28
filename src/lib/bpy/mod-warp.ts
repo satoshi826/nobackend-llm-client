@@ -1,6 +1,6 @@
 // The Warp modifier, as Blender 5.3 computes it: vertices near one object move as that object would move to become the
 // other, fading with the distance from the first
-import { falloffWeight } from './falloff';
+import { falloffOf } from './falloff';
 import { influence } from './influence';
 import { add, at, invert, length, mul, quatToMat, scale, scaling, slerp, sub, transformPoint, translation, decompose, type Mat4, type Vec3 } from './math';
 import type { MeshData } from './mesh';
@@ -28,14 +28,15 @@ export function warp(me: MeshData, s: Settings, _: EvalContext, o: Obj): MeshDat
   const move = mul(b, back);
   // With volume preserving the move turns and grows about the first object, in its axes, not in straight lines
   const inFrom = s.bool('use_volume_preserve') ? mul(back, b) : undefined;
-  const weight = falloffWeight(s, 'Warp');
+  const falloff = falloffOf(s);
   const radius = s.num('falloff_radius');
   const groupShare = influence(me.groups, s);
   const textured = textureShare(me, s, o);
   const out = me.copy();
   for (let v = 0; v < me.vertCount; v++) {
     const p = me.vert(v);
-    const w = s.num('strength') * groupShare(v) * weight(length(sub(p, center)), radius) * textured(v);
+    const far = length(sub(p, center));
+    const w = s.num('strength') * groupShare(v) * (falloff ? (far < radius ? falloff(1 - far / radius) : 0) : 1) * textured(v);
     if (!w) continue;
     out.setVert(v, inFrom ? transformPoint(a, transformPoint(share(inFrom, w), transformPoint(back, p))) : add(p, scale(sub(transformPoint(move, p), p), w)));
   }

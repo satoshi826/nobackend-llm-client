@@ -1,5 +1,5 @@
 // The modifier of geometry nodes, with what it gives its group's inputs. Smooth by Angle, which has no group in bpy, is in smooth.ts
-import { menuOf, nameIn, attributesOf, ID, inputsOf, isRecord, isSocketValue, NodeGroup, plain, type GroupSocket, type Modifier, type SocketAttribute, type SocketValue } from './core';
+import { attributesOf, ID, inputsOf, isRecord, isSocketValue, NodeGroup, plain, type GroupSocket, type Modifier, type SocketAttribute, type SocketValue } from './core';
 import { groupOf, readProps, stringOf, T } from './props';
 import type { Fields, Rec } from './rec';
 import { modifierKind } from './tables';
@@ -11,11 +11,12 @@ const FROM = { none: 0, value: 1, attribute: 2 };
 const BY_ATTRIBUTE = new Set(['VALUE', 'INT', 'BOOLEAN', 'VECTOR', 'RGBA', 'ROTATION']);
 const OF_ID = new Set(['OBJECT', 'COLLECTION', 'MATERIAL', 'IMAGE', 'FONT', 'SOUND']);
 
-function valueOf(w: BlendWriter, g: NodeGroup, s: GroupSocket, v: SocketValue): Fields | undefined {
+function valueOf(w: BlendWriter, s: GroupSocket, v: SocketValue): Fields | undefined {
   switch (s.t) {
     case 'VALUE':
       return { type: T.float, data: { val: new Int32Array(Float32Array.of(Number(v)).buffer)[0] ?? 0 } };
     case 'INT':
+    case 'MENU':
       return { type: T.int, data: { val: Number(v) } };
     case 'BOOLEAN':
       return { type: T.boolean, data: { val: Number(v) } };
@@ -27,8 +28,6 @@ function valueOf(w: BlendWriter, g: NodeGroup, s: GroupSocket, v: SocketValue): 
     }
     case 'STRING':
       return stringOf(w, '', typeof v === 'string' ? v : '');
-    case 'MENU':
-      return { type: T.int, data: { val: typeof v === 'string' ? (menuOf(g, s.id)?.get(v) ?? 0) : Number(v) } };
     default:
       return OF_ID.has(s.t) ? { type: T.id, data: { pointer: v instanceof ID ? w.of(v) : 0n } } : undefined;
   }
@@ -41,7 +40,7 @@ export function writeNodes(w: BlendWriter, m: Modifier): Rec {
   if (!(g instanceof NodeGroup)) return rec;
   const given = inputsOf(m.settings);
   const attributes = attributesOf(m.settings);
-  const all = g.inputs.map((s) => ({ s, value: () => valueOf(w, g, s, given.get(s.id) ?? s.d ?? null), ...(attributes.get(s.id) ?? { name: '', on: false }) }));
+  const all = g.inputs.map((s) => ({ s, value: () => valueOf(w, s, given.get(s.id) ?? s.d ?? null), ...(attributes.get(s.id) ?? { name: '', on: false }) }));
   const inputs = all.map(({ s, value, name, on }) => {
     const v = value();
     return groupOf(w, s.id, [
@@ -63,7 +62,7 @@ export function writeNodes(w: BlendWriter, m: Modifier): Rec {
   });
 }
 
-/** Its settings. The groups have their nodes later, and with them the names of menus' choices: nameChoices */
+/** Its settings. The groups have their nodes later */
 export function readNodes(m: Rec, idOf: (r: Rec | undefined) => ID | null): Map<string, unknown> {
   const g = idOf(m.id('node_group'));
   if (!(g instanceof NodeGroup)) return new Map([['node_group', null]]);
@@ -86,12 +85,4 @@ export function readNodes(m: Rec, idOf: (r: Rec | undefined) => ID | null): Map<
     if (typeof name === 'string' && name) attributes.set(s.id, { name, on: true });
   }
   return new Map<string, unknown>([['node_group', g], ['inputs', inputs], ...(attributes.size ? [['attributes', attributes] as const] : [])]);
-}
-export function nameChoices(m: Modifier): void {
-  const [g, inputs] = [m.settings.get('node_group'), m.settings.get('inputs')];
-  if (!(g instanceof NodeGroup) || !(inputs instanceof Map)) return;
-  for (const s of g.inputs) {
-    const name = s.t === 'MENU' ? nameIn(menuOf(g, s.id), inputs.get(s.id)) : undefined;
-    if (name !== undefined) inputs.set(s.id, name);
-  }
 }

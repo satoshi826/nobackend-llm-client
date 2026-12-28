@@ -5,13 +5,13 @@ import { readImage } from '../image-file';
 import { SELECT_MODES } from '../bmesh';
 import { f32 } from '../math';
 import { RENDER_RNA } from '../render-settings';
+import { retype, textureType } from '../texture';
 import { titled } from '../rna';
 import { Blend, BpyError, Camera, Collection, ID, ID_TYPES, isIdKind, isObjectData, Obj, unsupported, World, type IdKind, type Light, type LightType, type Scene, type ViewLayer } from '../scene';
 import { changeMode } from '../select';
 import { argument, ASSIGN, bool, enumOf, fromBase64, int, num, pointer, pyType, refOf, sequence, str, vec3 } from '../values';
 import { animated } from './animation';
-import { textureType } from './material';
-import { settingProp } from './modifier';
+import { settingProp } from './setting';
 import { fillMesh, meshName } from './object';
 import { choice, color, datablock, fixed, flag, float, ids, integer, objects, ofKind, vector, movable, type List, type Place, type Prop, type Props, type Struct } from './struct';
 
@@ -65,7 +65,7 @@ const newData = (b: Blend, kind: IdKind, a: unknown[]): ID => {
     case 'textures': {
       if (a[1] === undefined) throw new BpyError('TypeError', 'BlendDataTextures.new(): required parameter "type" not specified');
       const type = textureType(a[1], 'type');
-      return Object.assign(b.newTexture(name), { type });
+      return retype(b.newTexture(name), type);
     }
     case 'node_groups': {
       const type = enumOf(a[1], ['ShaderNodeTree', 'GeometryNodeTree', 'CompositorNodeTree', 'TextureNodeTree'], 'type');

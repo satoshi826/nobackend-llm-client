@@ -60,13 +60,15 @@ export function FileChange({ c }: { c: PlannedChange }) {
       </div>
     );
   const s = c.skill;
+  // A content that is not text has no lines to compare
+  const unchanged = c.before === c.after && c.bytes === undefined;
   return (
     <div class="space-y-2">
       <Files>
-        <FileRow path={c.path} bytes={textBytes(c.after)} status={c.before === null ? 'added' : c.before === c.after ? 'same' : 'changed'} />
+        <FileRow path={c.path} bytes={c.bytes ?? textBytes(c.after)} status={c.before === null ? 'added' : unchanged ? 'same' : 'changed'} />
       </Files>
       {s && <SkillFields before={s.before} after={s.after} />}
-      <Diff before={s ? (s.before?.body ?? '') : (c.before ?? '')} after={s ? s.after.body : c.after} />
+      {(c.before !== c.after || unchanged) && <Diff before={s ? (s.before?.body ?? '') : (c.before ?? '')} after={s ? s.after.body : c.after} />}
     </div>
   );
 }
@@ -104,7 +106,7 @@ function ShellChanges({ plan: { command, changes, scripts, installsPython } }: {
       <div class="text-xs">
         <div class="text-muted">{t('shell.command')}</div>
         {/* Wrapped in full, a long word broken where it must be; a long line scrolls within its own height */}
-        <pre class="mt-1 max-h-60 overflow-auto rounded-lg bg-sunken p-2 font-mono leading-5 break-words whitespace-pre-wrap text-ink">{command}</pre>
+        <pre tabIndex={0} class="mt-1 max-h-60 overflow-auto rounded-lg bg-sunken p-2 font-mono leading-5 break-words whitespace-pre-wrap text-ink">{command}</pre>
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 // A mock of every provider the app talks to, for development and testing (never calls a real API), on one port: Venice
 // at /api/v1, Anthropic, Gemini, OpenRouter, OpenAI and Together under their names, servers on the user's machine at
 // /ollama/v1, /lmstudio/v1 and /local/v1 (local.mjs), Tavily, Jina Reader, the fetch page's relay and models.dev.
-// Its keys and keywords: README "Try it without real APIs".
+// Its keys and keywords: docs/development.md "Mock server".
 // Usage: npm run mock  → VITE_VENICE_BASE_URL=http://localhost:8787/api/v1 npm run dev
 import http from 'node:http';
 import { anthropic } from './anthropic.mjs';

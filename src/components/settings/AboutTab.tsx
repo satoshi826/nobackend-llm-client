@@ -116,7 +116,7 @@ function Diagnostics() {
           </Button>
         </div>
         <Collapse open={open && text !== null}>
-          <pre class="scroll-thin max-h-72 overflow-auto rounded-xl bg-sunken p-3 text-xs whitespace-pre-wrap break-all select-all">{text}</pre>
+          <pre tabIndex={0} class="scroll-thin max-h-72 overflow-auto rounded-xl bg-sunken p-3 text-xs whitespace-pre-wrap break-all select-all">{text}</pre>
         </Collapse>
       </div>
     </Group>

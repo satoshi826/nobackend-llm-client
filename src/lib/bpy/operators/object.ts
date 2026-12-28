@@ -557,7 +557,6 @@ function moveModifier(s: Session, a: OpArgs, to: (i: number) => number): unknown
   return FINISHED;
 }
 
-/** Gives a mesh its evaluated data, with the material slots the modifiers gave it */
 /** Modifiers whose mesh has nothing selected, whatever was */
 const DESELECTS = new Set(['BEVEL', 'REMESH', 'WIREFRAME']);
 /** Makes a mesh from another that is selected where the other was: the selection goes along as attributes do */
@@ -566,23 +565,25 @@ function selecting(from: MeshData, deselects: boolean, make: (from: MeshData) =>
   if (select) from.attributes.push({ name: SELECTED.vert, type: 'BOOLEAN', domain: 'POINT', v: select.vert.map(Number) }, { name: SELECTED.face, type: 'BOOLEAN', domain: 'FACE', v: select.face.map(Number) });
   from.select = undefined;
   const out = make(from);
+  const attributes = out.attributes;
+  out.attributes = attributes.filter((a) => a.name !== SELECTED.vert && a.name !== SELECTED.face);
   if (deselects || select?.vert.every((x) => !x)) {
     out.deselect();
     return out;
   }
   if (!select) return out;
   const on = (name: string, n: number): boolean[] => {
-    const v = out.attributes.find((a) => a.name === name)?.v ?? [];
+    const v = attributes.find((a) => a.name === name)?.v ?? [];
     return Array.from({ length: n }, (_, i) => !!v[i]);
   };
   const vert = on(SELECTED.vert, out.vertCount);
   const edge = Array.from({ length: out.edges.length / 2 }, (_, e) => !!vert[at(out.edges, e * 2)] && !!vert[at(out.edges, e * 2 + 1)]);
   out.select = { vert, edge, face: on(SELECTED.face, out.faceCount) };
-  out.attributes = out.attributes.filter((a) => a.name !== SELECTED.vert && a.name !== SELECTED.face);
   return out;
 }
 const SELECTED = { vert: '.select_vert', face: '.select_poly' };
 
+/** Gives a mesh its evaluated data, with the material slots the modifiers gave it */
 function bake(me: Mesh, data: MeshData): void {
   if (data.slots) me.materials = data.slots;
   data.slots = undefined;

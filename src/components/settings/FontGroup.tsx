@@ -98,7 +98,7 @@ function FontChoice({ kind, label }: { kind: FontKind; label: string }) {
           <ChoiceField label={label} open={open} busy={busy} onClick={() => void toggle()}>
             <Sample kind={kind} family={family} name={family || t('font.default')} />
           </ChoiceField>
-          {failed && <p class="mt-1.5 px-1 text-xs leading-5 text-danger">{t('font.denied')}</p>}
+          {failed && <p role="alert" class="mt-1.5 px-1 text-xs leading-5 text-danger">{t('font.denied')}</p>}
           <Collapse open={open}>
             <ChoiceList label={label} query={q} onQuery={setQ}>
               {options}

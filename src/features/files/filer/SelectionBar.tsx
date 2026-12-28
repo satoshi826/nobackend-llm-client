@@ -17,7 +17,7 @@ function Act({ icon, label, danger, disabled, onClick }: { icon: IconName; label
       type="button"
       disabled={disabled}
       class={cx(
-        'flex min-w-0 flex-1 flex-col items-center gap-1 rounded-xl py-2 text-[10px] hover:bg-glass-strong disabled:opacity-40 sm:flex-none sm:flex-row sm:gap-1.5 sm:px-3 sm:text-sm',
+        'flex min-w-0 flex-1 flex-col items-center gap-1 rounded-xl py-2 text-[10px] not-disabled:hover:bg-glass-strong disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none sm:flex-row sm:gap-1.5 sm:px-3 sm:text-sm',
         danger ? 'text-danger' : 'text-ink'
       )}
       onClick={onClick}

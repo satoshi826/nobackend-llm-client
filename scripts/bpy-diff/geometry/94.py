@@ -1,4 +1,5 @@
-# String to Curves: a text's characters as instances of their outlines, in lines, in a box, with what each node output says
+# String to Curves: a text's characters as instances of their outlines, in lines, in a box, with what each node output says,
+# in a font given to the socket or by a Font node, and in fonts of the machine
 import os
 
 import bpy
@@ -36,8 +37,8 @@ def case(name, make):
 
 
 def text(n, string, **inputs):
-    """The node; an input is named with _ for its spaces"""
-    given = {k.replace("_", " "): v for k, v in inputs.items()}
+    """The node; an input is named with _ for its spaces, and may be what makes the node that gives it"""
+    given = {k.replace("_", " "): v(n) if callable(v) else v for k, v in inputs.items()}
     return n("StringToCurves", {"String": string, "Font": FONT, **given})
 
 
@@ -93,3 +94,22 @@ for how in ("Overflow", "Scale To Fit", "Truncate"):
 # Each letter turned about its pivot point, and the text read as a chain of nodes
 case("turned", lambda n: (lambda t: n("RotateInstances", {0: t.outputs[0], "Rotation": (0, 0, 0.5), "Pivot Point": t.outputs["Pivot Point"]}))(text(n, "Turn it")))
 case("number", lambda n: told(n, text(n, n("FunctionNodeValueToString", {"Value": 3.14159, "Decimals": 2}), Size=0.5)))
+
+# The Font node: it holds the built-in font at first, and may hold none
+new = bpy.data.node_groups.new("new", "GeometryNodeTree").nodes.new("GeometryNodeInputFont")
+assert new.font.filepath == "<builtin>"
+both("font_node", "Letter", Font=lambda n: n("InputFont", font=FONT))
+both("font_node_none", "Letter", Font=lambda n: n("InputFont", font=None))
+case("font_switch", lambda n: told(n, text(n, "Letter", Font=n("Switch", {"Switch": True, "True": n("InputFont", font=FONT)}, input_type="FONT"))))
+
+# Fonts macOS comes with: TrueType, a collection of it with outlines of one point, and OpenType with cubic curves. The
+# last characters are in none of them, or in some
+for path in ("/System/Library/Fonts/Geneva.ttf", "/System/Library/Fonts/Helvetica.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Supplemental/STIXGeneral.otf"):
+    if not os.path.exists(path):
+        print(f"Skipped, as this machine does not have it: {path}")
+        continue
+    font = bpy.data.fonts.load(path)
+    both(f"{font.name}_words", "AVA To Wa.\nTyfi \u6f22 \ua984", Font=font, Size=1.5)
+    case(f"{font.name}_all", lambda n: told(n, text(n, "".join(map(chr, [*range(32, 127), *range(0xa1, 0x180), 0x3b1, 0x416, 0x5d0, 0x2211, 0x1f600, 0xe000])), Font=font)))
+    for y in AY:
+        case(f"{font.name}_{y}", lambda n: told(n, text(n, "Ag\njp", Align_Y=y, Font=font, Text_Box_Width=5.0, Text_Box_Height=4.0)))

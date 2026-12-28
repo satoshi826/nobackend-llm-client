@@ -4,7 +4,7 @@
 // changed since (a node's transform, a mesh, a material), and imports nodes it added
 import { isDomain, isType } from './attributes';
 import { UvLayer } from './columns';
-import { EXTENDS, POINT_HANDLES, TONES, type CurveMapping } from './curve-mapping';
+import { EXTENDS, isMapping, newFalloff, POINT_HANDLES, TONES, type CurveMapping } from './curve-mapping';
 import { arr, fingerprint, numOr, obj, readGltf, type GltfFile, type Json } from './gltfread';
 import { COPY } from './gltf';
 import { TO_GLTF, toBlender } from './gltf-skin';
@@ -17,6 +17,7 @@ import { f32v, invert, mul, translation, type Mat4 } from './math';
 import { MeshData } from './mesh';
 import { newModifier } from './fmodifiers';
 import { placeAt } from './placed';
+import { retype, TEXTURE_RNA } from './texture';
 import { crc32, deflate, inflate } from './png';
 import { fromBase64, isRecord, toBase64 } from './values';
 import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, hasNodes, ID, Image, isObjectData, Lattice, Light, Material, Mesh, MetaBall, NodeGroup, Obj, Scene, ShaderNode, TextCurve, Texture, VectorFont, World, type FCurve, type IdKind, type SocketType, type SocketValue } from './scene';
@@ -149,6 +150,7 @@ function encode(blend: Blend, v: unknown): unknown {
   if (v instanceof ID) return ref(blend, v);
   if (v instanceof Uint8Array) return { $bytes: toBase64(deflate(v)) };
   if (v instanceof Float32Array) return { $floats: toBase64(deflate(new Uint8Array(v.buffer, v.byteOffset, v.byteLength))) };
+  if (isMapping(v)) return { $curves: { ...v, tables: undefined } };
   if (v instanceof MeshData) return { $mesh: encodeMesh(v) };
   if (v instanceof ShaderNode) return { $node: { name: v.name, idname: v.idname, location: v.location, label: v.label, ...(!v.select && { select: false }), ...(v.mute && { mute: true }), ...(v.hide && { hide: true }), width: v.width, color: v.color, ...(v.hasColor && { hasColor: true }), sockets: encode(blend, v.isKnown ? v.sockets : { inputs: v.kind.inputs, outputs: v.kind.outputs }), inputs: [...v.inputs].map(([k, x]) => [k, encode(blend, x)]), props: [...v.props].map(([k, x]) => [k, encode(blend, x)]), ...(v.items && { items: [...v.items].map(([list, { all, count }]) => [list, count.next, all.map(({ id, name, type, props }) => [id, name, type, Object.fromEntries(props)])]) }), ...(v.outputs.size && { outputs: [...v.outputs] }), ...(v.ramp ? { ramp: v.ramp } : {}), ...(v.mapping && { mapping: { ...v.mapping, tables: undefined } }) } };
   if (v instanceof Map) {
@@ -259,6 +261,15 @@ export function openMain(path: string, files: Map<string, Uint8Array>): { blend:
 }
 
 /** The curves of a node as they were saved; what is not said of them is as the node has it */
+const WERE = [['noiseScale', 'noise_scale'], ['noiseDepth', 'noise_depth'], ['noiseType', 'noise_type'], ['noiseIntensity', 'noise_intensity'], ['intensity', 'intensity'], ['contrast', 'contrast'], ['weights', '']] as const;
+function textureOf(j: Json): Texture {
+  const t = retype(new Texture(), TEXTURE_RNA[String(j.type)] ? String(j.type) : 'NONE');
+  if (j.settings !== undefined) return t;
+  for (const [k, name] of WERE) if (name && j[k] !== undefined) t.settings.set(name, j[k]);
+  arr(j.weights).forEach((w, i) => t.settings.set(`weight_${i + 1}`, numOr(w, 0)));
+  return t;
+}
+
 export function readMapping(v: unknown, start: CurveMapping): CurveMapping {
   const m = obj(v);
   const row = (x: unknown, or: number[]): number[] => or.map((d, i) => numOr(arr(x)[i], d));
@@ -302,7 +313,7 @@ function restore(blend: Blend, data: Json): void {
       else if (kind === 'cameras') id = new Camera();
       else if (kind === 'lights') id = new Light(j.type === 'SUN' ? 'SUN' : j.type === 'SPOT' ? 'SPOT' : j.type === 'AREA' ? 'AREA' : 'POINT');
       else if (kind === 'worlds') id = new World();
-      else if (kind === 'textures') id = new Texture();
+      else if (kind === 'textures') id = textureOf(j);
       else if (kind === 'node_groups') id = new NodeGroup();
       else if (kind === 'actions') id = new Action();
       else if (kind === 'collections') id = new Collection();
@@ -370,6 +381,7 @@ function restore(blend: Blend, data: Json): void {
       if (n.mapping !== undefined && node.mapping) node.mapping = readMapping(n.mapping, node.mapping);
       return node;
     }
+    if (j.$curves !== undefined) return readMapping(j.$curves, newFalloff());
     if (j.$map !== undefined) return new Map(arr(j.$map).map((e) => [String(arr(e)[0]), decode(arr(e)[1])]));
     if (j.$set !== undefined) return new Set(arr(j.$set).map((x) => decode(x)));
     const out: Json = {};
@@ -381,6 +393,8 @@ function restore(blend: Blend, data: Json): void {
       if (k === 'name' || k === 'type' || k === 'links' || k === 'activeNode' || k === 'activeTexture' || k === 'frames' || k === 'pairs') continue;
       Reflect.set(target, k, decode(v));
     }
+    // A texture's settings were fields of its own once
+    if (target instanceof Texture) for (const [k] of WERE) Reflect.deleteProperty(target, k);
     // A group's inputs were all it had once
     if (target instanceof NodeGroup) target.sockets = target.sockets.map((s) => ({ ...s, out: s.out ?? false, props: s.props ?? new Map() }));
     if (target instanceof Obj) for (const { ik } of target.pose) if (ik) ik.stretch ??= 0;

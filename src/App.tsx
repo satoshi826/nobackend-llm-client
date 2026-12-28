@@ -161,7 +161,7 @@ function Cleared() {
   };
   return (
     <Stopped title={t('app.clearedTitle')} text={folder ? t(backup ? 'app.clearedBackupText' : 'app.clearedFolderText', { folder: folder.name }) : t('app.clearedText')}>
-      {failed && <p class="mt-3 text-sm text-danger">{failed}</p>}
+      {failed && <p role="alert" class="mt-3 text-sm text-danger">{failed}</p>}
       <div class="flex flex-wrap justify-center gap-2">
         {folder && (
           <Button variant="primary" class="mt-4" disabled={busy} onClick={() => run(() => restoreFolderCopy(folder, { held: true }))}>

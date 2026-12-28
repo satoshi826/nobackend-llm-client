@@ -61,7 +61,7 @@ function PickerList({ empty, kind, picked, onPick }: { empty: string; kind?: Fil
               <button
                 type="button"
                 disabled={picked.has(f.id)}
-                class="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-glass disabled:opacity-50"
+                class="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm not-disabled:hover:bg-glass disabled:cursor-not-allowed disabled:opacity-50"
                 onClick={() => onPick(f)}
               >
                 {f.kind === 'image' ? (

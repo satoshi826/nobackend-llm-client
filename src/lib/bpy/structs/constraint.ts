@@ -10,7 +10,7 @@ import { isBlenderConstraint, titled } from '../rna';
 import { Action, Armature, BpyError, Curve, Mesh, numbered, Obj, unsupported, type ActionSlot } from '../scene';
 import { defaultSettings } from '../settings';
 import { ASSIGN, bool, enumOf, int, pointer, pyType, str } from '../values';
-import { settingProp } from './modifier';
+import { settingProp } from './setting';
 import { fixed, flag, float, matrixProp, objects, type List, type Place, type Prop, type Props, type Struct } from './struct';
 
 const words = (type: string): string[] => type.split('_').map(titled);

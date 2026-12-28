@@ -100,6 +100,8 @@ struct Params {
   float focus;
   // Whether the camera may be within a solid (FEATURE_WITHIN): then each path looks for the one it starts in
   uint submerged;
+  // With RENDER.clear: the most light a path brings that came upon it by itself after a rough surface (0: any)
+  float most;
 };
 uniform Params params;
 

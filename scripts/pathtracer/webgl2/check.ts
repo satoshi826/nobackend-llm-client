@@ -46,7 +46,7 @@ console.log(await page.evaluate(() => {
 /** The scenes of 'quick' and how far a picture may be from the other's (the root of the mean square over the mean) */
 const QUICK = {
   against: { scenes: ['cornell', 'textured', 'materials', 'conductor_lit'], apart: args.includes('--software') ? 1e-2 : 5e-4 },
-  beside: { scenes: ['glass_lit', 'lamps_sized', 'fog_pane', 'emission_colored'], apart: 1e-5 }
+  beside: { scenes: ['glass_lit', 'lamps_sized', 'fog_pane', 'emission_colored', 'one_sided', 'inside_out'], apart: 1e-5 }
 };
 let failed = 0;
 

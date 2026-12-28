@@ -40,7 +40,7 @@ def last_bits(n, mesh):
 
 for x, y in ((2, 7), (24, 20), (61, 50), (90, 1)):
     case(f"grid {x} {y}", lambda n: last_bits(n, n("MeshGrid", {"Size X": 2, "Size Y": 3.3, "Vertices X": x, "Vertices Y": y})))
-for x, y, z in ((2, 2, 2), (13, 22, 9), (14, 11, 1)):
+for x, y, z in ((2, 2, 2), (13, 22, 9), (14, 11, 1), (14, 1, 11), (1, 14, 11), (9, 1, 1), (1, 9, 1), (1, 1, 9), (1, 1, 1)):
     case(f"cube {x} {y} {z}", lambda n: last_bits(n, n("MeshCube", {"Size": (2, 3, 1.7), "Vertices X": x, "Vertices Y": y, "Vertices Z": z})))
 
 

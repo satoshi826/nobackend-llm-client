@@ -8,7 +8,7 @@ import { at, f32, polygonArea, polygonCenter, polygonNormal, type Vec3, scale } 
 import { MeshData, type VertexGroup, type Flags } from '../mesh';
 import { giveNormals } from '../normals';
 import { missing } from '../rna';
-import { BpyError, copyInto, cut, Material, numbered, unsupported, type Mesh } from '../scene';
+import { BpyError, copyInto, cut, Material, numbered, unsupported, type Lattice, type Mesh } from '../scene';
 import type { ShapeKey } from '../shapes';
 import { ASSIGN, bool, decimal, enumOf, floats, int, matrix, num, pyType, refOf, sequence, str, vec3 } from '../values';
 import { CREASE_EDGE, CREASE_VERT, removeAttribute } from '../attributes';
@@ -101,7 +101,7 @@ export function addUv({ data, edit }: Mesh, asked: string, filled: boolean): voi
   for (const f of edit?.faces.all ?? []) f.uv.set(name, (filled && src && f.uv.get(src.name)?.slice()) || wholeImage(f.verts.length).map((x) => (filled ? x : 0)));
 }
 /** A vertex group as its reference names it: by its id in the mesh */
-export const groupAt = (o: Mesh, id: number): VertexGroup => {
+export const groupAt = (o: Mesh | Lattice, id: number): VertexGroup => {
   const group = o.data.groups.find((g) => g.id === id);
   if (!group) throw new BpyError('ReferenceError', 'StructRNA of type VertexGroup has been removed');
   return group;
@@ -481,7 +481,7 @@ export const meshStructs = {
         set: (o, v, p) => (groupAt(o, p.j).w[p.i] = weightOf(num(v, p.what)))
       }
     }
-  } satisfies Struct<Mesh>,
+  } satisfies Struct<Mesh | Lattice>,
 
   VertexGroup: {
     props: {
@@ -521,7 +521,7 @@ export const meshStructs = {
         for (const v of indices(a[0] ?? kw.index, 'VertexGroup.remove()')) if (w[v] !== undefined) w[v] = -1;
       }
     }
-  } satisfies Struct<Mesh>,
+  } satisfies Struct<Mesh | Lattice>,
 
   MeshEdge: {
     props: {

@@ -8,7 +8,7 @@ import sys
 import bpy
 
 KINDS = {"BOOLEAN": "boolean", "INT": "int", "FLOAT": "float", "STRING": "string", "ENUM": "enum"}
-POINTERS = {"Object": "object", "Collection": "collection", "Material": "material", "Image": "image"}
+POINTERS = {"Object": "object", "Collection": "collection", "Material": "material", "Image": "image", "VectorFont": "font"}
 # What every node has: not a setting of its type
 COMMON = {p.identifier for p in bpy.types.Node.bl_rna.properties} | {"interface"}
 # The most combinations of settings that are tried for the sockets they turn on

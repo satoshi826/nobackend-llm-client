@@ -12,7 +12,7 @@ import type { Camera, Scene } from '../../../src/lib/pathtracer/scene.ts';
 import { RR_START, SEED } from '../../../src/lib/pathtracer/shot.ts';
 import { testScene } from '../scenes.ts';
 
-const TEST_SCENES = ['cornell', 'textured', 'materials', 'conductor_lit', 'glass_lit', 'sky_lit', 'lamps_lit', 'fog_room', 'pane_room', 'lamps_sized', 'emission_colored', 'posed'];
+const TEST_SCENES = ['cornell', 'textured', 'materials', 'conductor_lit', 'glass_lit', 'sky_lit', 'lamps_lit', 'fog_room', 'pane_room', 'lamps_sized', 'emission_colored', 'posed', 'one_sided', 'inside_out'];
 
 /** What a showcase scene's file gives (serve.ts --showcase=folder): a three.js scene, its cameras, and what the path tracer needs beside */
 interface Showcase {
@@ -94,6 +94,12 @@ function variant(name: string): { scene: Scene; camera: Camera } {
     // The Cornell box whose last mesh says where it is at rest: "Change the light" then poses it otherwise each frame
     const { scene, camera } = testScene('cornell');
     return { scene: { ...scene, meshes: scene.meshes.map((mesh, i) => (i === scene.meshes.length - 1 ? { ...mesh, rest: mesh.positions } : mesh)) }, camera };
+  }
+  if (name === 'one_sided' || name === 'inside_out') {
+    // The lit metal ball with one side only; inside_out: its normals face the other way, as a mesh exported so has them
+    const { scene, camera } = testScene('conductor_lit');
+    const meshes = scene.meshes.map((mesh, i) => (name === 'inside_out' && i === 0 && mesh.normals ? { ...mesh, normals: mesh.normals.map((n) => -n) } : mesh));
+    return { scene: { ...scene, meshes, materials: scene.materials.map((material, i) => (i === 0 ? { ...material, side: 'front' as const } : material)) }, camera };
   }
   return testScene(name);
 }
@@ -465,7 +471,69 @@ async function picture(name: string, width: number, height: number, standing: nu
   drawn.shown();
 }
 
-const api = { load, against, beside, speed, reference, settle, lose, picture };
+/**
+ * A still as the app takes a scene's shot (sandbox/view-3d.js), left on the canvas finished by three.js as there:
+ * by the WebGL2 path tracer in so many ms at most (0: until it has its samples), by the WebGPU one with the app's
+ * denoiser, or by three.js. Gives the time it took from its start, the scene's making ready and the shaders in it,
+ * and the samples it has, or why it has none
+ */
+async function still(name: string, width: number, height: number, by: 'gl' | 'gpu' | 'three', samples: number, ms = 0): Promise<{ ms: number; samples?: number; leftOut?: string[]; kept?: number; why?: string }> {
+  const { scene, camera, look, three } = sceneOf(name);
+  const picture = { width, height, samples, bounces: BOUNCES };
+  const shown = new THREE.WebGLRenderer({ canvas: canvasOf(width, height), antialias: true, preserveDrawingBuffer: true });
+  shown.setSize(width, height, false);
+  shown.toneMapping = THREE.NeutralToneMapping;
+  shown.toneMappingExposure = look.exposure;
+  const began = performance.now();
+  const show = (pixels: Float32Array): void => {
+    const data = new THREE.DataTexture(pixels, width, height, THREE.RGBAFormat, THREE.FloatType);
+    data.colorSpace = THREE.LinearSRGBColorSpace;
+    data.needsUpdate = true;
+    const flipped = new THREE.OrthographicCamera(-1, 1, -1, 1, 0, 2);
+    flipped.position.z = 1;
+    shown.render(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ map: data, side: THREE.DoubleSide })), flipped);
+  };
+  try {
+    if (by === 'gl') {
+      const { GlRenderer: Gl, renderShot } = await import('../../../src/lib/pathtracer/webgl2.ts');
+      const renderer = Gl.create(document.createElement('canvas'));
+      try {
+        const time = ms > 0 ? { clock: { now: () => performance.now(), after: (wait: number, fn: () => void) => setTimeout(fn, wait) }, until: began + ms, shots: 1 } : undefined;
+        const shot = await renderShot(renderer, scene, camera, picture, { exposure: look.exposure, ...(time ? { time } : {}) });
+        show(shot.pixels);
+        // The light the filter leaves of the samples' own, over the picture
+        const mean = (pixels: Float32Array): number => pixels.reduce((sum, v, i) => (i % 4 === 3 ? sum : sum + Math.min(v, 100)), 0) / pixels.length;
+        return { ms: performance.now() - began, samples: shot.samples, leftOut: shot.leftOut, kept: mean(shot.pixels) / mean(renderer.read()) };
+      } finally {
+        renderer.close();
+      }
+    }
+    if (by === 'gpu') {
+      const { Renderer, renderShot } = await import('../../../src/lib/pathtracer/index.ts');
+      const renderer = await Renderer.create();
+      try {
+        const { device } = renderer;
+        const shot = await renderShot(renderer, scene, camera, picture, { denoise: async (noisy) => (await import('../../../sandbox/denoiser.ts')).denoiserOn(device)(noisy) });
+        show(shot.pixels);
+        return { ms: performance.now() - began, samples: shot.samples };
+      } finally {
+        renderer.destroy();
+      }
+    }
+    if (!three) return { ms: 0, why: 'a test scene has no three.js scene' };
+    const through = new THREE.PerspectiveCamera(camera.fovY, width / height, 0.01, 1000);
+    through.position.set(...camera.position);
+    through.up.set(...camera.up);
+    through.lookAt(...camera.target);
+    shown.render(three, through);
+    shown.getContext().finish();
+    return { ms: performance.now() - began };
+  } catch (error) {
+    return { ms: performance.now() - began, why: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+const api = { load, against, beside, speed, reference, settle, lose, picture, still };
 declare global {
   interface Window {
     webgl2: typeof api;

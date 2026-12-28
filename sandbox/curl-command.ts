@@ -17,8 +17,10 @@ export const CURL_USAGE = 'curl [OPTION]... URL...';
 
 export interface CurlHost {
   mode: 'dry' | 'run';
-  /** Told that the line reaches the web, in every mode: a 'dry' line runs again for real */
+  /** Told that the line reaches the web: in a 'dry' line, which runs again for real, that it would; in a run, once an answer came */
   reached(): void;
+  /** Told what an answer gave, as printed or saved, and the address it came from */
+  brought?(url: string, data: Uint8Array): void;
   /** Requests as the sandbox page's network lets them through (sandbox/net.js); none where there is no page */
   fetch?: typeof fetch;
 }
@@ -228,8 +230,10 @@ async function curl(ctx: CommandContext, host: CurlHost): Promise<number> {
   if (o.flags.has('help')) return ctx.stdout.write(`Usage: ${CURL_USAGE}\n`).then(() => 0);
   if (o.flags.has('version')) return ctx.stdout.write('curl 8.5.0 (the sandbox\'s, over the browser\'s fetch)\nProtocols: https\n').then(() => 0);
   if (!o.urls.length) return ctx.stderr.write(`curl: no URL specified\n${TRY}`).then(() => 2);
-  host.reached();
-  if (host.mode === 'dry') return 0;
+  if (host.mode === 'dry') {
+    host.reached();
+    return 0;
+  }
   let code = 0;
   const outputs = [...o.outputs];
   let remote = o.remoteNames;
@@ -313,6 +317,7 @@ async function transfer(ctx: CommandContext, host: CurlHost, o: Options, raw: st
     if (e instanceof DOMException && e.name === 'AbortError') throw timedOut();
     throw new CurlError(7, `Failed to fetch ${messageOf(e)}`);
   }
+  host.reached();
   const status = `HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`;
   const headerBlock = `${status}\r\n${[...res.headers].map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`;
   if (verbose) await ctx.stderr.write(`< ${status}\n${[...res.headers].map(([k, v]) => `< ${k}: ${v}\n`).join('')}<\n`);
@@ -327,7 +332,7 @@ async function transfer(ctx: CommandContext, host: CurlHost, o: Options, raw: st
   if (o.flags.has('include') || head) {
     if (toStdout) await ctx.stdout.write(headerBlock);
   }
-  // The answer's bytes: as they come to stdout, whole to a file
+  // The answer's bytes: as they come to stdout, whole to a file (and to brought, but what is past the size a file may have)
   const parts: Uint8Array[] = [];
   if (!head && res.body) {
     const reader = res.body.getReader();
@@ -336,8 +341,10 @@ async function transfer(ctx: CommandContext, host: CurlHost, o: Options, raw: st
         const { done, value } = await reader.read();
         if (done) break;
         received += value.length;
-        if (toStdout) await ctx.stdout.write(value);
-        else if (target !== '/dev/null') {
+        if (toStdout) {
+          await ctx.stdout.write(value);
+          if (received <= ctx.maxBuffer) parts.push(value);
+        } else if (target !== '/dev/null') {
           if (received > ctx.maxBuffer) throw new CurlError(23, `Failure writing output to destination: the answer is larger than the ${ctx.maxBuffer} bytes a command may write to a file`);
           parts.push(value);
         }
@@ -350,24 +357,21 @@ async function transfer(ctx: CommandContext, host: CurlHost, o: Options, raw: st
       reader.releaseLock();
     }
   }
-  if (!toStdout && target !== '/dev/null') {
-    const whole = new Uint8Array(received);
-    let at = 0;
-    for (const p of parts) {
-      whole.set(p, at);
-      at += p.length;
-    }
-    await save(ctx, target, o.flags.has('include') || head ? concat(new TextEncoder().encode(headerBlock), whole) : whole, o);
-  }
+  const whole = joined([...(o.flags.has('include') || head ? [new TextEncoder().encode(headerBlock)] : []), ...parts]);
+  host.brought?.(res.url || url.href, whole);
+  if (!toStdout && target !== '/dev/null') await save(ctx, target, whole, o);
   if (o.writeOut !== undefined) await ctx.stdout.write(await writeOut(ctx, o.writeOut, { res, url, method, received, ms: clock.now() }));
   if (failed) throw new CurlError(22, `The requested URL returned error: ${res.status}`);
 }
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const concat = (a: Uint8Array, b: Uint8Array) => {
-  const out = new Uint8Array(a.length + b.length);
-  out.set(a);
-  out.set(b, a.length);
+const joined = (parts: readonly Uint8Array[]) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
   return out;
 };
 
@@ -418,7 +422,7 @@ async function bodyOf(ctx: CommandContext, parts: DataPart[]): Promise<Uint8Arra
     if (i && p.how !== 'json') out.push(enc.encode('&'));
     out.push(await dataOf(ctx, p));
   }
-  return out.reduce(concat, new Uint8Array());
+  return joined(out);
 }
 
 async function dataOf(ctx: CommandContext, p: DataPart): Promise<Uint8Array> {

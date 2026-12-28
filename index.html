@@ -17,7 +17,16 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black" />
   </head>
   <body>
-    <div id="app"></div>
+    <!-- Until the app draws itself here: a script that did not come (a poor connection) leaves these words and not a blank
+         page. In every language, as which one the browser wants is known only to a script -->
+    <div id="app">
+      <div class="start-late grid h-full place-content-center justify-items-center gap-2 p-6 text-center text-sm text-muted">
+        <p lang="ja">読み込みに時間がかかっています。続くときは、接続を確かめて再読み込みしてください。</p>
+        <p lang="en">Loading is taking a while. If it goes on, check your connection and reload.</p>
+        <p lang="zh-CN">加载时间较长。如果一直这样，请检查网络连接并重新加载。</p>
+        <a href="" class="mt-2 text-accent-text underline">再読み込み / Reload / 重新加载</a>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

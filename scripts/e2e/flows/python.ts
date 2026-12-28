@@ -104,11 +104,12 @@ EOF`;
 /** An address of a site allowed by default, which a line's code requests to tell the flow that it runs */
 const RUNNING = 'https://cdn.jsdelivr.net/e2e/running';
 
-/** urllib, and pandas reading an address (with urllib), which pyodide-http's patch sends */
+/** urllib, and pandas reading an address (with urllib), which pyodide-http's patch sends; and a file saved by it */
 const URLLIB = `python3 - <<'EOF'
 import urllib.request, pandas as pd
 try:
     print("got", urllib.request.urlopen("https://api.example/data.json").read(), pd.read_json("https://api.example/data.json")[0].sum())
+    urllib.request.urlretrieve("https://api.example/data.json", "got.json")
 except Exception as e:
     print("failed:", e)
 EOF`;
@@ -378,14 +379,18 @@ export const pythonNetwork: Flow = {
     await latest(page).getByText(/^結果: failed: .*Failed to load https:\/\/api\.example\/data\.json: api\.example is not among the sites/s).waitFor();
     await settled(page);
     await send(page, bash(OPEN_URL));
-    await latest(page).getByText(/^結果: got \[1, 2\]$/).waitFor();
+    await latest(page).getByText(/^結果: \[This output comes from the web: .*\]\s*got \[1, 2\]$/).waitFor();
     await settled(page);
     await send(page, bash(URLLIB));
     await latest(page).getByRole('group', { name: 'Allow a site' }).getByRole('button', { name: 'Allow once' }).click({ timeout: 90_000 });
     await latest(page).getByText(/^結果: failed: .*api\.example is not among the sites/s).waitFor();
     await settled(page);
     await send(page, bash(URLLIB));
-    await latest(page).getByText(/^結果: got b'\[1, 2\]' 3$/).waitFor({ timeout: 90_000 });
+    await latest(page).getByText(/^結果: \[This output comes from the web: .*\]\s*got b'\[1, 2\]' 3\s*\[saved: 1 file made\]$/).waitFor({ timeout: 90_000 });
+    await settled(page);
+    // A file that holds the answer as it came is one from outside, as its next reader is told
+    await send(page, `#call read_file ${JSON.stringify({ path: '/user/py/got.json' })}`);
+    await latest(page).getByText(/This file comes from outside the conversation/).first().waitFor();
     await settled(page);
   }
 };

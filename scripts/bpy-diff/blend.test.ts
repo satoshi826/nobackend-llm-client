@@ -2,8 +2,7 @@
 // kept in tmp/bpy-diff/blend until the file changes; all differences go to tmp/bpy-diff/blend.json, and those that
 // blend-known.ts does not state fail
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, expect, test } from 'vitest';
 import { readBlend, writeBlend } from '../../src/lib/bpy/blend/file';
@@ -17,7 +16,7 @@ import { faults, neverEmpty } from './blend-check';
 import { OURS, ROUND, type Known } from './blend-known';
 import { compareStates } from './blend-state';
 import { compareGltf, parseGltf } from './compare';
-import { BLENDER, runOurs, scripts, startBlender } from './run';
+import { BLENDER, ownFolder, runOurs, scripts, startBlender, writingTo } from './run';
 
 type Files = Map<string, Uint8Array>;
 const TOOL = 'scripts/bpy-diff/blend.py';
@@ -35,8 +34,8 @@ function inBlender(what: 'make' | 'open', files: Files, folder: string): void {
   const keyOf = (bytes: Uint8Array) => createHash('sha256').update(BLENDER).update(readFileSync(TOOL)).update(bytes).digest('hex');
   const due = [...files].filter(([name, bytes]) => process.env.BPY_DIFF_FRESH || !existsSync(kept(name, what)) || readFileSync(kept(name, what), 'utf8') !== keyOf(bytes));
   if (!due.length) return;
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'bpy-diff-')));
-  for (const [name, bytes] of due) writeFileSync(join(dir, `${name}.${from}`), bytes);
+  const dir = ownFolder();
+  for (const [name, bytes] of due) writeFileSync(join(dir, `${name}.${from}`), what === 'make' ? writingTo(dir, new TextDecoder().decode(bytes)) : bytes);
   const r = startBlender(TOOL, [what, ...due.map(([name]) => join(dir, `${name}.${from}`))]);
   if (r.status !== 0) throw new Error(`Blender stopped (${r.signal ?? r.status}) at ${/.*^AT (.*?)$/ms.exec(r.stdout)?.[1]}\n${r.stderr.slice(-2000)}`);
   mkdirSync(join(KEPT, folder), { recursive: true });

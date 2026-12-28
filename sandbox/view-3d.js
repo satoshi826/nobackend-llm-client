@@ -6,7 +6,10 @@
 //   - 'orbit' (the file preview): the model to turn by drag or touch, zoom by wheel or pinch and by the keyboard (arrows
 //     turn, + and - zoom, 0 resets), in the light and from the side the app's controls tell it (orbit(); label: its
 //     name, in the user's language; ground: the colours of its plain ground, from its middle out; sunInFile: whether
-//     the file has a sun of its own).
+//     the file has a sun of its own). In the style 'traced', once it rests the app's path tracer draws it over the
+//     view (tracedOver(); the app tells its modules as `tracer` when the style is first chosen), until it is turned
+//     or told anything again: on a floor that sends up the light of what is behind the scene (floorLike()), so that
+//     of the floor only the model's shadow and the light it throws back are seen, as three.js's shadow is.
 //   - 'views' (preview_3d): the model as each of views sees it (a side: 'front', 'right', 'back', 'left', 'top',
 //     'bottom'; '45,30': degrees round from the front to the right, and up; or a camera of the file, by name; none: only
 //     its numbers), framed on object where one is named, drawn in style ('shaded', 'wireframe' or 'points'), each size
@@ -17,14 +20,17 @@
 //     is by what is drawn, both as high) }, or { error, report? }.
 //   - 'shot' (the shell's render): the scene through each of its cameras called in shots (none: its first), each
 //     width × height px, as a PNG, lit and finished as the scene editor's preview has it (look and sky: see finish()),
-//     drawn by the app's path tracer where it can (tracer: its module, src/lib/pathtracer, is the site's
+//     drawn by the app's path tracer where it can (tracer: 'webgpu', its module, src/lib/pathtracer, is the site's
 //     pathtracer.js, and what takes the noise out of its pictures, sandbox/denoiser.ts, the site's denoiser.js;
+//     'webgl2', that file is the one for a browser without WebGPU, src/lib/pathtracer/webgl2.ts, which takes the noise out itself;
 //     state: the scene as the app read it, a file of the site's, where its lens blurs; sunAngle: the angle its sun's
 //     disc spans, in radians; samples and bounces: the scene's render settings; lost: why it is not tried again, once
-//     the GPU was lost while it drew) in the time the app says is left, in ms, by nbl.files.read('left') (the
-//     clock is sandbox/clock.js, the site's clock.js), else by three.js. window.view3dResult resolves to JSON: { shots:
-//     [{ image (a data: URL), past?, and samples and of (those each pixel got from the path tracer, of those asked) or
-//     rasterized (why three.js drew it) }] }, or { error }; with lost where the GPU was lost.
+//     the GPU was lost while it drew; slow: why the WebGL2 one is not tried) in the time the app says is left, in ms,
+//     by nbl.files.read('left') (the clock is sandbox/clock.js, the site's clock.js), else by three.js.
+//     window.view3dResult resolves to JSON: { shots: [{ image (a data: URL), past?, and samples and of (those each
+//     pixel got from the path tracer, of those asked; webgl2: what of the scene the WebGL2 one left out) or rasterized
+//     (why three.js drew it) }] }, or { error }; with lost where the GPU was lost, and slow where the WebGL2 one gave
+//     up as too slow for the time ('always': for any).
 //   - 'video' (the shell's render --frames): the scene's animation (clip: the clip played, else all) through one camera
 //     (shot, else its first), played as the scene editor plays it (state, as above), frames from to to (n / fps
 //     seconds in), as H.264 (codec, bitrate): lit as a shot is, by the path tracer as a film (each frame joined with
@@ -373,9 +379,15 @@ const message = (e) => String((e && e.message) || e);
 
 /** Why the path tracer draws nothing more: the GPU was lost while it drew (src/lib/pathtracer/gpu-lost.ts) */
 let lost;
-/** What an error says, a lost GPU remembered */
+/**
+ * Whether the WebGL2 path tracer gave up a picture as too slow for its time, or ('always') for any
+ * (src/lib/pathtracer/gl/shot.ts)
+ */
+let slow = false;
+/** What an error says, a lost GPU and a picture given up as too slow remembered */
 function said(e) {
   if (e?.name === 'GpuLost') lost = message(e);
+  if (e?.name === 'TooSlow') slow = e.always ? 'always' : slow || true;
   return message(e);
 }
 
@@ -762,6 +774,51 @@ async function orbit(o) {
   scene.add(drawn.whole);
   const nodes = nodesOf(gltf);
   const line = outline(renderer, joinerOf);
+  // The style 'traced': the path tracer's picture over the view (null: not asked for; false: on its way, or failed),
+  // of the scene as it takes it (read anew once the light, the style or the pose is another), on a floor that only
+  // the path tracer draws: matt, of what floorLike() says, there in its middle and less and less so towards its
+  // edge, where what is behind the scene is seen in its place
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(radius * 8, radius * 8, 32, 32), new THREE.MeshPhysicalMaterial({ roughness: 1, specularIntensity: 0, vertexColors: true, transparent: true }));
+  const there = new Float32Array(floor.geometry.attributes.position.count * 4).fill(1);
+  for (let i = 0; i < there.length / 4; i++) {
+    const out = Math.min(1, Math.max(0, (Math.hypot(floor.geometry.attributes.position.getX(i), floor.geometry.attributes.position.getY(i)) / (radius * 4) - 0.3) / 0.7));
+    there[i * 4 + 3] = 1 - out * out * (3 - 2 * out);
+  }
+  floor.geometry.setAttribute('color', new THREE.BufferAttribute(there, 4));
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(center.x, box.min.y - radius * 2e-3, center.z);
+  floor.updateMatrixWorld();
+  let traced = null;
+  let tracedScene = null;
+  let resting = 0;
+  /** The view rests: the path tracer draws it as it stands, where nothing else is drawn over it */
+  const rest = () => {
+    if (!traced || told.style !== 'traced' || glide || pending || !innerWidth || !innerHeight) return;
+    if ((actions.length && told.play.playing) || told.point?.nodes?.length) return;
+    const { top = 0, right = 0, bottom = 0, left = 0 } = told.covered ?? {};
+    // The camera looks at the middle of what is not covered: a picture around that middle that holds all of the
+    // view, of which the view shows its part (the path tracer's camera looks at the middle of its picture)
+    const [width, height] = [Math.max(40, innerWidth - left - right), Math.max(40, innerHeight - top - bottom)];
+    const [wide, high] = [width + 2 * Math.max(left, right), height + 2 * Math.max(top, bottom)];
+    if (!tracedScene) {
+      // The file's own sun is not a light here (above), and is not read as one
+      if (sun) sun.isDirectionalLight = false;
+      // A plain colour behind the scene is three.js's as it is told, not tone mapped: the path tracer, which tone
+      // maps all of its picture, is given the light that comes out as that colour
+      const behind = told.look.behind ? { background: new THREE.Color().setRGB(...told.look.behind, THREE.LinearSRGBColorSpace) } : {};
+      tracedScene = traced.sceneOf(Object.assign(Object.create(scene), { children: [model, lamp, ...(told.look.ground ? [floor] : [])], ...behind }), told.look.disc || (told.look.soft * Math.PI) / 180);
+      if (sun) sun.isDirectionalLight = true;
+    }
+    camera.updateMatrixWorld();
+    traced.rest({
+      scene: tracedScene,
+      camera: { fov: (Math.atan(Math.tan((camera.fov * Math.PI) / 360) * (high / height)) * 360) / Math.PI, matrixWorld: camera.matrixWorld },
+      place: { left: left - Math.max(left, right), top: top - Math.max(top, bottom), width: wide, height: high },
+      look: tracedLook()
+    });
+  };
+  /** The look's finish, in the path tracer's words */
+  const tracedLook = () => ({ exposure: told.look.exposure, neutral: told.look.toneMapping === 'neutral', ...(told.look.toneMapping === 'neutral' ? {} : { tone: told.look.toneMapping }) });
   /** Points of the model as it is framed, from its middle: of the pose it stands in, and those its clips take it to */
   let points = [];
   /**
@@ -893,6 +950,13 @@ async function orbit(o) {
       disc.userData.size = Math.tan(angle / 2);
     }
     ground.visible = !!light && grounded && shadow && light.direction[1] > 0.02;
+    // The style 'traced' has the path tracer's floor, and its shadow as deep as that one's
+    const like = grounded && told.style === 'traced' ? floorLike(renderer, scene, light, told.look.behind) : null;
+    if (like) {
+      floor.material.color.setRGB(...like.color, THREE.LinearSRGBColorSpace);
+      floor.material.emissive.setRGB(...like.glow, THREE.LinearSRGBColorSpace);
+    }
+    ground.material.opacity = like ? like.shade : shade;
     renderer.shadowMap.needsUpdate = true;
     if (!light) return;
     lamp.color.setRGB(...light.color, THREE.LinearSRGBColorSpace);
@@ -910,7 +974,6 @@ async function orbit(o) {
     cam.updateProjectionMatrix();
     // As wide as the edge of a shadow cast from half the model's height
     spread.value = Math.max(0.004, Math.tan((Math.min(soft, 40) * Math.PI) / 360) * (radius / reach) * 0.3);
-    ground.material.opacity = shade;
   };
   /** What plays; the pose the model was loaded in is no clip's */
   let actions = [];
@@ -922,6 +985,7 @@ async function orbit(o) {
     drawn.moved();
     line.moved();
     renderer.shadowMap.needsUpdate = true;
+    tracedScene = null;
   };
   const timeOf = ({ playing, time, since }) => (playing && length ? (time + (Date.now() - since) / 1000) % length : time);
   const play = ({ clip }) => {
@@ -941,19 +1005,33 @@ async function orbit(o) {
       points.push(...surface().map((p) => p.sub(center)));
     }
   }
-  /** A picture of it as it is seen, all of the view in it */
-  const picture = ({ width, height }) => {
+  /**
+   * A picture of it as it is seen, all of the view in it: the path tracer's where its picture is what is seen
+   * (pixels: that one once it is drawn, null where it failed, and three.js's is taken)
+   */
+  const picture = (asked, pixels) => {
+    const { width, height } = asked;
     const seen = stand();
     const lens = camera.clone();
     const target = controls.target.clone();
     camera.clearViewOffset();
     camera.aspect = width / height;
     put(seen);
-    renderer.setPixelRatio(1);
-    renderer.transmissionResolutionScale = 1;
-    renderer.setSize(width, height, false);
-    render();
-    renderer.domElement.toBlob((blob) => say({ type: 'picture', picture: blob }), 'image/png');
+    if (pixels === undefined && traced && traced.shown()) {
+      camera.updateMatrixWorld();
+      const drawn = (pixels) => {
+        picture(asked, pixels);
+        request();
+      };
+      traced.still(tracedScene, { fov: camera.fov, matrixWorld: camera.matrixWorld.clone() }, width, height).then(drawn, () => drawn(null));
+    } else {
+      renderer.setPixelRatio(1);
+      renderer.transmissionResolutionScale = 1;
+      renderer.setSize(width, height, false);
+      if (pixels) show(renderer, pixels, width, height);
+      else render();
+      renderer.domElement.toBlob((blob) => say({ type: 'picture', picture: blob }), 'image/png');
+    }
     camera.copy(lens);
     controls.target.copy(target);
     resize();
@@ -969,11 +1047,23 @@ async function orbit(o) {
       sky = pictureOf(told.sky);
       backdrop = pictureOf(told.backdrop);
     }
-    if (told.look !== was.look || told.sky !== was.sky) {
+    if (told.look !== was.look || told.sky !== was.sky || told.style !== was.style) {
       finish(renderer, scene, told.look, sky);
       if (backdrop && scene.background === sky) scene.background = backdrop;
-      if (told.look.plain) scene.background = plain;
+      // (the path tracer has no ground painted behind the scene: its style has the colour alone, in both ways of drawing)
+      if (told.look.plain && told.style !== 'traced') scene.background = plain;
       shine();
+      tracedScene = null;
+    }
+    if (told.tracer && traced === null) {
+      traced = false;
+      void tracedOver(told.tracer, say).then(
+        (made) => {
+          traced = made;
+          request();
+        },
+        (e) => console.error(message(e))
+      );
     }
     if (told.covered !== was.covered) resize();
     if (mixer && told.play && told.play !== was.play) {
@@ -1044,6 +1134,12 @@ async function orbit(o) {
     turned();
     render();
     line.draw(camera);
+    // What the path tracer drew is of the view before: it draws again once nothing has been drawn for a while
+    if (traced) {
+      traced.hide();
+      clearTimeout(resting);
+      resting = setTimeout(rest, TRACED_REST_MS);
+    }
     last = pending ? now : 0;
     if (shown) return;
     shown = true;
@@ -1135,22 +1231,200 @@ function finish(renderer, scene, look, sky) {
 }
 
 /**
- * What the path tracer (its module) draws a scene's shots with: its renderer on a device of its own, the scene as it
- * takes it (sunAngle: the angle its sun's disc spans, in radians; sceneNow(sunAngle): as it is posed now), and what
- * takes the noise out of its pictures (the site's denoiser.js, sandbox/denoiser.ts, loaded at the first picture), for
- * a shot and for a film's frames; or { why } it draws none
+ * What a matt floor is made of to send up the light `behind` (linear r, g, b; none: the mean of what the scene has
+ * behind it below the horizon) where the scene's environment and its lamp (the look's sun, or none) shine on it
+ * unshadowed, so that it is not told from what is behind the scene: its colour, what it gives off where the lights
+ * are too weak for that colour, and the share of its light that the lamp's shadow takes. The environment's light on
+ * it is measured, by drawing a white one.
+ */
+function floorLike(renderer, scene, light, behind) {
+  const target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.FloatType });
+  const drawn = (stage, camera) => {
+    const pixels = new Float32Array(64);
+    renderer.setRenderTarget(target);
+    renderer.render(stage, camera);
+    renderer.readRenderTargetPixels(target, 0, 0, 4, 4, pixels);
+    renderer.setRenderTarget(null);
+    return [0, 1, 2].map((c) => pixels.reduce((sum, v, i) => (i % 4 === c ? sum + v / 16 : sum), 0));
+  };
+  const stage = new THREE.Scene();
+  stage.environment = scene.environment;
+  stage.environmentIntensity = scene.environmentIntensity;
+  stage.environmentRotation.copy(scene.environmentRotation);
+  const white = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshPhysicalMaterial({ roughness: 1, specularIntensity: 0 }));
+  white.rotation.x = -Math.PI / 2;
+  stage.add(white);
+  const above = new THREE.OrthographicCamera(-0.5, 0.5, 0.5, -0.5, 0.1, 2);
+  above.position.y = 1;
+  above.up.set(0, 0, -1);
+  above.lookAt(0, 0, 0);
+  const sky = drawn(stage, above);
+  if (!behind) {
+    stage.remove(white);
+    stage.background = scene.background;
+    stage.backgroundIntensity = scene.backgroundIntensity;
+    stage.backgroundRotation.copy(scene.backgroundRotation);
+    const down = new THREE.PerspectiveCamera(100, 1, 0.1, 2);
+    down.up.set(0, 0, -1);
+    down.lookAt(0, -1, 0);
+    behind = drawn(stage, down);
+  }
+  white.geometry.dispose();
+  white.material.dispose();
+  target.dispose();
+  const sun = light ? light.color.map((c) => (c * light.intensity * Math.max(0, light.direction[1])) / Math.PI) : [0, 0, 0];
+  const color = behind.map((b, c) => Math.min(1, b / Math.max(sun[c] + sky[c], 1e-6)));
+  const seen = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return {
+    color,
+    glow: behind.map((b, c) => Math.max(0, b - color[c] * (sun[c] + sky[c]))),
+    shade: Math.min(1, seen(color.map((v, c) => v * sun[c])) / Math.max(seen(behind), 1e-6))
+  };
+}
+
+/**
+ * How long the turning view stands before the path tracer draws it, in ms; the most pixels of its picture, and of
+ * the light in it (a frame costs what its light's pixels do: 0.1 s for a million on an M2 Max, 0.9 s for four,
+ * most of it the denoiser's, which works in tiles from there); and the samples a pixel gets, after which it draws
+ * no more
+ */
+const TRACED_REST_MS = 275;
+const TRACED_PIXELS = 4_200_000;
+const TRACED_LIGHT = 1_300_000;
+const TRACED_SAMPLES = 64;
+
+/**
+ * The path tracer's picture over the turning view (orbit(), the style 'traced'), from its module and the denoiser's
+ * as the app tells them ({ source, denoiser }: the site's files are fixed when the page is made, before the style is
+ * chosen). On a canvas of its own over the view's, which takes no press: rest() draws the scene through the camera
+ * as a live picture (src/lib/pathtracer/live.ts), a pixel for each of the screen's up to TRACED_PIXELS, sample by sample up to
+ * TRACED_SAMPLES, a frame at each turn of the screen, shown from its first (shown(): whether it is); hide() takes it
+ * away at once and ends that; still() gives the scene through a camera as a picture of any size (linear light, as
+ * trace() gives), between the frames. Three.js's view under it is never kept waiting for more than the frame on its
+ * way. Once it fails (the GPU lost, which `say` tells the app; a scene too large) it draws no more.
+ */
+async function tracedOver({ source, denoiser }, say) {
+  const moduleOf = (file) => import(URL.createObjectURL(file instanceof Blob ? file : new Blob([file], { type: 'text/javascript' })));
+  const [tracer, noise] = await Promise.all([moduleOf(source), moduleOf(denoiser)]);
+  const canvas = document.createElement('canvas');
+  canvas.setAttribute('aria-hidden', 'true');
+  canvas.style.cssText = 'position:absolute;pointer-events:none;opacity:0';
+  const renderer = await tracer.Renderer.create(canvas);
+  const denoise = noise.denoiserLive(renderer.device);
+  const denoiseStill = noise.denoiserOn(renderer.device);
+  document.body.append(canvas);
+  const look = { exposure: 1, neutral: true };
+  let picture;
+  // What is to be drawn, and which asking it is: another asking, or hide(), ends the one before
+  let wanted = null;
+  let turn = 0;
+  const stills = [];
+  let drawing = false;
+  let failed = false;
+  const hide = () => {
+    turn++;
+    wanted = null;
+    canvas.style.transition = 'none';
+    canvas.style.opacity = '0';
+  };
+  const frames = async ({ mine, scene, camera, place, look: asked }) => {
+    const scale = Math.min(devicePixelRatio || 1, Math.sqrt(TRACED_PIXELS / (place.width * place.height)));
+    const [width, height] = [Math.max(16, Math.round(place.width * scale)), Math.max(16, Math.round(place.height * scale))];
+    if (!picture || canvas.width !== width || canvas.height !== height) {
+      picture?.close();
+      picture = undefined;
+      [canvas.width, canvas.height] = [width, height];
+      // A picture of more pixels than its light is drawn at has its own edges and patterns, and the light of every
+      // `step` pixels each way (not a whole number: a window a little larger than its light keeps all of it), also while
+      // it stands (its first frame of twice as few, as a smaller picture's is)
+      const step = Math.sqrt((width * height) / TRACED_LIGHT);
+      picture = await tracer.live(renderer, { width, height, samples: 1, bounces: 8 }, denoise, look, 'live', step > 1 ? { steps: [2 * step, step], standing: step } : undefined);
+    }
+    // (the look goes by name: the picture reads it at each frame)
+    delete look.tone;
+    Object.assign(look, asked);
+    Object.assign(canvas.style, { left: `${place.left}px`, top: `${place.top}px`, width: `${place.width}px`, height: `${place.height}px` });
+    const through = tracer.extractCamera(camera);
+    for (let samples = 0; mine === turn && !stills.length && samples < TRACED_SAMPLES; ) {
+      samples = await picture.frame(scene, through);
+      if (mine !== turn) return;
+      canvas.dataset.samples = samples;
+      if (canvas.style.opacity === '0') {
+        canvas.style.transition = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'none' : 'opacity 200ms';
+        canvas.style.opacity = '1';
+      }
+      await new Promise(requestAnimationFrame);
+    }
+    if (wanted?.mine === mine && !stills.length) wanted = null;
+  };
+  const draw = async () => {
+    if (drawing) return;
+    drawing = true;
+    try {
+      while (!failed && (wanted || stills.length)) {
+        const still = stills.shift();
+        if (!still) await frames(wanted);
+        else
+          await tracer.renderShot(renderer, still.scene, tracer.extractCamera(still.camera), { width: still.width, height: still.height, samples: TRACED_SAMPLES, bounces: 8 }, { denoise: denoiseStill }).then(
+            (shot) => still.done(shot.pixels),
+            (e) => {
+              still.failed(e);
+              throw e;
+            }
+          );
+      }
+    } catch (e) {
+      failed = true;
+      hide();
+      console.error(message(e));
+      if (e?.name === 'GpuLost') say({ type: 'lost', lost: message(e) });
+      renderer.destroy();
+    } finally {
+      drawing = false;
+      for (const still of stills.splice(0)) still.failed(new Error('the path tracer draws no more'));
+    }
+  };
+  return {
+    sceneOf: (root, sunAngle) => tracer.extractScene(root, [0, 0, 0], { sunAngle }),
+    rest(asked) {
+      if (failed) return;
+      wanted = { ...asked, mine: ++turn };
+      void draw();
+    },
+    hide,
+    shown: () => canvas.style.opacity === '1',
+    still: (scene, camera, width, height) =>
+      new Promise((done, failed) => {
+        stills.push({ scene, camera, width, height, done, failed });
+        void draw();
+      })
+  };
+}
+
+/**
+ * What the path tracer (its module) draws a scene's shots with: its renderer on a device of its own (close() lets go
+ * of it), the scene as it takes it (sunAngle: the angle its sun's disc spans, in radians; sceneNow(sunAngle): as it
+ * is posed now), and what takes the noise out of its pictures (the site's denoiser.js, sandbox/denoiser.ts, loaded at
+ * the first picture), for a shot and for a film's frames; the WebGL2 one (its module has a GlRenderer) for a shot
+ * only, its noise taken out by itself; or { why } it draws none
  */
 async function tracerOf(tracer, scene, sunAngle) {
   const sceneNow = (sunAngle) => tracer.extractScene(scene, [0, 0, 0], { sunAngle });
-  let renderer;
+  let close;
   try {
-    renderer = await tracer.Renderer.create();
+    if (tracer.GlRenderer) {
+      const renderer = tracer.GlRenderer.create(document.createElement('canvas'));
+      close = () => renderer.close();
+      return { renderer, close, shot: tracer.renderShot, scene: sceneNow(sunAngle), sceneNow, cameraOf: tracer.extractCamera };
+    }
+    const renderer = await tracer.Renderer.create();
+    close = () => renderer.destroy();
     const { device } = renderer;
     let denoiser;
     const denoise = (noisy) => (denoiser ??= import('./denoiser.js').then((m) => m.denoiserOn(device))).then((run) => run(noisy));
-    return { renderer, shot: tracer.renderShot, film: tracer.film, denoise, scene: sceneNow(sunAngle), sceneNow, cameraOf: tracer.extractCamera };
+    return { renderer, close, shot: tracer.renderShot, film: tracer.film, denoise, scene: sceneNow(sunAngle), sceneNow, cameraOf: tracer.extractCamera };
   } catch (e) {
-    renderer?.destroy();
+    close?.();
     return { why: message(e) };
   }
 }
@@ -1158,8 +1432,9 @@ async function tracerOf(tracer, scene, sunAngle) {
 /**
  * The scene through a camera by the path tracer (t: tracerOf's), width × height px, with o.samples samples for each
  * pixel at most and o.bounces bounces: { pixels (linear light, r, g, b, 1, rows from the top), samples, of }, or
- * { why } it drew nothing (the scene is larger than the device's memory, its time allowed no sample, the GPU was
- * lost: the tracer draws no more then). Its samples end when its share of the time is over: of what is left until
+ * { why } it drew nothing (the scene is larger than the device's memory, its time allowed no sample or, on WebGL2,
+ * too few to look at, the GPU was lost: the tracer draws no more then); leftOut: what of the scene the WebGL2 one
+ * left out. Its samples end when its share of the time is over: of what is left until
  * time.until by time.clock once its first sample is there (the first shot's makes the scene ready and builds the
  * shaders), one part in time.shots, the shots still to draw
  */
@@ -1167,9 +1442,9 @@ async function trace(t, camera, o, width, height, time) {
   if (t.why) return t;
   if (!camera.isPerspectiveCamera) return { why: 'the path tracer has no orthographic camera' };
   try {
-    return await t.shot(t.renderer, t.scene, t.cameraOf(camera), { width, height, samples: o.samples || 64, bounces: Math.max(1, Math.round(o.bounces || 12)) }, { time, denoise: t.denoise });
+    return await t.shot(t.renderer, t.scene, t.cameraOf(camera), { width, height, samples: o.samples || 64, bounces: Math.max(1, Math.round(o.bounces || 12)) }, { time, denoise: t.denoise, exposure: o.look?.exposure ?? 1 });
   } catch (e) {
-    t.renderer.destroy();
+    t.close();
     t.why = said(e);
     return t;
   }
@@ -1243,7 +1518,7 @@ function show(renderer, pixels, width, height) {
  */
 async function sceneOf(o, shots) {
   // What the path tracer needs of a model that three.js's loader leaves out goes with it into the loader
-  const tracer = o.tracer && navigator.gpu ? await import('./pathtracer.js') : null;
+  const tracer = o.tracer === 'webgl2' || (o.tracer && navigator.gpu) ? await import('./pathtracer.js') : null;
   // What plays the scene as the editor does, with the scene as the app read it (src/lib/scene/play.ts): given for a
   // video, and for a lens that blurs
   const play = o.state ? { ...(await import('./play.js')), state: await (await fetch('/' + o.state)).json() } : null;
@@ -1280,9 +1555,9 @@ async function sceneOf(o, shots) {
       camera.updateProjectionMatrix();
     }
   play?.lens(gltf, play.state);
-  const t = tracer ? await tracerOf(tracer, scene, o.sunAngle) : { why: lost ?? 'this browser has no WebGPU, which the path tracer needs' };
+  const t = tracer ? await tracerOf(tracer, scene, o.sunAngle) : { why: lost ?? o.slow ?? 'this browser has no WebGPU, which the path tracer needs' };
   const close = () => {
-    if (!t.why) t.renderer.destroy();
+    if (!t.why) t.close();
     room?.dispose();
     canvas.close();
   };
@@ -1317,11 +1592,11 @@ async function shot(o) {
       (element) => element.toDataURL('image/png')
     );
     const past = framing(gltf.scene, camera);
-    shots.push({ image, ...(past ? { past } : {}), ...(traced.pixels ? { samples: traced.samples, of: traced.of } : { rasterized: traced.why }) });
+    shots.push({ image, ...(past ? { past } : {}), ...(traced.pixels ? { samples: traced.samples, of: traced.of, ...(traced.leftOut ? { webgl2: traced.leftOut } : {}) } : { rasterized: traced.why }) });
   }
   clock.stop();
   s.close();
-  return { shots, lost };
+  return { shots, lost, ...(slow ? { slow } : {}) };
 }
 
 const base64 = (bytes) => btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(''));
@@ -1384,7 +1659,7 @@ async function video(o) {
         film ??= await t.film(t.renderer, { width, height, samples: o.samples || 64, bounces: Math.max(1, Math.round(o.bounces || 12)) }, t.denoise);
         await traced(await film.add(t.scene, t.cameraOf(camera)));
       } catch (e) {
-        t.renderer.destroy();
+        t.close();
         // Drawn one way from the first frame to the last
         if (i) throw e;
         t.why = said(e);

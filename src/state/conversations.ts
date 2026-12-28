@@ -53,7 +53,9 @@ effect(() => {
 
 /** Start the new chat over. It is the same chat: what was typed and attached there stays with it */
 export function resetNewChat(temporary: boolean) {
-  newChat.value = { ...makeChat(temporary), id: newChat.peek().id };
+  const { id } = newChat.peek();
+  repo.setTemporary(id, temporary);
+  newChat.value = { ...makeChat(temporary), id };
 }
 
 function sortConversations(list: Conversation[]): Conversation[] {
@@ -149,7 +151,7 @@ export async function saveConversation(chat: Conversation, firstText: string): P
   if (saved) return saved;
   const now = Date.now();
   const conv: Conversation = { ...(newChat.peek().id === chat.id ? newChat.peek() : chat), title: titleFrom(firstText), createdAt: now, updatedAt: now };
-  await repo.putConversation(conv);
+  await repo.addConversation(conv);
   batch(() => {
     conversations.value = [conv, ...conversations.value];
     if (newChat.peek().id === conv.id) newChat.value = makeChat(false);

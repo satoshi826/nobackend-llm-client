@@ -13,6 +13,8 @@ interface Sandbox {
   onMessage?: (m: Record<string, unknown>, s: Sandbox) => void;
   /** What the app connected it with: on the page of the allowed sites, those sites and their CSP */
   allow?: unknown;
+  /** Where the time of day goes that a worker of it ticks at */
+  ticks?: MessagePort;
   /** Whether it may ask for GETs to be fetched again through the app */
   refetch?: unknown;
 }
@@ -46,8 +48,12 @@ function connectSandbox(message: unknown, _target?: string | WindowPostMessageOp
       s.send({ type: 'evalResult', id: d.id, result: viewIn && JSON.stringify(viewIn(side('width'), side('height'))) });
       return;
     }
-    // (its own ticks are enough here)
-    if (d.type === 'ticks') return;
+    // (the app's own ticks are enough here, until a test sends some)
+    if (d.type === 'ticks') {
+      const [to] = e.ports;
+      if (to) ports.push((s.ticks = to));
+      return;
+    }
     s.got.push(d);
     if (d.type === 'render' && starts !== null) setTimeout(() => s.send({ type: 'started' }), starts);
     s.onMessage?.(d, s);
@@ -371,6 +377,27 @@ describe('trying a page in the sandbox', () => {
     expect(closed).toBe(false);
     await vi.advanceTimersByTimeAsync(1000);
     expect(await busy).toMatchObject({ closed: { stuck: 'wait', at: 0 } });
+  });
+
+  it('ends with a page whose process ended, as one that ran out of memory: its worker ticks no more either', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    const { inspectPage, STUCK_MS } = await load();
+    respond = (m, s) => m.type === 'ping' && s.send({ type: 'pong', n: m.n });
+    const passed = async (ms: number, ticking: boolean) => {
+      for (let at = 0; at < ms; at += 500) {
+        if (ticking) sandboxes[0]?.ticks?.postMessage(Date.now());
+        await flush();
+        await vi.advanceTimersByTimeAsync(500);
+        await flush();
+      }
+    };
+    let r: unknown;
+    void inspectPage('<p>hi</p>', undefined, { waitMs: 30_000 }).then((x) => (r = x));
+    while (!sandboxes[0]?.got.length) await flush();
+    await passed(3000, true);
+    if (sandboxes[0]) sandboxes[0].onMessage = undefined;
+    await passed(STUCK_MS + 6000, false);
+    expect(r).toMatchObject({ closed: { stuck: 'wait' } });
   });
 
   it('leaves the time the browser had the app suspended out of its limits, and ends what hangs after it', async () => {
@@ -709,4 +736,16 @@ describe('fetching again through the app what a site refused the sandbox', () =>
     expect(await job(c, { reach: 'web' })).toMatchObject({ logs: ['got it'] });
     expect(ended?.aborted).toBe(true);
   });
+});
+
+it('waits no longer once stopped, before the wait or in it, though its clock stands', async () => {
+  const { sleepOn } = await load();
+  const standing = { now: () => 0, after: () => () => {}, hold: () => {}, release: () => {}, stop: () => {} };
+  const stop = new AbortController();
+  const ended: string[] = [];
+  void sleepOn(standing, 1000, stop.signal).then(() => ended.push('in it'));
+  stop.abort();
+  void sleepOn(standing, 1000, stop.signal).then(() => ended.push('before it'));
+  await flush();
+  expect(ended).toEqual(['in it', 'before it']);
 });

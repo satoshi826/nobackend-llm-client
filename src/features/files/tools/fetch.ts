@@ -26,6 +26,7 @@ export function fetchTool(c: ToolContext, sees: boolean): Tool<{ url: string; pa
     description: "Save a file of any type from an https address into the working folder, as it is. Use it to keep a file, or to get a page's HTML when you need its markup (to write or test a scraper). It also works when the sandbox has no network: save a library a page needs from a CDN, such as cdn.jsdelivr.net, at an exact version (name@1.2.3).",
     parameters: a.schema,
     risk: 'network',
+    usesWeb: true,
     defaultPermission: FILE_TOOLS_DEFAULT,
     confirmsItself: true,
     summarize: (i) => (i.path ? `${i.url} → ${i.path}` : i.url),

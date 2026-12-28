@@ -133,7 +133,7 @@ const USED: Record<string, string[]> = {
   cerebras: ['https://api.cerebras.ai/v1/chat/completions', 'https://api.cerebras.ai/v1/models'],
   novita: ['https://api.novita.ai/openai/v1/chat/completions'],
   chutes: ['https://llm.chutes.ai/v1/chat/completions'],
-  together: ['https://api.together.ai/v1/chat/completions', 'https://api.together.ai/v1/models', 'https://api.together.ai/v1/images/generations'],
+  together: ['https://api.together.ai/v1/chat/completions', 'https://api.together.ai/v1/models'],
   anthropic: ['https://api.anthropic.com/v1/messages', 'https://api.anthropic.com/v1/models?limit=100'],
   gemini: [
     'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&pageToken=abc',

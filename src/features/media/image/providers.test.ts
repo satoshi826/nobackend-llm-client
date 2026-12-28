@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { mapOpenRouterImageModel, openrouterImageProvider, pricingFromEndpoints } from './providers/openrouter';
 import { buildGenerateBody, buildMultiEditBody, mapImageModel } from './providers/venice';
-import { mapNanoImageModel, mapTogetherImageModel, nanogptImageProvider, togetherImageProvider } from './providers/hosts';
+import { mapNanoImageModel, nanogptImageProvider } from './providers/hosts';
 import lists from './fixtures/model-lists.json';
 import { buildGeminiImageBody, geminiImageProvider, mapGeminiImageModel } from './providers/gemini';
 import { buildOpenAIImageBody, mapOpenAIImageModel, openAISize, openaiImageProvider } from './providers/openai';
@@ -132,26 +132,6 @@ describe('OpenAI image provider', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe('https://oa/v1/images/generations');
     expect(r.images).toHaveLength(2);
-  });
-});
-
-describe('Together image provider', () => {
-  it("offers each FLUX model what the parameters guide's table says it takes, and sends only that", async () => {
-    const model = (id: string) => mapTogetherImageModel({ id, type: 'image' })!;
-    expect(model('black-forest-labs/FLUX.1-schnell')).toMatchObject({ options: ['seed', 'negativePrompt'], extras: [{ key: 'steps', max: 12, default: 4 }] });
-    expect(model('black-forest-labs/FLUX.2-flex')).toMatchObject({ options: ['seed'], extras: [{ key: 'steps', default: 20 }, { key: 'guidance', default: 3.5 }] });
-    expect(model('black-forest-labs/FLUX.2-pro').extras).toBeUndefined();
-    expect(model('ByteDance-Seed/Seedream-4.0').options).toBeUndefined();
-    const { t, calls } = recorder(() => ({ data: [{ b64_json: png }] }));
-    const send = (id: string, extra?: object) =>
-      togetherImageProvider.generate(params({ model: id, seed: 7, negativePrompt: 'dogs', extra }), model(id), { config: cfg('https://tg/v1'), settings: {}, auth: undefined, transport: t });
-    await send('black-forest-labs/FLUX.1-schnell', { steps: 6 });
-    expect(calls[0]!.body).toMatchObject({ seed: 7, negative_prompt: 'dogs', steps: 6 });
-    await send('black-forest-labs/FLUX.2-dev', { guidance: 5 });
-    expect(calls[1]!.body).toMatchObject({ seed: 7, guidance_scale: 5 });
-    expect(calls[1]!.body).not.toHaveProperty('negative_prompt');
-    await send('ByteDance-Seed/Seedream-4.0');
-    expect(calls[2]!.body).not.toHaveProperty('seed');
   });
 });
 

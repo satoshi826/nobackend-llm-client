@@ -47,7 +47,7 @@ To use the app on your phone too, [host it on your own site](docs/self-hosting.m
 - **Files**: models write documents, tables and web pages, and save them in a folder for each conversation. You can go back to an earlier version. You can also attach images, PDFs, CSV files and more.
 - **Run code**: models use JavaScript and Python to calculate and process data. The app shows you the code and asks before running it. The first time you use Python, about 13 MB is downloaded to your browser.
 - **3D**: make 3D models and scenes by chatting, edit them on screen, and export them as images or videos. Images can be path traced, which works out how light reflects and refracts. Python scripts for Blender run in the browser, and you can open and save `.blend` files (Blender 5.0 and later).
-- **Make images and videos**: from text or from an image. Venice, OpenRouter and Gemini make both; OpenAI, NanoGPT, DeepInfra and Together make images only.
+- **Make images and videos**: from text or from an image. Venice, OpenRouter and Gemini make both; OpenAI, NanoGPT and DeepInfra make images only.
 - **Web**: models search, read pages and save files. The app shows you the address and asks before fetching a page.
 - **Skills**: add instructions for a task (`SKILL.md`), and models read them when they need to.
 - **Tasks**: keep chatting while long work, such as making a video, goes on.

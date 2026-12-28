@@ -16,7 +16,7 @@ import { fieldsOf, isOneOf, listOf, stringOf } from '../../lib/parse';
  * The providers that make images (in menu order) and videos, by id: each id is also its connection and the account
  * of its key. Their adapters are in models.ts (PROVIDERS)
  */
-export const IMAGE_PROVIDERS = ['venice', 'openrouter', 'gemini', 'openai', 'nanogpt', 'deepinfra', 'together'] as const;
+export const IMAGE_PROVIDERS = ['venice', 'openrouter', 'gemini', 'openai', 'nanogpt', 'deepinfra'] as const;
 export const VIDEO_PROVIDERS = ['venice', 'openrouter', 'gemini'] as const;
 export type ImageProviderId = (typeof IMAGE_PROVIDERS)[number];
 export type VideoProviderId = (typeof VIDEO_PROVIDERS)[number];

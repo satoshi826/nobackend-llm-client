@@ -8,6 +8,7 @@ import type { BlendPart } from './blend/index';
 import type { MakeArray, SharedArray } from './columns';
 import { setTell, setWhere } from './doing';
 import type { Forget } from './loans';
+import { noises } from './mathutils-noise';
 import { isManifoldLib, setManifold, type ManifoldLib } from './mod-boolean';
 import { setPacking, type Packing } from './png';
 import { pythonPacking, type ZlibHost } from './python-packing';
@@ -124,6 +125,12 @@ export function installBpy(py: PyodideLike, { doing, blend, writeMax, ...parts }
     lending: (wrote: SharedArray<Int32Array>, make: MakeArray & { copy(): MakeArray }, forget: Forget & { copy(): Forget }) => session.lending(wrote, make, forget),
     take_files: () => session.takeFiles(),
     settle_files: (written: boolean) => session.settleFiles(written),
+    mathutils_noise: (tables: SharedArray<Uint8Array>) => {
+      const view = tables.getBuffer();
+      const made = noises(view.data);
+      view.release();
+      return made;
+    },
     where: (f: (() => string) & { copy(): () => string }) => setWhere(f.copy())
   });
   for (const dir of ['bpy', 'bmesh', 'mathutils', 'bpy_extras']) py.FS.mkdirTree(`${BPY_PATH}/${dir}`);

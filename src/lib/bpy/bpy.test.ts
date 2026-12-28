@@ -97,6 +97,70 @@ result = [min(vals) >= -1 and max(vals) <= 1 and max(vals) - min(vals) > 0.8, n.
     expect(r).toEqual([true, true, 0, true, 4, 1, true]);
   });
 
+  test('mathutils.noise gives the same values from one version to the next, as floats', () => {
+    const r = run(`import mathutils.noise as n
+from math import nan
+p = (1.3, -2.7, 40.1)
+def tried(f):
+    try:
+        return f()
+    except Exception as e:
+        return f"{type(e).__name__}: {e}"
+result = [
+    [n.noise(p, noise_basis=b) for b in ("BLENDER", "PERLIN_ORIGINAL", "PERLIN_NEW", "VORONOI_F1", "VORONOI_F4", "VORONOI_CRACKLE", "CELLNOISE")],
+    list(n.noise_vector(p)), n.turbulence(p, 3, True), list(n.turbulence_vector(p, 2, False)),
+    n.fractal(p, 1, 2, 3.5), n.multi_fractal(p, 1, 2, 3), n.hetero_terrain(p, 1, 2, 3, 0.7), n.hybrid_multi_fractal(p, 1, 2, 3, 0.7, 1.8), n.ridged_multi_fractal(p, 1, 2, 3, 1.1, 2.3),
+    n.variable_lacunarity(p, 0.4), n.voronoi(p, distance_metric="MANHATTAN")[0], n.cell(p), list(n.cell_vector(p)),
+    type(n.noise((1, 2, 3))).__name__, tried(lambda: n.noise((nan, 0, 0))), tried(lambda: n.noise((1, 2))), tried(lambda: n.noise(p, noise_basis="NONE")),
+]`);
+    expect(r).toMatchInlineSnapshot(`
+      [
+        [
+          0.3854153493033736,
+          -0.10262198898416512,
+          -0.4187480893812481,
+          -0.21049755544538862,
+          0.7640390897127547,
+          0.9651280223286105,
+          0.050980392156862786,
+        ],
+        [
+          -0.03463253751397133,
+          -0.11164683103561401,
+          -0.05506867915391922,
+        ],
+        0.25344129948277794,
+        [
+          -0.10544110834598541,
+          -0.1910666972398758,
+          -0.2457711398601532,
+        ],
+        -0.07128275325557597,
+        0.9470186602014697,
+        0.9979442454687538,
+        1.0558101870875403,
+        1.6190627028180242,
+        0.0077615772250915205,
+        [
+          0.6254901960784294,
+          0.6764705882352977,
+          1.0803921568627461,
+          1.4803921568627456,
+        ],
+        0.050980392156862786,
+        [
+          0.5254902243614197,
+          0.6117647290229797,
+          0.1882352977991104,
+        ],
+        "float",
+        "ValueError: noise(): no finite number comes of the position and the settings given",
+        "ValueError: noise(): expected a 3D position, not 2 values",
+        "ValueError: noise(): noise_basis must be one of BLENDER, PERLIN_ORIGINAL, PERLIN_NEW, VORONOI_F1, VORONOI_F2, VORONOI_F3, VORONOI_F4, VORONOI_F2F1, VORONOI_CRACKLE, CELLNOISE, not 'NONE'",
+      ]
+    `);
+  });
+
   test('bmesh elements know what meets at them after edits', () => {
     const r = run(`import bpy, bmesh
 bm = bmesh.new()

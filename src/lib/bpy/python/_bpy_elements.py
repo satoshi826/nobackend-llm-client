@@ -436,6 +436,11 @@ class MeshLoopTriangle(_Element):
     center = _Quick("vector")
     area = _Quick(float)
 
+    @property
+    def edge_keys(self):
+        a, b, c = self.vertices
+        return edge_key(a, b), edge_key(b, c), edge_key(c, a)
+
 
 class MeshPolygon(_Element):
     __slots__ = ()

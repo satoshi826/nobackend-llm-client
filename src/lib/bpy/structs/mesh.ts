@@ -8,6 +8,7 @@ import { at, f32, polygonArea, polygonCenter, polygonNormal, type Vec3, scale } 
 import { MeshData, type VertexGroup, type Flags } from '../mesh';
 import { giveNormals } from '../normals';
 import { missing } from '../rna';
+import { Edges } from '../rows';
 import { BpyError, copyInto, cut, Material, numbered, unsupported, type Lattice, type Mesh } from '../scene';
 import type { ShapeKey } from '../shapes';
 import { ASSIGN, bool, decimal, enumOf, floats, fromBase64, int, matrix, num, pyType, refOf, sequence, str, vec3 } from '../values';
@@ -279,10 +280,30 @@ function setNormals(me: MeshData, given: unknown, fn: string, of: 'loops' | 'ver
   giveNormals(me, of === 'loops' ? normals : Array.from(me.loopVert, (v) => normals[v] ?? [0, 0, 0]));
 }
 
+/** Mesh.validate(): of faces that are the same one stays, the first, as of edges; those with a vertex twice go, and the edges faces lack are added. Whether that changed anything */
 function validate(me: MeshData): boolean {
   const bad = (v: number) => v < 0 || v >= me.vertCount;
   if (me.loopVert.some(bad) || me.edges.some(bad)) throw unsupported('Mesh.validate() on a mesh with indices out of range', 'Fix the indices given to from_pydata.');
-  return false;
+  // The same corners one after the other, from any of them on and either way round, are the same face
+  const seen = new Set<string>();
+  const faces = Array.from({ length: me.faceCount }, (_, f) => f).filter((f) => {
+    const vs = me.faceVerts(f);
+    const i = vs.indexOf(Math.min(...vs));
+    const round = [...vs.slice(i), ...vs.slice(0, i)];
+    const [, next = 0] = round;
+    if (new Set(vs).size < vs.length) return false;
+    const key = (next < at(round, round.length - 1) ? round : [at(round, 0), ...round.slice(1).reverse()]).join(' ');
+    return !seen.has(key) && seen.add(key);
+  });
+  const pairs = new Edges(me.edges.length / 2);
+  const edges = Array.from({ length: me.edges.length / 2 }, (_, e) => e).filter((e) => {
+    const [a, b, { count }] = [at(me.edges, e * 2), at(me.edges, e * 2 + 1), pairs];
+    return a !== b && pairs.of(a, b) === count;
+  });
+  const whole = faces.length === me.faceCount && edges.length === me.edges.length / 2;
+  if (faces.length < me.faceCount) me.leaveFaces(faces);
+  if (edges.length < me.edges.length / 2) me.leaveEdges(edges);
+  return me.calcEdges() > 0 || !whole;
 }
 
 export const meshStructs = {
@@ -611,6 +632,7 @@ export const meshStructs = {
       material_index: { get: (o, p) => at(o.data.materialIndex, triangleFace(o, p)) },
       use_smooth: { get: (o, p) => !o.data.sharpFace[triangleFace(o, p)] },
       normal: { get: (o, p) => p.bound('Vector', polygonNormal(trianglePoints(o, p)).map(f32)) },
+      edge_keys: inPython,
       center: { get: (o, p) => p.bound('Vector', polygonCenter(trianglePoints(o, p)).map(f32)) },
       area: { get: (o, p) => f32(polygonArea(trianglePoints(o, p))) },
       split_normals: { get: (o, p) => triangleLoops(o, p).map((l) => (p.s.workedOut(o.data, 'cornerNormals')[l] ?? [0, 0, 0]).map(f32)) }

@@ -16,6 +16,8 @@ const together = (a: Float32Array, b: Float32Array): Float32Array => {
   return out;
 };
 const ofEdges = (me: MeshData): Attribute[] => me.attributes.filter((a) => a.domain === 'EDGE' && isOwn(a));
+/** Of rows of numbers one after the other, those with these numbers */
+const picked = (row: ArrayLike<number>, size: number, kept: number[]): number[] => kept.flatMap((i) => Array.from({ length: size }, (_, k) => at(row, i * size + k)));
 /** 1 for each that is so */
 function flagged(v: ArrayLike<number | boolean>): ArrayLike<number> {
   if (v instanceof Uint8Array) return v;
@@ -323,6 +325,32 @@ export class MeshData {
     return g;
   }
 
+  /** Leaves these of its edges, with what they have */
+  leaveEdges(kept: number[]): void {
+    const of = (row: ArrayLike<number>, size: number) => picked(row, size, kept);
+    const [sharp, seam, crease] = [of(this.sharpEdge, 1), of(this.seam, 1), of(this.crease, 1)];
+    for (const a of ofEdges(this)) a.v = of(a.v, SIZES[a.type]);
+    for (const flags of [this.select, this.hide]) if (flags) flags.edge = kept.map((e) => !!flags.edge[e]);
+    this.edges = of(this.edges, 2);
+    [this.sharpEdge, this.seam, this.crease] = [sharp, seam, crease];
+  }
+
+  /** Leaves these of its faces, with what they and their corners have; its edges and vertices stay */
+  leaveFaces(kept: number[]): void {
+    const corners = kept.flatMap((f) => Array.from({ length: at(this.loopTotal, f) }, (_, k) => at(this.loopStart, f) + k));
+    for (const a of this.attributes) if (isOwn(a) && (a.domain === 'FACE' || a.domain === 'CORNER')) a.v = picked(a.v, SIZES[a.type], a.domain === 'FACE' ? kept : corners);
+    for (const c of this.colors) if (c.domain === 'CORNER') c.v = picked(c.v, 4, corners);
+    for (const l of this.uvLayers) l.uv = Float32Array.from(picked(l.uv, 2, corners));
+    if (this.customNormals.length) this.customNormals = picked(this.customNormals, 3, corners);
+    for (const flags of [this.select, this.hide]) if (flags) flags.face = kept.map((f) => !!flags.face[f]);
+    this.activeFace = Math.max(0, kept.indexOf(this.activeFace));
+    const [verts, totals] = [picked(this.loopVert, 1, corners), picked(this.loopTotal, 1, kept)];
+    [this.materialIndex, this.sharpFace] = [picked(this.materialIndex, 1, kept), picked(this.sharpFace, 1, kept)];
+    let start = 0;
+    this.loopStart = totals.map((n) => (start += n) - n);
+    [this.loopTotal, this.loopVert] = [totals, verts];
+  }
+
   /** Leaves each edge there once, the first of those between the same two vertices */
   private dropDoubleEdges(): void {
     const { edges } = this;
@@ -331,11 +359,7 @@ export class MeshData {
       const { count } = seen;
       return seen.of(at(edges, e * 2), at(edges, e * 2 + 1)) === count;
     });
-    const of = (row: ArrayLike<number>, size: number) => kept.flatMap((e) => Array.from({ length: size }, (_, k) => at(row, e * size + k)));
-    const [sharp, seam, crease] = [of(this.sharpEdge, 1), of(this.seam, 1), of(this.crease, 1)];
-    for (const a of this.attributes) if (isOwn(a) && a.domain === 'EDGE') a.v = of(a.v, SIZES[a.type]);
-    this.edges = of(edges, 2);
-    [this.sharpEdge, this.seam, this.crease] = [sharp, seam, crease];
+    this.leaveEdges(kept);
   }
 
   /** The edges the faces need that are not there yet, added after the existing ones, and gives how many; of those there twice one stays (Mesh.update(calc_edges=True)) */

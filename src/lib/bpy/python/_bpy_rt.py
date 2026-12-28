@@ -422,6 +422,10 @@ class Object(ID):
     def users_collection(self):
         return tuple(call("get", self._r, "users_collection"))
 
+    @property
+    def users_scene(self):
+        return tuple(call("get", self._r, "users_scene"))
+
     def update_from_editmode(self):
         return call("call", self._r, "update_from_editmode", [], {})
 

@@ -94,6 +94,9 @@ function placesOf(c: Collection, seen = new Set<Obj>()): Set<Obj> {
   return seen;
 }
 
+/** An object's children, each with its own after it */
+const below = (blend: Blend, o: Obj): Obj[] => blend.objects.filter((x) => x.parent === o).flatMap((x) => [x, ...below(blend, x)]);
+
 export const objectStructs = {
   Object: movable<Obj>((b, name, o) => b.newObject(name, o.data), {
     props: {
@@ -198,6 +201,8 @@ export const objectStructs = {
         }
       },
       children: { get: (o, p) => p.s.blend.objects.filter((x) => x.parent === o).map((x) => p.s.id(x)) },
+      children_recursive: { get: (o, p) => below(p.s.blend, o).map((x) => p.s.id(x)) },
+      users_scene: { get: (o, p) => (p.s.blend.sceneObjects().includes(o) ? [p.s.id(p.s.blend.scene)] : []) },
       users_collection: { get: (o, p) => p.s.blend.usersCollection(o).map((c) => p.s.id(c)) },
       active_shape_key: {
         get: (o, p) => {

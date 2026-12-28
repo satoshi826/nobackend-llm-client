@@ -1410,6 +1410,35 @@ bpy.ops.wm.read_factory_settings()`);
     ]);
   });
 
+  test('what a modifier gives its nodes is keyed and driven on the input itself, under its own path', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings()
+g = bpy.data.node_groups.new("G", "GeometryNodeTree")
+g.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+for name, kind in (("F", "Float"), ("V", "Vector"), ("I", "Int"), ("B", "Bool")):
+    g.interface.new_socket(name, in_out="INPUT", socket_type="NodeSocket" + kind)
+ob = bpy.data.objects["Cube"]
+ob.modifiers.new("Nodes", "NODES").node_group = g
+at = lambda k: getattr(ob.modifiers["Nodes"].properties.inputs, "Socket_%d" % k)
+result = [at(1).path_from_id(), at(1).path_from_id("value")]
+result += [at(k).keyframe_insert("value", frame=3) for k in (1, 2, 3, 4)]
+result += [at(2).keyframe_insert("value", index=1, frame=7), at(1).keyframe_delete("value", frame=3)]
+d = at(1).driver_add("value")
+result += [d.data_path, d.array_index]
+a = ob.animation_data
+result.append([[c.data_path, c.array_index, [p.co[0] for p in c.keyframe_points], c.keyframe_points[0].interpolation] for c in a.action.layers[0].strips[0].channelbag(a.action_slot).fcurves])
+try:
+    at(1).keyframe_insert("nothing")
+except TypeError as e:
+    result.append(str(e))`);
+    const path = (k: number) => `modifiers["Nodes"].properties.inputs.Socket_${k}`;
+    expect(r).toEqual([
+      path(1), `${path(1)}.value`, true, true, true, true, true, true, `${path(1)}.value`, 0,
+      [[`${path(2)}.value`, 0, [3], 'BEZIER'], [`${path(2)}.value`, 1, [3, 7], 'BEZIER'], [`${path(2)}.value`, 2, [3], 'BEZIER'], [`${path(3)}.value`, 0, [3], 'LINEAR'], [`${path(4)}.value`, 0, [3], 'CONSTANT']],
+      'bpy_struct.keyframe_insert() property "nothing" not found'
+    ]);
+  });
+
   test('users are counted as in Blender: none by what only follows an object', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings()

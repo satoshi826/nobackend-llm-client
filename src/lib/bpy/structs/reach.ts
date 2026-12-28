@@ -108,7 +108,12 @@ export function whereIs(b: Blend, { t, i = 0, j = 0 }: Ref, target: unknown): { 
   }
   for (const o of b.objects) {
     const m = o.modifiers.find((x) => x === target);
-    if (m) return { o, path: `modifiers[${JSON.stringify(m.name)}]` };
+    if (m) {
+      // What a modifier gives its nodes is named by the socket of its group
+      const group = m.settings.get('node_group');
+      const input = t === 'GeometryNodesInterfaceInput' && group instanceof NodeGroup ? group.sockets[i]?.id : undefined;
+      return { o, path: `modifiers[${JSON.stringify(m.name)}]${input === undefined ? '' : `.properties.inputs.${input}`}` };
+    }
     const c = o.constraints.find((x) => x === target || x.targets?.some((t) => t === target));
     const bone = c?.bone !== undefined && o.data instanceof Armature ? o.data.bones.find((x) => x.id === c.bone)?.name : undefined;
     if (c) return { o, path: (bone === undefined ? '' : `${bonePath(bone)}.`) + constraintPath(c.name) + (c === target ? '' : `.targets[${c.targets?.findIndex((x) => x === target) ?? 0}]`) };

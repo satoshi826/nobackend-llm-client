@@ -10,7 +10,7 @@ const picture = { width: 1, height: 1, samples: 2, bounces: 4 };
 const look = { exposure: 1, neutral: true };
 
 /** What stands for a renderer, a history and a denoiser: buffers are their names, and what was asked is kept */
-function parts(small: 'none' | 'one' | 'timed' = 'none') {
+function parts(small: 'none' | 'one' | 'two' | 'timed' = 'none', standing?: number) {
   const samples: number[] = [];
   const joins: { samples: number; seen: string; most: number; share: number }[] = [];
   const asked: RenderOptions[] = [];
@@ -58,7 +58,7 @@ function parts(small: 'none' | 'one' | 'timed' = 'none') {
   const denoise = ({ light, albedo }: { light: string; albedo: string }) => Promise.resolve(`${light}, denoised with ${albedo}`);
   // The smaller pictures of the frames that move: their joins are told from the picture's by their name
   const sized = (width: number) => ({ width, height: 1, history: { ...history, join: (...given: Parameters<typeof history.join>) => `small ${history.join(...given)}` } });
-  const coarse = { sizes: small === 'timed' ? [sized(4), sized(2)] : [sized(4)], target: small === 'timed' ? 30 : undefined, now: () => clock.now };
+  const coarse = { sizes: small === 'timed' || small === 'two' ? [sized(4), sized(2)] : [sized(4)], ...(standing === undefined ? {} : { standing }), target: small === 'timed' ? 30 : undefined, now: () => clock.now };
   const made = liveWith(renderer, { ...picture, width: small === 'none' ? 1 : 8, height: 1 }, denoise, look, history, (buffer) => void dropped.push(buffer), 'live', small === 'none' ? undefined : coarse);
   return { made, samples, asked, drawn, rays, joins, shown, dropped, lifts, clock, destroyed: () => destroyed };
 }
@@ -159,6 +159,35 @@ describe('a live picture', () => {
     expect(rays).toEqual([2, undefined, 2]);
     expect(joins.map((join) => join.seen)).toEqual(['surfaces 1', 'again', 'still', 'still', 'still', 'still', 'surfaces 7', 'again', 'still']);
     expect(dropped).toEqual(['albedo 1', 'normal 1', 'albedo 2', 'normal 2']);
+  });
+
+  it('draws the frames that stand as the smaller picture too where asked, each shown lifted by the picture\'s own first surfaces: the moving frame\'s, then the shot\'s', async () => {
+    const { made, asked, shown, joins, rays } = parts('one', 0);
+    const had = [];
+    for (let k = 0; k < 12; k++) had.push(await made.frame(scene, camera));
+    expect(had).toEqual([0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10]);
+    expect(asked.map(({ width, samples }) => [width, samples])).toEqual([[4, 2 * STARTING], [4, 2], [4, 4], [4, 6], [4, 8], [4, 10]]);
+    expect(shown).toEqual([...Array.from({ length: 5 }, () => 'small joined, denoised with small albedo 1, lifted with albedo 1'), 'small joined, denoised with small albedo 2, lifted with albedo 2']);
+    expect(joins.map((join) => join.seen)).toEqual(['surfaces 1', 'again', 'still', 'still', 'still', 'still']);
+    // (the moving frame's first surfaces by one ray: the picture has more pixels than its light)
+    expect(rays).toEqual([1, undefined]);
+  });
+
+  it('brings the last moving frame to the size the frames that stand are drawn at, where it moved at another, and moves at that other again', async () => {
+    const { made, asked, lifts } = parts('timed', 0);
+    const elsewhere = { ...camera, position: [0, 0, 9] satisfies [number, number, number] };
+    // (without a time to keep, the frames that move stay at the first size: here the second, by standing at the first)
+    const twice = parts('two', 1);
+    await twice.made.frame(scene, camera);
+    await twice.made.frame(scene, camera);
+    await twice.made.frame(scene, camera);
+    await twice.made.frame(scene, elsewhere);
+    expect(twice.asked.map(({ width }) => width)).toEqual([4, 2, 4]);
+    expect(twice.lifts.filter((lift) => lift.includes('with'))).toEqual(['4 wide to small albedo 1 with surfaces 1']);
+    await made.frame(scene, camera);
+    await made.frame(scene, camera);
+    expect(asked.map(({ width }) => width)).toEqual([4, 4]);
+    expect(lifts.filter((lift) => lift.includes('with'))).toEqual([]);
   });
 
   it('goes on to a smaller picture where the frames that move take longer than they may, from the last frame brought to it, and back where the larger one would be in time', async () => {

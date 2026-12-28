@@ -76,6 +76,12 @@ interface Carrying<B, S> {
 /** The smaller pictures that the frames that move are drawn as, the largest first, each with what joins it */
 interface Coarse<B, S> {
   sizes: { width: number; height: number; history: Carrying<B, S> }[];
+  /**
+   * Which of them the frames that stand are drawn as too: the picture's light stays that small for good, and what is
+   * shown is lifted by the picture's own first surfaces, as a frame that moves is. Without it the frames that stand
+   * are the picture's own size.
+   */
+  standing?: number;
   /** The time a frame that moves may take, in ms: the size follows it. Without one the first size stays. */
   target?: number;
   /** The time now, in ms */
@@ -127,9 +133,12 @@ const SURFACES_AT = 4;
 /**
  * A live picture of that size on the renderer's canvas (Renderer.create with one), with picture.samples samples
  * added in each frame. cache: the cache of light of the frames that move (RenderOptions.cache; 'live': cells that go
- * on from frame to frame). A frame on a lost device ends with GpuLost.
+ * on from frame to frame). moving.standing: the one of moving.steps that the frames that stand are drawn by too (a
+ * picture of a screen's every pixel whose light a quarter as many are enough for: its edges and patterns are the
+ * picture's own, and a frame costs what the smaller one does); without moving.target the frames that move are
+ * all drawn by the first of the steps. A frame on a lost device ends with GpuLost.
  */
-export async function live(renderer: Renderer, picture: Picture, denoise: DenoiseOn, look: Look, cache: RenderOptions['cache'] = 'live', moving: { steps: number[]; target?: number; now?: () => number; caustics?: boolean } = { steps: MOVING_STEPS, target: FRAME_MS }): Promise<Live> {
+export async function live(renderer: Renderer, picture: Picture, denoise: DenoiseOn, look: Look, cache: RenderOptions['cache'] = 'live', moving: { steps: number[]; standing?: number; target?: number; now?: () => number; caustics?: boolean } = { steps: MOVING_STEPS, target: FRAME_MS }): Promise<Live> {
   const history = await History.create(renderer.device, picture.width, picture.height);
   const sizes = await Promise.all(
     moving.steps.map(async (step) => {
@@ -137,7 +146,9 @@ export async function live(renderer: Renderer, picture: Picture, denoise: Denois
       return { width, height, history: await History.create(renderer.device, width, height) };
     })
   );
-  const coarse = sizes.length > 0 ? { sizes, target: moving.target, now: moving.now ?? (() => performance.now()) } : undefined;
+  const standing = moving.standing === undefined ? undefined : moving.steps.indexOf(moving.standing);
+  if (standing === -1) throw new Error('The size of the frames that stand is not one of those of the frames that move');
+  const coarse = sizes.length > 0 ? { sizes, ...(standing === undefined ? {} : { standing }), target: moving.target, now: moving.now ?? (() => performance.now()) } : undefined;
   const made = liveWith(renderer, picture, denoise, look, history, (buffer) => buffer.destroy(), cache, coarse, moving.caustics ?? true);
   // A frame on a device that is lost ends with GpuLost: its caller makes a renderer and a live picture anew
   const alive = aliveOn(renderer.device);
@@ -200,6 +211,11 @@ export function liveWith<B, S>(renderer: Drawing<B, S>, picture: Picture, denois
     if (of) for (const buffer of [of.albedo, of.normal]) drop(buffer);
     of = undefined;
   };
+  /** The last small frame's light brought to another of the smaller pictures: that one's light so far */
+  const broughtTo = async (to: Coarse<B, S>['sizes'][number], small: Sized<B>, of: { scene: Scene; view: Camera; albedo: B; normal: B }): Promise<void> => {
+    const own = to.history.shrink(width, height, of.albedo, of.normal);
+    to.history.lift(small, own.albedo, own.normal, CARRIED_MOST, false, await renderer.surfaces(of.scene, of.view, { ...shot, width: to.width, height: to.height }));
+  };
 
   return {
     frame: inTurn(async (given: Scene, camera: Camera): Promise<number> => {
@@ -222,6 +238,10 @@ export function liveWith<B, S>(renderer: Drawing<B, S>, picture: Picture, denois
         // (until then the last moving frame's, which are of the same view)
         const began = coarse.now();
         const budget = PART * (coarse.target ?? FRAME_MS);
+        // The size the frames that stand are drawn at where it is not the picture's own (Coarse.standing)
+        const size = coarse.standing === undefined ? undefined : coarse.sizes[coarse.standing];
+        // (the frames that move may be another size: the first that stands goes on from the last of them)
+        if (size && small && stood === 1 && (small.width !== size.width || small.height !== size.height)) await broughtTo(size, small, of);
         if (next === 'surfaces') {
           partly ??= await renderer.guidesIn(scene, camera, shot);
           let done = false;
@@ -236,7 +256,7 @@ export function liveWith<B, S>(renderer: Drawing<B, S>, picture: Picture, denois
           }
         } else if (next === 'samples') {
           let done = false;
-          do done = (await renderer.render(scene, camera, { ...shot, samples: drawn + each }, { maxPasses: PASSES })).done;
+          do done = (await renderer.render(scene, camera, { ...shot, ...(size ? { width: size.width, height: size.height } : {}), samples: drawn + each }, { maxPasses: PASSES })).done;
           while (!done && coarse.now() - began < budget);
           if (done) {
             drawn += each;
@@ -246,8 +266,16 @@ export function liveWith<B, S>(renderer: Drawing<B, S>, picture: Picture, denois
           }
         } else {
           samples = drawn;
-          const joined = history.join(renderer.light(width, height), of.albedo, samples, samples === each ? 'again' : 'still', most, carried(samples));
-          renderer.show(await denoise({ width, height, light: joined, albedo: of.albedo, normal: of.normal }), width, height, look);
+          const seen = samples === each ? 'again' : 'still';
+          if (size) {
+            const own = size.history.shrink(width, height, of.albedo, of.normal);
+            const joined = size.history.join(renderer.light(size.width, size.height), own.albedo, samples, seen, most, carried(samples));
+            small = { width: size.width, height: size.height, picture: await denoise({ width: size.width, height: size.height, light: joined, ...own }), ...own, counted: size.history.counted(), began };
+            renderer.show(history.lift(small, of.albedo, of.normal, most, (camera.lensRadius ?? 0) > 0), width, height, look);
+          } else {
+            const joined = history.join(renderer.light(width, height), of.albedo, samples, seen, most, carried(samples));
+            renderer.show(await denoise({ width, height, light: joined, albedo: of.albedo, normal: of.normal }), width, height, look);
+          }
           next = samples === SURFACES_AT * each ? 'surfaces' : 'samples';
         }
         return samples;
@@ -268,19 +296,21 @@ export function liveWith<B, S>(renderer: Drawing<B, S>, picture: Picture, denois
           const next = settled < SETTLED || !here ? at : took > 1.15 * coarse.target && at + 1 < coarse.sizes.length ? at + 1 : finer && (took * finer.width * finer.height) / (here.width * here.height) < 0.9 * coarse.target ? at - 1 : at;
           const to = coarse.sizes[next];
           if (next !== at && to) {
-            const own = to.history.shrink(width, height, of.albedo, of.normal);
-            to.history.lift(small, own.albedo, own.normal, CARRIED_MOST, false, await renderer.surfaces(of.scene, of.view, { ...shot, width: to.width, height: to.height }));
+            await broughtTo(to, small, of);
             [at, took, settled] = [next, 0, 0];
           }
         }
         const size = coarse.sizes[at];
         if (!size) throw new Error('unreachable');
         // Drawn small, the noise taken out there, and lifted by the picture's own first surfaces
-        // (the light's own paths by the picture's size, not the small frame's: they are what draws thrown light finely)
-        const less = { ...options, width: size.width, height: size.height, ...(caustics ? { caustics: ((scene.fog ? 1 : LIGHT_PART) * CAUSTIC_PATHS * width * height) / (size.width * size.height) } : {}) };
+        // (the light's own paths by the size of the frames that stand, not the small frame's: they are what draws
+        // thrown light finely)
+        const full = coarse.sizes[coarse.standing ?? -1] ?? { width, height };
+        const less = { ...options, width: size.width, height: size.height, ...(caustics ? { caustics: ((scene.fog ? 1 : LIGHT_PART) * CAUSTIC_PATHS * full.width * full.height) / (size.width * size.height) } : {}) };
         if (!of) samples *= STARTING;
         await renderer.render(scene, camera, { ...less, samples });
-        const guides = await renderer.guidesOn(scene, camera, options, guideRays(camera));
+        // (one ray where the picture has more pixels than its light: each is small, and a frame that stands has the shot's)
+        const guides = await renderer.guidesOn(scene, camera, options, coarse.standing === undefined ? guideRays(camera) : 1);
         const own = size.history.shrink(width, height, guides.albedo, guides.normal);
         const joined = size.history.join(renderer.light(size.width, size.height), own.albedo, samples, await renderer.surfaces(scene, camera, less), most, 1);
         small = { width: size.width, height: size.height, picture: await denoise({ width: size.width, height: size.height, light: joined, ...own }), ...own, counted: size.history.counted(), began };

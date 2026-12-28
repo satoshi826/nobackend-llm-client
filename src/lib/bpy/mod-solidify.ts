@@ -9,9 +9,10 @@ import { faceless, groupLayer } from './carry';
 import { UvLayer } from './columns';
 import { groupNamed, influence } from './influence';
 import { add, angle, at, dot, length, normalize, scale, sub, UP, type Vec3 } from './math';
-import { edgeEnds, edgeKey, MeshData } from './mesh';
+import { MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { unsupported, type Obj } from './scene';
+import { Sides } from './sides';
 
 export function solidify(me: MeshData, s: Settings, ctx: EvalContext, _o: Obj, { groups }: MeshData): MeshData {
   const n = me.vertCount;
@@ -61,23 +62,18 @@ export function solidify(me: MeshData, s: Settings, ctx: EvalContext, _o: Obj, {
     const w = t * k * at(factor, v) * (least + (1 - least) * share(v));
     out.addVert(p[0] + d[0] * w, p[1] + d[1] * w, p[2] + d[2] * w);
   };
-  // The edges with one face, each with the face's direction along it
-  const uses = new Map<number, { count: number; from: number; to: number; f: number; l: number }>();
-  for (let f = 0; f < me.faceCount; f++) {
-    const vs = me.faceVerts(f);
-    vs.forEach((a, i) => {
-      const b = at(vs, (i + 1) % vs.length);
-      const u = uses.get(edgeKey(a, b));
-      if (u) u.count++;
-      else uses.set(edgeKey(a, b), { count: 1, from: a, to: b, f, l: at(me.loopStart, f) + i });
-    });
-  }
+  const sides = new Sides(me);
   const rim = s.bool('use_rim');
   const edges = me.edges.length / 2;
-  const boundary: { a: number; b: number; f: number; l: number }[] = [];
-  for (let e = 0; e < edges; e++) {
-    const u = uses.get(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)));
-    if (u && u.count === 1) boundary.push({ a: u.from, b: u.to, f: u.f, l: u.l });
+  // The edges with one face, each with the face's direction along it and its corners there
+  const single = Array.from({ length: edges }, (_, e) => sides.usesOf(at(me.edges, e * 2), at(me.edges, e * 2 + 1)) === 1);
+  const boundary: { a: number; b: number; f: number; l: number; next: number }[] = [];
+  for (let e = 0; e < edges; e++) if (single[e]) {
+    const l = at(sides.first, sides.edges.at(at(me.edges, e * 2), at(me.edges, e * 2 + 1)));
+    const f = at(sides.faceOf, l);
+    const start = at(me.loopStart, f);
+    const next = l + 1 === start + at(me.loopTotal, f) ? start : l + 1;
+    boundary.push({ a: at(me.loopVert, l), b: at(me.loopVert, next), f, l, next });
   }
   const rimOnly = s.bool('use_rim') && s.bool('use_rim_only');
   const rimVerts = new Set(boundary.flatMap((x) => [x.a, x.b]));
@@ -88,17 +84,15 @@ export function solidify(me: MeshData, s: Settings, ctx: EvalContext, _o: Obj, {
   for (let v = 0; v < n; v++) place(ofsOrig)(v);
   for (const v of copied) place(ofsNew)(v);
   // The edges copied: all of them, or with rim only those of the border
-  const doubled = Array.from({ length: edges }, (_, e) => e).filter((e) => !rimOnly || uses.get(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)))?.count === 1);
-  out.edges = [...me.edges, ...doubled.flatMap((e) => [copy(at(me.edges, e * 2)), copy(at(me.edges, e * 2 + 1))])];
-  out.sharpEdge = [...me.sharpEdge, ...doubled.map((e) => at(me.sharpEdge, e))];
-  out.seam = [...me.seam, ...doubled.map((e) => at(me.seam, e))];
-  out.crease = [...me.crease, ...doubled.map((e) => at(me.crease, e))];
+  const doubled = Array.from({ length: edges }, (_, e) => e).filter((e) => !rimOnly || single[e]);
+  Object.assign(out, { edges: me.edges, sharpEdge: me.sharpEdge, seam: me.seam, crease: me.crease });
+  for (const e of doubled) out.addEdge(copy(at(me.edges, e * 2)), copy(at(me.edges, e * 2 + 1)), me.markOf(e));
   if (rim) {
     for (let v = 0; v < n; v++) if (rimVerts.has(v)) out.addEdge(v, copy(v), { sharp: 0, seam: 0, crease: s.num('edge_crease_rim') });
     const outer = s.num('edge_crease_outer');
     const inner = s.num('edge_crease_inner');
     if (outer || inner) doubled.forEach((e, i) => {
-      if (uses.get(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)))?.count !== 1) return;
+      if (!single[e]) return;
       out.crease[e] = Math.min(1, at(me.crease, e) + outer);
       out.crease[edges + i] = Math.min(1, at(me.crease, e) + inner);
     });
@@ -125,12 +119,9 @@ export function solidify(me: MeshData, s: Settings, ctx: EvalContext, _o: Obj, {
   }
   if (rim) for (const x of boundary) {
     out.addFace([x.b, x.a, copy(x.a), copy(x.b)], me.sharpFace[x.f], material(x.f, 'material_offset_rim'));
-    const st = at(me.loopStart, x.f);
-    const cnt = at(me.loopTotal, x.f);
-    const next = st + ((x.l - st + 1) % cnt);
     me.uvLayers.forEach((l, i) => {
       const ua = [at(l.uv, x.l * 2), at(l.uv, x.l * 2 + 1)];
-      const ub = [at(l.uv, next * 2), at(l.uv, next * 2 + 1)];
+      const ub = [at(l.uv, x.next * 2), at(l.uv, x.next * 2 + 1)];
       out.uvLayers[i]?.add(...ub, ...ua, ...ua, ...ub);
     });
   }
@@ -157,20 +148,13 @@ export function solidify(me: MeshData, s: Settings, ctx: EvalContext, _o: Obj, {
  * edge of one face has that face's, weighted by a right angle), summed at the vertex
  */
 function qualityNormals(me: MeshData): Vec3[] {
-  const faces = new Map<number, Vec3[]>();
-  for (let f = 0; f < me.faceCount; f++) {
-    const vs = me.faceVerts(f);
-    const fn = me.faceNormal(f);
-    vs.forEach((a, i) => {
-      const key = edgeKey(a, at(vs, (i + 1) % vs.length));
-      faces.set(key, [...(faces.get(key) ?? []), fn]);
-    });
-  }
+  const sides = new Sides(me);
   const sum: Vec3[] = Array.from({ length: me.vertCount }, () => [0, 0, 0]);
-  for (const [key, [a = UP, b]] of faces) {
+  sides.edges.ends.forEach((ends, e) => {
+    const [a = UP, b] = sides.facesOn(e).map((f) => me.faceNormal(f));
     const n = b ? scale(normalize(add(a, b)), angle(a, b)) : scale(a, Math.PI / 2);
-    for (const v of edgeEnds(key)) sum[v] = add(sum[v] ?? [0, 0, 0], n);
-  }
+    for (const v of ends) sum[v] = add(sum[v] ?? [0, 0, 0], n);
+  });
   // A flat vertex inside a surface has no weight at all
   const plain = me.vertexNormals();
   return sum.map((n, v) => (length(n) > 1e-6 ? normalize(n) : (plain[v] ?? UP)));

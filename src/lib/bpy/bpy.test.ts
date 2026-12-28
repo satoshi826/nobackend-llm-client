@@ -1374,6 +1374,42 @@ result.append([new.name, new.node_group.name, new.node_group.is_modifier, [n.nam
     ]);
   });
 
+  test('what a modifier gives its nodes reads as its type, and moves as it: a whole number from one to the next', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings()
+g = bpy.data.node_groups.new("G", "GeometryNodeTree")
+g.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+g.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+for t, v in (("Float", 2), ("Int", 3), ("Bool", True), ("Vector", (1, 2, 3)), ("Color", (1, 0, 0, 1)), ("Rotation", (1, 0, 0)), ("String", "a"), ("Object", None)):
+    s = g.interface.new_socket(t, in_out="INPUT", socket_type="NodeSocket" + t)
+    if v is not None:
+        s.default_value = v
+o = bpy.context.object
+mod = o.modifiers.new("N", "NODES")
+mod.node_group = g
+ids = {s.name: s.identifier for s in g.interface.items_tree if s.in_out == "INPUT"}
+def value(name):
+    return getattr(mod.properties.inputs, ids[name]).value
+def said(v):
+    return [type(x).__name__ + " " + str(x) for x in v] if hasattr(v, "__len__") and not isinstance(v, str) else type(v).__name__ + " " + str(v)
+result = [said(value(n)) for n in list(ids)[1:]]
+path = f'modifiers["N"].properties.inputs.{ids["Int"]}.value'
+for frame, v in ((1, 2), (5, 6)):
+    getattr(mod.properties.inputs, ids["Int"]).value = v
+    o.keyframe_insert(path, frame=frame)
+curve = o.animation_data.action.layers[0].strips[0].channelbags[0].fcurves[0]
+result.append([k.interpolation for k in curve.keyframe_points])
+for frame in (2, 3, 4):
+    bpy.context.scene.frame_set(frame)
+    result.append(said(value("Int")))
+result.append(said(o.modifiers.new("W", "WEIGHTED_NORMAL").weight))
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual([
+      'float 2.0', 'int 3', 'bool True', ['float 1.0', 'float 2.0', 'float 3.0'], ['float 1.0', 'float 0.0', 'float 0.0', 'float 1.0'], ['float 1.0', 'float 0.0', 'float 0.0'], 'str a', 'NoneType None',
+      ['LINEAR', 'LINEAR'], 'int 3', 'int 4', 'int 5', 'int 50'
+    ]);
+  });
+
   test('text is a mesh of its letters, laid out by its settings; a character its font lacks is told, and left out', () => {
     const r = run(`import bpy, contextlib, io
 bpy.ops.wm.read_factory_settings(use_empty=True)

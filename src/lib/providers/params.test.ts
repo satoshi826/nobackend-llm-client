@@ -85,6 +85,7 @@ const MORE_MODELS: Record<string, string[]> = {
   // Thinking off on Claude 4.6, turned on at a level
   anthropic: ['claude-sonnet-4-6'],
   together: ['openai/gpt-oss-120b', 'zai-org/GLM-5.2'],
+  chutes: ['zai-org/GLM-5.3'],
   // One that does not reason, which takes temperature
   openai: ['gpt-4.1']
 };

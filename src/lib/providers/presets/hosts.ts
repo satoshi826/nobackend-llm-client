@@ -209,6 +209,8 @@ export const novitaPreset = host('novita', {
 });
 
 // ---- Chutes: decentralized inference; some models run in confidential computing (TEE) ----
+/** Levels from its guide to GLM-5.3 (read 2026-12-28), which always thinks; no other model's are documented */
+const CHUTES_EFFORTS: [RegExp, string[]][] = [[/^zai-org\/GLM-5\.3$/, ['low', 'high', 'max']]];
 export const chutesPreset = host('chutes', {
   keyUrl: 'https://chutes.ai/account/access/',
   defaultModels: ['deepseek-ai/DeepSeek-V4.1-Flash-1017'],
@@ -216,7 +218,7 @@ export const chutesPreset = host('chutes', {
   transformRequest: asMaxTokens,
   params: {
     ...MAX_TOKENS_PARAMS,
-    reasoning_effort: { out: 'not yet offered: documented for GLM-5.3 (low, high, max)' },
+    reasoning_effort: { offered: "the levels of its guide to GLM-5.3 (the docs name no other model's, and the model list gives none)" },
     chat_template_kwargs: { out: "turns thinking off on 'compatible models', which neither the docs nor the model list name" }
   },
   mapModel(raw, providerId) {
@@ -238,7 +240,7 @@ export const chutesPreset = host('chutes', {
       releasedAt: timeOf(m.created),
       contextLength: numberOf(m.context_length) ?? numberOf(m.max_model_len),
       maxOutputTokens: numberOf(m.max_output_length),
-      capabilities: { tools: features.includes('tools'), vision: stringsOf(m.input_modalities).includes('image'), reasoning: features.includes('reasoning') },
+      capabilities: { tools: features.includes('tools'), vision: stringsOf(m.input_modalities).includes('image'), reasoning: features.includes('reasoning'), ...effortsOf(CHUTES_EFFORTS, id) },
       pricing: p,
       privacy: m.confidential_compute === true ? 'private' : 'unknown'
     });
@@ -247,11 +249,12 @@ export const chutesPreset = host('chutes', {
 
 // ---- Together: open models; zero data retention by default; the model list needs a key ----
 /**
- * Levels from the reasoning guide (read 2026-12-09; the model list says nothing of reasoning): gpt-oss's three, and
- * thinking turned off ('none', sent as reasoning.enabled false) on the hybrid models it names
+ * Levels from the reasoning guide (read 2026-12-28; the model list says nothing of reasoning): gpt-oss's three, GLM-5.3's
+ * four, and thinking turned off ('none', sent as reasoning.enabled false) on the hybrid models it names
  */
 const TOGETHER_EFFORTS: [RegExp, string[], string?][] = [
   [/^openai\/gpt-oss-/, ['low', 'medium', 'high'], 'medium'],
+  [/^zai-org\/GLM-5\.3$/, ['low', 'medium', 'high', 'max']],
   [/^(MiniMaxAI\/MiniMax-M3\.1-Flash|zai-org\/GLM-5\.2|moonshotai\/Kimi-K3|Qwen\/Qwen3\.6-Plus|Qwen\/Qwen3\.5-9B)$/, ['none']]
 ];
 // Its list is a plain array (not { data }); `type` tells chat models apart and prices are per 1M tokens

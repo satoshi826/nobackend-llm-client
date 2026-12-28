@@ -283,6 +283,22 @@ describe('trying a page in the sandbox', () => {
     expect(calls).toBe(3);
     expect(frames.at(-1)?.style.width).toBeFalsy();
   });
+  it('sizes its frame again only once the page has the view of the size before, however late the browser gives it', async () => {
+    const { inspectPage } = await load();
+    // The view of a size reaches the page three readings after the frame got it
+    const sizes: [number, number][] = [];
+    let now: [number, number] = [0, 0];
+    viewIn = (w, h) => {
+      sizes.push([w, h]);
+      const [lw, lh] = sizes.at(-4) ?? sizes[0]!;
+      return (now = [Math.round(Math.round(lw) / 2.625), Math.round(Math.round(lh) / 2.625)]);
+    };
+    respond = (m, s) => m.type === 'eval' && s.send({ type: 'evalResult', id: m.id, result: 'text' });
+    await inspectPage('<p>hi</p>', undefined, { waitMs: 0, view: 'phone' });
+    expect(now).toEqual([375, 812]);
+    // The size it was left at gives that view, not one the page has yet to get
+    expect(sizes.at(-1)!.map((side) => Math.round(Math.round(side) / 2.625))).toEqual([375, 812]);
+  });
   it('reads which images loaded, in their own shape only', async () => {
     const { inspectPage } = await load();
     const images = { images: [{ src: 'img/a.png', state: 'loaded', width: 640.4, height: 480 }, { src: 'img/b.png', state: 'failed', width: 0, height: 0 }, { src: 'x', state: 'odd' }], more: 1 };

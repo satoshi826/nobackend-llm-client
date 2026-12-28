@@ -65,9 +65,11 @@ return { view: { width: innerWidth, height: innerHeight }, laidOut: document.doc
 const VIEW_CODE = 'return [innerWidth, innerHeight];';
 /** After so many ticks of this page with none of the sandbox's worker, the worker is taken to be gone */
 const GONE_TICKS = 6;
-/** A frame is sized at most this many times until its page's view is the one asked, this long apart */
+/** A frame is sized at most this many times until its page's view is the one asked */
 const FIT_TRIES = 10;
+/** The view a page has is read this long apart; while it is the one before the frame was sized, at most so many times */
 const FIT_WAIT_MS = 100;
+const FIT_READS = 20;
 
 /**
  * The size of a frame along one side that gives its page `want` px of view, from the sizes tried so far (each the
@@ -379,14 +381,20 @@ function viewOf(raw: string | undefined): { width: number; height: number } | un
 /**
  * Size the frame `f` until the view its page has (seen(): undefined when it cannot tell) is `want`, before the page
  * starts: the browser gives an out-of-process frame its view, which is not always the frame's size (Chromium emulating
- * a phone gives it that size over the pixel ratio), and a frame may have none yet. Gives up after FIT_TRIES, leaving
- * the frame as it is then
+ * a phone gives it that size over the pixel ratio), and a frame may have none yet. A new size reaches the page a while
+ * later, longer on a busy device: the frame is sized again only by the view that size gave. Gives up after FIT_TRIES,
+ * leaving the frame as it is then
  */
 async function fitView(f: HTMLIFrameElement, want: { width: number; height: number }, seen: () => Promise<{ width: number; height: number } | undefined>, clock: Clock, signal?: AbortSignal) {
   const tried: Record<'width' | 'height', { size: number; seen: number }[]> = { width: [], height: [] };
   let at = { ...want };
+  let before: { width: number; height: number } | undefined;
   for (let i = 0; i < FIT_TRIES && !signal?.aborted; i++) {
-    const v = await seen();
+    let v = await seen();
+    for (let reads = 1; v && before && v.width === before.width && v.height === before.height && reads < FIT_READS && !signal?.aborted; reads++) {
+      await sleepOn(clock, FIT_WAIT_MS, signal);
+      v = await seen();
+    }
     if (!v || (v.width === want.width && v.height === want.height)) return;
     // No view yet: the frame is not sized again, only waited for
     if (v.width && v.height) {
@@ -395,6 +403,7 @@ async function fitView(f: HTMLIFrameElement, want: { width: number; height: numb
       at = { width: nextFrameSize(want.width, tried.width), height: nextFrameSize(want.height, tried.height) };
       f.style.width = `${at.width}px`;
       f.style.height = `${at.height}px`;
+      before = v;
     }
     await sleepOn(clock, FIT_WAIT_MS, signal);
   }

@@ -3,7 +3,7 @@
 // all the time or memory there is takes the page's, which is then removed. Loaded only when a .blend is first shown
 // oxlint-disable-next-line import/default -- with ?raw, its text
 import view from '../../../sandbox/blend-view.js?raw';
-import { toBase64 } from '../base64';
+import { fromBase64, toBase64 } from '../base64';
 import { isOneOf, isRecord, listOf } from '../parse';
 import { BPY_FILES } from '../../../sandbox/shell-protocol';
 import { inspectPage } from './inspect';
@@ -26,8 +26,11 @@ const MOST_BYTES = 300 * 1024 * 1024;
 const PAGE = '<!doctype html><meta charset="utf-8"><title>.blend</title><script type="module">import { start } from \'./blend-view.js\';\nstart();</script>';
 const SCRIPT = 'for (let i = 0; i < 400 && !window.blendShown; i++) await new Promise((r) => setTimeout(r, 5));\nreturn window.blendShown ? await window.blendShown : JSON.stringify({ error: "the page did not start" });';
 
-/** beside: a picture or a font the file names by where it lies from it ('tex/wood.png', '../wood.png'), where it is there */
-export async function blendModel(file: Blob, beside: (path: string) => Promise<Blob | undefined>): Promise<BlendModel> {
+/**
+ * beside: a picture or a font the file names by where it lies from it ('tex/wood.png', '../wood.png'), where it is there.
+ * first: is given the model with its materials in one color each, when drawing the pictures that some take is still to come
+ */
+export async function blendModel(file: Blob, beside: (path: string) => Promise<Blob | undefined>, first?: (glb: Blob) => void): Promise<BlendModel> {
   const parts = await Promise.all(Object.values(BPY_FILES).map(async (name) => [name, await pythonFile(name)] as const));
   let told = '';
   const api = {
@@ -38,8 +41,9 @@ export async function blendModel(file: Blob, beside: (path: string) => Promise<B
         const found = name.startsWith('//') ? await beside(name.slice(2).replaceAll('\\', '/')) : undefined;
         return found ? toBase64(new Uint8Array(await found.arrayBuffer())) : null;
       },
-      async write(_: string, text: string) {
-        told = text;
+      async write(name: string, text: string) {
+        if (name === 'lost.json') told = text;
+        else first?.(new Blob([fromBase64(text)], { type: 'model/gltf-binary' }));
       }
     }
   };

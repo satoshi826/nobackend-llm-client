@@ -80,15 +80,18 @@ export function withoutFetch(loader) {
 
 /**
  * The model's file and its resources, from the site: an address is refused, so nothing leaves the sandbox. plugins:
- * more of the loader's plugins, for what it leaves out of a model
+ * more of the loader's plugins, for what it leaves out of a model; data: the file's bytes, where they are not the site's
  */
-async function loadModel(path, missing, plugins = []) {
+async function loadModel(path, missing, plugins = [], data) {
   const manager = new THREE.LoadingManager();
   manager.setURLModifier((url) => (/^(?:https?:|\/\/)/i.test(url) ? 'data:,' : url));
   manager.onError = (url) => missing.push(url.startsWith('blob:') ? 'a texture' : decodeURIComponent(url.replace(/^.*\/sandbox\/+/, '')));
-  const res = await fetch('/' + path);
-  if (!res.ok) throw new Error(path + ': no such file');
-  const data = await res.arrayBuffer();
+  const read = async () => {
+    const res = await fetch('/' + path);
+    if (!res.ok) throw new Error(path + ': no such file');
+    return res.arrayBuffer();
+  };
+  data ??= await read();
   const base = '/' + path.replace(/[^/]*$/, '');
   const loader = plugins.reduce((l, plugin) => l.register(plugin), withoutFetch(new GLTFLoader(manager)));
   return new Promise((resolve, reject) => loader.parse(data, base, resolve, (e) => reject(new Error(String((e && e.message) || e)))));
@@ -512,7 +515,7 @@ function twinOf(mesh, geometry, material) {
 /**
  * How a model is drawn: 'shaded', as it is; 'wireframe', the edges of its faces on a plain shape; 'through', so that
  * what is inside and behind shows. whole: the model with what is drawn beside it for that; joinerOf: joined.js's;
- * moved(): the model's parts are elsewhere
+ * moved(): the model's parts are elsewhere; wear(): takes the shapes and materials of the same model with better ones
  */
 function drawing(model, joinerOf) {
   const edges = new THREE.Group();
@@ -529,6 +532,19 @@ function drawing(model, joinerOf) {
   return {
     whole: new THREE.Group().add(whole, joined.group),
     moved,
+    wear(better) {
+      const others = [];
+      better.traverse((x) => x.isMesh && others.push(x));
+      if (others.length === meshes.length) meshes.forEach((x, i) => {
+        x.mesh.geometry.dispose();
+        for (const m of [x.material].flat()) {
+          for (const v of Object.values(m)) if (v?.isTexture) v.dispose();
+          m.dispose();
+        }
+        x.mesh.geometry = others[i].geometry;
+        x.material = others[i].material;
+      });
+    },
     as(style = 'shaded') {
       edges.clear();
       for (const m of made) m.dispose();
@@ -691,9 +707,11 @@ function withoutGpu(renderer) {
  *   covered: { top, right, bottom, left } what lies over the view's edges, in CSS pixels: the model is framed in the rest
  *   picture: { width, height }: a picture of it that large, made once
  *   style: how it is drawn ('shaded', unless told; 'wireframe', 'through': see drawing())
+ *   model: the bytes of the same model with better shapes and materials, which it wears from then on
  *   point: { nodes, picks } the parts with a line around them, and whether a press of the model tells which part is there
  * It draws only when something changes, and tells the app (window.tellApp) { type }:
- *   'shown': its first frame is drawn; size (m), triangles, vertices, materials, lengths (each clip's, in s)
+ *   'shown': its first frame is drawn, and again the first in what it was told later (better); size (m), triangles,
+ *     vertices, materials, lengths (each clip's, in s)
  *   'failed': the model cannot be shown
  *   'turned': the user turned it away from the side it was told
  *   'picture': picture (a PNG, or null when there is none)
@@ -769,7 +787,7 @@ async function orbit(o) {
   controls.enableDamping = true;
   const mixer = clips.length ? new THREE.AnimationMixer(model) : null;
   let told = {};
-  const surface = surfaceOf(model);
+  let surface = surfaceOf(model);
   const drawn = drawing(model, joinerOf);
   scene.add(drawn.whole);
   const nodes = nodesOf(gltf);
@@ -933,6 +951,8 @@ async function orbit(o) {
       });
   };
   let shown = false;
+  /** It wears what the app told later (model) */
+  let better = false;
   let news = false;
   const plain = plainGround(o.ground);
   /** The look's sun, with its shadow */
@@ -1017,7 +1037,7 @@ async function orbit(o) {
     camera.clearViewOffset();
     camera.aspect = width / height;
     put(seen);
-    if (pixels === undefined && traced && traced.shown()) {
+    if (pixels === undefined && tracedScene && traced.shown()) {
       camera.updateMatrixWorld();
       const drawn = (pixels) => {
         picture(asked, pixels);
@@ -1075,6 +1095,18 @@ async function orbit(o) {
       face(side);
     }
     if (told.picture && told.picture !== was.picture) wanted = told.picture;
+    if (told.model && told.model !== was.model)
+      void loadModel(o.model, [], [], told.model).then(({ scene: other }) => {
+        drawn.wear(other);
+        surface = surfaceOf(model);
+        drawn.as(told.style);
+        // The path tracer reads the scene anew. What it drew of the plain one stays until three.js has the other to draw
+        tracedScene = null;
+        clearTimeout(resting);
+        better = true;
+        shown = false;
+        build();
+      }, console.error);
     if (!was.look || told.style !== was.style) {
       drawn.as(told.style);
       build();
@@ -1144,7 +1176,7 @@ async function orbit(o) {
     if (shown) return;
     shown = true;
     canvas.style.opacity = '1';
-    say({ type: 'shown', ...factsOf(model, box, clips) });
+    say({ type: 'shown', better, ...factsOf(model, box, clips) });
   }
   controls.addEventListener('change', request);
 

@@ -39,7 +39,7 @@ describe('what the 3D view is told', () => {
 describe('what the 3D view says', () => {
   it('is read, and nothing else is taken for it', () => {
     const numbers = { triangles: 12, vertices: 24, materials: 1 };
-    expect(parseViewSaid({ type: 'shown', size: [1, 2, 3], ...numbers, lengths: [1.5, 'x'] })).toEqual({ type: 'shown', facts: { size: [1, 2, 3], ...numbers, lengths: [1.5] } });
+    expect(parseViewSaid({ type: 'shown', size: [1, 2, 3], ...numbers, lengths: [1.5, 'x'] })).toEqual({ type: 'shown', better: false, facts: { size: [1, 2, 3], ...numbers, lengths: [1.5] } });
     expect(parseViewSaid({ type: 'shown', size: [1, null, 3], ...numbers })).toBeUndefined();
     expect(parseViewSaid({ type: 'turned', more: 1 })).toEqual({ type: 'turned' });
     expect(parseViewSaid({ type: 'picture', picture: 'x' })).toEqual({ type: 'picture', picture: null });

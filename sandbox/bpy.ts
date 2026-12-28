@@ -61,9 +61,10 @@ export function startBpy(py: PyodideAPI, parts: BpyParts): void {
 
 /**
  * A .blend file as the model that shows it, without a Python (blend-view.js). file: gives what the app ships for bpy;
- * beside: those of the pictures and fonts that lie beside the file, by the names it has for them
+ * beside: those of the pictures and fonts that lie beside the file, by the names it has for them; first: is given the
+ * model before the pictures of its materials are drawn
  */
-export async function showBlend(blend: Blob, file: (name: string) => Promise<Blob | undefined>, beside: (names: string[]) => Promise<Map<string, Uint8Array>>): Promise<Shown | NotShown> {
+export async function showBlend(blend: Blob, file: (name: string) => Promise<Blob | undefined>, beside: (names: string[]) => Promise<Map<string, Uint8Array>>, first: (glb: Uint8Array) => void): Promise<Shown | NotShown> {
   const old = await gzipped(blend);
   if (old) return old;
   const { blend: part, ...parts } = await bpyPartsFrom(file, true);
@@ -77,7 +78,7 @@ export async function showBlend(blend: Blob, file: (name: string) => Promise<Blo
     },
     unpack: unzstd
   });
-  return shown(part, new Uint8Array(await blend.arrayBuffer()), beside);
+  return shown(part, new Uint8Array(await blend.arrayBuffer()), beside, first);
 }
 
 /** Blender before 3.0 packed its files with gzip: which one, where it says so */

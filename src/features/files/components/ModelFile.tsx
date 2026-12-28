@@ -33,7 +33,7 @@ const loadCode = async () => {
   return { modelView, pictureShown, ModelControls, pressed, choseLight, sceneLit };
 };
 type Code = Awaited<ReturnType<typeof loadCode>>;
-type Loaded = { html: string; page: SandboxPage; own: LightSettings; clips: string[]; together: boolean; parts: ModelPart[]; traces: boolean; lost: Lost[]; code: Code };
+type Loaded = { html: string; page: SandboxPage; own: LightSettings; clips: string[]; together: boolean; parts: ModelPart[]; traces: boolean; lost: Lost[]; whole?: Promise<Lost[]>; code: Code };
 
 /** The colours of the plain ground, as the view-ground class paints it */
 const groundColors = () => {
@@ -71,12 +71,14 @@ export function ModelFile({ f }: { f: FileEntry }) {
   useEffect(() => {
     const gone = new AbortController();
     let parts: ModelPart[] = [];
+    // Its card is given a picture of it once it has those of its materials
+    let waits = false;
     const heard = ({ pictureShown, pressed }: Code) => (said: ViewSaid) => {
       if (gone.signal.aborted) return;
       if (said.type === 'shown') {
         setFacts(said.facts);
         // One the user asked for meanwhile goes first: the card's is taken the next time
-        void pictureShown(f, async (size) => (taker.current ? null : picture(size)), gone.signal).catch(() => {});
+        if (!waits || said.better) void pictureShown(f, async (size) => (taker.current ? null : picture(size)), gone.signal).catch(() => {});
       } else if (said.type === 'picture') taken(said.picture);
       else if (said.type === 'failed') setFacts(CANNOT);
       else if (said.type === 'pointed') pressed(f, parts, said.node);
@@ -88,6 +90,8 @@ export function ModelFile({ f }: { f: FileEntry }) {
         (x) => {
           if (gone.signal.aborted) return;
           parts = x.parts;
+          waits = !!x.whole;
+          void x.whole?.then((lost) => !gone.signal.aborted && setLoaded({ ...x, lost }), () => {});
           change({ play: still(x.together ? 'all' : 0), side: undefined, picture: undefined });
           setFacts(null);
           setLoaded(x);

@@ -115,7 +115,7 @@ function imageAt(m: Material, node: ShaderNode, socket: string, seen = new Set<N
 }
 
 /** The nodes that multiply their two inputs in full, which the exporter takes apart: with a constant, it is the factor */
-function multiplied(n: ShaderNode): [string, string] | undefined {
+export function multiplied(n: ShaderNode): [string, string] | undefined {
   if (n.idname === 'ShaderNodeMix') return n.props.get('data_type') === 'RGBA' && n.props.get('blend_type') === 'MULTIPLY' && n.inputs.get('Factor_Float') === 1 ? ['A_Color', 'B_Color'] : undefined;
   return n.idname === 'ShaderNodeMath' && n.props.get('operation') === 'MULTIPLY' ? ['Value', 'Value_001'] : undefined;
 }
@@ -346,7 +346,7 @@ function emission(json: Json, ext: Json, color: number[], strength: number): voi
 }
 
 /** A material as the exporter turns the shader that makes its surface into glTF's PBR and its extensions; uvs: its mesh's UV maps */
-export function materialJson(m: Material, used: Set<string>, textures: Textures, uvs: UvMaps): Json {
+export function materialJson(m: Material, used: Set<string>, textures: Pick<Textures, 'add'>, uvs: UvMaps): Json {
   const json: Json = {};
   const ext: Json = {};
   const texture = (found: Found, sources: Source[]): Json => {

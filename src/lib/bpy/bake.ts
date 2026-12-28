@@ -42,14 +42,18 @@ const OFF: [number, number] = [0.001, 0.002];
 const PLACES: [number, number][] = [[-0.125, -0.375], [0.375, -0.125], [0.125, 0.375], [-0.375, 0.125]];
 const DIFFERENT = 8;
 
-/** Bakes an object into an image: which pixels were drawn */
-export function bakeInto(image: Image, { object, me, slots, images }: Baked, opt: BakeOptions): Uint8Array {
-  const { width: w, height: h } = image;
-  const surface = new Surface(object, me);
-  const layer = me.uvLayers.find((l) => l.name === opt.uv)?.uv ?? [];
-  const slotOf = (tri: number): number => Math.min(slots.length - 1, at(me.materialIndex, at(surface.faceOf, tri)));
+/** Which triangle covers each pixel of a picture, by its UVs, and where on it the pixel's middle is */
+export interface Cover {
+  /** The pixels covered */
+  pixels(): Iterable<number>;
+  /** The triangle of a covered pixel */
+  triangle(pixel: number): number;
+  /** The points of covered pixels, moved by so much of a pixel */
+  points(pixels: Int32Array, middle?: [number, number]): Points;
+}
+/** taken: whether a triangle goes into the picture */
+export function cover(surface: Surface, layer: ArrayLike<number>, w: number, h: number, taken: (tri: number) => boolean): Cover {
   const owner = new Int32Array(w * h).fill(-1);
-  const drawn = new Uint8Array(w * h);
   /** Pixels at an edge whose middle is off every triangle: how far off the nearest one is */
   const beside = new Map<number, [number, number]>();
   /** A corner's place in pixels */
@@ -60,7 +64,7 @@ export function bakeInto(image: Image, { object, me, slots, images }: Baked, opt
   /** How much of a triangle the second and the third corner have: at pixel 0, 0, and what a pixel right and a pixel up add */
   const shares = new Float64Array(surface.faceOf.length * 6);
   surface.faceOf.forEach((_, tri) => {
-    if (images[slotOf(tri)] !== image) return;
+    if (!taken(tri)) return;
     const [[ax, ay], [bx, by], [cx, cy]] = [place(tri, 0), place(tri, 1), place(tri, 2)];
     const area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
     if (!area) return;
@@ -85,10 +89,7 @@ export function bakeInto(image: Image, { object, me, slots, images }: Baked, opt
       }
   });
 
-  /** From others, Blender's rays start at the very middle */
-  const middle: [number, number] = opt.others ? OFF : [0, 0];
-  /** The points of these pixels, moved by so much of a pixel */
-  const pointsOf = (pixels: Int32Array): Points => {
+  const points = (pixels: Int32Array, middle: [number, number] = [0, 0]): Points => {
     const { n, tri, b, c, step } = { n: pixels.length, tri: new Int32Array(pixels.length), b: filled(pixels.length, 0), c: filled(pixels.length, 0), step: { bx: filled(pixels.length, 0), cx: filled(pixels.length, 0), by: filled(pixels.length, 0), cy: filled(pixels.length, 0) } };
     for (let i = 0; i < n; i++) {
       const p = pixels[i] ?? 0;
@@ -100,6 +101,19 @@ export function bakeInto(image: Image, { object, me, slots, images }: Baked, opt
     }
     return new Points(surface, tri, b, c, step);
   };
+  return { pixels: () => covered(owner), triangle: (p) => owner[p] ?? 0, points };
+}
+
+/** Bakes an object into an image: which pixels were drawn */
+export function bakeInto(image: Image, { object, me, slots, images }: Baked, opt: BakeOptions): Uint8Array {
+  const { width: w, height: h } = image;
+  const surface = new Surface(object, me);
+  const layer = me.uvLayers.find((l) => l.name === opt.uv)?.uv ?? [];
+  const slotOf = (tri: number): number => Math.min(slots.length - 1, at(me.materialIndex, at(surface.faceOf, tri)));
+  const on = cover(surface, layer, w, h, (tri) => images[slotOf(tri)] === image);
+  const drawn = new Uint8Array(w * h);
+  /** From others, Blender's rays start at the very middle */
+  const pointsOf = (pixels: Int32Array): Points => on.points(pixels, opt.others && OFF);
   /** Works out pixels of one material, some thousand at a time */
   const inBatches = (pixels: Iterable<number>, take: (batch: Int32Array, material: Material) => void): void => {
     const waiting = slots.map(() => ({ at: new Int32Array(BATCH), n: 0 }));
@@ -110,7 +124,7 @@ export function bakeInto(image: Image, { object, me, slots, images }: Baked, opt
       if (wait) wait.n = 0;
     };
     for (const p of pixels) {
-      const slot = slotOf(owner[p] ?? 0);
+      const slot = slotOf(on.triangle(p));
       const wait = waiting[slot];
       if (!wait) continue;
       wait.at[wait.n++] = p;
@@ -135,7 +149,7 @@ export function bakeInto(image: Image, { object, me, slots, images }: Baked, opt
   };
 
   const write = writer(image, opt.type);
-  inBatches(covered(owner), (batch, material) => {
+  inBatches(on.pixels(), (batch, material) => {
     const { v, alpha, hit } = look(pointsOf(batch), material);
     batch.forEach((p, i) => {
       if (hit && !hit[i]) return;

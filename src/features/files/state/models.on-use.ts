@@ -9,7 +9,7 @@ import { baseName, folderOf, isInside } from '../../../lib/paths';
 import { isRecord } from '../../../lib/parse';
 import { settledIn } from '../../../lib/sandbox/client';
 import { canTrace, heardLost, lookAt, orbitPage, parseViewSaid, teller, tracerTold, viewModel, type ModelFiles, type ModelViews, type OrbitLook, type ViewSaid } from '../../../lib/sandbox/view-3d.on-use';
-import { shownBlend } from './blend.on-use';
+import { firstOfBlend, shownBlend } from './blend.on-use';
 import type { Lost } from '../../../lib/sandbox/blend-view.on-use';
 import type { Viewing } from '../../../lib/scene/view-light';
 import { isBlend, isModel, type Over, type ViewsAsked } from '../../../lib/sandbox/view-3d-options';
@@ -19,10 +19,12 @@ const RESTS_MS = 150;
 
 /**
  * A model's 3D view in the preview, which shows it as `viewing` says and tells `heard` what it says; with what lookAt
- * reads of its file
+ * reads of its file. A .blend is shown before the pictures of its materials are drawn: whole then resolves to what that
+ * view is without, once it has them, and it says 'shown' again
  */
 export async function modelView(f: FileEntry, look: OrbitLook, viewing: ReadonlySignal<Viewing>, heard: (said: ViewSaid) => void) {
-  const { lost, ...files } = await modelFilesOf(f);
+  const { glb, lost = [], whole } = isBlend(f.path) ? await firstOfBlend(f) : {};
+  const files: ModelFiles = glb ? blendFiles(glb) : await modelFilesOf(f);
   const seen = await lookAt(files);
   const { own } = seen;
   const shown = await orbitPage(files, look, !!own.sun?.on, {
@@ -49,6 +51,10 @@ export async function modelView(f: FileEntry, look: OrbitLook, viewing: Readonly
         send(told(now, turning));
         if (turning) resting = setTimeout(() => send(told(now)), RESTS_MS);
       });
+      void whole?.then(async (x) => {
+        const model = await x.glb.arrayBuffer();
+        if (!ended) send({ model });
+      }, () => {});
       return () => {
         ended = true;
         clearTimeout(resting);
@@ -63,7 +69,7 @@ export async function modelView(f: FileEntry, look: OrbitLook, viewing: Readonly
       if (said) heard(said);
     }
   });
-  return { ...shown, ...seen, lost, traces: await canTrace() };
+  return { ...shown, ...seen, lost, whole: whole?.then((x) => x.lost), traces: await canTrace() };
 }
 
 /** A picture the user made of a model's view, saved beside it under its name */
@@ -73,6 +79,8 @@ export function savePicture(f: FileEntry, picture: Blob): Promise<FileEntry> {
 }
 
 export { shownBlend };
+
+const blendFiles = (glb: Blob): ModelFiles => ({ path: 'model.glb', files: { 'model.glb': glb } });
 
 /** within: the folder outside which no file a .blend names is read. A model as its views see it, or its lines over a picture (none of either: only its numbers), for preview_3d */
 export async function modelViews(f: FileEntry, { over, ...asked }: ViewsAsked & { over?: Over<FileEntry> }, signal: AbortSignal, within?: string): Promise<ModelViews & { lost: Lost[] }> {
@@ -90,7 +98,7 @@ export async function modelViews(f: FileEntry, { over, ...asked }: ViewsAsked & 
 export async function modelFilesOf(f: FileEntry, within?: string): Promise<ModelFiles & { lost: Lost[] }> {
   if (isBlend(f.path)) {
     const { glb, lost } = await shownBlend(f, within);
-    return { path: 'model.glb', files: { 'model.glb': glb }, lost };
+    return { ...blendFiles(glb), lost };
   }
   await ensureCatalog();
   const dir = folderOf(f.path);

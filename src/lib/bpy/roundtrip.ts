@@ -285,7 +285,7 @@ function exportWarnings(s: Session, opt: ExportOptions, evaluate: (o: Obj, me: M
 }
 
 /** The materials the objects show, with what their nodes make that a glTF cannot hold */
-export const lostOf = (objects: Obj[]): { name: string; drawn: string[]; shaders: string[] }[] =>
+const lostOf = (objects: Obj[]): { name: string; drawn: string[]; shaders: string[] }[] =>
   [...new Set(objects.flatMap((o) => (o.data instanceof Mesh ? materialSlots(o, o.data.data) : [])))].flatMap((m) => (m ? [{ name: m.name, ...lost(flat(m)) }] : []));
 
 /** What is told of them */

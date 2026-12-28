@@ -6,8 +6,10 @@ import { evalNotes } from './eval-notes';
 import { exportGltf } from './gltf';
 import { evaluatedShapes, evaluatedSurface } from './modifiers';
 import { givePictures, isBlend, openBlendFile, picturesBeside } from './operators/blend-file';
-import { AS_IT_STANDS, lostOf } from './roundtrip';
-import { BpyError, Mesh } from './scene';
+import type { MeshData } from './mesh';
+import { AS_IT_STANDS } from './roundtrip';
+import { BpyError, Mesh, type Obj } from './scene';
+import { ShownMaterials } from './shown-materials';
 import { isRecord } from './values';
 
 /** What a model of a file can be without */
@@ -50,8 +52,14 @@ const unworked = (note: string): Lost[] => {
 /** Nodes of a world that light with a picture or a sky */
 const SKIES = new Set(['ShaderNodeTexEnvironment', 'ShaderNodeTexSky', 'ShaderNodeTexImage']);
 
-/** beside: gives those of the pictures and fonts that lie beside the file, by the names it has for them */
-export async function shown(part: BlendPart, file: Uint8Array, beside: (names: string[]) => Promise<Map<string, Uint8Array>>): Promise<Shown | NotShown> {
+/** How long the pictures of materials may take, in ms */
+const DRAW_MS = 8000;
+
+/**
+ * beside: gives those of the pictures and fonts that lie beside the file, by the names it has for them. first: is given
+ * the model as it is before what its materials draw is worked out, which takes longer than all the rest, if there is any
+ */
+export async function shown(part: BlendPart, file: Uint8Array, beside: (names: string[]) => Promise<Map<string, Uint8Array>>, first?: (glb: Uint8Array) => void): Promise<Shown | NotShown> {
   if (!isBlend(file)) return { why: 'broken', detail: 'it is no .blend file' };
   const s = new Session(Infinity, part);
   try {
@@ -68,14 +76,27 @@ export async function shown(part: BlendPart, file: Uint8Array, beside: (names: s
   // What a render leaves out does not belong to what the file shows either
   for (const x of [...blend.objects, ...blend.collections]) if (x.hideRender) x.hideViewport = true;
   evalNotes.clear();
-  const [out] = exportGltf(blend, { ...AS_IT_STANDS, useVisible: true }, '', (o, d, posed) => (d instanceof Mesh ? evaluatedShapes(o, d, posed) : undefined) ?? evaluatedSurface(o, d, posed));
+  const meshes = new Map<Obj, MeshData>();
+  const evaluate: typeof evaluatedSurface = (o, d, posed) => {
+    const made = meshes.get(o) ?? (d instanceof Mesh ? evaluatedShapes(o, d, posed) : undefined) ?? evaluatedSurface(o, d, posed);
+    meshes.set(o, made);
+    return made;
+  };
+  const materials = new ShownMaterials(Date.now);
+  const model = (): Uint8Array => exportGltf(blend, { ...AS_IT_STANDS, useVisible: true }, '', evaluate, undefined, materials)[0]?.bytes ?? new Uint8Array();
+  let glb = model();
+  if (materials.waits) {
+    first?.(glb);
+    materials.draw(Date.now() + DRAW_MS);
+    glb = model();
+  }
   const { world } = blend.scene;
   const lost = [
     ...(s.openBlend?.left ?? []).flatMap(toldOf),
     ...[...evalNotes].flatMap(unworked),
-    ...lostOf(blend.visibleObjects()).flatMap(({ name, drawn, shaders }): Lost[] => (drawn.length || shaders.length ? [{ kind: 'material', name: `${name} (${[...drawn, ...shaders].join(', ')})` }] : [])),
+    ...[...materials.lost].map(([name, what]): Lost => ({ kind: 'material', name: what.size ? `${name} (${[...what].join(', ')})` : name })),
     ...(world && world.nodes.some((n) => SKIES.has(n.idname)) ? [{ kind: 'world', name: world.name } as const] : [])
   ];
   evalNotes.clear();
-  return { glb: out?.bytes ?? new Uint8Array(), lost: [...new Map(lost.map((x) => [`${x.kind} ${x.name}`, x])).values()] };
+  return { glb, lost: [...new Map(lost.map((x) => [`${x.kind} ${x.name}`, x])).values()] };
 }

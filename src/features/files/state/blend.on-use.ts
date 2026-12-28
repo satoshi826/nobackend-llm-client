@@ -12,6 +12,8 @@ const KEEP = 128 * 1024 * 1024;
 
 interface Kept {
   model: Promise<BlendModel>;
+  /** The model before the pictures of its materials are drawn, where some are; none once it is there whole */
+  first?: Promise<Blob>;
   /** The files beside it that it was made with, each by its path and its version then */
   beside: Map<string, string | undefined>;
   bytes: number;
@@ -23,24 +25,44 @@ const stamp = (path: string): string | undefined => {
   return f && `${f.id} ${f.current.at}`;
 };
 
-/** within: the folder outside which nothing beside it is read */
-export async function shownBlend(f: FileEntry, within?: string): Promise<{ glb: Blob; lost: Lost[] }> {
-  await ensureCatalog();
-  const key = `${f.path} ${f.id} ${f.current.at} ${within ?? ''}`;
+type Shown = { glb: Blob; lost: Lost[] };
+
+/** What is kept of a file's version, made where it is not */
+function keptOf(f: FileEntry, within = ''): Kept {
+  const key = `${f.path} ${f.id} ${f.current.at} ${within}`;
   let made = kept.get(key);
-  if (!made || [...made.beside].some(([path, was]) => stamp(path) !== was)) made = make(f, within);
+  if (!made || [...made.beside].some(([path, was]) => stamp(path) !== was)) made = make(f, within || undefined);
   // The latest used stands last
   kept.delete(key);
   kept.set(key, made);
+  return made;
+}
+async function wholeOf(made: Kept): Promise<Shown> {
+  const forget = () => kept.forEach((k, key) => k === made && kept.delete(key));
   const model = await made.model.catch((e: unknown) => {
-    kept.delete(key);
+    forget();
     throw e;
   });
   if (!('glb' in model)) throw await notShown(model);
+  made.first = undefined;
   made.bytes = model.glb.size;
   let sum = 0;
-  for (const [k, m] of [...kept].reverse()) if ((sum += m.bytes) > KEEP && k !== key) kept.delete(k);
+  for (const [k, m] of [...kept].reverse()) if ((sum += m.bytes) > KEEP && m !== made) kept.delete(k);
   return model;
+}
+
+/** within: the folder outside which nothing beside it is read */
+export async function shownBlend(f: FileEntry, within?: string): Promise<Shown> {
+  await ensureCatalog();
+  return wholeOf(keptOf(f, within));
+}
+/** The model as soon as there is one; whole: the same with the pictures of its materials, where they are still being drawn */
+export async function firstOfBlend(f: FileEntry): Promise<Shown & { whole?: Promise<Shown> }> {
+  await ensureCatalog();
+  const made = keptOf(f);
+  const whole = wholeOf(made);
+  const glb = made.first && (await Promise.race([made.first, whole.then(() => undefined)]));
+  return glb ? { glb, lost: [], whole } : whole;
 }
 
 function make(f: FileEntry, within: string | undefined): Kept {
@@ -52,8 +74,10 @@ function make(f: FileEntry, within: string | undefined): Kept {
     const at = atPath(path);
     return (at && (await fdb.readBytes(at.id).catch(() => null))) ?? undefined;
   };
-  const model = Promise.all([fdb.readBytes(f.id), reader()]).then(([file, { blendModel }]): BlendModel | Promise<BlendModel> => (file ? blendModel(file, read) : { why: 'broken', detail: 'it is not stored in this browser' }));
-  return { model, beside, bytes: 0 };
+  let given: (glb: Blob) => void = () => {};
+  const first = new Promise<Blob>((resolve) => (given = resolve));
+  const model = Promise.all([fdb.readBytes(f.id), reader()]).then(([file, { blendModel }]): BlendModel | Promise<BlendModel> => (file ? blendModel(file, read, given) : { why: 'broken', detail: 'it is not stored in this browser' }));
+  return { model, first, beside, bytes: 0 };
 }
 
 /** Where a path from a folder leads; none above the top */

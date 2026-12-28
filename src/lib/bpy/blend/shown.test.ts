@@ -32,9 +32,9 @@ const jsonOf = (r: Shown | NotShown): Record<string, unknown> => {
 };
 
 describe('a .blend as a model', () => {
-  test('has its objects with their modifiers worked out, and says which materials it cannot hold', async () => {
+  test('has its objects with their modifiers worked out, and says what it is without', async () => {
     const r = await show(BLOCK);
-    expect(lostOf(r)).toEqual(['material: Wood (Wave Texture)']);
+    expect(lostOf(r)).toEqual(['world: Morning']);
     expect(JSON.stringify(jsonOf(r).nodes)).toContain('"Block"');
     // A cube has 24 corners; rounded it has more
     const { accessors } = jsonOf(r);

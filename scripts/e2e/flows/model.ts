@@ -1342,14 +1342,14 @@ const downloaded = async (page: Page, press: () => Promise<void>) => {
   return readFileSync(await (await download).path(), 'utf8');
 };
 
-/** A cube with rounded edges, whose wood is painted by a Wave Texture, which a glTF cannot hold; saved by the app's own bpy */
+/** A cube with rounded edges, whose wood is painted by a Wave Texture, which a glTF cannot hold, under a sky, which it cannot hold either; saved by the app's own bpy */
 const BLOCK = readFileSync(new URL('../block.blend', import.meta.url));
 
 export const blendViewer: Flow = {
   name: 'blend-viewer',
   draws3d: true,
   label:
-    "a .blend in the Files tab opens in the 3D view as a .glb does, no Python installed and what reads it fetched only then; one line says what the view cannot show and opens to the list; its card gets the picture, and its menu saves it as a .glb; one of an older Blender and a broken one say so; attached to a message, preview_3d and render take it",
+    "a .blend in the Files tab opens in the 3D view as a .glb does, no Python installed and what reads it fetched only then; its wood is there as a picture, one line says what the view cannot show and opens to the list; its card gets the picture, and its menu saves it as a .glb; one of an older Blender and a broken one say so; attached to a message, preview_3d and render take it",
   async run({ page, url, a11y, focus, shot }) {
     const fetched: string[] = [];
     page.on('request', (r) => fetched.push(new URL(r.url()).pathname));
@@ -1378,7 +1378,7 @@ export const blendViewer: Flow = {
     if (await layer.getByRole('button', { name: 'Edit', exact: true }).count()) throw new Error('The scene editor is offered for a .blend');
     const line = layer.getByRole('button', { name: 'Not shown here: 1' });
     await line.click();
-    await layer.getByText('Wood (Wave Texture)').waitFor();
+    await layer.getByText('Morning').waitFor();
     await a11y('a .blend, what is not shown');
     await focus('a .blend, what is not shown');
     await shot('blend view');
@@ -1394,6 +1394,7 @@ export const blendViewer: Flow = {
     const saved = await download;
     const glb = readFileSync(await saved.path());
     if (saved.suggestedFilename() !== 'block.glb' || glb.toString('latin1', 0, 4) !== 'glTF') throw new Error(`The export is ${saved.suggestedFilename()}, ${glb.length} bytes`);
+    if (!glb.includes('"Wood color"')) throw new Error('The export has no picture of the wood');
     if (reader().length !== before) throw new Error('What reads a .blend was fetched again');
 
     for (const [name, said] of [
@@ -1417,7 +1418,7 @@ export const blendViewer: Flow = {
     const sent = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Not shown of the .blend'));
     await send(page, `#call preview_3d ${JSON.stringify({ path: 'part.blend' })}`);
     const report = String(sentMessages(await sent).filter((m) => m.role === 'tool').at(-1)?.content ?? '');
-    if (!report.includes("Not shown of the .blend, which Blender shows: materials' nodes: Wood (Wave Texture).")) throw new Error(`preview_3d did not say what is not shown: ${report.slice(0, 600)}`);
+    if (!report.includes("Not shown of the .blend, which Blender shows: the world's sky: Morning.")) throw new Error(`preview_3d did not say what is not shown: ${report.slice(0, 600)}`);
     await settled(page);
     await send(page, bash('render part.blend --size 320x240'));
     await latest(page).getByText(/wrote \S*part\.png \(320×240 px/).first().waitFor({ timeout: 60_000 });
@@ -1739,11 +1740,20 @@ export const modelRealistic: Flow = {
   name: 'model-realistic',
   draws3d: true,
   label:
-    "a model seen in the style Realistic: at rest the path tracer's picture is over the view → turned, it goes at once and three.js draws → at rest it comes back, of the other side → another style ends it; in a browser without WebGPU the style is not offered",
+    "a model seen in the style Realistic: at rest the path tracer's picture is over the view → turned, it goes at once and three.js draws → at rest it comes back, of the other side → another style ends it; a .blend whose pictures come while the path tracer shows it plain is drawn with them, and plain no more; in a browser without WebGPU the style is not offered",
   async run({ newContext, url }) {
     // (a phone's browser, on a wide screen: in Chromium the one of the two that has WebGPU)
     const page = await (await newContext({ phone: true })).newPage();
     await page.setViewportSize({ width: 1280, height: 860 });
+    // The pictures of a .blend are held back until the event 'let-go': else they may come before the path tracer draws
+    await page.addInitScript(() => {
+      const own = MessagePort.prototype.postMessage;
+      MessagePort.prototype.postMessage = function (this: MessagePort, message: { told?: { model?: unknown } }, more?: Transferable[] | StructuredSerializeOptions) {
+        const send = () => void Reflect.apply(own, this, [message, more]);
+        if (message?.told?.model) addEventListener('let-go', send, { once: true });
+        else send();
+      };
+    });
     await page.goto(url);
     await addVenice(page);
     await openFilesTab(page);
@@ -1768,12 +1778,14 @@ export const modelRealistic: Flow = {
     const over = () => traced.evaluate((c) => c.style.opacity === '1' && Number(c.dataset.samples) > 0);
     await until("the path tracer's picture to be over the view", async () => (await traced.count()) > 0 && (await over()), 60_000);
     // Every time it is taken away and shown again is kept: a turn may be over before it is looked for
-    await traced.evaluate((c) => {
-      const seen: string[] = [];
-      new MutationObserver(() => {
-        if (seen.at(-1) !== c.style.opacity) c.dataset.seen = (seen.push(c.style.opacity), seen.join(' '));
-      }).observe(c, { attributes: true, attributeFilter: ['style'] });
-    });
+    const watched = () =>
+      traced.evaluate((c) => {
+        const seen: string[] = [];
+        new MutationObserver(() => {
+          if (seen.at(-1) !== c.style.opacity) c.dataset.seen = (seen.push(c.style.opacity), seen.join(' '));
+        }).observe(c, { attributes: true, attributeFilter: ['style'] });
+      });
+    await watched();
     const picture = () => view.evaluate((c: HTMLCanvasElement) => c.toDataURL());
     const front = await picture();
     await layer.getByRole('tab', { name: 'Views', exact: true }).click();
@@ -1785,5 +1797,37 @@ export const modelRealistic: Flow = {
     await until("the path tracer's picture to go", async () => !(await over()));
     await page.waitForTimeout(1000);
     if (await over()) throw new Error('The path tracer draws in another style');
+
+    // The striped wood of a .blend: plain at first, its pictures while the path tracer's is seen
+    await layer.getByRole('button', { name: 'Close', exact: true }).click();
+    await layer.waitFor({ state: 'detached' });
+    await page.getByRole('main').locator('input[type="file"]').setInputFiles({ name: 'block.blend', mimeType: '', buffer: BLOCK });
+    await entryName(page, 'block.blend').click();
+    await view.waitFor();
+    await layer.getByRole('button', { name: 'Light', exact: true }).click();
+    await layer.getByRole('tab', { name: 'Style', exact: true }).click();
+    await realistic.click();
+    await until("the path tracer's picture of the .blend", async () => (await traced.count()) > 0 && (await over()), 60_000);
+    await page.waitForTimeout(300);
+    /**
+     * The most edges a line across the view meets on the screen: the box alone has its own few. Wherever it stands: with
+     * a phone's pixels emulated, Chromium draws a sandbox's frame smaller than its place
+     */
+    const edges = async () => {
+      const clip = await view.boundingBox();
+      if (!clip) throw new Error('The view has no place');
+      const across = 400;
+      const lines = Array.from({ length: 25 }, (_, y) => Array.from({ length: across }, (_, x): [number, number] => [x / across, (y + 1) / 50]));
+      const reds = (await colours(page, `data:image/png;base64,${(await page.screenshot({ clip })).toString('base64')}`, lines.flat())).map(([red = 0]) => red);
+      return Math.max(...lines.map((_, y) => reds.slice(y * across, (y + 1) * across).filter((red, x, line) => x > 0 && Math.abs(red - (line[x - 1] ?? red)) > 40).length));
+    };
+    const plain = await edges();
+    if (plain < 1 || plain > 6) throw new Error(`The .blend is not shown plain first: ${plain} edges`);
+    await watched();
+    await page.evaluate(() => void dispatchEvent(new Event('let-go')));
+    await until("the plain picture to go, and the path tracer's of the wood to come", async () => (await traced.getAttribute('data-seen')) === '0 1' && (await over()), 60_000);
+    await page.waitForTimeout(300);
+    const striped = await edges();
+    if (striped < plain + 6) throw new Error(`The path tracer does not show the pictures of the .blend: ${striped} edges, ${plain} before`);
   }
 };

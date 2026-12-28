@@ -386,13 +386,18 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     if (target === 'CURVE') return toCurves(s);
     const curves = s.blend.selectedObjects().filter((o) => o.data instanceof Curve);
     for (const o of curves) {
-      if (!(o.data instanceof Curve)) continue;
-      // The curve's mesh becomes the object's data, under the curve's name; the curve stays in bpy.data
-      const me = s.blend.newMesh(o.data.name);
-      me.data = evaluatedCurve(o, o.data);
-      me.data.deselect();
-      me.materials = [...o.data.materials];
-      o.data = me;
+      const curve = o.data;
+      // Not one whose curve another has made a mesh of already
+      if (curve instanceof Curve) {
+        const data = evaluatedCurve(o, curve);
+        data.deselect();
+        // Under the curve's name, but for a line of its own; the curve stays in bpy.data
+        const line = data.vertCount && !data.faceCount && !o.modifiers.some((m) => m.showViewport);
+        const me = s.blend.newMesh(line ? 'Mesh' : curve.name);
+        me.data = data;
+        me.materials = [...curve.materials];
+        for (const user of s.blend.objects) if (user.data === curve) user.data = me;
+      }
       o.modifiers = [];
     }
     convertMeta(s);

@@ -1,5 +1,6 @@
 // Edit mode: the mesh as a BMesh while an operator works on it, and what is selected
 import { BMesh, type BMEdge, type BMFace, type BMVert, type SelectMode } from './bmesh';
+import { layersOf } from './carry';
 import { cross, cross32, dot, f32, normalize, square, sub32, sum32, type Vec3 } from './math';
 import type { MeshData, Standing, VertexGroup } from './mesh';
 import { unsupported, type Mesh } from './scene';
@@ -144,9 +145,8 @@ export function joinFaces(bm: BMesh, faces: BMFace[]): BMFace | undefined {
   if (outline.size || vs.length < 3 || new Set(vs).size < vs.length) return undefined;
   const uvs = bm.cornerLayers.map((name): [string, number[]] => [name, loop.flatMap(({ f, i }) => (f.uv.get(name) ?? []).slice(i * 2, i * 2 + 2))]);
   const joined = bm.newFace(vs, false);
-  joined.materialIndex = first.materialIndex;
-  joined.smooth = first.smooth;
   for (const [name, uv] of uvs) joined.uv.set(name, uv);
+  bm.copyTo(joined, first);
   for (const f of faces) bm.killFace(f);
   for (const e of inner) bm.killLooseEdge(e);
   for (const v of new Set(faces.flatMap((f) => f.verts))) if (!v.edges.length) bm.killVert(v);
@@ -198,14 +198,17 @@ export function contextualCreate(bm: BMesh, of: { verts: BMVert[]; edges: BMEdge
       const f = bm.newFace(votes(run) > 0 ? [...run.slice(0, 1), ...run.slice(1).reverse()] : run, false, true);
       // It looks as the face across its first edge, or as the last of those beside it
       const next = [...bm.faceEdges(f), first].flatMap((e) => bm.facesOfEdge(e).filter((g) => g !== f)).at(-1);
-      [f.materialIndex, f.smooth] = [next?.materialIndex ?? mat, next?.smooth ?? smooth];
+      [f.materialIndex, f.smooth] = [mat, smooth];
+      bm.copyTo(f, next);
       made.push(f);
     }
   } else {
     const f = fillVerts(bm, verts);
     if (!f) return [];
     const next = bm.faceEdges(f).flatMap((e) => bm.facesOfEdge(e)).find((g) => g !== f);
-    [f.materialIndex, f.smooth] = [mat, next?.smooth ?? smooth];
+    f.smooth = smooth;
+    bm.copyTo(f, next);
+    f.materialIndex = mat;
     if (!next && open.length) bm.setFaceVerts(f, [...f.verts.slice(0, 1), ...f.verts.slice(1).reverse()]);
     made.push(f);
   }
@@ -228,13 +231,17 @@ function againstEdges(edges: BMEdge[], loop: BMVert[]): [BMEdge, BMVert[]] {
   return [first, own.some((e) => e !== first && e.v2 === first.v1) ? run : run.reverse()];
 }
 
-/** Each corner of a new face takes the UVs of the corner at its vertex in the face across the edge it ends, or begins */
-export function copyUvs(bm: BMesh, f: BMFace, begins = false): void {
+/**
+ * Each corner of a new face takes what the corner at its vertex has in the face across the edge it ends, the first one
+ * across the edge it begins. turned: the face was turned since, which has the edges change places
+ */
+export function copyUvs(bm: BMesh, f: BMFace, turned = false): void {
   const n = f.verts.length;
-  for (const name of bm.cornerLayers) {
+  const other = new Set(layersOf(bm.carried).filter((l) => l.domain !== 'CORNER').map((l) => l.name));
+  for (const name of bm.cornerLayers) if (!other.has(name)) {
     const uv: number[] = [];
     f.verts.forEach((v, i) => {
-      const w = f.verts[(begins || !i ? i + 1 : i + n - 1) % n];
+      const w = f.verts[(turned === !i ? i + n - 1 : i + 1) % n];
       const across = bm.facesOfVert(v).find((g) => g !== f && w !== undefined && g.verts.includes(w));
       const k = across ? across.verts.indexOf(v) : -1;
       const src = across?.uv.get(name);

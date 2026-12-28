@@ -146,7 +146,8 @@ export const FILL_OPS: Record<string, OpFn> = {
       for (const e of new Set(around)) if (!bm.facesOfEdge(e).length) bm.killLooseEdge(e);
     }
     for (const x of r.geom) if (x.alive) setSelect(x, true);
-    if (join) for (const f of joinTriangles(bm, chosen(bm.faces), join)) f.select = true;
+    // Only those it made are joined
+    if (join) for (const f of joinTriangles(bm, chosen(bm.faces).filter((f) => !r.kept.includes(f)), join)) f.select = true;
   }, 'verts'),
   'mesh.beautify_fill': edit((bm, a) => {
     const most = a.num('angle_limit', Math.PI, 0, Math.PI);

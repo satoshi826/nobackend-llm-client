@@ -198,9 +198,11 @@ export const MESH_OPS: Record<string, OpFn> = {
     const edges = cut.filter((x): x is BMEdge => x instanceof BMEdge && x.alive);
     const filled = fill ? fillLoops(bm, closedLoops(bm, edges) ?? [], 0, false) : [];
     for (const f of filled) {
-      const beside = bm.faceEdges(f).flatMap((e) => bm.facesOfEdge(e)).find((g) => g !== f);
+      const turned = dot(f.normal, normal) < 0;
+      const edges = bm.faceEdges(f);
+      const beside = (turned ? edges : edges.reverse()).flatMap((e) => bm.facesOfEdge(e)).find((g) => g !== f);
       if (beside) bm.copyTo(f, beside);
-      copyUvs(bm, f, dot(f.normal, normal) < 0);
+      copyUvs(bm, f, turned);
     }
     selectOnly(bm, [...cut.filter((x) => x.alive), ...filled]);
     return FINISHED;

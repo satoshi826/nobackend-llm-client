@@ -1,6 +1,6 @@
 // A mesh as Blender keeps one: vertices, edges, and faces (polygons) as runs of corners (loops), with the face
 // attributes the survey's scripts touch (sharp_face, material_index) and UV maps on the corners
-import { domainSize, fitted, isOwn, SIZES, type Attribute } from './attributes';
+import { domainSize, fitted, isOwn, kept, SIZES, type Attribute } from './attributes';
 import type { ColorAttribute } from './colors';
 import { Column, FLAGS, FLOATS, INTS, UvLayer } from './columns';
 import { add, angle32, at, cornerWeight, det3, dot32, f32, f32v, normalize, normalMatrix, newell, over32, polygonCenter, polygonNormal, scale, sub, transformDir, transformPoint, unit32, type Mat4, type Vec3 } from './math';
@@ -17,6 +17,7 @@ const together = (a: Float32Array, b: Float32Array): Float32Array => {
 };
 /** One number for the edge between two vertices, whichever comes first */
 export const edgeKey = (a: number, b: number): number => (a < b ? a * 0x4000000 + b : b * 0x4000000 + a);
+const ofEdges = (me: MeshData): Attribute[] => me.attributes.filter((a) => a.domain === 'EDGE' && isOwn(a));
 /** 1 for each that is so */
 function flagged(v: ArrayLike<number | boolean>): ArrayLike<number> {
   if (v instanceof Uint8Array) return v;
@@ -45,8 +46,6 @@ export interface VertexGroup {
   name?: string;
   /** From 0 to 1 per vertex, or -1 for one that is not in it */
   w: number[];
-  /** A modifier left vertices on no face, whose weights are not kept, so nothing may go by them */
-  partial?: true;
   locked?: boolean;
 }
 
@@ -61,6 +60,8 @@ export interface EdgeMark {
   sharp: number;
   seam: number;
   crease: number;
+  /** The edges whose mean it has in a script's attributes; without them they are 0 */
+  like?: { me: MeshData; of: number[] } | undefined;
 }
 export const UNMARKED: EdgeMark = { sharp: 0, seam: 0, crease: 0 };
 
@@ -89,7 +90,7 @@ export class MeshData {
   };
   uvLayers: UvLayer[] = [];
   activeUv = 0;
-  /** The one renders, bakes and textures take when none is named */
+  /** The one renders, bakes and textures take when none is named; -1 for none */
   renderUv = 0;
   colors: ColorAttribute[] = [];
   activeColor = 0;
@@ -226,11 +227,29 @@ export class MeshData {
   addVert(x: number, y: number, z: number): void {
     this.columns.co.add([x, y, z]);
   }
-  addEdge(a: number, b: number, { sharp, seam, crease }: EdgeMark = UNMARKED): void {
+  /** A vertex as it is in another mesh, with its attributes */
+  keepVert(me: MeshData, v: number): void {
+    this.addVert(...me.vert(v));
+    for (const a of me.attributes) if (a.domain === 'POINT' && isOwn(a)) this.take(a, this.vertCount - 1, (k) => at(a.v, v * SIZES[a.type] + k));
+  }
+  /** Gives an element a value of an attribute, which is made where it is missing, with zeros on the elements before */
+  private take({ name, type, domain }: Omit<Attribute, 'v'>, i: number, value: (k: number) => number): void {
+    let own = this.attributes.find((a) => a.name === name && a.type === type && a.domain === domain);
+    if (!own) this.attributes.push((own = { name, type, domain, v: [] }));
+    const size = SIZES[type];
+    while (own.v.length < i * size) own.v.push(0);
+    for (let k = 0; k < size; k++) own.v[i * size + k] = value(k);
+  }
+  addEdge(a: number, b: number, { sharp, seam, crease, like }: EdgeMark = UNMARKED): void {
     this.columns.edges.add([a, b]);
     this.columns.sharpEdge.add([sharp]);
     this.columns.seam.add([seam]);
     this.columns.crease.add([crease]);
+    if (like) this.liken(this.sharpEdge.length - 1, like);
+  }
+  /** Gives an edge the mean of others in a script's attributes */
+  private liken(e: number, like: NonNullable<EdgeMark['like']>): void {
+    for (const a of ofEdges(like.me)) this.take(a, e, (k) => kept(a.type, like.of.reduce((sum, x) => sum + at(a.v, x * SIZES[a.type] + k), 0) / like.of.length));
   }
   /** A face on vertices that are there; the caller gives its corners their UVs */
   addFace(verts: ArrayLike<number>, sharp: number | boolean = false, material = 0): void {
@@ -329,27 +348,53 @@ export class MeshData {
     this.fitEdges();
   }
 
+  /** Whether its edges have values in a script's attributes */
+  get held(): boolean {
+    return ofEdges(this).length > 0;
+  }
   markOf(e: number): EdgeMark {
-    return { sharp: at(this.sharpEdge, e), seam: at(this.seam, e), crease: at(this.crease, e) };
+    return { sharp: at(this.sharpEdge, e), seam: at(this.seam, e), crease: at(this.crease, e), like: this.held ? { me: this, of: [e] } : undefined };
   }
-  /** Whether any edge is sharp, a seam or creased */
+  /** What one edge has that several become: their mean, and a flag if any has it */
+  markOfAll(of: number[]): EdgeMark {
+    const [first = 0, ...more] = of;
+    if (!more.length) return this.markOf(first);
+    const any = (flags: Uint8Array): number => Number(of.some((e) => flags[e]));
+    return { sharp: any(this.sharpEdge), seam: any(this.seam), crease: f32(of.reduce((sum, e) => sum + at(this.crease, e), 0) / of.length), like: this.held ? { me: this, of } : undefined };
+  }
+  /** Whether any edge has more than its ends */
   get marked(): boolean {
-    return this.sharpEdge.some(Boolean) || this.seam.some(Boolean) || this.crease.some(Boolean);
+    return this.held || this.sharpEdge.some(Boolean) || this.seam.some(Boolean) || this.crease.some(Boolean);
   }
-  /** The edges that are sharp, seams or creased */
+  /** The edges that have more than their ends */
   edgeMarks(): EdgeMap<EdgeMark> {
     const marks = new EdgeMap<EdgeMark>();
-    const { edges, sharpEdge, seam, crease } = this;
-    for (let e = 0; e < sharpEdge.length; e++) if (sharpEdge[e] || seam[e] || crease[e]) marks.set(edges[e * 2] ?? 0, edges[e * 2 + 1] ?? 0, this.markOf(e));
+    const { edges, sharpEdge, seam, crease, held } = this;
+    for (let e = 0; e < sharpEdge.length; e++) if (held || sharpEdge[e] || seam[e] || crease[e]) marks.set(edges[e * 2] ?? 0, edges[e * 2 + 1] ?? 0, this.markOf(e));
     return marks;
   }
   /** Marks each edge as it says of its two vertices, if it does */
   markEdges(of: (a: number, b: number) => EdgeMark | undefined): void {
-    const { edges, sharpEdge, seam, crease } = this;
-    for (let e = 0; e < sharpEdge.length; e++) {
+    const { edges } = this;
+    for (let e = 0; e < edges.length / 2; e++) {
       const mark = of(edges[e * 2] ?? 0, edges[e * 2 + 1] ?? 0);
-      if (mark) [sharpEdge[e], seam[e], crease[e]] = [mark.sharp, mark.seam, mark.crease];
+      if (mark) this.markEdge(e, mark);
     }
+  }
+  markEdge(e: number, { sharp, seam, crease, like }: EdgeMark): void {
+    [this.sharpEdge[e], this.seam[e], this.crease[e]] = [sharp, seam, crease];
+    if (like) this.liken(e, like);
+  }
+  /** Takes over all edges of a mesh whose vertices it has, with what they have */
+  keepEdges(me: MeshData): void {
+    const { edges, sharpEdge, seam, crease } = me;
+    Object.assign(this, { edges, sharpEdge, seam, crease });
+    for (const a of ofEdges(me)) this.attributes.push({ ...a, v: [...a.v] });
+  }
+  /** Takes its edges away, with all they have */
+  dropEdges(): void {
+    this.edges = this.sharpEdge = this.seam = this.crease = [];
+    for (const a of ofEdges(this)) a.v = [];
   }
   /** The numbers of the edges */
   edgeNumbers(): EdgeMap<number> {

@@ -71,13 +71,13 @@ export function array(me: MeshData, s: Settings, ctx: EvalContext, o: Obj): Mesh
     const other = s.get(key);
     const mesh = other instanceof Obj && other !== o ? ctx.ownMeshOf(other) : null;
     if (!mesh) return undefined;
-    // It brings no UV map, group or color the array's mesh has not
+    // It brings no UV map, group, color or attribute the array's mesh has not
     const own = carry(mesh).me.copy();
     own.uvLayers = own.uvLayers.filter((l) => out.uvLayers.some((x) => x.name === l.name));
     own.colors = [];
     own.groups = [];
     own.shapes = [];
-    own.attributes = [];
+    own.attributes = own.attributes.filter((a) => out.attributes.some((x) => x.name === a.name));
     const from = out.vertCount;
     out.append(own, m);
     return { from, to: out.vertCount };

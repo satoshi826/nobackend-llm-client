@@ -5,7 +5,6 @@ import { UvLayer } from './columns';
 import { at, f32 } from './math';
 import { MeshData } from './mesh';
 import type { Settings } from './modifiers';
-import { Sides } from './sides';
 
 export function build(me: MeshData, s: Settings): MeshData {
   const done = Math.min(1, Math.max(0, f32((clock.frame() - s.num('frame_start')) / s.num('frame_duration'))));
@@ -21,15 +20,14 @@ export function build(me: MeshData, s: Settings): MeshData {
     const got = places.get(v);
     if (got !== undefined) return got;
     places.set(v, places.size);
-    out.addVert(at(me.co, v * 3), at(me.co, v * 3 + 1), at(me.co, v * 3 + 2));
+    out.keepVert(me, v);
     return places.size - 1;
   };
   const corners = faces.map((f) => me.faceVerts(f).map(place));
   for (const e of edges) for (const v of [at(me.edges, e * 2), at(me.edges, e * 2 + 1)]) place(v);
-  if (faces.length) {
-    const sides = new Sides(me, faces);
-    edges = Array.from({ length: edgeCount }, (_, e) => e).filter((e) => sides.edges.has(at(me.edges, e * 2), at(me.edges, e * 2 + 1)));
-  } else if (!edges.length) due(me.vertCount).forEach(place);
+  // Beside the faces come all edges between the vertices reached
+  if (faces.length) edges = Array.from({ length: edgeCount }, (_, e) => e).filter((e) => places.has(at(me.edges, e * 2)) && places.has(at(me.edges, e * 2 + 1)));
+  else if (!edges.length) due(me.vertCount).forEach(place);
   for (const e of edges) out.addEdge(place(at(me.edges, e * 2)), place(at(me.edges, e * 2 + 1)), me.markOf(e));
   faces.forEach((f, i) => out.addFace(corners[i] ?? [], me.sharpFace[f], me.materialIndex[f]));
   out.calcEdges();

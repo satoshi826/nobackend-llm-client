@@ -2,8 +2,10 @@
 // union of a collection's), moved into the object's space, cut into triangles that remember their face; the result's
 // triangles of one face join back into as few faces as they can. Each new face keeps its source face's
 // material, shading and UVs (interpolated where the face was cut)
+import { readingFace } from './bevel-uv';
+import { carriedOf, carry, colorLayers, groupOf, isOfVertices, restoreCarried, type Carried } from './carry';
 import { UvLayer } from './columns';
-import { angle, at, cross, dot, f32, length, normalize, sub, type Vec3 } from './math';
+import { angle, at, cross, dot, length, normalize, sub, type Vec3 } from './math';
 import { MeshData, type EdgeMark } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { evalNotes } from './eval-notes';
@@ -53,26 +55,53 @@ interface Source {
   materials: Map<number, number>;
 }
 
-export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): MeshData {
+export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o: Obj, given: MeshData): MeshData {
   const operands: MeshData[] = [];
+  // What only the operands have goes on in the result too, except for groups, which are the object's
+  const own = carriedOf(given);
+  const beside: Carried = { colors: [], groups: [], shapes: [], attributes: [] };
+  const take = (m: MeshData): void => {
+    const more = carriedOf(m);
+    const names = new Map([...own.colors, ...own.attributes, ...given.attributes, ...beside.colors, ...beside.attributes].map((a) => [a.name, a]));
+    const fresh = <T extends { name: string; type: string; domain: string }>(list: T[]): T[] => list.filter((a) => {
+      const has = names.get(a.name);
+      if (has && (has.type !== a.type || has.domain !== a.domain)) throw unsupported(`The Boolean modifier on two meshes whose attributes "${a.name}" are of different types or domains`, 'Give one of them another name.');
+      return !has;
+    });
+    beside.colors.push(...fresh(more.colors));
+    beside.attributes.push(...fresh([...more.attributes, ...m.attributes.filter((a) => a.domain === 'EDGE')]));
+    const { me: carried } = carry(m);
+    carried.slots = m.slots;
+    operands.push(carried);
+  };
   const target = s.get('operand_type') === 'COLLECTION' ? s.get('collection') : s.get('object');
   if (s.get('operand_type') === 'COLLECTION') {
     if (target instanceof Collection) for (const o of target.allObjects()) {
       const m = ctx.meshOf(o);
-      if (m) operands.push(m);
+      if (m) take(m);
     }
   } else if (target instanceof Obj) {
     const m = ctx.meshOf(target);
-    if (m) operands.push(m);
+    if (m) take(m);
   }
-  return combined(me, operands, { operation: s.str('operation'), transfer: s.str('material_mode') === 'TRANSFER', simple: s.str('solver') === 'MANIFOLD', slots: ctx.slotsOf(me) }, o ? ` on ${o.name}` : '');
+  const solver = s.str('solver');
+  const white = new Set(solver === 'FLOAT' ? [...own.colors, ...beside.colors].flatMap(colorLayers) : []);
+  const out = combined(me, operands, { operation: s.str('operation'), transfer: s.str('material_mode') === 'TRANSFER', simple: solver === 'MANIFOLD', exact: solver === 'EXACT', white, slots: ctx.slotsOf(me) }, ` on ${o.name}`);
+  restoreCarried(out, { ...beside, attributes: beside.attributes.filter((a) => a.domain !== 'EDGE') });
+  return out;
 }
 
-/** How meshes are combined. simple: vertices the meshes had go too where nothing bends at them. slots: the first mesh's materials */
+/**
+ * How meshes are combined. simple: vertices the meshes had go too where nothing bends at them. exact: as Blender's exact
+ * solver, which gives a vertex of a later mesh what the one of its number has, counted from the first mesh on. white: the
+ * layers of colors, which are 1 where there is none to take, not 0. slots: the first mesh's materials
+ */
 export interface Combination {
   operation: string;
   transfer: boolean;
   simple: boolean;
+  exact?: boolean;
+  white?: Set<string>;
   slots: (Material | null)[];
 }
 
@@ -124,7 +153,7 @@ export function combined(me: MeshData, operands: MeshData[], how: Combination, w
   if (r.isEmpty()) evalNotes.add(`Warning: the Boolean${who} leaves nothing.`);
   else if (!inward && op === 'DIFFERENCE' && Math.abs(a.volume() - r.volume()) <= 1e-6 * Math.max(a.volume(), 1e-12)) evalNotes.add(`Warning: the Boolean${who} cuts nothing: the cutter does not reach the mesh.`);
   const slots = joinSlots(sources, how.slots, how.transfer);
-  const out = fromManifold(r.getMesh(), sources, me, how.simple);
+  const out = fromManifold(r.getMesh(), sources, me, how);
   out.slots = slots;
   for (const x of new Set([a, b, r, ...others])) x?.delete();
   return out;
@@ -171,8 +200,8 @@ function joinSlots([self, ...operands]: Source[], own: (Material | null)[], tran
   return slots;
 }
 
-/** The result as faces. simple: whether vertices the sources had go too where nothing bends at them */
-function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData, simple: boolean): MeshData {
+/** The result as faces */
+function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData, { simple, exact, white }: Combination): MeshData {
   const out = new MeshData();
   out.co = m.vertProperties;
   // The mesh's own UV maps, then those only the others have
@@ -214,11 +243,13 @@ function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData, simple
   const order = [...used.filter((v) => ownOf[v] !== undefined).sort((a, b) => (ownOf[a] ?? 0) - (ownOf[b] ?? 0)), ...used.filter((v) => ownOf[v] === undefined)];
   const kept = new Map(order.map((v, i) => [v, i]));
   out.co = order.flatMap((v) => out.vert(v));
+  const none = out.uvLayers.map((l) => (white?.has(l.name) ? [1, 1] : [0, 0]));
+  const ofVertices = verticesOf(sources, out.uvLayers, order.map((v) => ownOf[v]), exact === true, none);
   const marks = new EdgeMap<EdgeMark>();
   const marksOf = new Map(sources.map((x) => [x, x.me.marked ? x.me.edgeMarks() : undefined]));
   for (const { src, f, faces } of parts) {
     const markAt = marksOn(src.me, f, marksOf.get(src));
-    const uvAt = uvsOf(src.me, triangulate(src.me, f));
+    const uvAt = readingFace(src.me, f);
     const material = src.me.materialIndex[f] ?? 0;
     for (const face of faces) {
       const vs = face.map((v) => kept.get(v) ?? 0);
@@ -228,15 +259,47 @@ function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData, simple
         if (mark) marks.set(v, w, mark);
       });
       out.addFace(vs, src.me.sharpFace[f], src.materials.get(material) ?? material);
-      out.uvLayers.forEach((l) => {
+      out.uvLayers.forEach((l, i) => {
+        const own = ofVertices[i];
+        if (own) {
+          for (const v of vs) l.add(at(own, v * 2), at(own, v * 2 + 1));
+          return;
+        }
         const sl = src.me.uvLayers.find((x) => x.name === l.name);
-        for (const v of vs) l.add(...(sl ? uvAt(sl.uv, out.vert(v)) : [0, 0]));
+        for (const v of vs) l.add(...(sl ? uvAt(sl.uv, out.vert(v)) : (none[i] ?? [])));
       });
     }
   }
   out.calcEdges();
   out.markEdges((a, b) => marks.get(a, b));
   return out;
+}
+
+/**
+ * For each layer that carries what vertices have, the numbers of the result's: a source's own vertex, given as its number
+ * times the count of sources and its source, has its own, and one made by the cut what `none` says
+ */
+function verticesOf(sources: Source[], layers: UvLayer[], owns: (number | undefined)[], exact: boolean, none: number[][]): (number[] | undefined)[] {
+  if (!layers.some((l) => isOfVertices(l.name))) return [];
+  const first = sources.map((_, k) => sources.slice(0, k).reduce((n, x) => n + x.me.vertCount, 0));
+  // A corner of each vertex of all the sources
+  const corners = sources.flatMap(({ me }) => {
+    const at0: number[] = Array.from({ length: me.vertCount }, () => -1);
+    me.loopVert.forEach((v, l) => (at0[v] = l));
+    return at0.map((l) => ({ me, l }));
+  });
+  return layers.map(({ name }, i) => {
+    if (!isOfVertices(name)) return undefined;
+    const group = groupOf(name) !== undefined;
+    const uvs = new Map(sources.map(({ me }) => [me, me.uvLayers.find((l) => l.name === name)?.uv ?? []]));
+    return owns.flatMap((own) => {
+      const from = own === undefined ? undefined : corners[Math.floor(own / sources.length) + (exact ? 0 : at(first, own % sources.length))];
+      const uv = from && uvs.get(from.me);
+      const x = uv ? at(uv, from.l * 2) : 0;
+      // A weight of 0 takes the vertex out of the group
+      return uv && (x || !group) ? [x, at(uv, from.l * 2 + 1)] : (none[i] ?? []);
+    });
+  });
 }
 
 /** What a source face's edge says that a piece from one point to another is part of; nothing for a face without marked edges */
@@ -362,35 +425,4 @@ function joinTriangles(tris: number[][], length: (a: number, b: number) => numbe
     const first = l.indexOf(l.reduce((x, y) => Math.min(x, y)));
     return [[...l.slice(first), ...l.slice(0, first)]];
   });
-}
-
-/** The UV at a point of a source face, given as its triangles: interpolated in the triangle nearest to it */
-function uvsOf(me: MeshData, tris: number[]): (uv: ArrayLike<number>, p: Vec3) => [number, number] {
-  const cut = Array.from({ length: tris.length / 3 }, (_, i) => {
-    const ls = tris.slice(i * 3, i * 3 + 3);
-    const [A = [0, 0, 0], B = [0, 0, 0], C = [0, 0, 0]] = ls.map((l) => me.vert(at(me.loopVert, l)));
-    const n = cross(sub(B, A), sub(C, A));
-    return { ls, A, B, C, n, nn: dot(n, n), unit: normalize(n) };
-  }).filter((t) => t.nn >= 1e-20);
-  return (uv, p) => {
-    let best: [number, number] = [0, 0];
-    let bestD = Infinity;
-    for (const { ls, A, B, C, n, nn, unit } of cut) {
-      const [ax, ay, az] = [A[0] - p[0], A[1] - p[1], A[2] - p[2]];
-      const away = Math.abs(-ax * unit[0] + -ay * unit[1] + -az * unit[2]);
-      if (away >= bestD) continue;
-      const [bx, by, bz] = [B[0] - p[0], B[1] - p[1], B[2] - p[2]];
-      const [cx, cy, cz] = [C[0] - p[0], C[1] - p[1], C[2] - p[2]];
-      const w0 = ((by * cz - bz * cy) * n[0] + (bz * cx - bx * cz) * n[1] + (bx * cy - by * cx) * n[2]) / nn;
-      const w1 = ((cy * az - cz * ay) * n[0] + (cz * ax - cx * az) * n[1] + (cx * ay - cy * ax) * n[2]) / nn;
-      const w2 = 1 - w0 - w1;
-      const d = Math.max(0, -w0, -w1, -w2) + away;
-      if (d < bestD) {
-        bestD = d;
-        const u = (k: number, c: number) => at(uv, at(ls, k) * 2 + c);
-        best = [f32(w0 * u(0, 0) + w1 * u(1, 0) + w2 * u(2, 0)), f32(w0 * u(0, 1) + w1 * u(1, 1) + w2 * u(2, 1))];
-      }
-    }
-    return best;
-  };
 }

@@ -2,6 +2,7 @@
 // with modifiers (export with export_apply, modifier_apply, evaluated_get, the main file's glTF). Each supported type
 // is a function from a mesh to a mesh; its settings are Blender's (modifier-rna.json, read from Blender 5.3), and a
 // setting it does not support fails when it is set to anything but Blender's default
+import { isOwn } from './attributes';
 import { carry } from './carry';
 import { UvLayer } from './columns';
 import { curveToMesh, shapesOf } from './curve-mesh';
@@ -70,10 +71,10 @@ export interface ModifierType {
   fixed: Record<string, string>;
   /** It takes the mesh with its groups and colors on it, and leaves them there; others take a mesh that carries them */
   whole?: true;
-  /** It gives new corners colors in Blender's own way, so it takes no color attribute, or one of a single color */
-  colors?: 'none' | 'single';
   /** It takes no mesh with vertices in groups */
   groups?: 'none';
+  /** What it makes has no color attribute, nor a script's own attribute */
+  bare?: true;
   /** given: the mesh as it came. For one that is not whole, me has its groups and attributes as layers of its corners */
   apply(me: MeshData, s: Settings, ctx: EvalContext, o: Obj, given: MeshData): MeshData;
 }
@@ -120,8 +121,8 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['MIRROR', { fixed: { use_mirror_udim: 'Leave it off; flip the UVs with use_mirror_u or use_mirror_v.' }, apply: mirror }],
   ['ARRAY', { fixed: {}, apply: array }],
   ['SOLIDIFY', { fixed: { solidify_mode: 'Use the EXTRUDE mode.', use_thickness_angle_clamp: 'Leave it off.', bevel_convex: 'Leave it 0.' }, apply: solidify }],
-  ['BOOLEAN', { fixed: { use_self: 'Leave it off.', use_hole_tolerant: 'Leave it off.', debug_options: 'Leave it empty.' }, colors: 'single', apply: boolean }],
-  ['BEVEL', { fixed: { profile_type: 'Use SUPERELLIPSE.', face_strength_mode: 'Leave it FSTR_NONE.', miter_outer: 'Leave it MITER_SHARP.', miter_inner: 'Leave it MITER_SHARP.', vmesh_method: 'Leave it ADJ.' }, colors: 'single', apply: bevelModifier }],
+  ['BOOLEAN', { fixed: { use_self: 'Leave it off.', use_hole_tolerant: 'Leave it off.', debug_options: 'Leave it empty.' }, apply: boolean }],
+  ['BEVEL', { fixed: { profile_type: 'Use SUPERELLIPSE.', face_strength_mode: 'Leave it FSTR_NONE.', miter_outer: 'Leave it MITER_SHARP.', miter_inner: 'Leave it MITER_SHARP.', vmesh_method: 'Leave it ADJ.' }, apply: bevelModifier }],
   ['TRIANGULATE', { fixed: {}, apply: triangulateModifier }],
   ['WELD', { fixed: {}, whole: true, apply: weldModifier }],
   ['DISPLACE', { fixed: {}, whole: true, apply: displace }],
@@ -129,16 +130,16 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['SMOOTH', { fixed: {}, whole: true, apply: smooth }],
   ['SUBSURF', { fixed: { use_custom_normals: 'Leave it off.', use_adaptive_subdivision: 'Leave it off.' }, apply: subsurf }],
   ['SHRINKWRAP', { fixed: { subsurf_levels: 'Put a Subdivision Surface modifier before it.' }, whole: true, apply: shrinkwrap }],
-  ['REMESH', { fixed: { mode: 'Use VOXEL with voxel_size.', adaptivity: 'Leave it 0; a larger voxel_size gives fewer faces.' }, apply: remesh }],
+  ['REMESH', { fixed: { mode: 'Use VOXEL with voxel_size.', adaptivity: 'Leave it 0; a larger voxel_size gives fewer faces.' }, bare: true, apply: remesh }],
   ['DECIMATE', { fixed: { use_symmetry: 'Leave it off, and put a Mirror modifier after it on half of the mesh.' }, apply: decimate }],
   ['WEIGHTED_NORMAL', { fixed: {}, whole: true, apply: weightedNormal }],
   ['EDGE_SPLIT', { fixed: {}, apply: edgeSplit }],
   [NODES, { fixed: {}, whole: true, apply: nodesModifier }],
-  ['SKIN', { fixed: { branch_smoothing: 'Leave it 0; a Subdivision Surface modifier after the skin rounds the branches.' }, groups: 'none', apply: skin }],
+  ['SKIN', { fixed: { branch_smoothing: 'Leave it 0; a Subdivision Surface modifier after the skin rounds the branches.' }, groups: 'none', bare: true, apply: skin }],
   ['ARMATURE', { fixed: { use_multi_modifier: 'Use one Armature modifier.' }, whole: true, apply: deform }],
   ['WIREFRAME', { fixed: {}, apply: wireframe }],
   ['MASK', { fixed: { mode: 'Use VERTEX_GROUP with a group of the vertices to keep.', armature: 'Use VERTEX_GROUP with a group of the vertices to keep.' }, whole: true, apply: mask }],
-  ['SCREW', { fixed: {}, colors: 'none', groups: 'none', apply: screw }],
+  ['SCREW', { fixed: {}, apply: screw }],
   ['CURVE', { fixed: {}, whole: true, apply: curveModifier }],
   ['CAST', { fixed: {}, whole: true, apply: cast }],
   ['HOOK', { fixed: {}, whole: true, apply: hook }],
@@ -215,13 +216,15 @@ function modified(data: MeshData, mod: Modifier, o: Obj, ctx: EvalContext): Mesh
   }
   const other = Object.keys(t.fixed).filter((k) => mod.settings.has(k) && (mod.settings.get(k) instanceof ID || JSON.stringify(mod.settings.get(k)) !== JSON.stringify(MODIFIER_RNA[mod.type]?.[k]?.d)));
   if (other.length) kept(`${other.join(', ')} of the modifier "${mod.name}" (${mod.type})`);
-  const refuse = (what: string, then: string) => unsupported(`The ${MODIFIER_NAMES[mod.type]} modifier on a mesh with ${what}`, `Apply the modifier first (bpy.ops.object.modifier_apply), then ${then}.`);
-  if (t.colors && data.colors.some((c) => t.colors === 'none' || c.v.some((x, i) => x !== c.v[i % 4]))) throw refuse('several vertex colors', 'add the colors');
-  if (t.groups && data.groups.some((g) => g.w.some((w) => w >= 0))) throw refuse('vertex groups', 'make the groups');
+  if (t.groups && data.groups.some((g) => g.w.some((w) => w >= 0))) throw unsupported(`The ${MODIFIER_NAMES[mod.type]} modifier on a mesh with vertex groups`, 'Apply the modifier first (bpy.ops.object.modifier_apply), then make the groups.');
   const { me, restore } = t.whole ? { me: data, restore: (out: MeshData) => out } : carry(data);
   me.slots = data.slots;
   const out = restore(t.apply(me, new Settings(mod.settings), ctx, o, data));
   out.slots ??= data.slots;
+  if (t.bare) {
+    out.colors = [];
+    out.attributes = out.attributes.filter((a) => !isOwn(a));
+  }
   return out;
 }
 

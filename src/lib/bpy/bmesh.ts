@@ -3,7 +3,7 @@
 // the edges and faces that use it, so what meets at an element is found without going through the whole mesh, and is
 // given in the order of the slots
 import { addAttribute, attributesOf, CREASE_EDGE, isOwn, SIZES, type Attribute } from './attributes';
-import { attributeLayers, carriedAttributes, carriedLayers, carriedValues, groupLayer, layersOf, restoreCarried, type Carried, type CarriedLayer } from './carry';
+import { attributeLayers, carriedAttributes, carriedLayers, carriedValues, groupLayer, isOfFaces, layersOf, restoreCarried, type Carried, type CarriedLayer } from './carry';
 import { meanValue } from './bevel-uv';
 import { UvLayer } from './columns';
 import { doubleTargets } from './doubles';
@@ -200,6 +200,13 @@ export class BMesh {
     const corners = v.faces.map((f) => f.uv.get(name)?.slice(f.verts.indexOf(v) * 2) ?? []);
     return [0, 1].map((k) => corners.reduce((sum, c) => sum + at(c, k), 0) / n);
   }
+  /** Gives a vertex the mean of what several have beside their places, each by its share */
+  meanOfVerts(to: BMVert, of: BMVert[], shares: number[] = of.map(() => 1 / of.length)): void {
+    for (const l of layersOf(this.carried)) if (l.domain === 'POINT') {
+      const all = of.map((v) => this.ofVert(v, l));
+      this.setOfVert(to, l.name, [0, 1].map((k) => all.reduce((sum, x, i) => sum + at(x, k) * at(shares, i), 0)));
+    }
+  }
   /** Gives an element what another of its kind has beside its place and corners */
   copyTo(to: BMElem, from: unknown): void {
     if (from instanceof BMVert || from instanceof BMEdge || from instanceof BMFace) to.hide = from.hide;
@@ -215,7 +222,7 @@ export class BMesh {
     } else if (to instanceof BMFace && from instanceof BMFace) {
       to.smooth = from.smooth;
       to.materialIndex = from.materialIndex;
-      for (const l of layersOf(this.carried)) if (l.domain === 'FACE') to.uv.set(l.name, to.verts.flatMap(() => from.uv.get(l.name)?.slice(0, 2) ?? l.start([0, 0, 0])));
+      for (const l of this.cornerLayers) if (isOfFaces(l)) to.uv.set(l, to.verts.flatMap(() => from.uv.get(l)?.slice(0, 2) ?? [0, 0]));
     }
   }
   /** What a face has in each layer at a point of its plane, by its corners */
@@ -368,10 +375,14 @@ export class BMesh {
     return [...all.slice(first), ...all.slice(0, first)];
   }
 
-  killFace(f: BMFace): void {
+  /** Takes a face from its vertices, of which one on no other keeps what its corner had */
+  private leaveVerts(f: BMFace, staying?: BMVert[]): void {
     const layers = layersOf(this.carried).filter((l) => l.domain === 'POINT');
-    if (layers.length) for (const v of f.verts) if (v.faces.length === 1) v.held = new Map(layers.map((l) => [l.name, this.ofVert(v, l)]));
+    if (layers.length) for (const v of f.verts) if (v.faces.length === 1 && !staying?.includes(v)) v.held = new Map(layers.map((l) => [l.name, this.ofVert(v, l)]));
     for (const v of f.verts) drop(v.faces, f);
+  }
+  killFace(f: BMFace): void {
+    this.leaveVerts(f);
     this.faces.kill(f);
   }
   /** Kills an edge and the faces on it */
@@ -387,7 +398,7 @@ export class BMesh {
   }
   /** Gives a face other corners (its attributes stay) */
   setFaceVerts(f: BMFace, verts: BMVert[]): void {
-    for (const v of f.verts) drop(v.faces, f);
+    this.leaveVerts(f, verts);
     f.verts = verts;
     f.loopStart = -1;
     f.custom = undefined;
@@ -697,11 +708,21 @@ export function weldVerts(bm: BMesh, target: Map<BMVert, BMVert>, centered: bool
 /** Welds each vertex of the map into its target. Edges at a welded vertex are made anew, after all others */
 export function weld(bm: BMesh, target: Map<BMVert, BMVert>): void {
   const map = (v: BMVert) => target.get(v) ?? v;
+  // One that others are welded into keeps what it has, whatever corners it takes over
+  const points = layersOf(bm.carried).filter((l) => l.domain === 'POINT');
+  const kept = points.length ? new Map([...new Set(target.values())].map((v) => [v, points.map((l) => bm.ofVert(v, l))])) : undefined;
   for (const e of bm.edges.all) {
     if (!target.has(e.v1) && !target.has(e.v2)) continue;
     const a = map(e.v1);
     const b = map(e.v2);
-    if (a === b || bm.edgeBetween(a, b)) continue;
+    if (a === b) continue;
+    const have = bm.edgeBetween(a, b);
+    if (have) {
+      // Sharp where both are, and a seam where either is
+      have.smooth ||= e.smooth;
+      have.seam ||= e.seam;
+      continue;
+    }
     const made = bm.newEdge(a, b);
     bm.copyTo(made, e);
     made.select = e.select;
@@ -721,6 +742,7 @@ export function weld(bm: BMesh, target: Map<BMVert, BMVert>): void {
     for (const [k, uv] of f.uv) f.uv.set(k, uvKeep.flatMap((i) => [at(uv, i * 2), at(uv, i * 2 + 1)]));
   }
   for (const v of [...target.keys()].sort(bySlot)) bm.killVert(v);
+  if (kept) for (const [v, values] of kept) points.forEach((l, i) => bm.setOfVert(v, l.name, values[i] ?? [0, 0]));
 }
 
 export type DeleteContext = 'VERTS' | 'EDGES' | 'FACES_ONLY' | 'EDGES_FACES' | 'FACES' | 'FACES_KEEP_BOUNDARY' | 'TAGGED_ONLY';

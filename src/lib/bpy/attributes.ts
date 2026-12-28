@@ -1,6 +1,7 @@
 // The named attributes of a mesh, as Blender's Mesh.attributes gives them: those a script makes, and those that are the
 // mesh itself (position, sharp_edge, …), its UV maps and its color attributes
 import { UvLayer, type Row } from './columns';
+import { f32 } from './math';
 import type { MeshData } from './mesh';
 
 export const DOMAINS = ['POINT', 'EDGE', 'FACE', 'CORNER'] as const;
@@ -26,6 +27,9 @@ export interface Held extends Omit<Attribute, 'v'> {
 
 export const domainSize = (me: MeshData, domain: Domain): number => ({ POINT: me.vertCount, EDGE: me.edges.length / 2, FACE: me.faceCount, CORNER: me.loopCount })[domain];
 
+/** A mean of numbers as an attribute of a type keeps it: a flag if any of them has it, and a half away from 0 */
+export const kept = (type: AttributeType, x: number): number => (type === 'BOOLEAN' ? Number(x > 1e-6) : type.startsWith('INT') ? Math.sign(x) * Math.floor(Math.abs(x) + 0.5 + 1e-5) : f32(x));
+
 /** The names by which Subdivision Surface finds how far edges and vertices stay sharp */
 export const CREASE_EDGE = 'crease_edge';
 export const CREASE_VERT = 'crease_vert';
@@ -45,7 +49,7 @@ const builtIn = (name: string) => BUILT_IN.find((b) => b.name === name);
 export const isBuiltIn = (name: string): boolean => builtIn(name) !== undefined;
 export const isRequired = (name: string): boolean => builtIn(name)?.required ?? false;
 /** Whether an attribute's values are on it, not in the mesh */
-export const isOwn = ({ name }: Attribute): boolean => !isBuiltIn(name);
+export const isOwn = ({ name }: Pick<Attribute, 'name'>): boolean => !isBuiltIn(name);
 
 /** All but the color attributes */
 export const attributesOf = (me: MeshData): Held[] => [

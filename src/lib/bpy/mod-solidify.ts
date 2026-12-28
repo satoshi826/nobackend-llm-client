@@ -25,6 +25,8 @@ export function solidify(me: MeshData, s: Settings, ctx: EvalContext, _o: Obj, {
   const nrm = s.bool('use_quality_normals') ? qualityNormals(me) : me.vertexNormals();
   const factor = Array.from({ length: n }, () => 1);
   if (s.bool('use_even_offset')) {
+    // One on no face stays in its place
+    for (const v of faceless(me)) factor[v] = 0;
     const sum = Array.from({ length: n }, () => 0);
     const acc = Array.from({ length: n }, () => 0);
     for (let f = 0; f < me.faceCount; f++) {
@@ -60,7 +62,8 @@ export function solidify(me: MeshData, s: Settings, ctx: EvalContext, _o: Obj, {
     const p = me.vert(v);
     const d = nrm[v] ?? [0, 0, 1];
     const w = t * k * at(factor, v) * (least + (1 - least) * share(v));
-    out.addVert(p[0] + d[0] * w, p[1] + d[1] * w, p[2] + d[2] * w);
+    out.keepVert(me, v);
+    out.setVert(out.vertCount - 1, [p[0] + d[0] * w, p[1] + d[1] * w, p[2] + d[2] * w]);
   };
   const sides = new Sides(me);
   const rim = s.bool('use_rim');
@@ -85,7 +88,7 @@ export function solidify(me: MeshData, s: Settings, ctx: EvalContext, _o: Obj, {
   for (const v of copied) place(ofsNew)(v);
   // The edges copied: all of them, or with rim only those of the border
   const doubled = Array.from({ length: edges }, (_, e) => e).filter((e) => !rimOnly || single[e]);
-  Object.assign(out, { edges: me.edges, sharpEdge: me.sharpEdge, seam: me.seam, crease: me.crease });
+  out.keepEdges(me);
   for (const e of doubled) out.addEdge(copy(at(me.edges, e * 2)), copy(at(me.edges, e * 2 + 1)), me.markOf(e));
   if (rim) {
     for (let v = 0; v < n; v++) if (rimVerts.has(v)) out.addEdge(v, copy(v), { sharp: 0, seam: 0, crease: s.num('edge_crease_rim') });

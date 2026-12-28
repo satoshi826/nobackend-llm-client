@@ -1,8 +1,8 @@
 // A bevel's UVs, as Blender gives them: each corner of a new face reads one face of the original, and where
 // the faces around a vertex are joined in the UV map, the corners of a new vertex are evened out. The weights of
 // its vertex groups come from one of the faces
-import { groupOf } from './carry';
-import { UvLayer } from './columns';
+import { groupOf, isOfColors, isOfVertices } from './carry';
+import { isCarried, UvLayer } from './columns';
 import { add, at, cross, dot, f32, scale, sub, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 import type { Sides } from './sides';
@@ -15,6 +15,8 @@ export interface UvSource {
   onto?: [number, number] | undefined;
   /** Not evened out with the vertex's other corners */
   alone?: boolean;
+  /** A place outside the face goes to its border, where what is read is no UV map */
+  within?: boolean;
 }
 
 /** Of two faces beside a beveled edge, or three at a corner, the one its middle takes its UVs from comes first */
@@ -38,7 +40,7 @@ export function facesInOrder(me: MeshData, sides: Sides, editing: boolean): (a: 
   const beside = new Map<number, number[]>();
   for (const [e, ends] of sides.edges.ends.entries()) {
     const [a, b] = sides.facesOn(e);
-    if (a === undefined || b === undefined || !uvJoined(me, me.activeUv, a, b, ends)) continue;
+    if (a === undefined || b === undefined || !mapJoined(me, a, b, ends, false)) continue;
     beside.set(a, [...(beside.get(a) ?? []), b]);
     beside.set(b, [...(beside.get(b) ?? []), a]);
   }
@@ -77,15 +79,19 @@ const uvAt = (me: MeshData, layer: number, f: number, v: number): [number, numbe
 };
 
 /** Whether the UV map runs on from one face to the other at the vertices */
-export const uvJoined = (me: MeshData, layer: number, f: number, g: number, vertices: number[]) => vertices.every((v) => {
+const uvJoined = (me: MeshData, layer: number, f: number, g: number, vertices: number[]) => vertices.every((v) => {
   const [a, b] = [uvAt(me, layer, f, v), uvAt(me, layer, g, v)];
   return Math.abs(a[0] - b[0]) < 1e-4 && Math.abs(a[1] - b[1]) < 1e-4;
 });
 
+/** Whether the UV maps run on from one face to another at these vertices, as where there is none; and the colors of the corners, if asked */
+export const mapJoined = (me: MeshData, f: number, g: number, vertices: number[], colors = true): boolean =>
+  me.uvLayers.every((l, i) => (isCarried(l.name) && !(colors && isOfColors(l.name))) || uvJoined(me, i, f, g, vertices));
+
 /**
- * Fills the new mesh's UV maps, and the layers that carry its vertex groups. rings: for each new vertex at a beveled one,
+ * Fills the new mesh's UV maps, and the layers that carry what its vertices have. rings: for each new vertex at a beveled one,
  * that vertex and the faces around it, each beside the next. kept: the new index of each vertex that stays. reads: the
- * face some new vertices take their weights from; the others take them as the last corner made of them reads. past: whether
+ * face some new vertices take what they have from; the others take it as the last corner made of them reads. past: whether
  * a face is read past its border where the map runs on all around the vertex
  */
 export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rings: Map<number, { v: number; faces: number[] }>, kept: number[], reads: Map<number, number>, past = false): void {
@@ -97,7 +103,8 @@ export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rin
     planes.set(f, have);
     return have;
   };
-  const weights = (from: UvLayer): UvLayer => {
+  const ofVertices = (from: UvLayer): UvLayer => {
+    const group = groupOf(from.name) !== undefined;
     const w = new Map<number, [number, number]>();
     me.loopVert.forEach((v, l) => {
       const to = kept[v];
@@ -111,19 +118,20 @@ export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rin
         const source = sources[f]?.[i];
         if (rings.has(v) && source) read.set(v, source);
         // A weight of 0 beside what is beveled takes the vertex out of the group
-        else if (made && w.get(v)?.[0] === 0) w.set(v, [0, 0]);
+        else if (group && made && w.get(v)?.[0] === 0) w.set(v, [0, 0]);
       });
     }
     for (const [v, { face, onto }] of read) {
-      const [x] = interpolateUv(me, plane(reads.get(v) ?? face), from.uv, out.vert(v), onto, true);
-      // One under 0, from outside the face, is kept as 0
-      w.set(v, Math.abs(x) > 1e-6 ? [Math.max(0, x), 1] : [0, 0]);
+      const [x, y] = interpolateUv(me, plane(reads.get(v) ?? face), from.uv, out.vert(v), onto, true);
+      // A weight under 0, from outside the face, is kept as 0
+      w.set(v, group ? (Math.abs(x) > 1e-6 ? [Math.max(0, x), 1] : [0, 0]) : [x, y]);
     }
     return new UvLayer(from.name, Array.from(out.loopVert, (v) => w.get(v) ?? [0, 0]).flat());
   };
   out.uvLayers = me.uvLayers.map((from, layer) => {
-    if (groupOf(from.name) !== undefined) return weights(from);
+    if (isOfVertices(from.name)) return ofVertices(from);
     const uv: number[] = [];
+    const joins = !isCarried(from.name);
     const corners = new Map<number, { face: number; loop: number }[]>();
     // The faces around a vertex in groups that have it at one place of the UV map
     const groups = new Map<number, number[]>();
@@ -137,8 +145,8 @@ export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rin
         const source = sources[f]?.[i];
         if (!source) return;
         const ring = rings.get(v);
-        if (ring && !source.alone) corners.set(v, [...(corners.get(v) ?? []), { face: source.face, loop: uv.length / 2 }]);
-        uv.push(...interpolateUv(me, plane(source.face), from.uv, out.vert(v), source.onto, past && ring && groupsOf(ring).every((g) => g === 0)));
+        if (joins && ring && !source.alone) corners.set(v, [...(corners.get(v) ?? []), { face: source.face, loop: uv.length / 2 }]);
+        uv.push(...interpolateUv(me, plane(source.face), from.uv, out.vert(v), source.onto, joins ? past && ring && groupsOf(ring).every((g) => g === 0) : !source.within));
       });
     }
     for (const [vertex, list] of corners) {
@@ -165,6 +173,12 @@ export function areaOn(me: MeshData, f: number, points: Vec3[]): number {
   let sum = 0;
   on.forEach((p, i) => (sum += dot(cross(sub(p, from), sub(on[(i + 1) % on.length] ?? p, from)), n)));
   return Math.abs(sum) / 2;
+}
+
+/** What reads a layer of corners at a point of a face, seen square to it */
+export function readingFace(me: MeshData, f: number): (uv: ArrayLike<number>, p: Vec3) => [number, number] {
+  const plane = planeOf(me, f);
+  return (uv, p) => interpolateUv(me, plane, uv, p, undefined, true);
 }
 
 /** at() for these arrays alone, which is far faster where it is called millions of times */

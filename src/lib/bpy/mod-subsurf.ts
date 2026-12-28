@@ -1,10 +1,11 @@
 // The Subdivision Surface modifier: Catmull-Clark as Blender 5.3 evaluates it with OpenSubdiv, each level split into
 // quads, the last moved to the limit surface; UVs refined on their own islands, linear along island borders
-import { CREASE_VERT } from './attributes';
+import { CREASE_VERT, isOwn, kept, SIZES } from './attributes';
 import { avg, blunted, comb, limit, refine, refined, settled, sharpness, valueAt, type Creases, type Grid, type Rules } from './catmull';
 import { int, Net, num } from './catmull-net';
+import { faceless } from './carry';
 import { isCarried, UvLayer } from './columns';
-import { at, f32 } from './math';
+import { at, f32, zeros, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { Edges, Rows } from './rows';
@@ -110,13 +111,13 @@ function onPatch(points: number[][], s: number, t: number): number[] {
   return comb(points.map((p, k): [number, number[]] => [at(u, k % 4) * at(v, Math.floor(k / 4)), p]));
 }
 
-/** The number each edge of a net has in the mesh when it is marked or creased there, -1 when it is not; undefined where none is */
+/** The number each edge of a net has in the mesh when it has more than its ends there, -1 when it has not; undefined where none has */
 function markedEdges(me: MeshData, net: Net): Int32Array | undefined {
-  const { edges, sharpEdge, seam, crease } = me;
+  const { edges, sharpEdge, seam, crease, held } = me;
   let found: Int32Array | undefined;
   const have = new Edges(net.edgeCount);
   for (let e = 0; e < sharpEdge.length; e++) {
-    if (!sharpEdge[e] && !seam[e] && !crease[e]) continue;
+    if (!held && !sharpEdge[e] && !seam[e] && !crease[e]) continue;
     if (!found) for (let k = 0; k < net.edgeCount; k++) have.of(int(net.ends, k * 2), int(net.ends, k * 2 + 1));
     found ??= new Int32Array(net.edgeCount).fill(-1);
     const k = have.at(at(edges, e * 2), at(edges, e * 2 + 1));
@@ -290,7 +291,7 @@ export interface Subdivision {
 /** given: the mesh that has the vertices' creases */
 export function subdivided(me: MeshData, s: Subdivision, given: MeshData): MeshData {
   const { levels, simple, uvSmooth } = s;
-  if (levels <= 0 || !me.faceCount) return me;
+  if (levels <= 0 || (!me.faceCount && !me.edges.length)) return me;
   const useLimit = s.useLimit && !simple;
   const pos: Rules = { linear: simple, linearBorder: false, keepCorners: s.boundarySmooth === 'PRESERVE_CORNERS' };
   const uvRules: Rules = { linear: false, linearBorder: uvSmooth === 'PRESERVE_BOUNDARIES', keepCorners: uvSmooth !== 'SMOOTH_ALL' };
@@ -303,7 +304,13 @@ export function subdivided(me: MeshData, s: Subdivision, given: MeshData): MeshD
   let marked = markedEdges(me, net);
   // On the limit surface a crease that is not wholly sharp counts for nothing past the quality
   const quality = useLimit ? s.quality : Infinity;
-  const creases = s.useCreases ? creasesOf(me, given, net, marked) : undefined;
+  let creases = s.useCreases ? creasesOf(me, given, net, marked) : undefined;
+  const wires = looseEdges(me, net);
+  if (wires.length) {
+    creases ??= { edges: new Float64Array(net.edgeCount), points: new Float64Array(net.count) };
+    // A vertex that a wire leaves its face from stays where it is
+    for (const e of wires) for (const v of [at(me.edges, e * 2), at(me.edges, e * 2 + 1)]) creases.points[v] = Infinity;
+  }
   // Colors and vertex groups are carried as UV maps are, and never smoothed
   const uvs = me.uvLayers.map(({ name, uv }): Surface | Float64Array => {
     if (simple || uvSmooth === 'NONE' || isCarried(name)) return Float64Array.from({ length: loops.length * 2 }, (_, i) => at(uv, int(loops, i >> 1) * 2 + (i & 1)));
@@ -357,7 +364,57 @@ export function subdivided(me: MeshData, s: Subdivision, given: MeshData): MeshD
   out.activeUv = me.activeUv;
   out.renderUv = me.renderUv;
   giveEdges(out, fine, me, marked);
+  giveWires(out, me, wires, simple, 2 ** levels);
   return out;
+}
+
+/** The edges on no face */
+function looseEdges(me: MeshData, net: Net): number[] {
+  const { edges } = me;
+  if (edges.length <= net.edgeCount * 2) return [];
+  const ofFaces = new Edges(net.edgeCount);
+  for (let e = 0; e < net.edgeCount; e++) ofFaces.of(int(net.ends, e * 2), int(net.ends, e * 2 + 1));
+  return Array.from({ length: edges.length / 2 }, (_, e) => e).filter((e) => !ofFaces.has(at(edges, e * 2), at(edges, e * 2 + 1)));
+}
+
+/**
+ * Splits the edges on no face into n: along the cubic B-spline of the vertices they join one after another, or straight.
+ * The curve ends at a vertex on a face and where not just two of them meet; what the vertices have goes on evenly
+ */
+function giveWires(out: MeshData, me: MeshData, wires: number[], simple: boolean, n: number): void {
+  const own = me.attributes.filter((a) => a.domain === 'POINT' && isOwn(a)).map((a) => ({ ...a, v: [...a.v, ...zeros((out.vertCount - me.vertCount) * SIZES[a.type])] }));
+  out.attributes.push(...own);
+  if (!wires.length) return;
+  const beside = new Map<number, number[]>();
+  const ends = wires.map((e): [number, number] => [at(me.edges, e * 2), at(me.edges, e * 2 + 1)]);
+  for (const [a, b] of ends) for (const [v, to] of [[a, b] as const, [b, a] as const]) beside.set(v, [...(beside.get(v) ?? []), to]);
+  const free = new Set(faceless(me));
+  // The point before a on the way to b
+  const before = (a: number, b: number): number[] => {
+    const to = beside.get(a) ?? [];
+    const next = free.has(a) && to.length === 2 ? to.find((v) => v !== b) : undefined;
+    return next === undefined ? comb([[2, me.vert(a)], [-1, me.vert(b)]]) : me.vert(next);
+  };
+  const along = (a: number, b: number, t: number): Vec3 => {
+    const points = simple ? [me.vert(a), me.vert(b)] : [before(a, b), me.vert(a), me.vert(b), before(b, a)];
+    const [x = 0, y = 0, z = 0] = comb((simple ? [1 - t, t] : spline(t)).map((w, i): [number, number[]] => [w, points[i] ?? []]));
+    return [x, y, z];
+  };
+  if (!simple) for (const [a, b] of ends) for (const [v, p] of [[a, along(a, b, 0)] as const, [b, along(a, b, 1)] as const]) if (free.has(v)) out.setVert(v, p);
+  ends.forEach(([a, b], i) => {
+    const mark = me.markOf(at(wires, i));
+    let last = a;
+    for (let k = 1; k <= n; k++) {
+      let to = b;
+      if (k < n) {
+        to = out.vertCount;
+        out.addVert(...along(a, b, k / n));
+        for (const { type, v } of own) for (let j = 0, size = SIZES[type]; j < size; j++) v.push(kept(type, at(v, a * size + j) * (1 - k / n) + at(v, b * size + j) * (k / n)));
+      }
+      out.addEdge(last, to, mark);
+      last = to;
+    }
+  });
 }
 
 /** The edges of what was made, in the order calcEdges finds them, marked as those they are parts of */
@@ -377,12 +434,8 @@ function giveEdges(out: MeshData, net: Net, from: MeshData, marked: Int32Array |
   }
   out.edges = edges;
   if (!marked) return;
-  const { sharpEdge, seam, crease } = out;
   for (let k = 0; k < n; k++) {
     const e = int(marked, int(order, k));
-    if (e < 0) continue;
-    sharpEdge[k] = at(from.sharpEdge, e);
-    seam[k] = at(from.seam, e);
-    crease[k] = at(from.crease, e);
+    if (e >= 0) out.markEdge(k, from.markOf(e));
   }
 }

@@ -53,7 +53,7 @@ function add(o: BMesh, seq: string, kind: string, asked: string): string {
   }
   if (color && domain !== 'FACE') {
     colors.push({ name, type: color, domain });
-    o.begin(colorLayers(name));
+    o.begin(colorLayers({ name, domain }));
   } else if (type) o.addAttribute({ name, type, domain });
   return name;
 }
@@ -106,7 +106,7 @@ export const layerMethods = {
 function placesOf(bm: BMesh, a: unknown[]): { layers: CarriedLayer[]; size: number } {
   const [kind, name] = [str(a[0], 'kind'), str(a[1], 'name')];
   const type = VALUES[kind];
-  const names = kind in COLORS ? colorLayers(name) : type ? attributeLayers({ name, type }) : [];
+  const names = (['POINT', 'CORNER'] as const).flatMap((domain) => (kind in COLORS ? colorLayers({ name, domain }) : type ? attributeLayers({ name, type, domain }) : []));
   const layers = layersOf(bm.carried).filter((l) => names.includes(l.name));
   if (!layers.length) throw new BpyError('ReferenceError', 'BMesh layer has been removed');
   return { layers, size: kind in COLORS ? 4 : kind === 'float_vector' ? 3 : 1 };

@@ -3,12 +3,9 @@
 import { at } from './math';
 import type { VertexGroup } from './mesh';
 import type { Settings } from './modifiers';
-import { unsupported } from './scene';
 
 export function groupNamed(groups: VertexGroup[], s: Settings, setting = 'vertex_group'): VertexGroup | undefined {
-  const group = groups.find((g) => g.name === s.str(setting));
-  if (group?.partial) throw unsupported(`${setting} '${group.name}' after a modifier on a mesh with vertices of the group on no face`, 'Put this modifier first, or keep the loose vertices and edges in an object of their own.');
-  return group;
+  return groups.find((g) => g.name === s.str(setting));
 }
 
 /** How much of each vertex a modifier moves, from 0 to 1; a vertex outside the group belongs to it by 0 */

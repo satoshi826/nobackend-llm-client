@@ -1,5 +1,6 @@
 // The Screw modifier: a profile turned in steps about an axis of the object, or of another object through that one's origin
-import { UvLayer } from './columns';
+import { isOfFaces, isOfVertices } from './carry';
+import { isCarried, UvLayer } from './columns';
 import { add, at, cross, dot, f32, invert, length, mul, normalize, scale, sub, transformPoint, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import type { Settings } from './modifiers';
@@ -93,7 +94,17 @@ export function screw(me: MeshData, s: Settings, _: unknown, o: Obj): MeshData {
       const [p1, p2, q2, q1] = [at(ring, v1), at(ring, v2), at(next, v2), at(next, v1)];
       const face = onAxis[v1] ? (flip ? [p1, q2, p2] : [p1, p2, q2]) : flip ? [q1, ...(onAxis[v2] ? [] : [q2]), p2, p1] : [p1, p2, ...(onAxis[v2] ? [] : [q2]), q1];
       out.addFace(face, from ? me.sharpFace[from.face] : !s.bool('use_smooth_shade'), from ? at(me.materialIndex, from.face) : 0);
-      me.uvLayers.forEach(({ uv }, layer) => {
+      me.uvLayers.forEach(({ name, uv }, layer) => {
+        if (isCarried(name)) {
+          // A vertex on no face still has what it had there
+          const alone = me.attributes.find((a) => a.name === name)?.v ?? [];
+          const corner = (v: number): number[] => {
+            const loop = from && isOfFaces(name) ? me.loopStart[from.face] : from || isOfVertices(name) ? loops.get(v) : undefined;
+            return [0, 1].map((k) => (loop === undefined ? at(alone, v * 2 + k) : at(uv, loop * 2 + k)));
+          };
+          out.uvLayers[layer]?.add(...face.flatMap((x) => corner(x === p1 || x === q1 ? v1 : v2)));
+          return;
+        }
         const corner = (v: number, turn: number) => {
           const across = (onAxis[v] ? k + 0.5 : turn) * step;
           if (!from) return [f32(across), f32(up(v))];

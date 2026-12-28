@@ -22,8 +22,7 @@ export function fillHoles(bm: BMesh, edges: BMEdge[], sides: number): BMFace[] {
       const beside = bm.facesOfEdge(x).find((g) => g !== f && !made.has(g));
       if (!beside) continue;
       if (runs(f, x) === runs(beside, x)) bm.reverseFace(f);
-      f.materialIndex = beside.materialIndex;
-      f.smooth = beside.smooth;
+      bm.copyTo(f, beside);
       break;
     }
     copyUvs(bm, f);

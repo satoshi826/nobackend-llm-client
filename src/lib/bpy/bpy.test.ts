@@ -2655,7 +2655,7 @@ result.append(targets())`);
     ]);
   });
 
-  test('a color or image that would come out other than in Blender says so', () => {
+  test('an image that would come out other than in Blender says so', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)
 def failure(f):
@@ -2664,23 +2664,17 @@ def failure(f):
     except Exception as e:
         return f"{type(e).__name__}: {str(e)[:75]}"
 img = bpy.data.images.new("I", 2, 1)
-bpy.ops.mesh.primitive_cube_add()
-cube = bpy.context.object
-colors = cube.data.color_attributes.new("C", "FLOAT_COLOR", "POINT")
-colors.data[0].color = (0, 0, 0, 1)
-cube.modifiers.new("B", "BEVEL")
 def short():
     img.pixels = [1, 2, 3]
 def resize():
     img.pixels[0:4] = [1]
-result = [failure(f) for f in (short, resize, lambda: img.pixels.foreach_set([0]), lambda: bpy.data.images.load("/x.png"), lambda: bpy.data.images.new("X"), lambda: cube.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices[0])]`);
+result = [failure(f) for f in (short, resize, lambda: img.pixels.foreach_set([0]), lambda: bpy.data.images.load("/x.png"), lambda: bpy.data.images.new("X"))]`);
     expect(r).toEqual([
       'ValueError: bpy_struct: item.attr = val: Image.pixels: array length cannot be changed t',
       "TypeError: bpy_prop_array[slice] = value: re-sizing bpy_struct arrays isn't supported",
       'TypeError: expected sequence size 8, got 1',
       "RuntimeError: Error: Cannot read '/x.png': No such file or directory",
-      'TypeError: BlendDataImages.new(): required parameter "width" not specified',
-      expect.stringContaining('NotImplementedError: The Bevel modifier on a mesh with several vertex colors')
+      'TypeError: BlendDataImages.new(): required parameter "width" not specified'
     ]);
   });
 

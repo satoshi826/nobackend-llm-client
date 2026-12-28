@@ -24,6 +24,7 @@ export function duplicate(bm: BMesh, geom: BMElem[]): Dupe {
     let n = d.verts.get(v);
     if (!n) {
       n = bm.newVert(v.co);
+      bm.copyTo(n, v);
       d.verts.set(v, n);
     }
     return n;
@@ -88,6 +89,17 @@ export function extrudeFaceRegion(bm: BMesh, geom: BMElem[], { keepOrig = false,
     }
     del.push(...delE, ...bm.faces.all.filter((f) => inF.has(f)));
   }
+  // At a vertex, what the edges inside the region have is for the edge along which it goes
+  const [sharp, seam] = [new Set<BMVert>(), new Set<BMVert>()];
+  for (const e of new Set([...inF].flatMap((f) => bm.faceEdges(f)))) {
+    if (e.smooth && !e.seam) continue;
+    const fs = bm.facesOfEdge(e);
+    if (fs.length < 2 || fs.some((f) => !inF.has(f))) continue;
+    for (const v of [e.v1, e.v2]) {
+      if (!e.smooth) sharp.add(v);
+      if (e.seam) seam.add(v);
+    }
+  }
   const d = duplicate(bm, geom);
   if (delOrig) deleteGeom(bm, del, 'TAGGED_ONLY');
   else if (!keepSide) for (const f of bm.faces.all) if (inF.has(f)) bm.reverseFace(f);
@@ -106,6 +118,11 @@ export function extrudeFaceRegion(bm: BMesh, geom: BMElem[], { keepOrig = false,
     wall(bm, e, n, flip);
   }
   for (const [v, n] of d.isolated) bm.newEdge(v, n, false);
+  for (const v of new Set([...sharp, ...seam])) {
+    const n = d.verts.get(v);
+    const side = v.alive && n && bm.edgeBetween(v, n);
+    if (side) [side.smooth, side.seam] = [!sharp.has(v), seam.has(v)];
+  }
   return { dupe: d, geom: [...d.verts.values(), ...d.edges.values(), ...d.faces.values()] };
 }
 
@@ -140,14 +157,14 @@ export function extrudeDiscrete(bm: BMesh, faces: BMFace[]): BMFace[] {
   return made;
 }
 
-/** bmesh.ops.mirror: copies on the other side of a plane of a space, welded to what they come from where that is no further than the distance. As in Blender, the copied faces keep the way they run, and so look inward */
+/** bmesh.ops.mirror: copies on the other side of a plane of a space, welded to what they come from where the plane is no further than the distance. As in Blender, the copied faces keep the way they run, and so look inward */
 export function mirrorGeom(bm: BMesh, geom: BMElem[], space: Mat4, axis: 0 | 1 | 2, dist: number, uv: [boolean, boolean]): BMElem[] {
   const d = duplicate(bm, geom);
   const over: Vec3 = [1, 1, 1];
   over[axis] = -1;
   bm.transformVerts(mul(mul(invert(space), scaling(over)), space), [...d.verts.values()]);
   for (const f of d.faces.values()) for (const name of bm.uvLayers) f.uv.set(name, (f.uv.get(name) ?? []).map((x, i) => (uv[i % 2] ? 1 - x : x)));
-  const welded = new Map([...d.verts].flatMap(([v, n]) => (length(sub(v.co, n.co)) <= dist ? [[n, v] as const] : [])));
+  const welded = new Map([...d.verts].flatMap(([v, n]) => (length(sub(v.co, n.co)) <= dist * 2 ? [[n, v] as const] : [])));
   const whole = [...d.faces.values()].filter((f) => !f.verts.some((v) => welded.has(v)));
   weld(bm, welded);
   return [...d.verts.values(), ...d.edges.values(), ...whole].filter((e) => e.alive);

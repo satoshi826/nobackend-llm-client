@@ -36,8 +36,8 @@ function cutSpike(bm: BMesh, f: BMFace, i: number, dist: number, own: Set<BMEdge
   return bm.edgeBetween(from, to);
 }
 
-/** Edges that touch become one vertex at the mean of their ends: the first one of the last edge */
-function collapse(bm: BMesh, edges: BMEdge[]): void {
+/** Edges that touch become one vertex at the mean of their ends: the first end of the last edge reached from the first of them */
+export function collapse(bm: BMesh, edges: BMEdge[]): void {
   const left = new Set(edges);
   const into = new Map<BMVert, BMVert>();
   for (const first of edges) {
@@ -50,7 +50,7 @@ function collapse(bm: BMesh, edges: BMEdge[]): void {
       verts.add(e.v1).add(e.v2);
     }
     const ends = [...group].flatMap((e): Vec3[] => [e.v1.co, e.v2.co]);
-    const stays = edges.findLast((e) => group.has(e))?.v1 ?? first.v1;
+    const stays = [...group].at(-1)?.v1 ?? first.v1;
     stays.co = f32v(scale(ends.reduce(add), 1 / ends.length));
     for (const v of verts) if (v !== stays) into.set(v, stays);
   }

@@ -113,5 +113,7 @@ export function mask(me: MeshData, s: Settings): MeshData {
     const own = me.cornerNormals();
     out.setNormals(faces.flatMap((face) => face.corners.map((mix) => normalize(mix.reduce<Vec3>((sum, [l, share]) => add(sum, scale(own[l] ?? [0, 0, 1], share)), [0, 0, 0])))));
   }
+  // Those of the edges are there where an edge is
+  for (const { name, type, domain } of me.attributes) if (domain === 'EDGE' && !out.attributes.some((a) => a.name === name)) out.attributes.push({ name, type, domain, v: [] });
   return Object.assign(out, { activeColor, renderColor, activeGroup, activeUv, renderUv });
 }

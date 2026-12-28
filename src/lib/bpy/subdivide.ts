@@ -116,6 +116,8 @@ export function cutEdge(bm: BMesh, e: BMEdge, cuts: number, a = e.v1): { verts: 
     part.select = e.select;
     return part;
   });
+  // Beside a face its corners say what the vertices have
+  if (!faces.length) verts.forEach((v, i) => bm.meanOfVerts(v, [a, b], [1 - (i + 1) / (cuts + 1), (i + 1) / (cuts + 1)]));
   for (const f of faces) {
     const n = f.verts.length;
     const i = f.verts.findIndex((v, k) => {

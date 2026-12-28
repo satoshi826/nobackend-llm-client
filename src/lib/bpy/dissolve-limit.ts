@@ -117,8 +117,8 @@ function joinTwo(bm: BMesh, e: BMEdge, [first, second]: [BMFace, BMFace], [first
   ];
   const uvs = bm.cornerLayers.map((l): [string, number[]] => [l, ring(first.uv.get(l) ?? [], second.uv.get(l) ?? [], 2)]);
   const face = bm.newFace(ring(first.verts, second.verts), false);
-  bm.copyTo(face, first);
   for (const [l, uv] of uvs) face.uv.set(l, uv);
+  bm.copyTo(face, first);
   for (const x of [first, second]) bm.killFace(x);
   for (const x of inner) if (!bm.facesOfEdge(x).length) bm.killLooseEdge(x);
   for (const x of inner) for (const v of [x.v1, x.v2]) if (v.alive && !v.edges.length) bm.killVert(v);

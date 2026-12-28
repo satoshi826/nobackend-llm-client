@@ -117,13 +117,19 @@ export function convexHull(bm: BMesh, input: BMElem[], existing = false): Hull {
   if (verts.length < 3) return { geom: [], interior: [], unused: [], kept: [] };
   const on = new Set<BMElem>();
   const kept = new Set<BMFace>();
+  const made = new Set<BMFace>();
   const flat = (f: BMFace) => f.verts.every(({ co }) => Math.abs(dot(f.normal, sub(co, f.verts[0]?.co ?? co))) < 1e-5);
   for (const t of hullTriangles(verts.map((v) => v.co))) {
     const corners = t.flatMap((i) => verts[i] ?? []);
     const there = existing ? corners[0]?.faces.find((g) => given.has(g) && flat(g) && corners.every((v) => g.verts.includes(v))) : undefined;
     if (there) kept.add(there);
     const f = there ?? bm.newFace(corners, false, true);
-    if (!there) copyUvs(bm, f);
+    if (!there) {
+      copyUvs(bm, f);
+      // It looks as the first face there was across its edges
+      bm.copyTo(f, bm.faceEdges(f).flatMap((e) => bm.facesOfEdge(e)).find((g) => g !== f && !made.has(g)));
+      made.add(f);
+    }
     f.select = true;
     for (const x of [...f.verts, ...bm.faceEdges(f), f]) on.add(x);
   }

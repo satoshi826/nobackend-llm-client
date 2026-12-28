@@ -1,7 +1,7 @@
 // The smaller modifiers: Triangulate, Weld, Displace, Simple Deform, Smooth, Edge Split and Screw, as
 // Blender 5.3 computes them
-import { SIZES } from './attributes';
-import { carry, kept } from './carry';
+import { kept, SIZES } from './attributes';
+import { carry } from './carry';
 import { heldColors, shownColors } from './colors';
 import { UvLayer } from './columns';
 import { influence, taken } from './influence';
@@ -23,6 +23,8 @@ export function triangulateModifier(me: MeshData, s: Settings): MeshData {
   const min = Math.max(4, s.num('min_vertices'));
   const out = new MeshData();
   out.co = me.co;
+  out.keepEdges(me);
+  out.attributes.push(...me.attributes.filter((a) => a.domain === 'POINT').map((a) => ({ ...a, v: [...a.v] })));
   out.uvLayers = me.uvLayers.map((l) => new UvLayer(l.name));
   out.activeUv = me.activeUv;
   out.renderUv = me.renderUv;
@@ -45,8 +47,6 @@ export function triangulateModifier(me: MeshData, s: Settings): MeshData {
     for (let i = 0; i < corners.length; i += 3) push(corners.slice(i, i + 3).map((c) => s0 + c), f);
   }
   out.calcEdges();
-  const marks = me.edgeMarks();
-  out.markEdges((a, b) => marks.get(a, b));
   if (custom) out.setNormals(normals);
   return out;
 }
@@ -65,7 +65,7 @@ function averaged(me: MeshData, sets: number[][]): MeshData {
     const x = f32(set.reduce((sum, v) => sum + Math.max(0, at(w, v)), 0) / set.length);
     for (const v of set) w[v] = x;
   }
-  for (const a of out.attributes) if (a.domain === 'POINT') mean(a.v, SIZES[a.type], (x) => (a.type === 'BOOLEAN' ? Number(x > 0) : kept(a.type, x)));
+  for (const a of out.attributes) if (a.domain === 'POINT') mean(a.v, SIZES[a.type], (x) => kept(a.type, x));
   for (const c of out.colors) if (c.domain === 'POINT') {
     const held = [...heldColors(c)];
     // Whole bytes, rounded down
@@ -97,7 +97,7 @@ export function weldModifier(me: MeshData, s: Settings): MeshData {
     }
   }
   const { me: carried, restore } = carry(averaged(me, [...merged.values()]));
-  return restore(weld(carried, map));
+  return restore(weld(carried, map, true));
 }
 
 /**
@@ -303,15 +303,15 @@ export function edgeSplit(me: MeshData, s: Settings): MeshData {
     for (let i = 1; i < fans; i++) {
       copies.push(out.vertCount);
       madeOf.push(v);
-      out.addVert(...me.vert(v));
+      out.keepVert(me, v);
     }
     for (const [l, id] of fan) out.loopVert[l] = at(copies, id);
   }
   out.select = undefined;
   // The edges are those of the faces, sharp on every copy, and those that had no face
   const loose = Array.from({ length: me.edges.length / 2 }, (_, e) => e).filter((e) => !sides.edges.has(...ends(e)));
-  out.sharpEdge = out.seam = out.crease = [];
-  out.edges = loose.flatMap(ends);
+  out.dropEdges();
+  for (const e of loose) out.addEdge(...ends(e));
   out.calcEdges();
   const marks = me.edgeMarks();
   const from = (v: number): number => (v < me.vertCount ? v : at(madeOf, v - me.vertCount));

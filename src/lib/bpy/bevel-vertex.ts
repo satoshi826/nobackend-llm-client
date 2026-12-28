@@ -4,7 +4,7 @@
 // Blender's; so are the UVs on the faces, with 1 segment and with 2 on a box. Inside other patches some are up to 0.02 off,
 // as Blender reads them by rules not found
 import { profileLine, roundCorner, turn, type RoundCorner } from './bevel-corner';
-import { bevelUvs, facesInOrder, uvJoined, type UvSource } from './bevel-uv';
+import { bevelUvs, facesInOrder, mapJoined, type UvSource } from './bevel-uv';
 import { add, at, f32v, length, normalize, scale, sub, type Vec3 } from './math';
 import { MeshData, UNMARKED, type EdgeMark } from './mesh';
 import { EdgeMap } from './rows';
@@ -83,7 +83,7 @@ export function bevelVertices(me: MeshData, picked: number[], asked: number, n: 
   const vertOf: number[] = [];
   for (let v = 0; v < me.vertCount; v++) if (!others.has(v)) {
     vertOf[v] = out.vertCount;
-    out.addVert(...me.vert(v));
+    out.keepVert(me, v);
   }
   const madeAt = new Map<number, Ring>();
   const addAt = (r: Ring, p: Vec3) => {
@@ -120,7 +120,7 @@ export function bevelVertices(me: MeshData, picked: number[], asked: number, n: 
     return out.faceCount - 1;
   };
   const sides = new Sides(me);
-  const order = me.uvLayers.length ? facesInOrder(me, sides, editing) : (a: number, b: number) => a - b;
+  const order = facesInOrder(me, sides, editing);
   const half = Math.floor(n / 2);
   const patches: number[] = [];
   for (const r of rings.values()) {
@@ -128,20 +128,23 @@ export function bevelVertices(me: MeshData, picked: number[], asked: number, n: 
     if (count < 3) continue;
     const sectors = r.ring.map((_, k) => k);
     // The face a sector reads: the one between its edge and the next
-    const reads = sectors.map((k) => (at(r.faces, k) >= 0 ? at(r.faces, k) : at(r.faces, (k + count - 1) % count)));
+    const reads = sectors.map((k) => (at(r.faces, k) >= 0 ? at(r.faces, k) : at(r.faces, (k + 1) % count)));
     const best = [...reads].sort(order)[0] ?? 0;
     const edgeOf = (k: number): [number, number] => [r.v, at(r.ring, k)];
     // The face before the sector's, where the UV map runs on into it across the sector's edge
     const runsOn = (k: number): number | undefined => {
       const [f, g] = [at(reads, k), at(r.faces, (k + count - 1) % count)];
-      return me.uvLayers.length && g >= 0 && f !== g && uvJoined(me, me.activeUv, f, g, edgeOf(k)) ? g : undefined;
+      return at(r.faces, k) >= 0 && g >= 0 && f !== g && mapJoined(me, f, g, edgeOf(k)) ? g : undefined;
     };
     // The middle reads the first face, moved onto the edge between it and the sector's face
-    // Where the map runs on all around, though, each sector reads its own face there too
+    // Where the map runs on all around, though, each sector reads the face before its own there
     const whole = sectors.every((k) => runsOn(k) !== undefined);
-    const middle = (k: number): UvSource => (whole ? { face: at(reads, k) } : { face: best, onto: edgeOf(at(reads, (k + 1) % count) === best ? (k + 1) % count : k) });
+    // The face the middle looks as
+    const before = (k: number) => at(reads, (k + count - 1) % count);
+    const look = whole ? before(0) : best;
+    const middle = (k: number): UvSource => (whole ? { face: before(k) } : { face: best, within: true, onto: edgeOf(at(reads, (k + 1) % count) === best ? (k + 1) % count : k) });
     if (n === 1) {
-      patches.push(face(r.bounds, best, sectors.map((k) => ({ face: whole ? at(reads, k) : best }))));
+      patches.push(face(r.bounds, look, sectors.map((k) => (whole ? { face: before(k) } : { face: best, within: true }))));
       continue;
     }
     // The points of each sector: p steps from its bound vertex towards the next one, q towards the one before
@@ -162,13 +165,15 @@ export function bevelVertices(me: MeshData, picked: number[], asked: number, n: 
       // A sector reads one face; the points of its middle are moved onto its edge, those of its diagonal half the way
       const from = corners.map(([x, y], i): UvSource => {
         const onDiagonal = x === y && x > 0 && (x === half || i % 2 === 0);
+        // The middle point of the next sector, onto the edge between the two where the map runs on
+        if (whole && x > half && y === half) return { face: at(reads, k), onto: edgeOf((k + 1) % count) };
         const across = x === 0 && y > 0;
         const own = across ? runsOn(k) : undefined;
         return own === undefined ? { face: at(reads, k), onto: onDiagonal || across ? edgeOf(k) : undefined } : { face: own };
       });
       patches.push(face(corners.map(([x, y]) => point(k, x, y)), at(reads, k), from));
     }
-    if (n % 2) patches.push(face(sectors.map((k) => point(k, half, half)), best, sectors.map(middle)));
+    if (n % 2) patches.push(face(sectors.map((k) => point(k, half, half)), look, sectors.map(middle)));
   }
 
   // The faces of the mesh, each beveled vertex replaced by its profile in the face, from the edge in to the edge out
@@ -193,12 +198,12 @@ export function bevelVertices(me: MeshData, picked: number[], asked: number, n: 
   out.calcEdges();
   const marks = new EdgeMap<EdgeMark>();
   const before = me.edgeMarks();
-  // The profile on a face between two edges has the marks both have
+  // The profile on a face between two edges is sharp or a seam as both are, and has the crease and the attributes of the first
   for (const r of me.marked ? rings.values() : []) r.lines.forEach((line, k) => {
     if (at(r.faces, k) < 0) return;
     const [a, b] = [k, (k + 1) % r.ring.length].map((i) => before.get(r.v, at(r.ring, i)));
-    const mark = { sharp: Math.min(a?.sharp ?? 0, b?.sharp ?? 0), seam: Math.min(a?.seam ?? 0, b?.seam ?? 0), crease: 0 };
-    if (mark.sharp || mark.seam) line.slice(1).forEach((v, i) => marks.set(at(line, i), v, mark));
+    const mark = { sharp: Math.min(a?.sharp ?? 0, b?.sharp ?? 0), seam: Math.min(a?.seam ?? 0, b?.seam ?? 0), crease: a?.crease ?? 0, like: a?.like };
+    if (mark.sharp || mark.seam || mark.crease || mark.like) line.slice(1).forEach((v, i) => marks.set(at(line, i), v, mark));
   });
   before.edges.ends.forEach(([a, b], e) => marks.set(end(a, b), end(b, a), before.values[e] ?? UNMARKED));
   out.markEdges((a, b) => marks.get(a, b));

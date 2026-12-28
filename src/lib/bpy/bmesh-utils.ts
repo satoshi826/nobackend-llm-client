@@ -17,6 +17,8 @@ export function edgeSplit(edge: BMEdge, v: BMVert, factor: number): { edge: BMEd
   bm.setEdgeVerts(edge, edge.v1 === v ? vert : edge.v1, edge.v2 === v ? vert : edge.v2);
   const made = bm.newEdge(v, vert);
   copyEdge(edge, made);
+  // Beside a face its corners say what the vertex has
+  if (!faces.length) bm.meanOfVerts(vert, [v, end], [1 - t, t]);
   for (const f of faces) {
     const n = f.verts.length;
     const i = f.verts.indexOf(v);

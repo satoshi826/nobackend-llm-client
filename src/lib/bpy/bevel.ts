@@ -7,7 +7,7 @@
 // of an odd corner's inner points where several of its faces lie in one plane, which are a little off
 import { boxLike, closestOnLine, legAt, profileLine, roundCorner, type CornerShape, type RoundCorner } from './bevel-corner';
 import { hardenNormals } from './bevel-harden';
-import { areaOn, bevelUvs, facesInOrder, uvJoined, type UvSource } from './bevel-uv';
+import { areaOn, bevelUvs, facesInOrder, mapJoined, type UvSource } from './bevel-uv';
 import { bevelVertices } from './bevel-vertex';
 import { influence } from './influence';
 import { add, angle, at, cross, dot, f32, length, normalize, scale, sub, UP, type Vec3 } from './math';
@@ -163,11 +163,11 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
   const touched = new Set(beveledEnds.flat());
   for (let v = 0; v < me.vertCount; v++) if (!touched.has(v)) {
     vertOf[v] = out.vertCount;
-    out.addVert(...me.vert(v));
+    out.keepVert(me, v);
   }
   // The beveled vertex each new vertex was made at
   const madeAt = new Map<number, BevVert>();
-  // The face a new vertex takes its weights from, where it could be another than its corners read
+  // The face a new vertex takes what vertices have from, where it could be another than its corners read
   const reads = new Map<number, number>();
   const add3 = (b: BevVert, p: Vec3) => {
     madeAt.set(out.vertCount, b);
@@ -406,25 +406,20 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
   };
   // The UVs part along one line of each strip: its middle one, or with an odd count the far side of the middle quads,
   // which go with the first face in order. How many steps from the face that line is
-  const mapped = me.uvLayers.length > 0;
-  const order = mapped ? facesInOrder(me, sides, editing) : (a: number, b: number) => a - b;
+  const order = facesInOrder(me, sides, editing);
   const seam = (from: number, to: number) => (n % 2 && order(from, to) < 0 ? half + 1 : half);
   // Where the UV map runs on across the edge, though, the far side of those quads stays with its own face
-  const runsOn = (from: number, to: number, edge: number[]) => mapped && n % 2 === 1 && uvJoined(me, me.activeUv, from, to, edge);
+  const runsOn = (from: number, to: number, edge: number[]) => n % 2 === 1 && mapJoined(me, from, to, edge);
   // The middle one takes its material by that order only where the map parts
-  const unparted = (from: number, to: number, edge: number[]) => !mapped || runsOn(from, to, edge);
   // The faces come in Blender's order: those no beveled vertex is on, then what is at each such vertex, the strips, and the
   // faces that are made again
   for (let f = 0; f < me.faceCount; f++) if (!again.has(f)) faceWithUv(me.faceVerts(f).map((v) => at(vertOf, v)), f);
-  // Whether the map has the vertex at one place in all its faces
-  const joinedAt = (b: BevVert): boolean => {
-    const real = b.faces.filter((f) => f !== OPEN);
-    return mapped && real.every((f) => uvJoined(me, me.activeUv, at(real, 0), f, [b.v]));
-  };
+  // Whether the map has the vertex at one place in all its faces, which go all around it
+  const joinedAt = (b: BevVert): boolean => b.faces.every((f) => f !== OPEN && mapJoined(me, at(b.faces, 0), f, [b.v]));
   // The face the middle of a corner or of an end reads: the first in order of those its points cover some area on. Where it
   // is too small on all of them, only two are compared
   const firstOf = (faces: number[], points: number[], two: [number, number]): number => {
-    const wide = mapped ? faces.filter((f) => areaOn(me, f, points.map((v) => out.vert(v))) >= 1e-4) : faces;
+    const wide = faces.filter((f) => areaOn(me, f, points.map((v) => out.vert(v))) >= 1e-4);
     return (wide.length ? wide : two).toSorted(order)[0] ?? 0;
   };
   for (const b of bvs.values()) {
@@ -443,9 +438,10 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
         const other = b.bounds.slice(1, -1).find((x) => x.index === v);
         return other ? { face: other.face } : { face: side, alone: b.bounds.length === 3 && n > 1 };
       };
-      const cap = (vs: number[], src: number) => newFaces.push(faceWithUv(vs, src, joinedAt(b) ? vs.map(read) : undefined));
+      const cap = (vs: number[], src: number) => newFaces.push(joinedAt(b) ? faceWithUv(vs, read(at(vs, 0)).face, vs.map(read)) : faceWithUv(vs, src, vs.map(() => ({ face: src, within: true }))));
       const points = [...line, ...b.bounds.slice(1, -1).map((x) => x.index)];
-      const first = mapped && !joinedAt(b) && n % 2 ? firstOf(around, points, [at(around, 0), at(around, around.length - 1)]) : undefined;
+      const open = around.length < b.faces.length;
+      const first = open ? around.toSorted(order)[0] : !joinedAt(b) && n % 2 ? firstOf(around, points, [at(around, 0), at(around, around.length - 1)]) : undefined;
       if (b.bounds.length > 3 || n === 1) cap(points, first ?? at(inner, inner.length >> 1));
       else for (let j = 0; j < n; j++) cap([at(line, j), at(line, j + 1), third], first ?? at(b.faces, n % 2 ? 0 : b.faces.length - 1));
     }
@@ -479,10 +475,10 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
     };
     // The face across the middle reads the first face for all its corners, and past an edge where that one runs on in its
     // plane the next one; where the map runs on all around, each corner its own face
-    const together = b.bounds.every(({ faces }) => faces.every((f) => f === OPEN || uvJoined(me, me.activeUv, at(faces, 0), f, [b.v])));
-    const whole = mapped && together && sectors.every((k) => uvJoined(me, me.activeUv, at(cf, k), at(cf, (k + 1) % count), between(k, (k + 1) % count)));
+    const together = b.bounds.every(({ faces }) => faces.every((f) => f === OPEN || mapJoined(me, at(faces, 0), f, [b.v])));
+    const whole = together && sectors.every((k) => mapJoined(me, at(cf, k), at(cf, (k + 1) % count), between(k, (k + 1) % count)));
     // The face its middle takes its material from
-    const look = at(cf, mapped && !whole ? best : 0);
+    const look = at(cf, whole ? 0 : best);
     const middle = (k: number): UvSource => {
       if (whole) return { face: at(cf, k) };
       const beyond = [best + 1, best + count - 1].map((o) => o % count).find((o) => (o === k || (count === 4 && k === (best + 2) % count)) && dot(me.faceNormal(at(cf, o)), me.faceNormal(at(cf, best))) > SAME && runsOn(at(cf, o), at(cf, best), between(o, best)));
@@ -526,7 +522,7 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
       for (let q = 0; q < half; q++) for (let p = 0; p < n - half; p++) {
         const own = p < seam(at(cf, k), at(cf, next));
         const corners: [number, number][] = [[p, q], [p + 1, q], [p + 1, q + 1], [p, q + 1]];
-        newFaces.push(faceWithUv(corners.map(([x, y]) => point(k, x, y)), at(cf, own || (p === half && unparted(at(cf, k), at(cf, next), between(k, next))) ? k : next), corners.map(([x, y]) => (own ? from(k, x, y) : from(next, y, n - x)))));
+        newFaces.push(faceWithUv(corners.map(([x, y]) => point(k, x, y)), at(cf, own || (p === half && runsOn(at(cf, k), at(cf, next), between(k, next))) ? k : next), corners.map(([x, y]) => (own ? from(k, x, y) : from(next, y, n - x)))));
       }
     }
     if (n % 2) newFaces.push(faceWithUv(sectors.map((k) => point(k, half, half)), look, sectors.map(middle)));
@@ -544,18 +540,23 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
     const line = b.profiles.get(at(b.beveled, 0))?.pts ?? [];
     const single = b.beveled.length === 1;
     const open = b.faces.includes(OPEN);
-    // The profile a strip ends in is creased as the edge next to it
-    const { crease } = single ? markOf(at(b.bounds[0]?.edges ?? [], 0)) : UNMARKED;
-    if (crease) more(line, { crease });
+    // Beside a lone strip, what joins two edges next to each other
+    const beside = single ? b.ring.flatMap((w, k): { edges: [number, number]; pts: number[] }[] => {
+      const next = at(b.ring, (k + 1) % b.ring.length);
+      if (at(b.faces, k) === OPEN || [w, next].some((x) => b.beveled.includes(x))) return [];
+      return [{ edges: [w, next], pts: b.bounds.length === 2 ? line : [w, next].map((x) => b.bounds.find(({ edges }) => edges.includes(x))?.index ?? -1) }];
+    }) : [];
+    // It has the crease and the attributes of the first
+    for (const { edges, pts } of beside) {
+      const { crease, like } = markOf(edges[0]);
+      more(pts, { crease, like });
+    }
     for (const mark of ['sharp', 'seam'] as const) {
       const marked = (w: number) => markOf(w)[mark] === 1;
-      // Beside a lone strip, two edges next to each other are joined; two that a strip runs between, across it
-      if (single) b.ring.forEach((w, k) => {
-        const next = at(b.ring, (k + 1) % b.ring.length);
-        if (at(b.faces, k) === OPEN || [w, next].some((x) => b.beveled.includes(x) || !marked(x))) return;
-        const ends = [w, next].map((x) => b.bounds.find(({ edges }) => edges.includes(x))?.index ?? -1);
-        more(b.bounds.length === 2 ? line : ends, { [mark]: 1 });
-      });
+      // Two marked edges are joined, there or where a strip runs between them across it
+      if (single) for (const { edges, pts } of beside) {
+        if (edges.every(marked)) more(pts, { [mark]: 1 });
+      }
       else if (b.ring.length === 4 && !open && b.beveled.length === 2 && b.bounds.every((x) => x.edges.some(marked))) more(line, { [mark]: 1 });
       if (across.includes(mark) && !single && b.ring.filter(marked).length > 1) for (const w of b.beveled) if (!marked(w)) more(b.profiles.get(w)?.pts ?? [], { [mark]: 1 });
     }
@@ -589,7 +590,7 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
     };
     for (let j = 0; j < n; j++) {
       const f = j < parts ? f1 : f2;
-      newFaces.push(faceWithUv([at(A, j), at(C, j), at(C, j + 1), at(A, j + 1)], n % 2 && j === half && unparted(f1, f2, [a, c]) ? f1 : f, [from(j, f), from(j, f), from(j + 1, f), from(j + 1, f)]));
+      newFaces.push(faceWithUv([at(A, j), at(C, j), at(C, j + 1), at(A, j + 1)], n % 2 && j === half && runsOn(f1, f2, [a, c]) ? f1 : f, [from(j, f), from(j, f), from(j + 1, f), from(j + 1, f)]));
     }
   }
   for (const f of again) {
@@ -602,6 +603,12 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
     faceWithUv(vs, f);
   }
   bevelUvs(me, out, sources, madeAt, vertOf, reads, true);
+  for (let e = 0; e < me.edges.length / 2; e++) {
+    const ends = [at(me.edges, e * 2), at(me.edges, e * 2 + 1)] as const;
+    if (sides.edges.has(...ends)) continue;
+    if (ends.some((v) => touched.has(v))) throw unsupported('Bevel where an edge without faces meets a beveled edge', 'Remove the loose edges first.');
+    out.addEdge(at(vertOf, ends[0]), at(vertOf, ends[1]));
+  }
   out.calcEdges();
   out.markEdges((a, b) => marks.get(a, b));
   if (material >= 0) for (const f of newFaces) out.materialIndex[f] = material;

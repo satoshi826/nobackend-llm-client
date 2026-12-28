@@ -1,5 +1,7 @@
 // bmesh.ops.inset_individual, inset_region and poke: new faces within the ones there are
 import { edgeWeightedCenter, faceCenter, shellFactor, type BMEdge, type BMesh, type BMFace, type BMVert } from './bmesh';
+import { isOfColors, isOfVertices } from './carry';
+import { isCarried } from './columns';
 import { add, at, cross, dot, f32, length, normalize, scale, sub, type Vec3 } from './math';
 import { unsupported } from './scene';
 
@@ -80,7 +82,8 @@ export function insetIndividual(bm: BMesh, faces: BMFace[], { thickness, depth, 
     for (const [name, uv] of now) f.uv.set(name, uv);
     return outer.map((v, i) => {
       const j = (i + 1) % n;
-      bm.newEdge(v, nth(outer, j), false);
+      const outside = bm.newEdge(v, nth(outer, j), false);
+      if (outside !== edges[i]) bm.copyTo(outside, edges[i]);
       bm.newEdge(nth(inner, i), v, false);
       return side(bm, [v, nth(outer, j), nth(inner, j), nth(inner, i)], f, was, [i, j], false);
     });
@@ -139,7 +142,8 @@ export function insetRegion(bm: BMesh, region: Set<BMFace>, o: RegionInset): BMF
         const [i, j] = [a.verts.indexOf(v), b.verts.indexOf(v)];
         for (const [name, uv] of now.get(a) ?? []) {
           const [from, to] = [corners(a, name, [i]), corners(b, name, [j])];
-          if (from.every((x, k) => Math.abs(x - nth(to, k)) < 1e-5)) uv.splice(i * 2, 2, ...(now.get(b)?.get(name)?.slice(j * 2, j * 2 + 2) ?? to));
+          // A script's own attribute of the corners is not a place on the faces
+          if ((!isCarried(name) || isOfColors(name) || isOfVertices(name)) && from.every((x, k) => Math.abs(x - nth(to, k)) < 1e-5)) uv.splice(i * 2, 2, ...(now.get(b)?.get(name)?.slice(j * 2, j * 2 + 2) ?? to));
         }
       }
 

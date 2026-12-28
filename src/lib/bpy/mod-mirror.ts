@@ -4,7 +4,7 @@
 // belongs to the bones of one side belongs to those of the other in the copy
 import { bisectPlane } from './bisect';
 import { BMesh } from './bmesh';
-import { groupLayer, groupOf } from './carry';
+import { groupLayer, groupOf, isOfVertices } from './carry';
 import { isCarried } from './columns';
 import { at, f32, identity, invert, mul, normalize, scaling, type Mat4, type Vec3 } from './math';
 import type { MeshData } from './mesh';
@@ -44,17 +44,17 @@ function mirrorUvs(copy: MeshData, s: Settings): void {
 }
 
 /**
- * A vertex and its image that merge have the mean of their weights, one that is not in a group counting as 0: both
+ * A vertex and its image that merge have the mean of what they had, one that is not in a group a weight of 0 there: both
  * get it on their corners, and the merge keeps it
  */
-function meanWeights(me: MeshData, pairs: [number, number][]): void {
+function meanValues(me: MeshData, pairs: [number, number][]): void {
   for (const { name, uv } of me.uvLayers) {
-    if (groupOf(name) === undefined) continue;
-    // What each vertex has in the layer: the weight and whether it is in the group
+    if (!isOfVertices(name)) continue;
+    // What each vertex has in the layer; of a group, the weight and whether it is in it
     const held = new Map(Array.from(me.loopVert, (v, l): [number, number] => [v, l]));
     const of = (v: number, i: number) => at(uv, (held.get(v) ?? -1) * 2 + i);
     const mean = new Map(pairs.flatMap(([a, b]) => {
-      const m: [number, number] = [(of(a, 0) + of(b, 0)) / 2, Math.max(of(a, 1), of(b, 1))];
+      const m: [number, number] = [(of(a, 0) + of(b, 0)) / 2, groupOf(name) === undefined ? (of(a, 1) + of(b, 1)) / 2 : Math.max(of(a, 1), of(b, 1))];
       return [[a, m], [b, m]];
     }));
     me.loopVert.forEach((v, l) => {
@@ -107,7 +107,7 @@ export function mirror(me: MeshData, s: Settings, _ctx: unknown, o: Obj): MeshDa
         pairs.push([v, n + v]);
         next.setVert(v, [f32((p[0] + q[0]) / 2), f32((p[1] + q[1]) / 2), f32((p[2] + q[2]) / 2)]);
       }
-      meanWeights(next, pairs);
+      meanValues(next, pairs);
       out = weld(next, map);
     } else out = next;
   }

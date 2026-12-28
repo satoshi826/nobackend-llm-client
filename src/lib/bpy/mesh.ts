@@ -40,6 +40,7 @@ export interface VertexGroup {
   w: number[];
   /** A modifier left vertices on no face, whose weights are not kept, so nothing may go by them */
   partial?: true;
+  locked?: boolean;
 }
 
 export interface SkinVertex {

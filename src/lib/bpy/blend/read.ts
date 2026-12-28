@@ -211,6 +211,7 @@ function readScene(r: Rec, s: Scene, idOf: (r: Rec | undefined) => ID | null, ob
   s.frameCurrent = render.num('cfra');
   s.subframe = render.num('subframe');
   s.engine = render.text('engine');
+  s.vertexGroupWeight = r.to('toolsettings')?.num('vgroup_weight') ?? 1;
   readRender(r, s, objectOf);
 }
 /** What is selected, active and hidden in the scene's first view layer */

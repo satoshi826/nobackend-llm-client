@@ -1142,6 +1142,8 @@ export class Scene extends Movable {
   engine = 'BLENDER_EEVEE';
   /** What transforms turn about in Blender's window; without one it is always the middle of the box around what moves */
   pivotPoint = 'MEDIAN_POINT';
+  /** What a vertex weighs in a group it is put in by the operator for it */
+  vertexGroupWeight = 1;
   /** The settings of Cycles and of baking a script changed (render-rna.json has them all) */
   cycles = new Map<string, unknown>();
   bake = new Map<string, unknown>();

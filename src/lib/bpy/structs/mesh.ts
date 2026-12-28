@@ -14,7 +14,7 @@ import { ASSIGN, bool, decimal, enumOf, floats, int, matrix, num, pyType, refOf,
 import { CREASE_EDGE, CREASE_VERT, removeAttribute } from '../attributes';
 import { attributeList, attributeName, colorAttributes, creases, notEdited, removeUv } from './attribute';
 import { materials } from './material';
-import { always, animationData, datablock, fixed, flag, float, index, itemOf, nothing, objects, ofItem, onlyAs, places, text, uv, type List, type Place, type Prop, type Struct } from './struct';
+import { always, animationData, datablock, flag, float, index, itemOf, nothing, objects, ofItem, onlyAs, places, text, uv, type List, type Place, type Prop, type Struct } from './struct';
 
 export const skinRadius = (v: number[]): [number, number] => [f32(Math.max(0, at(v, 0))), f32(Math.max(0, at(v, 1)))];
 const attributeColor = (srgb: boolean): Prop<Mesh> => ({
@@ -489,7 +489,7 @@ export const meshStructs = {
         }
       },
       index: { get: (o, p) => o.data.groups.indexOf(groupAt(o, p.i)) },
-      lock_weight: fixed(false, bool)
+      lock_weight: { get: (o, p) => groupAt(o, p.i).locked === true, set: (o, v, p) => (groupAt(o, p.i).locked = bool(v, p.what, p.float)) }
     },
     methods: {
       weight: (o, a, kw, p) => {

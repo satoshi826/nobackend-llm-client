@@ -124,10 +124,10 @@ const writeCollection = (w: BlendWriter, c: Collection, fields: Fields): Rec => 
   return rec;
 };
 
-/** The tools' settings of a new scene, with what edit mode selects */
-function tools(modes: SelectMode[]): Fields {
+/** The tools' settings of a new scene, with what edit mode selects and what it weighs in vertex groups */
+function tools(modes: SelectMode[], weight: number): Fields {
   const [start, ...more] = several(newOne('Scene').toolsettings);
-  return { $: 'ToolSettings', of: [{ ...start, selectmode: SELECT_MODES.reduce((n, m, i) => n | (modes.includes(m) ? 1 << i : 0), 0) }, ...more] };
+  return { $: 'ToolSettings', of: [{ ...start, selectmode: SELECT_MODES.reduce((n, m, i) => n | (modes.includes(m) ? 1 << i : 0), 0), vgroup_weight: weight }, ...more] };
 }
 const several = (hung: unknown): Fields[] => (isFields(hung) && Array.isArray(hung.of) ? hung.of.filter(isFields) : []);
 
@@ -156,7 +156,7 @@ function writeScene(w: BlendWriter, b: Blend, s: Scene, id: Fields, layer: bigin
     object_bases: w.listed('Base', objects.map((object) => ({ object: w.of(object), flag: (object.hidden ? BASE.hidden : BASE.shown) | (view?.selected.has(object) ? BASE.selected : 0) })), bases),
     basact: view?.active ? (bases[objects.indexOf(view.active)] ?? 0n) : 0n, layer_collections: listOf([root]), active_collection: (current ? shown.get(b.activeCollection) : undefined) ?? root
   }, layer);
-  const rec = w.one('Scene', { toolsettings: tools(current ? b.selectMode : ['VERT']) }).set({ id, camera: w.of(s.camera), world: w.of(s.world), master_collection: master, view_layers: listOf([layer]), r: { cfra: s.frameCurrent, subframe: s.subframe, engine: s.engine }, cursor: { location: current ? b.cursor : [0, 0, 0] } });
+  const rec = w.one('Scene', { toolsettings: tools(current ? b.selectMode : ['VERT'], s.vertexGroupWeight) }).set({ id, camera: w.of(s.camera), world: w.of(s.world), master_collection: master, view_layers: listOf([layer]), r: { cfra: s.frameCurrent, subframe: s.subframe, engine: s.engine }, cursor: { location: current ? b.cursor : [0, 0, 0] } });
   for (const [type, table] of SCENE) setProps([rec], rnaPlaces(type), propsOf(s, table));
   rec.inner('unit').set({ system: UNIT_SYSTEMS.indexOf(s.unitSystem) });
   writeRender(w, rec, s);

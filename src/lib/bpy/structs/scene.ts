@@ -281,6 +281,7 @@ export const sceneStructs = {
   ToolSettings: {
     props: {
       transform_pivot_point: choice('pivotPoint', ['BOUNDING_BOX_CENTER', 'CURSOR', 'INDIVIDUAL_ORIGINS', 'MEDIAN_POINT', 'ACTIVE_ELEMENT']),
+      vertex_group_weight: float('vertexGroupWeight', 0, 1),
       mesh_select_mode: {
         get: (_o, p) => p.bound('Array', SELECT_MODES.map((m) => p.s.blend.selectMode.includes(m))),
         set: (_o, v, p) => {

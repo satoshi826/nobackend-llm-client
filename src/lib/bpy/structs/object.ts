@@ -11,6 +11,7 @@ import { evaluatedCurve, evaluatedMesh, newModifier, removeModifiers } from '../
 import { Armature, BpyError, Collection, copyInto, Curve, cut, dataType, EMPTY_TYPES, ID_TYPES, INSTANCE_TYPES, isObjectData, isSurfaced, Material, Mesh, MetaBall, numbered, Obj, typeWith, unsupported, type Blend, type Modifier, type Surfaced } from '../scene';
 import { addShape, removeShape } from '../shapes';
 import { parentPlace, posedAt } from '../stands';
+import { namedGroups, removeGroup } from '../vertex-groups';
 import { ASSIGN, bool, enumOf, int, mathValue, num, pointer, pyType, refOf, str, vec3, vec4 } from '../values';
 import { constraintList } from './constraint';
 import { groupAt, shapeAt } from './mesh';
@@ -284,7 +285,7 @@ export const objectStructs = {
     lists: {
       vertex_groups: (o, p) => {
         const me = o.data instanceof Mesh ? o.data : undefined;
-        const groups = me?.data.groups.filter((g) => g.name !== undefined) ?? [];
+        const groups = me ? namedGroups(me) : [];
         const ref = (g: VertexGroup | undefined) => (me && g ? p.s.ref(me, 'VertexGroup', g.id) : null);
         const active = () => groups.findIndex((g) => g.id === me?.data.activeGroup);
         return objects(groups, ref, (g) => g.name ?? '', {
@@ -299,13 +300,10 @@ export const objectStructs = {
             const r = refOf(raw[0]);
             if (r?.t !== 'VertexGroup') throw new BpyError('TypeError', `VertexGroups.remove(): error with argument 1, "group" -  Function.group expected a VertexGroup type, not ${pyType(a[0])}`);
             if (!me || a[0] !== me) throw new BpyError('RuntimeError', `Error: VertexGroup not in object '${o.name}'`);
-            const i = groups.indexOf(groupAt(me, r.i ?? 0));
-            const [gone] = groups.splice(i, 1);
-            me.data.groups = groups.length ? me.data.groups.filter((g) => g !== gone) : [];
-            if (active() < 0) me.data.activeGroup = groups[Math.max(0, i - 1)]?.id ?? 0;
+            removeGroup(me, groupAt(me, r.i ?? 0));
           },
           clear: () => {
-            if (me) me.data.groups = [];
+            if (me) for (const g of groups) removeGroup(me, g);
           },
           active: () => ref(groups[active()]),
           active_index: active,

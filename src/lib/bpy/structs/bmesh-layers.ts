@@ -2,12 +2,12 @@
 // They are the UV maps, vertex groups, color attributes and attributes of the mesh (../carry.ts)
 import { CREASE_EDGE, isBuiltIn, SIZES, type Attribute } from '../attributes';
 import { BMFace, BMVert, type BMEdge, type BMesh } from '../bmesh';
-import { attributeLayers, colorLayers, groupLayer, layersOf, type CarriedLayer } from '../carry';
+import { attributeLayers, colorLayers, layersOf, type CarriedLayer } from '../carry';
 import type { ColorAttribute } from '../colors';
 import { f32, zeros } from '../math';
-import type { VertexGroup } from '../mesh';
 import { BpyError, numbered, unsupported } from '../scene';
 import { bool, decimal, floats, int, num, str } from '../values';
+import { weigh, weightIn } from '../vertex-groups';
 import { skinRadius, weightOf } from './mesh';
 import type { Method } from './struct';
 
@@ -132,8 +132,6 @@ export const valueMethods = {
   }
 } satisfies Record<string, Method<BMVert | BMFace>>;
 
-/** What a vertex has in a vertex group: its weight and whether it is in it */
-const inGroup = (o: BMVert, g: Omit<VertexGroup, 'w'>): number[] => o.bm.ofVert(o, { name: groupLayer(g), domain: 'POINT', start: () => [0, 0] });
 const slot = (v: unknown): number => {
   const i = int(v, 'BMDeformVert[key]');
   if (i < 0) throw new BpyError('KeyError', 'BMDeformVert[key] = x: weight keys cannot be negative');
@@ -141,25 +139,12 @@ const slot = (v: unknown): number => {
   return i;
 };
 export const deformMethods = {
-  weights: (o) => o.bm.carried.groups.flatMap((g, i) => {
-    const [w = 0, isIn = 0] = inGroup(o, g);
-    return isIn > 0 ? [[i, decimal(f32(w))]] : [];
+  weights: (o) => o.bm.carried.groups.flatMap((_, i) => {
+    const w = weightIn(o, i);
+    return w === undefined ? [] : [[i, decimal(f32(w))]];
   }),
-  weight_set: (o, a) => {
-    const { groups } = o.bm.carried;
-    const i = slot(a[0]);
-    while (groups.length <= i) {
-      const g = { id: Math.max(0, ...groups.map((x) => x.id)) + 1 };
-      groups.push(g);
-      o.bm.begin([groupLayer(g)]);
-    }
-    const g = groups[i];
-    if (g) o.bm.setOfVert(o, groupLayer(g), [weightOf(num(a[1], 'BMDeformVert[key]')), 1]);
-  },
-  weight_del: (o, a) => {
-    const g = o.bm.carried.groups[int(a[0], 'BMDeformVert[key]')];
-    if (g) o.bm.setOfVert(o, groupLayer(g), [0, 0]);
-  }
+  weight_set: (o, a) => weigh(o, slot(a[0]), weightOf(num(a[1], 'BMDeformVert[key]'))),
+  weight_del: (o, a) => weigh(o, int(a[0], 'BMDeformVert[key]'))
 } satisfies Record<string, Method<BMVert>>;
 
 const skinOf = (o: BMVert) => (o.skin ??= { radius: [0, 0], root: false });

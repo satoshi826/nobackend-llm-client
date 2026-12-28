@@ -76,7 +76,7 @@ export function writeMesh(w: BlendWriter, m: Mesh, id: Fields): Rec {
     poly_offset_indices: me.faceCount ? w.raw(Int32Array.from([...me.loopStart, me.loopCount])) : 0n,
     attribute_storage: { dna_attributes: w.data('Attribute', all), dna_attributes_num: all.length },
     vdata: { layers: w.data('CustomDataLayer', layers), totlayer: layers.length, maxlayer: layers.length },
-    vertex_group_names: w.listed('bDeformGroup', named.map(({ name = '' }) => ({ name }))),
+    vertex_group_names: w.listed('bDeformGroup', named.map(({ name = '', locked }) => ({ name, flag: Number(locked === true) }))),
     vertex_group_active_index: 1 + Math.max(0, named.findIndex((g) => g.id === me.activeGroup)),
     active_uv_map_attribute: names(me.uvLayers[me.activeUv]),
     default_uv_map_attribute: names(me.uvLayers[me.renderUv]),
@@ -226,9 +226,9 @@ const allOf = <T>(length: number, v: T): T[] => Array.from({ length }, () => v);
 const quads = (v: number[], f: (q: number[]) => number[]): number[] => Array.from({ length: v.length / 4 }, (_, i) => f(v.slice(i * 4, i * 4 + 4))).flat();
 
 function readWeights(verts: Rec[], n: number, me: MeshData, r: Rec): void {
-  const names = r.list('vertex_group_names').map((g) => g.text('name'));
-  r.spend((names.length * n) / NUMBERS_A_READ);
-  const groups: VertexGroup[] = names.map((name, i) => ({ id: i + 1, name, w: allOf(n, -1) }));
+  const named = r.list('vertex_group_names');
+  r.spend((named.length * n) / NUMBERS_A_READ);
+  const groups: VertexGroup[] = named.map((g, i) => ({ id: i + 1, name: g.text('name'), w: allOf(n, -1), ...(g.num('flag') & 1 && { locked: true }) }));
   verts.forEach((v, i) => {
     for (const d of v.many('dw')) {
       const g = groups[d.num('def_nr')];

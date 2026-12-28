@@ -222,7 +222,7 @@ function decodeMesh(j: Json): MeshData {
   m.activeColor = numOr(j.activeColor, 0);
   m.renderColor = numOr(j.renderColor, 0);
   m.attributes = arr(j.attributes).map(obj).flatMap(({ name, type, domain, v }) => (isType(type) && isDomain(domain) ? [{ name: String(name), type, domain, v: type.startsWith('INT') ? i32a(v) : unpacked(v) }] : []));
-  m.groups = arr(j.groups).map(obj).map((g) => ({ id: numOr(g.id, 0), name: String(g.name), w: unpacked(g.w) }));
+  m.groups = arr(j.groups).map(obj).map((g) => ({ id: numOr(g.id, 0), name: String(g.name), w: unpacked(g.w), ...(g.locked === true && { locked: true }) }));
   m.activeGroup = numOr(j.activeGroup, 0);
   m.shapes = arr(j.shapes).map(obj).map((k) => ({
     id: numOr(k.id, 0), name: String(k.name), co: Float32Array.from(f32a(k.co)), value: numOr(k.value, 0), sliderMin: numOr(k.sliderMin, 0), sliderMax: numOr(k.sliderMax, 1),

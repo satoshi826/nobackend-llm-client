@@ -1400,6 +1400,46 @@ result += [said(lambda: O.modifier_apply(modifier="Cut")), said(lambda: O.mode_s
     ]);
   });
 
+  test('the operators of vertex groups say why they do nothing', () => {
+    expect(run(`import bpy
+O = bpy.ops.object
+def said(op, **options):
+    try:
+        return sorted(getattr(O, "vertex_group_" + op)(**options))
+    except (RuntimeError, NotImplementedError) as e:
+        return str(e).split(".poll() ")[-1]
+bpy.ops.mesh.primitive_cube_add()
+cube = bpy.context.object
+result = [said("assign"), said("remove")]
+O.mode_set(mode="EDIT")
+result += [said("assign"), said("remove_from"), said("select")]
+O.vertex_group_add()
+cube.vertex_groups[0].lock_weight = True
+result += [said("assign"), said("remove_from"), said("remove", all_unlocked=True), len(cube.vertex_groups), said("remove"), len(cube.vertex_groups)]
+O.mode_set(mode="OBJECT")
+O.empty_add()
+result.append(said("add"))
+O.add(type="LATTICE")
+result.append(said("add"))
+bpy.context.view_layer.objects.active = None
+result.append(said("add"))`)).toEqual([
+      'failed, context is incorrect',
+      'Object has no vertex groups',
+      'Error: No active vertex group to operate on',
+      ['CANCELLED'],
+      ['FINISHED'],
+      'The active vertex group is locked',
+      'The active vertex group is locked',
+      ['FINISHED'],
+      1,
+      ['FINISHED'],
+      0,
+      'Object type does not support vertex groups',
+      expect.stringContaining('Give the groups to the meshes it bends'),
+      'No active editable object'
+    ]);
+  });
+
   test('a Boolean leaves a face with a hole in two parts around it', () => {
     expect(run(`import bpy
 bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=1, depth=1)

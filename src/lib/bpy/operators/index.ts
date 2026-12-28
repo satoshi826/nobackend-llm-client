@@ -24,8 +24,9 @@ import { SHARE_OPS } from './share';
 import { SLOT_OPS } from './slots';
 import { TRANSFORM_OPS } from './transform';
 import { UV_OPS } from './uv';
+import { VERTEX_GROUP_OPS } from './vertex-groups';
 
-const OPERATORS: Record<string, OpFn | undefined> = { ...OBJECT_OPS, ...DUPLICATE_OPS, ...ORIGIN_OPS, ...SLOT_OPS, ...SHARE_OPS, ...MESH_OPS, ...PRIMITIVE_OPS, ...SELECT_OPS, ...JOIN_OPS, ...FILL_OPS, 'mesh.separate': separateOp, ...TRANSFORM_OPS, ...UV_OPS, ...FILE_OPS, ...CURVE_OPS, ...METABALL_OPS, ...CONSTRAINT_OPS, ...BAKE_OPS };
+const OPERATORS: Record<string, OpFn | undefined> = { ...OBJECT_OPS, ...DUPLICATE_OPS, ...ORIGIN_OPS, ...SLOT_OPS, ...SHARE_OPS, ...VERTEX_GROUP_OPS, ...MESH_OPS, ...PRIMITIVE_OPS, ...SELECT_OPS, ...JOIN_OPS, ...FILL_OPS, 'mesh.separate': separateOp, ...TRANSFORM_OPS, ...UV_OPS, ...FILE_OPS, ...CURVE_OPS, ...METABALL_OPS, ...CONSTRAINT_OPS, ...BAKE_OPS };
 /** Operators Blender runs in object mode only */
 const OBJECT_MODE_ONLY = new Set(['object.select_all', 'object.shade_smooth', 'object.shade_flat', 'object.shade_smooth_by_angle', 'object.shade_auto_smooth', 'object.transform_apply', 'object.delete']);
 /** Operators that change nothing of bpy.data, or set whether it is saved themselves */

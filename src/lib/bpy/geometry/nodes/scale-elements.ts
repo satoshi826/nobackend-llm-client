@@ -8,9 +8,12 @@ import { meshNode } from './mesh-ops';
 export const SCALE_NODES: Record<string, NodeFn> = {
   GeometryNodeScaleElements: (c) => {
     const faces = c.prop('domain') === 'FACE';
-    const single = c.text('Scale Mode') === 'Single Axis';
+    const mode = c.text('Scale Mode');
+    const single = mode === 'Single Axis';
     return {
       Geometry: meshNode(c, 'Geometry', (mesh) => {
+        // As in Blender, with nothing chosen all stays
+        if (!mode) return mesh;
         const { me } = mesh;
         const ctx = ctxOf({ k: 'MESH', mesh }, faces ? 'FACE' : 'EDGE');
         const sel = c.field('Selection').at(ctx);

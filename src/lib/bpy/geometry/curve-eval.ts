@@ -36,6 +36,10 @@ export class Mix {
     }
     this.start.push(this.from.length);
   }
+  /** The old elements that a new one is made of */
+  sources(i: number): number[] {
+    return this.from.slice(at(this.start, i), at(this.start, i + 1));
+  }
   /** An attribute's values on the new elements: whole numbers rounded, a switch on from the half */
   of(a: Attr): Attr {
     const w = WIDTH[a.t];

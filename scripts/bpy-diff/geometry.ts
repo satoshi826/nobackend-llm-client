@@ -13,7 +13,7 @@ import type { Env } from '../../src/lib/bpy/geometry/tree';
 import { MeshData } from '../../src/lib/bpy/mesh';
 import { groupOn } from '../../src/lib/bpy/mod-nodes';
 import { materialSlots, NODES } from '../../src/lib/bpy/modifiers';
-import { Blend, Collection, COLORSPACES, Curve, ID, Mesh, newBezierPoint, newSpline, newSplinePoint, NodeGroup, Obj, ShaderNode, type HandleType, type Material, type Modifier, type SocketType, type SocketValue } from '../../src/lib/bpy/scene';
+import { Blend, BUILT_IN, Collection, COLORSPACES, Curve, ID, Mesh, newBezierPoint, newSpline, newSplinePoint, NodeGroup, Obj, ShaderNode, type HandleType, type Material, type Modifier, type SocketType, type SocketValue } from '../../src/lib/bpy/scene';
 import { fieldsOf, listOf, numberOf, stringOf } from '../../src/lib/parse';
 import { BLENDER, startBlender } from './run';
 
@@ -94,6 +94,11 @@ export function sceneOf(dump: unknown): { blend: Blend; objects: Map<string, Obj
     image.colorspace = COLORSPACES.find((x) => x === f.space) ?? 'sRGB';
     image.pixels = image.float ? Float32Array.from(pixels) : Uint8Array.from(pixels, (x) => Math.round(x * 255));
   }
+  for (const [name, path] of Object.entries(fieldsOf(d.fonts))) {
+    const font = blend.newFont(name);
+    font.path = String(path);
+    if (font.path !== BUILT_IN) font.bytes = readFileSync(font.path);
+  }
   const objects = new Map<string, Obj>();
   for (const [name, v] of Object.entries(fieldsOf(d.objects))) {
     const f = fieldsOf(v);
@@ -137,7 +142,7 @@ export function sceneOf(dump: unknown): { blend: Blend; objects: Map<string, Obj
 function named({ blend, objects, collections }: ReturnType<typeof sceneOf>, trees: Map<string, NodeGroup>, v: unknown): unknown {
   const { ref, name } = fieldsOf(v);
   if (typeof ref !== 'string' || typeof name !== 'string') return v;
-  return ref === 'object' ? (objects.get(name) ?? null) : ref === 'collection' ? (collections.get(name) ?? null) : ref === 'material' ? (blend.materials.find((m) => m.name === name) ?? blend.newMaterial(name)) : ref === 'image' ? (blend.images.find((i) => i.name === name) ?? null) : ref === 'group' ? (trees.get(name) ?? null) : ref === 'font' ? blend.plainFont() : null;
+  return ref === 'object' ? (objects.get(name) ?? null) : ref === 'collection' ? (collections.get(name) ?? null) : ref === 'material' ? (blend.materials.find((m) => m.name === name) ?? blend.newMaterial(name)) : ref === 'image' ? (blend.images.find((i) => i.name === name) ?? null) : ref === 'group' ? (trees.get(name) ?? null) : ref === 'font' ? (blend.fonts.find((f) => f.name === name) ?? null) : null;
 }
 
 /** The node groups of a dump as the scene's groups: what a socket or a setting names (an object, a material) is the scene's */

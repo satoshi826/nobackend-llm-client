@@ -371,12 +371,12 @@ export class MeshData {
     return polygonCenter(this.facePoints(f));
   }
 
-  /** Each vertex's normal: its faces' normals, or the custom ones of its corners, weighted by the angles there */
-  vertexNormals(): Vec3[] {
+  /** Each vertex's normal: its faces' normals, or the custom ones of its corners unless the plain ones are asked for, weighted by the angles there */
+  vertexNormals(plain = false): Vec3[] {
     const { loopStart, loopVert, vertCount } = this;
     const sum = new Float32Array(vertCount * 3);
     const used = new Uint8Array(vertCount);
-    const own = this.hasCustomNormals ? customNormals(this) : undefined;
+    const own = !plain && this.hasCustomNormals ? customNormals(this) : undefined;
     for (let f = 0; f < loopStart.length; f++) {
       const points = this.facePoints(f);
       const faceNormal = shadedNormal(points);

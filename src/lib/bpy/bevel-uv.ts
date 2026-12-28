@@ -3,7 +3,7 @@
 // its vertex groups come from one of the faces
 import { groupOf } from './carry';
 import { UvLayer } from './columns';
-import { add, at, dot, f32, scale, sub, type Vec3 } from './math';
+import { add, at, cross, dot, f32, scale, sub, type Vec3 } from './math';
 import { edgeEnds, type MeshData } from './mesh';
 
 /** Where the UVs of a new face's corner come from */
@@ -17,7 +17,7 @@ export interface UvSource {
 }
 
 /** Of two faces beside a beveled edge, or three at a corner, the one its middle takes its UVs from comes first */
-export function facesInOrder(me: MeshData, edgeFaces: Map<number, { f: number }[]>): (a: number, b: number) => number {
+export function facesInOrder(me: MeshData, edgeFaces: Map<number, { f: number }[]>, editing: boolean): (a: number, b: number) => number {
   const middles = Array.from({ length: me.faceCount }, (_, f) => {
     const co = me.facePoints(f);
     return [2, 0, 1].map((axis) => {
@@ -61,7 +61,7 @@ export function facesInOrder(me: MeshData, edgeFaces: Map<number, { f: number }[
   });
   if (lowest !== highest) swap(lowest, island[1] ?? 0);
   swap(highest, 0);
-  const chosen = (f: number) => Number(me.select?.face[f] ?? true);
+  const chosen = (f: number) => Number(!editing || (me.select?.face[f] ?? true));
   return (a, b) => {
     const [ma = [], mb = []] = [middles[a], middles[b]];
     const axis = ma.findIndex((x, i) => x !== mb[i]);
@@ -156,6 +156,16 @@ export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rin
   });
 }
 
+/** The area of a polygon seen square to a face, its points outside the face moved onto the border */
+export function areaOn(me: MeshData, f: number, points: Vec3[]): number {
+  const { places, normal: n } = planeOf(me, f);
+  const from: Vec3 = [val(places, 0), val(places, 1), val(places, 2)];
+  const on = points.map((p) => inFace(places, n, sub(p, scale(n, dot(sub(p, from), n)))));
+  let sum = 0;
+  on.forEach((p, i) => (sum += dot(cross(sub(p, from), sub(on[(i + 1) % on.length] ?? p, from)), n)));
+  return Math.abs(sum) / 2;
+}
+
 /** at() for these arrays alone, which is far faster where it is called millions of times */
 const val = (a: Float64Array, i: number): number => a[i] ?? 0;
 
@@ -227,7 +237,8 @@ export function meanValue(places: Float64Array, [px, py, pz]: Vec3, [nx, ny, nz]
   for (let i = 0; i < k; i++) {
     const x = val(places, i * 3) - px, y = val(places, i * 3 + 1) - py, z = val(places, i * 3 + 2) - pz;
     r[i] = Math.sqrt(x * x + y * y + z * z);
-    if (val(r, i) < 1e-9) return out.fill(0).fill(1, i, i + 1);
+    // At a corner, as near as 32 bits have it, the point is that corner's alone
+    if (val(r, i) < 1e-6) return out.fill(0).fill(1, i, i + 1);
   }
   const tanHalf = new Float64Array(k);
   for (let i = 0; i < k; i++) {

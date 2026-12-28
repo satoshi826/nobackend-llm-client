@@ -1,9 +1,9 @@
 // Runs a bpy script in this bpy (Pyodide in Node) and in real Blender, each giving the glTF files it wrote
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { basename, join, relative, resolve } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import { loadPyodide, type PyodideAPI } from 'pyodide';
 import type { PyProxy } from 'pyodide/ffi';
@@ -94,10 +94,13 @@ def _glb_files():
 for f in _glb_files():
     os.remove(f)
 `);
-  if (script.includes('FONT_FILE')) p.runPython(`import base64, os
-os.makedirs('/fonts', exist_ok=True)
-open('/fonts/inter.otf', 'wb').write(base64.b64decode('${readFileSync(INTER, 'base64')}'))
-os.environ['FONT_FILE'] = '/fonts/inter.otf'`);
+  // The machine's own fonts have the paths they have there, where it has them
+  const fonts = [...script.matchAll(/"(\/System\/Library\/Fonts\/[^"\n]+)"/g)].map(([, path = '']): [string, string] => [path, path]).filter(([path]) => existsSync(path));
+  if (script.includes('FONT_FILE')) fonts.push(['/fonts/inter.otf', INTER]);
+  p.runPython("os.environ['FONT_FILE'] = '/fonts/inter.otf'");
+  for (const [to, from] of fonts) p.runPython(`import base64
+os.makedirs(os.path.dirname(${JSON.stringify(to)}), exist_ok=True)
+open(${JSON.stringify(to)}, 'wb').write(base64.b64decode('${readFileSync(from, 'base64')}'))`);
   if (/^\s*(import|from) numpy/m.test(script)) await p.loadPackage('numpy', { messageCallback: () => undefined });
   // Scripts write where they were written to write: under the real paths, kept in Pyodide's memory
   const files = new Map<string, Uint8Array>();
@@ -138,6 +141,11 @@ export function startBlender(file: string, args: string[] = [], env: Record<stri
   return spawnSync(cmd, given, { encoding: 'utf8', timeout: 600_000, maxBuffer: 2 ** 28, env: { ...process.env, FONT_FILE: INTER, ...env } });
 }
 
+/** A folder for the files of one run in Blender */
+export const ownFolder = (): string => realpathSync(mkdtempSync(join(tmpdir(), 'bpy-diff-')));
+/** A script with a folder in place of /tmp, where the cases write: two runs at once do not write over each other's files */
+export const writingTo = (folder: string, script: string): string => script.replaceAll(/(?<!\w)\/tmp\//g, `${folder}/`);
+
 const CACHE = 'tmp/bpy-diff/blender';
 
 /**
@@ -154,11 +162,16 @@ export function runBlender(paths: string[], file: string): Run {
     const { files, error, out } = fieldsOf(run);
     return { files: new Map(Object.entries(fieldsOf(files)).map(([p, b]) => [p, new Uint8Array(Buffer.from(String(b), 'base64'))])), error: typeof error === 'string' ? error : undefined, out: String(out) };
   }
-  for (const p of paths) rmSync(p, { force: true });
-  const r = startBlender(file, [], { INTER });
+  const folder = ownFolder();
+  const own = join(folder, basename(file));
+  writeFileSync(own, writingTo(folder, script));
+  const places = paths.map((p): [string, string] => [p, writingTo(folder, p)]);
+  for (const [, there] of places) rmSync(there, { force: true });
+  const r = startBlender(own, [], { INTER });
   const files = new Map<string, Uint8Array>();
-  for (const p of paths) if (existsSync(p)) files.set(p, readFileSync(p));
-  const err = r.status === 0 ? undefined : (r.stderr + r.stdout).split('\n').filter((l) => /^\w+(Error|Exception): /.test(l)).slice(-1)[0] ?? `exit ${r.status}`;
+  for (const [p, there] of places) if (existsSync(there)) files.set(p, readFileSync(there));
+  rmSync(folder, { recursive: true });
+  const err = r.status === 0 ? undefined : (r.stderr + r.stdout).replaceAll(folder, '/tmp').split('\n').filter((l) => /^\w+(Error|Exception): /.test(l)).slice(-1)[0] ?? `exit ${r.status}`;
   mkdirSync(CACHE, { recursive: true });
   writeFileSync(kept, JSON.stringify({ files: Object.fromEntries([...files].map(([p, b]) => [p, Buffer.from(b).toString('base64')])), error: err, out: r.stdout }));
   return { files, error: err, out: r.stdout };

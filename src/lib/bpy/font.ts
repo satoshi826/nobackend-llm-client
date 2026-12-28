@@ -60,23 +60,37 @@ function open(bytes: Uint8Array): Face | undefined {
   const [head, hhea, hmtx, cmap, maxp] = ['head', 'hhea', 'hmtx', 'cmap', 'maxp'].map((t) => tables.get(t));
   if (!head || !hhea || !hmtx || !cmap || !maxp) return undefined;
   const [glyf, loca, cff] = [tables.get('glyf'), tables.get('loca'), tables.get('CFF ')];
-  const outlines = cff ? compact(cff) : glyf && loca ? trueType(glyf, loca, head.getInt16(50) !== 0) : undefined;
-  if (!outlines) return undefined;
-  const glyphOf = characters(cmap);
   const wide = hhea.getUint16(34);
   const advance = (glyph: number): number => (wide ? hmtx.getUint16(Math.min(glyph, wide - 1) * 4) : 0);
+  /** How far right of its place a glyph starts */
+  const bearing = (glyph: number): number => (glyph < wide ? hmtx.getInt16(glyph * 4 + 2) : hmtx.getInt16(wide * 4 + (glyph - wide) * 2));
+  const glyphs = cff ? compact(cff, advance) : glyf && loca ? trueType(glyf, loca, head.getInt16(50) !== 0, advance, bearing) : undefined;
+  if (!glyphs) return undefined;
+  const glyphOf = characters(cmap);
   const glyph = (char: string): number => glyphOf(char.codePointAt(0) ?? 0);
+  const [low, high, ascent, descent] = [head.getInt16(38), head.getInt16(42), hhea.getInt16(4), -hhea.getInt16(6)];
   return {
     name: nameIn(tables.get('name')),
-    low: head.getInt16(38),
-    high: head.getInt16(42),
-    ascent: hhea.getInt16(4),
-    descent: -hhea.getInt16(6),
+    low, high, ascent, descent,
     has: (char) => glyph(char) > 0,
     draw(char) {
       const g = glyph(char);
-      return g ? { advance: advance(g), outlines: guarded(() => outlines(g)) ?? [] } : undefined;
+      return g ? (guarded(() => glyphs(g)) ?? { advance: advance(g), outlines: [] }) : box(high - low, ascent, ascent + descent);
     }
+  };
+}
+/** What Blender draws for a character a font lacks, whatever the font has for it: a frame. em: the height of the font's box, line: of a line */
+function box(em: number, ascent: number, line: number): Drawn {
+  const advance = line / 2;
+  const thick = advance / 10;
+  const [left, right, top] = [advance / 20, advance - em / 20, ascent * (0.9 - line / em / 10)];
+  const outline = (points: [number, number][]): Outline => ({ cubic: false, points: points.map(([x, y]) => ({ x, y, on: true })) });
+  return {
+    advance,
+    outlines: [
+      outline([[left, 0], [left, top], [right, top], [right, 0]]),
+      outline([[right - thick, thick], [right - thick, top - thick], [left + thick, top - thick], [left + thick, thick]])
+    ]
   };
 }
 /** Family and style, in English where the font says them so */
@@ -160,17 +174,23 @@ function lookup(t: DataView): (code: number) => number {
 
 const ON = 1;
 const [SHORT_X, SHORT_Y, REPEAT, SAME_X, SAME_Y] = [2, 4, 8, 16, 32];
-const [WORDS, OFFSETS, SCALE, MORE, SCALE_XY, MATRIX] = [1, 2, 8, 32, 64, 128];
+const [WORDS, OFFSETS, SCALE, MORE, SCALE_XY, MATRIX, METRICS] = [1, 2, 8, 32, 64, 128, 512];
 /** How deep glyphs may be made of others */
 const DEPTH = 8;
 
-function trueType(glyf: DataView, loca: DataView, long: boolean): (glyph: number) => Outline[] {
+/** A glyph before it is moved to start where the font says: by shift */
+interface Shape extends Drawn {
+  shift: number;
+}
+
+function trueType(glyf: DataView, loca: DataView, long: boolean, advance: (glyph: number) => number, bearing: (glyph: number) => number): (glyph: number) => Drawn {
   const place = (i: number): number => (long ? loca.getUint32(i * 4) : loca.getUint16(i * 2) * 2);
-  const read = (glyph: number, depth: number): Outline[] => {
+  const read = (glyph: number, depth: number): Shape => {
     const at = place(glyph);
-    if (place(glyph + 1) <= at || depth > DEPTH) return [];
+    if (place(glyph + 1) <= at || depth > DEPTH) return { advance: advance(glyph), outlines: [], shift: 0 };
     const count = glyf.getInt16(at);
-    return count < 0 ? composed(at + 10, depth) : simple(at + 10, count);
+    const own: Shape = { advance: advance(glyph), outlines: [], shift: bearing(glyph) - glyf.getInt16(at + 2) };
+    return count < 0 ? composed(at + 10, depth, own) : { ...own, outlines: simple(at + 10, count) };
   };
   const simple = (from: number, count: number): Outline[] => {
     let at = from;
@@ -202,12 +222,15 @@ function trueType(glyf: DataView, loca: DataView, long: boolean): (glyph: number
       return { cubic: false, points: xs.slice(first, end + 1).map((x, k) => ({ x, y: ys[first + k] ?? 0, on: ((flags[first + k] ?? 0) & ON) !== 0 })) };
     });
   };
-  const composed = (from: number, depth: number): Outline[] => {
+  const composed = (from: number, depth: number, start: Shape): Shape => {
     const out: Outline[] = [];
     let at = from;
+    let { advance, shift } = start;
     for (let flags = MORE; flags & MORE; ) {
       flags = glyf.getUint16(at);
-      const parts = read(glyf.getUint16(at + 2), depth + 1);
+      const part = read(glyf.getUint16(at + 2), depth + 1);
+      // It starts and ends where this part of it does
+      if (flags & METRICS) ({ advance, shift } = part);
       at += 4;
       const [p, q] = flags & WORDS ? [glyf.getInt16(at), glyf.getInt16(at + 2)] : [glyf.getInt8(at), glyf.getInt8(at + 1)];
       at += flags & WORDS ? 4 : 2;
@@ -219,16 +242,19 @@ function trueType(glyf: DataView, loca: DataView, long: boolean): (glyph: number
       if (flags & SCALE) a = d = share();
       else if (flags & SCALE_XY) [a, d] = [share(), share()];
       else if (flags & MATRIX) [a, b, c, d] = [share(), share(), share(), share()];
-      const turned = parts.map((o) => ({ ...o, points: o.points.map(({ x, y, on }) => ({ x: a * x + c * y, y: b * x + d * y, on })) }));
+      const turned = part.outlines.map((o) => ({ ...o, points: o.points.map(({ x, y, on }) => ({ x: a * x + c * y, y: b * x + d * y, on })) }));
       // Told by two of the points where not by how far
       const [before, own] = [out.flatMap((o) => o.points), turned.flatMap((o) => o.points)];
       const [to, of] = [before[p & 0xffff], own[q & 0xffff]];
       const [dx, dy] = flags & OFFSETS ? [p, q] : [(to?.x ?? 0) - (of?.x ?? 0), (to?.y ?? 0) - (of?.y ?? 0)];
       out.push(...turned.map((o) => ({ ...o, points: o.points.map(({ x, y, on }) => ({ x: x + dx, y: y + dy, on })) })));
     }
-    return out;
+    return { advance, outlines: out, shift };
   };
-  return (glyph) => read(glyph, 0);
+  return (glyph) => {
+    const { advance, outlines, shift } = read(glyph, 0);
+    return { advance, outlines: outlines.map((o) => ({ ...o, points: o.points.map((p) => ({ ...p, x: p.x + shift })) })) };
+  };
 }
 
 // Compact outlines (CFF, with Type 2 charstrings) --------------------------------------------------------------------
@@ -237,7 +263,7 @@ type Dict = Map<number, number[]>;
 const [CHARSTRINGS, PRIVATE, SUBRS] = [17, 18, 19];
 const [CID, FD_ARRAY, FD_SELECT] = [0x0c1e, 0x0c24, 0x0c25];
 
-function compact(t: DataView): (glyph: number) => Outline[] {
+function compact(t: DataView, advance: (glyph: number) => number): (glyph: number) => Drawn {
   const bytes = new Uint8Array(t.buffer, t.byteOffset, t.byteLength);
   /** Parts one after the other, and where they end */
   const index = (at: number): { parts: Uint8Array[]; end: number } => {
@@ -265,7 +291,7 @@ function compact(t: DataView): (glyph: number) => Outline[] {
   };
   if (!top.has(CID)) {
     const subrs = own(top);
-    return (glyph) => drawn(codes[glyph] ?? new Uint8Array(), shared, subrs);
+    return (glyph) => ({ advance: advance(glyph), outlines: drawn(codes[glyph] ?? new Uint8Array(), shared, subrs) });
   }
   // One of many characters has a dictionary for each kind of them
   const kinds = index(top.get(FD_ARRAY)?.[0] ?? 0).parts.map((p) => own(dict(p)));
@@ -280,7 +306,7 @@ function compact(t: DataView): (glyph: number) => Outline[] {
     }
     return t.getUint8(select + 5 + 3 * a);
   };
-  return (glyph) => drawn(codes[glyph] ?? new Uint8Array(), shared, kinds[kindOf(glyph)] ?? []);
+  return (glyph) => ({ advance: advance(glyph), outlines: drawn(codes[glyph] ?? new Uint8Array(), shared, kinds[kindOf(glyph)] ?? []) });
 }
 
 /** Operators to their numbers; the two-byte ones from 0x0c00 */

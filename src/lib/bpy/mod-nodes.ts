@@ -7,10 +7,10 @@ import { Geo, meshIn, meshOut, type InstanceRef, type Instances } from './geomet
 import { shownBy } from './geometry/shown';
 import type { Env } from './geometry/tree';
 import { identity, mul, type Mat4 } from './math';
-import { firstOr, menuOf } from './menus';
+import { menuOf, startIn } from './menus';
 import { MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
-import { ID, NodeGroup, type Obj, type SocketValue } from './scene';
+import { ID, NodeGroup, type GroupSocket, type Obj, type SocketValue } from './scene';
 import { isRecord } from './values';
 
 export const isSocketValue = (v: unknown): v is SocketValue => v === null || v instanceof ID || ['number', 'boolean', 'string'].includes(typeof v) || (Array.isArray(v) && v.every((x) => typeof x === 'number'));
@@ -21,6 +21,17 @@ export const inputsOf = (settings: { get: (k: string) => unknown }): Map<string,
   if (have instanceof Map) for (const [k, v] of have) if (typeof k === 'string' && isSocketValue(v)) made.set(k, v);
   return made;
 };
+/** Gives a modifier a value of its own for each input its group has: what the group says of one later changes nothing in it */
+export function fillInputs(settings: Map<string, unknown>): void {
+  const group = settings.get('node_group');
+  if (!(group instanceof NodeGroup)) return;
+  const have = inputsOf(settings);
+  const start = ({ id, t, d }: GroupSocket): SocketValue | undefined => (t === 'MENU' ? startIn(menuOf(group, id), d) : Array.isArray(d) ? [...d] : d);
+  settings.set('inputs', new Map(group.inputs.flatMap((s): [string, SocketValue][] => {
+    const v = have.get(s.id) ?? start(s);
+    return v === undefined ? [] : [[s.id, v]];
+  })));
+}
 
 /** The attribute a socket of a modifier's group is told: on for an input that takes its value from it */
 export interface SocketAttribute {
@@ -40,8 +51,7 @@ export function groupOn(geometry: Geo, group: NodeGroup, settings: { get: (k: st
   const [given, attributes] = [inputsOf(settings), attributesOf(settings)];
   const values = new Map<string, Value>();
   for (const socket of group.inputs) {
-    const [set, from, kind] = [given.get(socket.id), attributes.get(socket.id), kindOf(socket.t)];
-    const v = socket.t === 'MENU' ? firstOr(menuOf(group, socket.id), set ?? socket.d) : set;
+    const [v, from, kind] = [given.get(socket.id), attributes.get(socket.id), kindOf(socket.t)];
     if (from?.on && kind) values.set(socket.id, attributeField(from.name, kind));
     else if (v !== undefined && !fieldDefault(socket)) values.set(socket.id, socketValue(socket.t, v));
   }

@@ -1,6 +1,7 @@
 // The items a node holds of its own: what a Capture Attribute takes, the choices of a menu, what a zone passes on. Each gives its
 // node sockets, or the node its zone begins with (node-items.json, read from Blender)
 import TABLE from './node-items.json';
+import MENUS from './node-menus.json';
 import type { Sockets, SocketType } from './scene';
 
 export interface NodeItem {
@@ -51,6 +52,10 @@ interface Holder {
 }
 const HOLDERS: Record<string, Holder | undefined> = TABLE.nodes;
 const TYPES: Record<string, { is: Omit<SocketType, 'n' | 'id'>; label: string; as: string; n: number } | undefined> = TABLE.sockets;
+
+/** The number of each choice of the menus a type of node has, by the identifiers of its inputs (scripts/bpy-diff/dna.py). Those
+ * of a Menu Switch are the items it starts with */
+export const NODE_MENUS: Record<string, Record<string, Record<string, number>> | undefined> = MENUS;
 
 export const holderOf = (idname: string): Holder | undefined => HOLDERS[idname];
 export const ITEM_KINDS = Object.values(HOLDERS).flatMap((h) => Object.values(h?.lists ?? {}).flatMap((k) => k ?? []));

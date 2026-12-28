@@ -62,6 +62,7 @@ export interface NodeCall {
   bool(id: string): boolean;
   vec(id: string): [number, number, number];
   thing(id: string): Thing['v'];
+  /** A text, or the name of what a menu of the node's own has chosen */
   text(id: string): string;
   /** A name for an attribute only this evaluation sees */
   anonymous(): string;

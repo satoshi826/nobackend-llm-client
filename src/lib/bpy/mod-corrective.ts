@@ -64,7 +64,12 @@ function frame(prev: Vec3, p: Vec3, next: Vec3): [Vec3, Vec3, Vec3] {
 
 export function correctiveSmooth(me: MeshData, s: Settings, _: EvalContext, o: Obj): MeshData {
   const only = s.bool('use_only_smooth');
-  const rest = o.data instanceof Mesh ? o.data.data : me;
+  const own = o.data instanceof Mesh ? o.data.data : me;
+  const bound = s.str('rest_source') === 'BIND' ? s.get('bound') : own.co;
+  // Not bound yet it leaves the mesh as it is
+  if (!(bound instanceof Float32Array)) return me;
+  const rest = own.copy();
+  if (bound !== own.co) rest.co = bound;
   if (!only && rest.vertCount !== me.vertCount) {
     evalNotes.add(`Warning: the Corrective Smooth modifier of "${o.name}" does nothing, as in Blender: it gets ${me.vertCount} vertices and the mesh has ${rest.vertCount}. Put it before what adds or removes vertices.`);
     return me;

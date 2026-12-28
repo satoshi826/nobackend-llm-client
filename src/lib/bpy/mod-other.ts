@@ -8,8 +8,8 @@ import { influence, taken } from './influence';
 import { add, at, dot, f32, invert, length, mul, scale, sub, transformPoint, UP, type Vec3 } from './math';
 import { edgeKey, MeshData, type EdgeMark } from './mesh';
 import type { Settings } from './modifiers';
-import { Obj, unsupported } from './scene';
-import { textureShare } from './mod-texture';
+import { Obj } from './scene';
+import { textureShade } from './mod-texture';
 import { splitNgon, splitsFromFirst, type QuadMethod } from './triangulate';
 import { nearX, weld } from './weld';
 
@@ -127,23 +127,28 @@ function joinShort(me: MeshData, thr: number, loose: boolean, takes: (v: number)
 
 /** Displace: every vertex moves by (texture − mid level) · strength, along its normal or an axis; without a texture, as by one of 1 everywhere */
 export function displace(me: MeshData, s: Settings, _: unknown, o: Obj): MeshData {
-  if (s.str('space') === 'GLOBAL' && s.str('direction') !== 'NORMAL') throw unsupported("DisplaceModifier.space 'GLOBAL'", 'Use LOCAL.');
   const dir = s.str('direction');
-  if (dir === 'CUSTOM_NORMAL' || dir === 'RGB_TO_XYZ') throw unsupported(`DisplaceModifier.direction '${dir}'`, 'Use NORMAL, X, Y or Z.');
-  const textured = textureShare(me, s, o);
+  // Without a texture there are no colors to go by
+  if (dir === 'RGB_TO_XYZ' && !s.get('texture')) return me;
+  const textured = textureShade(me, s, o);
   const out = me.copy();
-  const normals = dir === 'NORMAL' ? me.vertexNormals() : [];
+  const normals = dir === 'NORMAL' || dir === 'CUSTOM_NORMAL' ? me.vertexNormals(dir === 'NORMAL') : undefined;
   const axis = 'XYZ'.indexOf(dir);
+  const own: Vec3 = [Number(axis === 0), Number(axis === 1), Number(axis === 2)];
+  // An axis of the world as Blender takes it into the object: longer by the object's scale, where it should be shorter
+  const along = (way: Vec3, k: number) => dot(way, [at(o.matrixWorld, k), at(o.matrixWorld, 4 + k), at(o.matrixWorld, 8 + k)]);
+  const inside = (way: Vec3): Vec3 => (s.str('space') === 'GLOBAL' ? [along(way, 0), along(way, 1), along(way, 2)] : way);
+  const way = inside(own);
   const share = influence(me.groups, s);
+  const middle = s.num('mid_level');
   for (let v = 0; v < me.vertCount; v++) {
-    const p = me.vert(v);
-    const d = (textured(v) - s.num('mid_level')) * s.num('strength') * share(v);
-    if (axis >= 0) p[axis] = at(p, axis) + d;
-    else {
-      const n = normals[v] ?? [0, 0, 0];
-      for (let i = 0; i < 3; i++) p[i] = at(p, i) + at(n, i) * d;
+    const [shade, much] = [textured?.(v), s.num('strength') * share(v)];
+    if (dir === 'RGB_TO_XYZ' && shade) {
+      out.setVert(v, add(me.vert(v), scale(inside([shade.rgb[0] - middle, shade.rgb[1] - middle, shade.rgb[2] - middle]), much)));
+      continue;
     }
-    out.setVert(v, p);
+    const d = ((shade?.value ?? 1) - middle) * much;
+    out.setVert(v, add(me.vert(v), scale(normals ? (normals[v] ?? [0, 0, 0]) : way, d)));
   }
   return out;
 }

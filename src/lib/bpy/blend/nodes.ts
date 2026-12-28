@@ -1,6 +1,6 @@
 // The trees of nodes that materials, worlds and lights have, and the groups of shader and geometry nodes
 import { writeAnimation } from './action';
-import { type CurveMapping, menuAt, menuOf, nameIn, onward, holderOf, ID, Image, itemKind, Material, newItem, NODE_TYPES, NodeGroup, nodesOf, ShaderNode, socketClass, World, type GroupSocket, type NodeItems, type NodeLink, type NodeTree, type Sockets, type SocketType, type SocketValue, typesOf } from './core';
+import { type CurveMapping, holderOf, ID, Image, itemKind, Material, newItem, NODE_TYPES, NodeGroup, nodesOf, ShaderNode, socketClass, World, type GroupSocket, type NodeItems, type NodeLink, type NodeTree, type Sockets, type SocketType, type SocketValue, typesOf, type Ramp } from './core';
 import { isFields, type Fields, type Rec } from './rec';
 import { getProps, nodeKind, rnaPlaces, setProps, socketKind, socketType } from './tables';
 import type { BlendWriter } from './writer';
@@ -12,8 +12,6 @@ const MAPPING = { clipped: 1, extended: 16, filmlike: 2 };
 const CURVE_POINT = { selected: 1, vector: 2, clamped: 4 };
 /** The socket that takes a link to make a new one of */
 const EXTEND = '__extend__';
-/** A menu that has chosen nothing, or gives what is chosen elsewhere */
-const NO_CHOICE = -1;
 /** The node whose setting is the choice of a menu elsewhere */
 const INPUT_MENU = 'FunctionNodeInputMenu';
 /** The largest number a float holds */
@@ -22,8 +20,8 @@ const WIDEST = (2 - 2 ** -23) * 2 ** 127;
 export const EMBEDDED = 1024;
 /** What tells a tree of geometry nodes, and how one is offered */
 const GEOMETRY = { idname: 'GeometryNodeTree', type: 3, tool: 1, modifier: 64 };
-/** The nodes whose outputs hold a value: the others' are worked out */
-const HELD = new Set(['ShaderNodeValue', 'ShaderNodeRGB', 'ShaderNodeNormal']);
+/** The nodes whose outputs hold a value: the others' are worked out. Those of a group have what it said when they were made */
+const HELD = new Set(['ShaderNodeValue', 'ShaderNodeRGB', 'ShaderNodeNormal', 'NodeGroupInput', 'ShaderNodeGroup', 'GeometryNodeGroup']);
 
 function valueOf(w: BlendWriter, idname: string, v: SocketValue | undefined, range: { min?: number; max?: number } = {}): bigint {
   const { struct, own } = socketKind(idname);
@@ -73,12 +71,27 @@ function readItems(storage: Rec, n: ShaderNode): void {
   }
 }
 
-/** What the storage of a node with curves holds. Blender works the curves out as it opens the file */
-const mappingFields = ({ curves, useClip, clip: [xmin, ymin, xmax, ymax], extend, tone, black, white }: CurveMapping): Fields => ({
+/** The colors of a Color Ramp node or a texture, in a ColorBand */
+export function writeRamp(band: Rec, { stops, interpolation, colorMode }: Ramp): Rec {
+  band.set({ tot: stops.length, data: stops.map(({ position, color: [r, g, b, a] }) => ({ r, g, b, a, pos: position })) });
+  setProps([band], rnaPlaces('ColorRamp'), [['interpolation', interpolation], ['color_mode', colorMode]]);
+  return band;
+}
+export function readRamp(band: Rec): Ramp {
+  const props = getProps([band], rnaPlaces('ColorRamp'));
+  return {
+    stops: Array.from({ length: Math.min(32, band.num('tot')) }, (_, k) => band.inner('data', k)).map((s) => ({ position: s.num('pos'), color: ['r', 'g', 'b', 'a'].map((c) => s.num(c)) })),
+    interpolation: String(props.get('interpolation')),
+    colorMode: String(props.get('color_mode'))
+  };
+}
+
+/** The curves of a node or a modifier. Blender works the curves out as it opens the file */
+export const mappingFields = ({ curves, useClip, clip: [xmin, ymin, xmax, ymax], extend, tone, black, white }: CurveMapping): Fields => ({
   flag: (useClip ? MAPPING.clipped : 0) | (extend === 'EXTRAPOLATED' ? MAPPING.extended : 0), clipr: { xmin, ymin, xmax, ymax }, tone: tone === 'FILMLIKE' ? MAPPING.filmlike : 0, black, white,
   cm: curves.map((ps): Fields => ({ totpoint: ps.length, curve: { $: 'CurveMapPoint', of: ps.map(({ x, y, handle, select }) => ({ x, y, flag: (select ? CURVE_POINT.selected : 0) | (handle === 'VECTOR' ? CURVE_POINT.vector : handle === 'AUTO_CLAMPED' ? CURVE_POINT.clamped : 0) })) } }))
 });
-function readMapping(r: Rec, { curves }: CurveMapping): CurveMapping {
+export function readMapping(r: Rec, { curves }: CurveMapping): CurveMapping {
   const flag = r.num('flag');
   const clip = r.inner('clipr');
   return {
@@ -136,7 +149,7 @@ function treeOf(w: BlendWriter, tree: NodeTree, where: string, left: Set<string>
         const v = side === 'in' ? n.inputs.get(s.id) : n.outputValue(s.id);
         return {
           identifier: s.id, name: s.n, type: socketKind(idname).type, idname, flag: SOCKET.plain | (n.isOn(s) ? 0 : SOCKET.unavailable) | (s.many ? SOCKET.many : 0), limit: side === 'in' ? 1 : SOCKET.manyLinks, in_out: side === 'in' ? SOCKET.input : SOCKET.output,
-          default_value: valueOf(w, idname, s.t !== 'MENU' ? v : side === 'out' ? NO_CHOICE : typeof v === 'string' ? (menuAt(tree, n, s.id)?.get(v) ?? NO_CHOICE) : v), ...(side === 'in' && { link: linkTo.get(key(n, side, s.id)) ?? 0n })
+          default_value: valueOf(w, idname, v), ...(side === 'in' && { link: linkTo.get(key(n, side, s.id)) ?? 0n })
         };
       }), places);
     };
@@ -150,11 +163,8 @@ function treeOf(w: BlendWriter, tree: NodeTree, where: string, left: Set<string>
       parent: n.parent && number.has(n.parent) ? w.of(n.parent) : 0n, id: id instanceof ID ? w.of(id) : 0n
     });
     if (kind) setProps(storage ? [rec, storage] : [rec], kind.places, n.props, w.of, (s) => w.raw(s));
-    if (n.idname === INPUT_MENU) storage?.set({ value: onward(tree, n)?.get(String(n.props.get('value'))) ?? NO_CHOICE });
-    if (n.ramp && storage) {
-      storage.set({ tot: n.ramp.stops.length, data: n.ramp.stops.map(({ position, color: [r, g, b, a] }) => ({ r, g, b, a, pos: position })) });
-      setProps([storage], rnaPlaces('ColorRamp'), [['interpolation', n.ramp.interpolation], ['color_mode', n.ramp.colorMode]]);
-    }
+    if (n.idname === INPUT_MENU) storage?.set({ value: numberOf(n.props.get('value')) });
+    if (n.ramp && storage) writeRamp(storage, n.ramp);
     if (n.items && storage) writeItems(w, storage, n.idname, n.items);
     if (n.end && storage) storage.set({ output_node_id: (n.pair && uidOf[number.get(n.pair) ?? -1]) ?? 0 });
     if (storage?.struct.name === 'NodeReroute') storage.set({ type_idname: type.inputs.map(socketClass)[0] });
@@ -176,7 +186,7 @@ export function writeGroup(w: BlendWriter, g: NodeGroup, id: Fields, left: Set<s
     const idname = socketClass(s);
     const rec = w.one('bNodeTreeInterfaceSocket', {
       item: { item_type: 1 }, name: w.raw(s.n), socket_type: w.raw(idname), flag: s.out ? SOCKET.output : SOCKET.input, identifier: w.raw(s.id), description: textOf(w, s.props.get('description')), default_attribute_name: textOf(w, s.props.get('default_attribute_name')),
-      socket_data: valueOf(w, idname, s.t === 'MENU' && typeof s.d === 'string' ? (menuOf(g, s.id)?.get(s.d) ?? NO_CHOICE) : s.d, { min: numberOf(s.props.get('min_value')), max: numberOf(s.props.get('max_value')) })
+      socket_data: valueOf(w, idname, s.d, { min: numberOf(s.props.get('min_value')), max: numberOf(s.props.get('max_value')) })
     });
     setProps([rec], rnaPlaces('Interface'), s.props);
     return w.data([rec]);
@@ -264,14 +274,7 @@ export function readTree(tree: Rec, { idOf, left, unknown }: Reading, group?: No
     if (idname === INPUT_MENU && storage) n.props.set('value', storage.num('value'));
     if (id instanceof Image) n.props.set('image', id);
     if (id instanceof NodeGroup) n.props.set('node_tree', id);
-    if (n.ramp && storage) {
-      const props = getProps([storage], rnaPlaces('ColorRamp'));
-      n.ramp = {
-        stops: Array.from({ length: storage.num('tot') }, (_, k) => storage.inner('data', k)).map((s) => ({ position: s.num('pos'), color: ['r', 'g', 'b', 'a'].map((c) => s.num(c)) })),
-        interpolation: String(props.get('interpolation')),
-        colorMode: String(props.get('color_mode'))
-      };
-    }
+    if (n.ramp && storage) n.ramp = readRamp(storage);
     if (n.mapping && storage) n.mapping = readMapping(storage, n.mapping);
     if (storage) readItems(storage, n);
     nodes.push(n);
@@ -298,7 +301,7 @@ export function readTree(tree: Rec, { idOf, left, unknown }: Reading, group?: No
         const now = byId.get(name);
         const v = readValue(s, 'default_value', idOf);
         if (!now || v === undefined || (now.d === undefined && !(v instanceof ID))) return;
-        if (field === 'inputs' || (HELD.has(idname) && now.d !== undefined && !sameValue(v, now.d))) values.set(name, v);
+        if (field === 'inputs' || (HELD.has(idname) && !(v instanceof ID) && now.d !== undefined && !sameValue(v, now.d))) values.set(name, v);
       });
     }
     byRec.set(at[i] ?? 0n, { node: n, r, sockets });
@@ -324,21 +327,6 @@ const sameSockets = (a: Sockets, b: Sockets): boolean => {
   const all = ({ inputs, outputs }: Sockets) => [inputs, outputs].map((side) => side.flatMap((s) => (s.id === EXTEND ? [] : [`${s.id} ${s.t} ${s.n}`])).join('\n')).join('\n\n');
   return all(a) === all(b);
 };
-
-/** Gives the menus in a tree the names of their choices, once all trees are read: a menu of a group leads into it */
-export function nameMenus(tree: NodeTree): void {
-  for (const n of tree.nodes) {
-    for (const s of n.kind.inputs) {
-      const name = s.t === 'MENU' ? nameIn(menuAt(tree, n, s.id), n.inputs.get(s.id)) : undefined;
-      if (name !== undefined) n.inputs.set(s.id, name);
-    }
-    if (n.idname === INPUT_MENU) n.props.set('value', nameIn(onward(tree, n), n.props.get('value')) ?? '');
-  }
-  if (tree instanceof NodeGroup) for (const s of tree.inputs) {
-    const name = s.t === 'MENU' ? nameIn(menuOf(tree, s.id), s.d) : undefined;
-    if (name !== undefined) s.d = name;
-  }
-}
 
 /** Links, where those into one socket come in the order it takes them */
 function inOrder(links: Rec[]): Rec[] {

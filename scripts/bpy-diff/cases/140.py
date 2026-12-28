@@ -56,7 +56,7 @@ def baked(name, w=32, h=32, kind="DIFFUSE", space="sRGB", glow=1.0, **options):
 
 def told(i):
     p = i.pixels
-    out.append(repr([i.name, i.size[:], i.depth, i.is_float, i.channels, i.file_format, i.source, i.is_dirty, i.has_data, i.filepath_raw, i.packed_file is not None, [round(v, 2) for v in p[:4]], round(max(p), 2)]))
+    out.append(repr([i.name, i.size[:], i.depth, i.is_float, i.channels, i.file_format, i.source, i.is_dirty, i.has_data, os.path.basename(i.filepath_raw), i.packed_file is not None, [round(v, 2) for v in p[:4]], round(max(p), 2)]))
 
 
 def kind(path):

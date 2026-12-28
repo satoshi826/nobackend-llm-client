@@ -2,16 +2,18 @@
 // it reads them, so a Switch works out one side only
 import { doing } from '../doing';
 import { at } from '../math';
-import { endOf } from '../node-items';
+import { nameIn } from '../menus';
+import { endOf, NODE_MENUS } from '../node-items';
 import { BpyError, NodeGroup, outputIn, unsupported, type GroupSocket, type NodeLink, type ShaderNode, type SocketType } from '../scene';
 import { Closure, List, Thing, type NodeCall, type NodeFn, type Out, type Value } from './node';
-import { attributeField, constant, convert, Field, ID as OWN_ID, INDEX, pick, POSITION, valuesOn, type Vals } from './field';
+import { attributeField, constant, convert, Field, ID as OWN_ID, INDEX, number, pick, POSITION, valuesOn, type Vals } from './field';
 import { elementsOf, together, withValues } from './for-each';
 import { OWN_TRANSFORM } from './nodes/change';
 import { NODES } from './nodes/index';
 import { normals } from './nodes/input';
 import { itemsField, noItem, onPlaces } from './nodes/lists';
-import { blank, changed, domainOf, store } from './nodes/util';
+import { changed, domainOf, store } from './nodes/util';
+import { joinable } from './ops';
 import { domainsOf, Geo, WIDTH, type Bundle, type InstanceRef, type Kind } from './set';
 import { shownBy } from './shown';
 import { kindOf, socketValue } from './socket';
@@ -80,8 +82,9 @@ export class Run {
     if (round) return;
     for (const l of tree.links) {
       const of = this.into.get(l.to) ?? new Map<string, NodeLink[]>();
+      const [from, to] = [l.from.kind.outputs.find((s) => s.id === l.fromSocket)?.t, l.to.kind.inputs.find((s) => s.id === l.toSocket)?.t];
       // Blender reads the links into one input from the last made to the first
-      if (!l.mute) of.set(l.toSocket, [l, ...(of.get(l.toSocket) ?? [])]);
+      if (!l.mute && (!from || !to || joinable(from, to))) of.set(l.toSocket, [l, ...(of.get(l.toSocket) ?? [])]);
       this.into.set(l.to, of);
     }
   }
@@ -357,9 +360,11 @@ class Call implements NodeCall {
   }
   /** An input as a field of its socket's kind, or of the kind asked for */
   field(id: string, as?: Kind): Field {
-    const kind = as ?? kindOf(this.socket(id).t) ?? 'VALUE';
+    const own = kindOf(this.socket(id).t);
+    const kind = as ?? own ?? 'VALUE';
     const v = this.raw(id);
-    return v instanceof Field ? convert(v, kind) : constant(kind, blank(kind, 1));
+    // Blender takes a list for a float field of zeros
+    return v instanceof Field ? convert(own ? convert(v, own) : v, kind) : convert(number(0), kind);
   }
   /** An input that takes no field: its numbers */
   values(id: string, as?: Kind): number[] {
@@ -383,6 +388,8 @@ class Call implements NodeCall {
     return v instanceof Thing ? v.v : null;
   }
   text(id: string): string {
+    const s = this.socket(id);
+    if (s.t === 'MENU') return nameIn(new Map(Object.entries(NODE_MENUS[this.node.idname]?.[s.id] ?? {})), at(this.values(id), 0));
     const v = this.thing(id);
     return typeof v === 'string' ? v : '';
   }

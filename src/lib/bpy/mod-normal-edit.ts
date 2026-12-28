@@ -81,7 +81,7 @@ function extent(me: MeshData): Vec3 {
 }
 
 /** A unit vector turned a share of the way to another at an angle from it */
-function turned(from: Vec3, to: Vec3, angle: number, t: number): Vec3 {
+export function turned(from: Vec3, to: Vec3, angle: number, t: number): Vec3 {
   if (t <= 0) return from;
   // Opposite vectors leave the way around open: by way of one across them
   if (angle > Math.PI - 1e-4) {

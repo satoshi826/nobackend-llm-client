@@ -70,7 +70,7 @@ for kind, setup in [("Float", float_curve), ("Float", shares), ("RGB", rgb), ("R
     t.links.new(source, node.inputs[1])
     t.links.new(node.outputs[0], glow.inputs[0])
     t.links.new(glow.outputs[0], out.inputs[0])
-    image = bpy.data.images.new(setup.__name__, 128, 32)
+    image = bpy.data.images.new("baked " + setup.__name__, 128, 32)
     target = t.nodes.new("ShaderNodeTexImage")
     target.image = image
     t.nodes.active = target

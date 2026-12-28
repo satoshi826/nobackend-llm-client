@@ -36,10 +36,13 @@ function cornerEdges(me: MeshData): Int32Array {
 export function writeMesh(w: BlendWriter, m: Mesh, id: Fields): Rec {
   const me = m.data;
   const all: Fields[] = [];
-  // An empty mesh has none of its own
-  const put = (name: string, type: FileType, domain: Domain, v: ArrayLike<number>) =>
-    (v.length || !name.startsWith('.')) &&
+  const named = new Set<string>();
+  const put = (name: string, type: FileType, domain: Domain, v: ArrayLike<number>) => {
+    // An empty mesh has none of its own, and no file two of one name
+    if ((!v.length && name.startsWith('.')) || named.has(name)) return;
+    named.add(name);
     all.push({ name: w.raw(name), data_type: TYPES[type], domain: DOMAIN_NUMBERS[domain], storage_type: 0, data: w.data('AttributeArray', { data: w.raw(rowOf(type, v)), size: v.length / WIDTH[type] }) });
+  };
   const marked = (name: string, v: ArrayLike<number>) => Array.prototype.some.call(v, Boolean) || me.attributes.some((a) => a.name === name);
   put('position', 'FLOAT_VECTOR', 'POINT', me.co);
   put('.edge_verts', 'INT32_2D', 'EDGE', me.edges);
@@ -65,7 +68,6 @@ export function writeMesh(w: BlendWriter, m: Mesh, id: Fields): Rec {
   const { groups } = me;
   if (groups.length) layers.push({ type: LAYERS.weights, data: w.data(weightsOf(w, me)) });
   if (me.skin) layers.push({ type: LAYERS.skin, data: w.data('MVertSkin', me.skin.map((v) => ({ radius: [...v.radius, 0], flag: Number(v.root) }))) });
-  const named = groups.filter((g) => g.name !== undefined);
   const names = ({ name }: { name?: string } = {}) => (name === undefined ? 0n : w.raw(name));
   const rec = w.one('Mesh', {
     id,
@@ -76,8 +78,7 @@ export function writeMesh(w: BlendWriter, m: Mesh, id: Fields): Rec {
     poly_offset_indices: me.faceCount ? w.raw(Int32Array.from([...me.loopStart, me.loopCount])) : 0n,
     attribute_storage: { dna_attributes: w.data('Attribute', all), dna_attributes_num: all.length },
     vdata: { layers: w.data('CustomDataLayer', layers), totlayer: layers.length, maxlayer: layers.length },
-    vertex_group_names: w.listed('bDeformGroup', named.map(({ name = '' }) => ({ name }))),
-    vertex_group_active_index: 1 + Math.max(0, named.findIndex((g) => g.id === me.activeGroup)),
+    ...groupsOf(w, me),
     active_uv_map_attribute: names(me.uvLayers[me.activeUv]),
     default_uv_map_attribute: names(me.uvLayers[me.renderUv]),
     active_color_attribute: names(me.colors[me.activeColor]),
@@ -87,7 +88,12 @@ export function writeMesh(w: BlendWriter, m: Mesh, id: Fields): Rec {
   setProps([rec], rnaPlaces('Mesh'), [['remesh_voxel_size', m.remesh.size], ['use_remesh_preserve_volume', m.remesh.volume], ['use_remesh_preserve_attributes', m.remesh.attributes]]);
   return rec;
 }
-function weightsOf(w: BlendWriter, me: MeshData): Rec[] {
+/** The names of the vertex groups and the active one */
+export function groupsOf(w: BlendWriter, me: MeshData): Fields {
+  const named = me.groups.filter((g) => g.name !== undefined);
+  return { vertex_group_names: w.listed('bDeformGroup', named.map(({ name = '' }) => ({ name }))), vertex_group_active_index: 1 + Math.max(0, named.findIndex((g) => g.id === me.activeGroup)) };
+}
+export function weightsOf(w: BlendWriter, me: MeshData): Rec[] {
   return w.make('MDeformVert', Array.from({ length: me.vertCount }, (_, v): Fields => {
     const of = me.groups.flatMap((g, i): Fields[] => (at(g.w, v) >= 0 ? [{ def_nr: i, weight: at(g.w, v) }] : []));
     return of.length ? { dw: w.data('MDeformWeight', of), totweight: of.length } : {};
@@ -225,7 +231,7 @@ function sound(me: MeshData, count: Record<Domain, number>): boolean {
 const allOf = <T>(length: number, v: T): T[] => Array.from({ length }, () => v);
 const quads = (v: number[], f: (q: number[]) => number[]): number[] => Array.from({ length: v.length / 4 }, (_, i) => f(v.slice(i * 4, i * 4 + 4))).flat();
 
-function readWeights(verts: Rec[], n: number, me: MeshData, r: Rec): void {
+export function readWeights(verts: Rec[], n: number, me: MeshData, r: Rec): void {
   const names = r.list('vertex_group_names').map((g) => g.text('name'));
   r.spend((names.length * n) / NUMBERS_A_READ);
   const groups: VertexGroup[] = names.map((name, i) => ({ id: i + 1, name, w: allOf(n, -1) }));

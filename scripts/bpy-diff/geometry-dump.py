@@ -1,7 +1,10 @@
 """Runs a script that builds geometry nodes, then writes what the evaluator here is compared with: the node groups as
 the script left them, the objects they read, and the geometry Blender 5.3 works out for each object with such a modifier.
 Blender -b --factory-startup --python scripts/bpy-diff/geometry-dump.py -- case.py out.json"""
+import ctypes
 import json
+import math
+import os
 import sys
 
 import bpy
@@ -29,6 +32,26 @@ def plain(v):
     return [x for r in rows for x in r] if rows and not isinstance(rows[0], (int, float, bool)) else rows
 
 
+with open(os.path.join(os.path.dirname(__file__), "../../src/lib/bpy/blend/dna.json")) as f:
+    STRUCTS = json.load(f)["structs"]
+SIZE = {"char": 1, "int8_t": 1, "short": 2, "int": 4, "float": 4}
+
+
+def width(field):
+    """The bytes a field of a struct takes"""
+    kind, name = field.rsplit(" ", 1)
+    one = 8 if name.startswith("*") else SIZE.get(kind) or sum(map(width, STRUCTS[kind].split(";")))
+    return one * math.prod(int(n[:-1]) for n in name.split("[")[1:])
+
+
+def chosen(o, struct, pointer):
+    """The number of a menu's choice, the first thing where a pointer of the struct leads. Python only gives its name, and
+    none to a menu that leads to two sets of choices"""
+    fields = STRUCTS[struct].split(";")
+    before = fields[: next(i for i, f in enumerate(fields) if f.endswith(f" *{pointer}"))]
+    return ctypes.c_int.from_address(ctypes.c_void_p.from_address(o.as_pointer() + sum(map(width, before))).value).value
+
+
 def flat(data, key, width=1):
     out = [0.0] * (len(data) * width)
     data.foreach_get(key, out)
@@ -38,7 +61,7 @@ def flat(data, key, width=1):
 def socket(s):
     out = {"id": s.identifier, "n": s.name, "t": s.type}
     if hasattr(s, "default_value"):
-        out["v"] = plain(s.default_value)
+        out["v"] = chosen(s, "bNodeSocket", "default_value") if s.type == "MENU" else plain(s.default_value)
     if not s.enabled:
         out["off"] = True
     if getattr(s, "is_multi_input", False):
@@ -57,6 +80,8 @@ def node(n):
                 props[p.identifier] = plain(v)
             continue
         props[p.identifier] = plain(getattr(n, p.identifier))
+    if n.bl_idname == "FunctionNodeInputMenu":
+        props["value"] = chosen(n, "bNode", "storage")
     out = {"name": n.name, "idname": n.bl_idname, "props": props, "inputs": [socket(s) for s in n.inputs], "outputs": [socket(s) for s in n.outputs]}
     if n.mute:
         out["mute"] = True
@@ -77,7 +102,7 @@ def node(n):
 
 def group(g):
     return {
-        "interface": [{"n": i.name, "id": i.identifier, "io": i.in_out, "c": i.socket_type, **({"v": plain(i.default_value)} if hasattr(i, "default_value") else {}), **({"from": i.default_input} if getattr(i, "default_input", "VALUE") != "VALUE" else {})} for i in g.interface.items_tree if i.item_type == "SOCKET"],
+        "interface": [{"n": i.name, "id": i.identifier, "io": i.in_out, "c": i.socket_type, **({"v": chosen(i, "bNodeTreeInterfaceSocket", "socket_data") if i.socket_type == "NodeSocketMenu" else plain(i.default_value)} if hasattr(i, "default_value") else {}), **({"from": i.default_input} if getattr(i, "default_input", "VALUE") != "VALUE" else {})} for i in g.interface.items_tree if i.item_type == "SOCKET"],
         "nodes": [node(n) for n in g.nodes],
         "links": [{"from": l.from_node.name, "fromSocket": l.from_socket.identifier, "to": l.to_node.name, "toSocket": l.to_socket.identifier, "order": l.multi_input_sort_id, **({"mute": True} if l.is_muted else {})} for l in g.links if joins(l)],
     }
@@ -168,7 +193,7 @@ def thing(o):
         for i in m.node_group.interface.items_tree:
             holder = getattr(m.properties.inputs, i.identifier, None) if i.item_type == "SOCKET" and i.in_out == "INPUT" else None
             if holder is not None and hasattr(holder, "value"):
-                inputs[i.identifier] = {"v": plain(holder.value), **({"attribute": holder.attribute_name} if getattr(holder, "type", "VALUE") == "ATTRIBUTE" else {})}
+                inputs[i.identifier] = {"v": holder["value"] if i.socket_type == "NodeSocketMenu" else plain(holder.value), **({"attribute": holder.attribute_name} if getattr(holder, "type", "VALUE") == "ATTRIBUTE" else {})}
         mods.append({"group": m.node_group.name, "inputs": inputs})
     if mods:
         out["modifiers"] = mods
@@ -181,6 +206,7 @@ out = {
     "objects": {o.name: thing(o) for o in bpy.data.objects},
     "collections": {c.name: {"objects": [o.name for o in c.objects], "children": [k.name for k in c.children]} for c in bpy.data.collections},
     "images": {i.name: {"size": list(i.size), "float": i.is_float, "alpha": i.depth in (32, 128), "mode": i.alpha_mode, "space": i.colorspace_settings.name, "pixels": list(i.pixels)} for i in bpy.data.images if i.has_data},
+    "fonts": {f.name: f.filepath for f in bpy.data.fonts},
     "frame": bpy.context.scene.frame_current,
     "fps": bpy.context.scene.render.fps,
     "results": {o.name: geometry(o.evaluated_get(dg).evaluated_geometry()) for o in bpy.data.objects if any(m.type == "NODES" and m.node_group for m in o.modifiers)},

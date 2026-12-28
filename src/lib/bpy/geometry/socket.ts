@@ -5,7 +5,7 @@ import { constant, convert, Field } from './field';
 import { Closure, List, Thing, type Value } from './node';
 import { Bundle, Geo, WIDTH, type Kind } from './set';
 
-const KINDS: Record<string, Kind | undefined> = { VALUE: 'VALUE', INT: 'INT', BOOLEAN: 'BOOLEAN', VECTOR: 'VECTOR', RGBA: 'RGBA', ROTATION: 'ROTATION', MATRIX: 'MATRIX' };
+const KINDS: Record<string, Kind | undefined> = { VALUE: 'VALUE', INT: 'INT', BOOLEAN: 'BOOLEAN', VECTOR: 'VECTOR', RGBA: 'RGBA', ROTATION: 'ROTATION', MATRIX: 'MATRIX', MENU: 'MENU' };
 export const kindOf = (t: string): Kind | undefined => KINDS[t];
 
 /** What a socket holds by itself, as a value */
@@ -26,7 +26,7 @@ const isValue = (v: unknown): v is Value => v instanceof Geo || v instanceof Fie
 /** What a socket of a type takes of a value: a field as its kind, anything of another sort as the type's own nothing */
 export function fitted(t: string, v: unknown): Value | undefined {
   const kind = kindOf(t);
-  if (v instanceof Field) return kind ? convert(v, kind) : undefined;
+  if (v instanceof Field) return kind && (kind === 'MENU') === (v.t === 'MENU') ? convert(v, kind) : undefined;
   if (v instanceof Geo) return t === 'GEOMETRY' ? v : undefined;
   if (v instanceof Bundle) return t === 'BUNDLE' ? v : undefined;
   if (v instanceof Closure) return t === 'CLOSURE' ? v : undefined;

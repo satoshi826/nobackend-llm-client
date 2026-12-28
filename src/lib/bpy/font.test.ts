@@ -14,17 +14,17 @@ const u32 = (v: number): number[] => [...u16(v >>> 16), ...u16(v)];
 const zeros = (n: number): number[] => Array.from({ length: n }, () => 0);
 const utf16 = (s: string): number[] => Array.from(s).flatMap((c) => u16(c.charCodeAt(0)));
 
-/** Glyph 1 is a square with one corner cut by a curve, 2 is two of it: one at half its size, one moved */
+/** Glyph 1 is a square with one corner cut by a curve, 2 is two of it: one at half its size, one moved, which says where it starts */
 const SQUARE = [...u16(1), ...zeros(8), ...u16(3), ...u16(0),
   // on, on, off, on; whole numbers of two bytes
   1, 1, 0, 1, ...u16(0), ...u16(100), ...u16(0), ...u16(-100), ...u16(0), ...u16(0), ...u16(100), ...u16(0)];
-const TWO = [...u16(-1), ...zeros(8), ...u16(0x2 | 0x8 | 0x20), ...u16(1), ...u8(10), ...u8(-20), ...u16(0x2000), ...u16(0x1 | 0x2), ...u16(1), ...u16(300), ...u16(0)];
+const TWO = [...u16(-1), ...zeros(8), ...u16(0x2 | 0x8 | 0x20), ...u16(1), ...u8(10), ...u8(-20), ...u16(0x2000), ...u16(0x1 | 0x2 | 0x200), ...u16(1), ...u16(300), ...u16(0)];
 const NAMES = ['Mine', 'Bold'].map(utf16);
 const TABLES: Record<string, number[]> = {
   head: [...zeros(36), ...u16(0), ...u16(-50), ...u16(400), ...u16(150), ...zeros(6), ...u16(1), ...u16(0)],
   hhea: [...zeros(4), ...u16(200), ...u16(-60), ...zeros(26), ...u16(2)],
   maxp: [...zeros(4), ...u16(3)],
-  hmtx: [...u16(50), ...u16(0), ...u16(120), ...u16(0), ...u16(0)],
+  hmtx: [...u16(50), ...u16(0), ...u16(120), ...u16(7), ...u16(0)],
   // A and B, and none after
   cmap: [...u16(0), ...u16(1), ...u16(3), ...u16(1), ...u32(12), ...u16(4), ...u16(32), ...u16(0), ...u16(4), ...zeros(6), ...u16(66), ...u16(0xffff), ...u16(0), ...u16(65), ...u16(0xffff), ...u16(-64), ...u16(1), ...u16(0), ...u16(0)],
   loca: [0, 0, SQUARE.length, SQUARE.length + TWO.length].flatMap(u32),
@@ -55,10 +55,11 @@ test.each([['plain', false], ['WOFF', true]])('a TrueType font, %s, gives its na
   expect(['A', 'B', 'C'].map((c) => f?.has(c))).toEqual([true, true, false]);
   const square = [[0, 0, true], [100, 0, true], [100, 100, false], [0, 100, true]] as const;
   const points = (by: number, x: number, y: number) => square.map(([a, b, on]) => ({ x: a * by + x, y: b * by + y, on }));
-  expect(f?.draw('A')).toEqual({ advance: 120, outlines: [{ cubic: false, points: points(1, 0, 0) }] });
+  expect(f?.draw('A')).toEqual({ advance: 120, outlines: [{ cubic: false, points: points(1, 7, 0) }] });
   // Glyphs past the last width have that one
-  expect(f?.draw('B')).toEqual({ advance: 120, outlines: [{ cubic: false, points: points(0.5, 10, -20) }, { cubic: false, points: points(1, 300, 0) }] });
-  expect(f?.draw('C')).toBeUndefined();
+  expect(f?.draw('B')).toEqual({ advance: 120, outlines: [{ cubic: false, points: points(0.5, 17, -20) }, { cubic: false, points: points(1, 307, 0) }] });
+  // As Blender draws one that a font lacks
+  expect(f?.draw('C')).toMatchObject({ advance: 130, outlines: [{ points: [{ x: 6.5, y: 0 }, { y: 154 }, { x: 120 }, {}] }, { points: [{ x: 107, y: 13 }, { y: 141 }, { x: 19.5 }, {}] }] });
 });
 
 test('an OpenType font has cubic outlines', () => {

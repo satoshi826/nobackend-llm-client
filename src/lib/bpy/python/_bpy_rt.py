@@ -600,6 +600,11 @@ class Lattice(ID):
     _methods = ("copy", "user_remap", "transform")
 
 
+class LatticePoint(bpy_struct):
+    __slots__ = ()
+    _colls = ("groups",)
+
+
 class Spline(bpy_struct):
     __slots__ = ()
     _colls = ("bezier_points", "points")
@@ -1036,6 +1041,7 @@ TYPES = {
     "Curve": Curve,
     "MetaBall": MetaBall,
     "Lattice": Lattice,
+    "LatticePoint": LatticePoint,
     "Armature": Armature,
     "Bone": Bone,
     "EditBone": EditBone,

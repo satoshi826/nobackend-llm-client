@@ -197,14 +197,14 @@ const PICTURES_MS = 120_000;
 async function tracerFiles(still?: { each: number }): Promise<{ by: 'webgpu' | 'webgl2'; tracer: string; denoiser?: Blob } | undefined> {
   const by = await tracerHere();
   if (by === 'webgpu') return { by, tracer: await pathtracerSource(), denoiser: await denoiserFile() };
-  return by === 'webgl2' && still && still.each > slowAt ? { by, tracer: await pathtracerWebgl2Source() } : undefined;
+  return by === 'webgl2' && still && still.each > (slow?.each ?? 0) ? { by, tracer: await pathtracerWebgl2Source() } : undefined;
 }
 
 /**
- * The most time for each pixel, in ms, in which the WebGL2 path tracer gave up a picture here as too slow: it is tried
- * again only with more, so that a slow device waits for it once
+ * The most time for each pixel, in ms, in which the WebGL2 path tracer gave up a picture here as too slow, and what it
+ * said: it is tried again only with more, so that a slow device waits for it once
  */
-let slowAt = 0;
+let slow: { each: number; why: string } | undefined;
 
 /**
  * Why the path tracer draws nothing more here: the GPU was lost while it drew. Each such loss may take the browser's GPU
@@ -260,9 +260,10 @@ export async function shotPictures(shots: Shots, left: () => number, signal: Abo
     if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? (r.scriptTimedOut || (r.closed && 'stuck' in r.closed) ? 'drawing took too long: ask for fewer or smaller pictures, or make the scene of fewer triangles' : 'the 3D view did not answer'));
     const drawn = parseShots(r.scriptResult);
     if (typeof drawn === 'string') throw new Error(drawn);
-    const { slow } = told(r.scriptResult);
-    if (slow === 'always') slowAt = Infinity;
-    else if (slow === true) slowAt = Math.max(slowAt, each);
+    const gaveUp = told(r.scriptResult).slow;
+    const why = drawn.flatMap((d) => ('rasterized' in d ? d.rasterized : []))[0] ?? '';
+    if (gaveUp === 'always') slow = { each: Infinity, why };
+    else if (gaveUp === true) slow = { each: Math.max(slow?.each ?? 0, each), why: `${why} (path tracing an earlier picture)` };
     return drawn;
   } finally {
     free();
@@ -275,7 +276,7 @@ export async function shotPictures(shots: Shots, left: () => number, signal: Abo
  */
 async function scenePage(scene: Pick<VideoScene, 'path' | 'files' | 'width' | 'height' | 'environment'>, still: { each: number } | undefined, more: (traces: boolean) => Record<string, unknown>): Promise<{ html: string; files: Record<string, string | Blob> }> {
   const [view, traced, light] = await Promise.all([view3dSource(), tracerFiles(still), sceneLight(scene, !still)]);
-  const html = pageHtml({ model: scene.path, width: scene.width, height: scene.height, ...(traced ? { tracer: traced.by } : {}), ...(lost === undefined ? {} : { lost }), ...light.options, ...more(!!traced) });
+  const html = pageHtml({ model: scene.path, width: scene.width, height: scene.height, ...(traced ? { tracer: traced.by } : {}), ...(lost === undefined ? {} : { lost }), ...(still && !traced && slow ? { slow: slow.why } : {}), ...light.options, ...more(!!traced) });
   const files: Record<string, string | Blob> = Object.fromEntries(Object.entries(scene.files).map(([k, v]) => [k, new Blob([v.slice().buffer])]));
   const own = { [VIEW_FILE]: view, ...(traced ? { [TRACER_FILE]: traced.tracer } : {}), ...(light.files[STATE_FILE] ? { [PLAY_FILE]: await playSource() } : {}) };
   return { html, files: { ...siteFiles({ path: scene.path, files }, own), ...(traced?.denoiser ? { [DENOISER_FILE]: traced.denoiser } : {}), ...light.files } };

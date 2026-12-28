@@ -13,6 +13,7 @@ export const OURS: Known[] = [
   { in: ['45', '90', '95', '134', '135', '136', '137', '138', '140', '141', '142', '310'], what: /\.picture: /, why: 'Blender does not save the pixels a script gave an image that is neither packed nor saved; ours holds them' },
   { in: ['60'], what: /^(node|mesh) Text\b/, why: 'bpy lays out and fills text a little apart from Blender, with letters of another font' },
   { in: ['69', '76'], what: new RegExp(SAME_SURFACE.replace(/[()]/g, '\\$&')), why: 'Boolean cuts its faces into other triangles' },
+  { in: ['110'], what: /^ID ME(Mesh\.001: missing|Square True: extra)$/, why: 'A curve without a surface that is made a mesh gives it the name Mesh in Blender, and its own in bpy' },
 ];
 
 /** What is in a file of Blender's, and in that file read and written by us; and what Blender exports of both */

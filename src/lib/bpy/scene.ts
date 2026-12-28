@@ -1241,6 +1241,9 @@ export class ViewLayer {
   hidden = new Set<Collection>();
 }
 
+/** The nodes whose object or collection has no user in them, as Blender has it */
+const UNCOUNTED = new Set(['GeometryNodeInputObject', 'GeometryNodeInputCollection']);
+
 /** The whole of a session's data, as bpy.data and bpy.context see it */
 export class Blend {
   objects: Obj[] = [];
@@ -1260,6 +1263,8 @@ export class Blend {
   node_groups: NodeGroup[] = [];
   collections: Collection[] = [];
   scenes: Scene[] = [];
+  /** A font for each time a script loaded it: Blender counts that as a user until the file is opened again */
+  loadedFonts: VectorFont[] = [];
   /** What edit mode selects on its own: vertices, edges or faces */
   selectMode: SelectMode[] = ['VERT'];
   scene: Scene;
@@ -1570,24 +1575,41 @@ export class Blend {
     return this.trees().flatMap((t) => t.nodes);
   }
 
-  /** How often an ID is given to a socket, or to a modifier for one */
-  private given(id: ID): number {
-    const inputs = this.objects.flatMap((o) => o.modifiers.map((m) => m.settings.get('inputs')));
-    const all: unknown[] = [...this.shaderNodes().map((n) => n.inputs), ...inputs].flatMap((m) => (m instanceof Map ? Array.from<unknown>(m.values()) : []));
-    return [...all, ...this.node_groups.flatMap((g) => g.inputs.map((s) => s.d))].filter((v) => v === id).length;
+  /**
+   * Shows every use that Blender counts as a user of an ID, and what else is in the same place. An object is not used by
+   * what only follows it: its children, constraints, modifiers, drivers, curves, the scene whose camera it is
+   */
+  private eachUse(see: (v: unknown) => void): void {
+    for (const s of this.scenes) [s, s.world].forEach(see);
+    for (const { objects, children } of [...this.scenes.map((s) => s.collection), ...this.collections]) [objects, children].forEach((all) => all.forEach(see));
+    for (const o of this.objects) {
+      [o.data, o.instanceCollection, ...o.slotMaterial].forEach(see);
+      // Those of geometry nodes have the values of their inputs in a map
+      for (const { settings } of [...o.modifiers, ...o.constraints]) for (const v of settings.values()) if (v instanceof Map) v.forEach(see); else if (!(v instanceof Obj)) see(v);
+    }
+    for (const { materials } of this.surfaced) materials.forEach(see);
+    for (const { idname, inputs, props } of this.shaderNodes()) {
+      inputs.forEach(see);
+      if (!UNCOUNTED.has(idname)) props.forEach(see);
+    }
+    for (const g of this.node_groups) for (const s of g.sockets) see(s.d);
+    for (const t of this.textures) t.settings.forEach(see);
+    for (const c of this.curves) if (c instanceof TextCurve) for (const k of FONTS_OF_TEXT) see(c[k]);
+    this.loadedFonts.forEach(see);
+    for (const { animation } of this.animated) if (animation) for (const x of [animation, ...stripsOf(animation)]) see(x.action);
+    // A scene has its one user in any case
+    for (const kind of Object.keys(ID_TYPES).filter(isIdKind)) if (kind !== 'scenes') for (const id of this.list(kind)) if (id.useFakeUser) see(id);
   }
-  /** How many users an ID has, as Blender counts them for the cases scripts read */
+  /** How many users an ID has, as Blender counts them */
   users(id: ID): number {
-    if (isObjectData(id)) return this.objects.filter((o) => o.data === id).length + (id.useFakeUser ? 1 : 0);
-    if (id instanceof Material) return this.surfaced.reduce((n, m) => n + m.materials.filter((x) => x === id).length, 0) + this.objects.reduce((n, o) => n + o.slotMaterial.filter((x) => x === id).length, 0) + this.shaderNodes().filter((n) => n.props.get('material') === id).length + this.given(id) + (id.useFakeUser ? 1 : 0);
-    if (id instanceof Obj) return this.everyCollection().filter((c) => c.objects.includes(id)).length + this.given(id);
-    if (id instanceof Image) return this.shaderNodes().filter((n) => n.props.get('image') === id).length + this.textures.filter((t) => t.settings.get('image') === id).length + this.given(id) + (id.useFakeUser ? 1 : 0);
-    if (id instanceof NodeGroup) return this.shaderNodes().filter((n) => n.props.get('node_tree') === id).length + this.objects.flatMap((o) => o.modifiers).filter((m) => m.settings.get('node_group') === id).length + (id.useFakeUser ? 1 : 0);
-    if (id instanceof Action) return this.animated.flatMap(({ animation }) => (animation ? [animation, ...stripsOf(animation)] : [])).filter((x) => x.action === id).length + (id.useFakeUser ? 1 : 0);
-    if (id instanceof VectorFont) return this.curves.flatMap((c) => (c instanceof TextCurve ? FONTS_OF_TEXT.filter((k) => c[k] === id) : [])).length + this.shaderNodes().filter((n) => n.props.get('font') === id).length + this.given(id) + (id.useFakeUser ? 1 : 0);
-    if (id instanceof World) return this.scene.world === id ? 1 : 0;
-    if (id instanceof Texture) return this.objects.flatMap((o) => o.modifiers.flatMap((m) => [m.settings.get('texture'), m.settings.get('mask_texture')])).filter((t) => t === id).length + (id.useFakeUser ? 1 : 0);
-    if (id instanceof Collection) return this.everyCollection().filter((c) => c.children.includes(id)).length + this.objects.filter((o) => o.instanceCollection === id).length + this.given(id);
-    return 1;
+    let n = 0;
+    this.eachUse((v) => v === id && n++);
+    return n;
+  }
+  /** The IDs that have any */
+  used(): Set<ID> {
+    const all = new Set<ID>();
+    this.eachUse((v) => v instanceof ID && all.add(v));
+    return all;
   }
 }

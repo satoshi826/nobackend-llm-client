@@ -48,7 +48,7 @@ function writeDriver(w: BlendWriter, d: Driver): bigint {
         at.set({ flag: t && LOOKS_AT_PLACES.has(v.type) ? 3 : 0, idtype: t ? kindNumber(ID_KINDS[t.kind] ?? 'OB') : 0 });
         if (!t) continue;
         const nodes = t.kind === 'NODETREE' && (t.id instanceof Material || t.id instanceof World) ? nodesOf(t.id) : undefined;
-        at.set({ id: t.kind === 'KEY' && t.id instanceof Mesh ? w.keysOf(t.id) : w.of(nodes ?? t.id), rna_path: w.raw(t.path), context_property: t.context === 'ACTIVE_SCENE' ? 0 : 1 });
+        at.set({ id: !t.id || !w.saves(t.id) ? 0n : t.kind === 'KEY' && t.id instanceof Mesh ? w.keysOf(t.id) : w.of(nodes ?? t.id), rna_path: w.raw(t.path), context_property: t.context === 'ACTIVE_SCENE' ? 0 : 1 });
         setProps([at], rnaPlaces('DriverTarget'), [['transform_type', t.transform], ['transform_space', t.space], ['rotation_mode', t.rotation], ['bone_target', t.bone], ['use_fallback_value', t.falls], ['fallback_value', t.fallback]]);
       }
       return rec;

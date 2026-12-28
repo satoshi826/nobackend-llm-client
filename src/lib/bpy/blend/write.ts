@@ -48,13 +48,14 @@ export interface Written {
 }
 /** known: where the IDs were in the file they came from (keep.ts) */
 export function writeBlendFile(b: Blend, known?: Known): Written {
-  const w = new BlendWriter(blenderDna(), known);
+  // A scene's own collection is a part of it, with no users
+  const w = new BlendWriter(blenderDna(), new Set([...b.used(), ...b.scenes.map((s) => s.collection)]), known);
   const left = new Set<string>();
   const head = (id: ID, code: string): Fields => ({ name: code + id.name, flag: id.useFakeUser ? FAKE_USER : 0, properties: writeProps(w, id.props) });
   const layers = new Map(b.scenes.map((s) => [s, w.address()]));
   w.id(FILE_CODE, w.one('FileGlobal', { curscene: w.of(b.scene), cur_view_layer: layers.get(b.scene) ?? 0n }));
   const put = <T extends ID>(all: T[], make: (id: T, head: Fields) => Rec) => {
-    for (const id of all) {
+    for (const id of all.filter(w.saves)) {
       const code = CODES[id.kind];
       const rec = make(id, head(id, code));
       if (id instanceof Movable) rec.set({ adt: writeAnimation(w, id.animation, code) });
@@ -65,7 +66,7 @@ export function writeBlendFile(b: Blend, known?: Known): Written {
   put(b.collections, (c, id) => writeCollection(w, c, { id }));
   put(b.objects, (o, id) => writeObject(w, o, id, left));
   put(b.meshes, (m, id) => writeMesh(w, m, id).set(slots(w, m)));
-  for (const m of b.meshes.filter((x) => x.data.shapes.length)) w.id('KE', writeKeys(w, m, { name: `KE${m.keyName}` }, writeAnimation(w, m.animation, 'KE')), w.keysOf(m));
+  for (const m of b.meshes.filter((x) => x.data.shapes.length && w.saves(x))) w.id('KE', writeKeys(w, m, { name: `KE${m.keyName}` }, writeAnimation(w, m.animation, 'KE')), w.keysOf(m));
   put(b.curves, (c, id) => writeCurve(w, c, id).set(slots(w, c)));
   put(b.fonts, (f, id) => writeFont(w, f, id));
   put(b.metaballs, (m, id) => writeMetaBall(w, m, id).set(slots(w, m)));

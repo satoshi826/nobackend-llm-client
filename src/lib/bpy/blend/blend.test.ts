@@ -209,6 +209,39 @@ describe('saving over a file', () => {
     expect(faults(out, bytes, new Set())).toEqual([]);
     expect(readBlendFile(out).blend.objects.map((o) => o.name)).not.toContain('Camera');
   });
+
+  test('leaves out what has no users any more, and takes it back when it has', () => {
+    const { blend: b, known } = readBlendFile(bytes);
+    const cylinder = named(b, 'Cylinder');
+    const holders = [b.scene.collection, ...b.collections].filter((c) => c.objects.includes(cylinder));
+    for (const c of holders) b.unlink(c, cylinder);
+    const without = saveOver(bytes, b, known);
+    const first = writeBlend(without.file);
+    expect(faults(first, bytes, new Set())).toEqual([]);
+    expect(readBlendFile(first).blend.objects.map((o) => o.name)).not.toContain('Cylinder');
+    // Its mesh had a user when the file was written, and goes with the next save
+    expect(readBlendFile(first).blend.meshes.map((m) => m.name)).toContain('Cylinder');
+    for (const c of holders) b.link(c, cylinder);
+    b.newMesh('Bare');
+    const second = writeBlend(saveOver(first, b, without.known).file);
+    expect(faults(second, bytes, new Set())).toEqual([]);
+    const { blend: again } = readBlendFile(second);
+    expect(named(again, 'Cylinder').data?.name).toBe('Cylinder');
+    expect(again.meshes.map((m) => m.name)).not.toContain('Bare');
+  });
+
+  test('keeps what only something bpy does not know uses', () => {
+    const { blend: made } = readBlendFile(bytes);
+    const texture = made.newTexture('Relief');
+    const cube = named(made, 'Cube');
+    addModifier(cube, 'Relief', 'DISPLACE').settings.set('texture', texture);
+    const file = readBlend(writeBlend(writeBlendFile(made).file));
+    new Records(file).ids.flatMap((r) => (r.has('modifiers') ? r.list('modifiers') : [])).find((m) => m.link().text('name') === 'Relief')?.link().set({ type: 99 });
+    const strangely = writeBlend(file);
+    const { blend: b, known } = readBlendFile(strangely);
+    expect(b.textures.map((t) => [t.name, b.users(t)])).toEqual([['Relief', 0]]);
+    expect(readBlendFile(writeBlend(saveOver(strangely, b, known).file)).blend.textures.map((t) => t.name)).toEqual(['Relief']);
+  });
 });
 
 /** The file with a change to one of its records: the first that has these fields */

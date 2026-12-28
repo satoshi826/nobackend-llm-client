@@ -65,7 +65,7 @@ export const anthropicPreset = definePreset(builtin('anthropic'), {
 });
 
 // ---- Google Gemini (native generateContent API; lib/providers/gemini.ts) ----
-const GEMINI_SKIP = /embedding|tts|imagen|veo|live|native-audio|aqa|learnlm|robotics|computer-use/;
+const GEMINI_SKIP = /embedding|tts|transcribe|imagen|veo|live|native-audio|aqa|learnlm|robotics|computer-use/;
 /** Models that output images (the models list has no field for it; their names end in -image) */
 const geminiImageOut = (id: string) => /-image(-|$)|nano-banana/.test(id);
 /** Google Search together with function calling: Gemini 3 and later (text models) */

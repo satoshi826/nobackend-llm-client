@@ -319,7 +319,7 @@ describe('OpenAI-compatible presets', () => {
   });
   it('map only chat models', () => {
     expect(geminiPreset.mapModel!({ id: 'models/gemini-2.5-flash' }, 'gemini')?.id).toBe('gemini-2.5-flash');
-    expect(geminiPreset.mapModel!({ id: 'models/text-embedding-004' }, 'gemini')).toBeNull();
+    for (const id of ['text-embedding-004', 'gemini-transcribe-1', 'gemini-3.5-transcribe']) expect(geminiPreset.mapModel!({ id: `models/${id}` }, 'gemini'), id).toBeNull();
     expect(groqPreset.mapModel!({ id: 'whisper-large-v3' }, 'groq')).toBeNull();
     expect(groqPreset.mapModel!({ id: 'llama-3.3-70b-versatile', context_window: 131072 }, 'groq')?.contextLength).toBe(131072);
   });

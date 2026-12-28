@@ -257,7 +257,9 @@ export function dumpScene(dump: unknown): Blend {
     const given = Object.entries(fieldsOf(f.inputs)).map(([id, x]): [string, Record<string, unknown>] => [id, fieldsOf(x)]);
     const settings = new Map<string, unknown>([['node_group', trees.get(stringOf(f.group) ?? '')]]);
     settings.set('inputs', new Map(given.map(([id, x]) => [id, named(scene, trees, x.v)])));
-    settings.set('attributes', new Map(given.flatMap(([id, x]) => (typeof x.attribute === 'string' ? [[id, { name: x.attribute, on: true }]] : []))));
+    // The attributes inputs are read from, and those outputs are stored as
+    const attributes = [...given.map(([id, x]): [string, unknown] => [id, x.attribute]), ...Object.entries(fieldsOf(f.outputs))];
+    settings.set('attributes', new Map(attributes.flatMap(([id, name]) => (typeof name === 'string' ? [[id, { name, on: true }]] : []))));
     scene.objects.get(name)?.modifiers.push({ name: 'GN', type: NODES, showViewport: true, showRender: true, onSpline: false, settings });
   }
   return scene.blend;
@@ -277,6 +279,8 @@ function apart(what: string, ours: ArrayLike<number>, theirs: number[], room: nu
   return worst > room ? [`${what}: off by ${worst.toPrecision(3)} at ${Math.floor(where / width)} (${ours[where]} here, ${theirs[where]} in Blender)`] : [];
 }
 
+/** What the dump leaves out, or Blender has only once it is set */
+const UNSEEN = ['position', 'radius', 'instance_transform', 'curve_type', 'cyclic', 'tilt', 'normal_mode', 'sharp_edge', 'material_index'];
 function attrsApart(what: string, ours: Attrs, theirs: unknown, room: number): string[] {
   const out: string[] = [];
   const names = new Set<string>();
@@ -306,7 +310,7 @@ function attrsApart(what: string, ours: Attrs, theirs: unknown, room: number): s
     const mine = type === 'FLOAT2' ? Array.from({ length: (have.a.length / 3) * 2 }, (_, i) => have.a[Math.floor(i / 2) * 3 + (i % 2)] ?? 0) : have.a;
     out.push(...apart(`${what}: attribute "${name}"`, mine, numbers(v), room, type === 'FLOAT2' ? 2 : w));
   }
-  for (const name of ours.keys()) if (!name.startsWith('.') && !isAnonymous(name) && !names.has(name) && !['position', 'radius', 'instance_transform', 'curve_type', 'cyclic', 'resolution', 'tilt', 'handle_left', 'handle_right', 'handle_type_left', 'handle_type_right', 'nurbs_order', 'nurbs_weight', 'knots_mode', 'normal_mode', 'sharp_edge'].includes(name)) out.push(`${what}: attribute "${name}" is not in Blender's`);
+  for (const name of ours.keys()) if (!name.startsWith('.') && !isAnonymous(name) && !names.has(name) && !UNSEEN.includes(name)) out.push(`${what}: attribute "${name}" is not in Blender's`);
   return out;
 }
 

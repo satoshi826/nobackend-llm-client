@@ -131,7 +131,7 @@ export function switched(c: NodeCall, which: Field, options: string[], type: str
 /** A color node shared with materials, with the alpha a geometry tree keeps and a material does not */
 function withAlpha(c: NodeCall, id: string, alpha: (out: Record<string, Out>) => Out | undefined): Record<string, Out> {
   const out = SHARED_NODES[c.node.idname]?.(c) ?? {};
-  const [color, a] = [out[id], alpha(out)];
+  const [color, a] = [out[id], alpha(out)].map((x) => (typeof x === 'function' ? x() : x));
   return color instanceof Field && a instanceof Field ? { ...out, [id]: each('RGBA', [color, a], (get, put) => [get(0, 0), get(0, 1), get(0, 2), get(1)].forEach((x, k) => put(k, x))) } : out;
 }
 /** The alpha of two mixed colors: only a plain mix reaches into the second's */

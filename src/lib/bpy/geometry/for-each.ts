@@ -92,7 +92,7 @@ export class Elements {
       return a ? [[name, a]] : [];
     });
     const out = new Geo({
-      mesh: made.mesh && new GeoMesh(made.mesh.me, new Map(made.mesh.attrs)),
+      mesh: made.mesh && new GeoMesh(made.mesh.me, new Map(made.mesh.attrs), made.mesh.each),
       points: made.points && new Cloud(made.points.n, new Map(made.points.attrs)),
       curves: made.curves && new Curves(made.curves.offsets.slice(), new Map(made.curves.attrs)),
       instances: made.instances && new Instances(made.instances.refs, made.instances.n, new Map(made.instances.attrs)),

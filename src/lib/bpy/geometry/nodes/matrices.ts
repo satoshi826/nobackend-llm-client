@@ -18,12 +18,11 @@ function isFlat(m: Three): boolean {
   const c = cofactors(m);
   return Math.abs(dot(m[0], c[0])) <= 1e-6 * Math.hypot(...c.flat()) * Math.max(...m.flat().map(Math.abs));
 }
-const undecided = () => unsupported('Mixing 4x4 matrices of which one makes everything flat', 'There rounding decides what Blender gives. Give the axis without a size a small one instead, such as 0.001.');
 /** A matrix turned over where it mirrors */
 function upright(m: Mat4): Mat4 {
-  const volume = det3(m);
-  if (volume && isFlat(rowsOf(m))) throw undecided();
-  return volume < 0 ? m.map((x) => -x) : m;
+  // One along the axes has no rounding
+  if (isFlat(rowsOf(m)) && [1, 2, 4, 6, 8, 9].some((i) => m[i])) throw unsupported('Mixing 4x4 matrices of which one makes everything flat', 'There rounding decides what Blender gives. Give the axis without a size a small one instead, such as 0.001.');
+  return det3(m) < 0 ? m.map((x) => -x) : m;
 }
 
 /** As most nodes take it: a size for each axis, all negative where the matrix mirrors, and no shear */
@@ -38,7 +37,6 @@ export const unsigned: Parts = (m) => {
  * no longer changes */
 function nearest(m: Three): Three {
   if (isFlat(m)) {
-    if ([m[0][1], m[0][2], m[1][0], m[1][2], m[2][0], m[2][1]].some(Boolean)) throw undecided();
     // One along the axes keeps its sides, and is turned over as a whole where that mirrors
     const [x, y, z] = [m[0][0] < 0 ? -1 : 1, m[1][1] < 0 ? -1 : 1, m[2][2] < 0 ? -1 : 1];
     return alongAxes(scale([x, y, z], x * y * z));

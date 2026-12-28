@@ -6,7 +6,7 @@ import { nearX } from '../../weld';
 import { attributeField, ctxOf, pick } from '../field';
 import { hash2 } from '../hash';
 import type { NodeCall, NodeFn, Out } from '../node';
-import { adapted } from '../ops';
+import { adapted, wholeIds } from '../ops';
 import { Cloud, Curves, domainsOf, Geo, GeoMesh, Instances, type Attrs, type Comp, type Domain } from '../set';
 import { mergedCloud, mergedMesh } from './merged';
 import { cornersOf } from './mesh-ops';
@@ -18,10 +18,10 @@ const broughtTo = (me: MeshData, attrs: Attrs, to: Domain, from: Domain[]): Attr
 const withIds = (made: Attrs, from: Attrs, ids: number[]): Attrs => new Map([...made, ...[...taken(from, 'POINT', ids)].filter(([name]) => name === 'id')]);
 /** The attributes of copies with the number of each copy among its element's; ids are made anew for all but the first, and only points keep them */
 function copied(attrs: Attrs, copies: Map<Domain, number[]>, name: string, domain: Domain): Attrs {
-  const { a: ids, domain: on } = attrs.get('id') ?? {};
+  const ids = wholeIds(attrs);
   const out: Attrs = new Map([...attrs].filter(([k]) => k !== 'id'));
   const n = copies.get('POINT');
-  if (ids && on === 'POINT' && n) out.set('id', { t: 'INT', domain: 'POINT', a: Int32Array.from(ids, (id, i) => (at(n, i) ? hash2(id, at(n, i)) : id)) });
+  if (ids && n) out.set('id', { t: 'INT', domain: 'POINT', a: Int32Array.from(ids, (id, i) => (at(n, i) ? hash2(id, at(n, i)) : id)) });
   out.set(name, { t: 'INT', domain, a: Int32Array.from(copies.get(domain) ?? []) });
   return out;
 }
@@ -49,7 +49,7 @@ export function meshPieces(mesh: GeoMesh, domain: Domain, of: number[], attrs = 
   if (domain === 'POINT' || domain === 'EDGE') {
     const bare = new MeshData();
     Object.assign(bare, { co: me.co, edges: domain === 'EDGE' ? me.edges : [], sharpEdge: domain === 'EDGE' ? me.sharpEdge : [], slots: me.slots });
-    const out = new Remade(new GeoMesh(bare, attrs));
+    const out = new Remade(new GeoMesh(bare, attrs, mesh.each));
     for (const x of of) {
       if (domain === 'POINT') out.vert([x, 1]);
       else out.edge(out.vert([at(me.edges, x * 2), 1]), out.vert([at(me.edges, x * 2 + 1), 1]), [x, 1]);
@@ -57,7 +57,7 @@ export function meshPieces(mesh: GeoMesh, domain: Domain, of: number[], attrs = 
     return out.done();
   }
   const edges = new Map(Array.from({ length: me.edges.length / 2 }, (_, e): [number, number] => [edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), e]));
-  const out = new Remade(new GeoMesh(me, attrs));
+  const out = new Remade(new GeoMesh(me, attrs, mesh.each));
   for (const f of of) {
     const own = cornersOf(me, f);
     const old = own.map((l) => at(me.loopVert, l));
@@ -73,7 +73,7 @@ function meshCopies(c: NodeCall, mesh: GeoMesh, domain: Domain, name: string): G
   const { of, nth, ids } = amounts(c, { k: 'MESH', mesh }, domain);
   const made = meshPieces(mesh, domain, of, domain === 'FACE' ? mesh.attrs : broughtTo(me, mesh.attrs, domain, domain === 'EDGE' ? ['FACE', 'CORNER'] : ['EDGE', 'FACE', 'CORNER']));
   const points = nth.flatMap((n, i) => Array.from({ length: domain === 'POINT' ? 1 : domain === 'EDGE' ? 2 : at(me.loopTotal, at(of, i)) }, () => n));
-  return new GeoMesh(made.me, copied(domain === 'POINT' ? withIds(made.attrs, mesh.attrs, ids) : made.attrs, new Map([['POINT', points], [domain, nth]]), name, domain));
+  return new GeoMesh(made.me, copied(domain === 'POINT' ? withIds(made.attrs, mesh.attrs, ids) : made.attrs, new Map([['POINT', points], [domain, nth]]), name, domain), made.each);
 }
 
 /** Curves made of some whole curves in the order given, or of curves of one point each */
@@ -90,10 +90,15 @@ export function curvePieces(curves: Curves, domain: 'POINT' | 'CURVE', of: numbe
 }
 function curveCopies(c: NodeCall, curves: Curves, domain: 'POINT' | 'CURVE', name: string): Curves {
   const { of, nth, ids } = amounts(c, { k: 'CURVE', curves }, domain);
+  // Of whole curves copied to none not even the attributes stay
+  if (domain === 'CURVE' && !of.length) return new Curves(Int32Array.of(0), new Map());
   const made = curvePieces(curves, domain, of);
   const { offsets, attrs } = made;
   const points = nth.flatMap((n, i) => Array.from({ length: at(offsets, i + 1) - at(offsets, i) }, () => n));
   made.attrs = copied(domain === 'POINT' ? withIds(attrs, curves.attrs, ids) : attrs, new Map([['POINT', points], [domain, nth]]), name, domain);
+  // Single points keep ids that are no whole numbers, unlike the points of meshes and clouds
+  const id = attrs.get('id');
+  if (id && domain === 'POINT' && !wholeIds(attrs)) made.attrs.set('id', id);
   return made;
 }
 

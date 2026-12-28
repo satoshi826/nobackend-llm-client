@@ -1,21 +1,10 @@
 // Points to Curves: a curve through the points of each group
 import { unsupported } from '../../scene';
 import { ctxOf, pick } from '../field';
+import { fits } from '../known';
 import type { NodeCall, NodeFn } from '../node';
-import { CURVE_TYPES, Curves, type Attr, type Attrs, type Cloud, type Kind } from '../set';
+import { CURVE_TYPES, Curves, type Attrs, type Cloud } from '../set';
 import { everywhere, taken } from './util';
-
-/** The attributes Blender knows on curves: those of points with their one type, and those of whole curves, which no point gives */
-const KNOWN: Record<string, [Kind, Attr['as']?] | 'CURVE' | undefined> = {
-  position: ['VECTOR'], radius: ['VALUE'], tilt: ['VALUE'], nurbs_weight: ['VALUE'], custom_normal: ['VECTOR'],
-  handle_left: ['VECTOR'], handle_right: ['VECTOR'], handle_type_left: ['INT', 'INT8'], handle_type_right: ['INT', 'INT8'],
-  curve_type: 'CURVE', cyclic: 'CURVE', resolution: 'CURVE', nurbs_order: 'CURVE', knots_mode: 'CURVE', normal_mode: 'CURVE', material_index: 'CURVE'
-};
-/** Whether curves take a point's attribute: one of a known name only as it is known */
-function goes([name, { t, as }]: [string, Attr]): boolean {
-  const known = KNOWN[name];
-  return !known || (known !== 'CURVE' && known[0] === t && known[1] === (as === 'GROUP' ? undefined : as));
-}
 
 function curvesOf(c: NodeCall, points: Cloud): Curves {
   const ctx = ctxOf({ k: 'POINTCLOUD', points }, 'POINT');
@@ -35,7 +24,7 @@ function curvesOf(c: NodeCall, points: Cloud): Curves {
     for (const p of own.toSorted((a, b) => pick(weight, a) - pick(weight, b))) order.push(p);
     offsets.push(order.length);
   }
-  const attrs: Attrs = new Map([...taken(points.attrs, 'POINT', order)].filter(goes));
+  const attrs: Attrs = new Map([...taken(points.attrs, 'POINT', order)].filter(([name, a]) => fits('CURVE', name, a, 'POINT')));
   attrs.set('curve_type', { t: 'INT', domain: 'CURVE', a: new Int32Array(groups.size).fill(CURVE_TYPES.indexOf('POLY')), as: 'INT8' });
   return new Curves(Int32Array.from(offsets), attrs);
 }

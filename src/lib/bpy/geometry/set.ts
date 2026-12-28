@@ -20,7 +20,14 @@ export interface Attr {
   a: Row;
   /** Blender's type of it where the kind does not say: FLOAT2 (a vector's first two), a vertex group */
   as?: 'FLOAT2' | 'GROUP' | 'INT8' | 'BYTE_COLOR';
+  /** Each element has a value of its own, though all may be the same: what a node stored from a field that could differ, or
+   * joined from parts that did. Without it, values that are all the same are one for the whole part */
+  each?: true;
 }
+/** Whether Blender keeps an attribute as one value for the whole part: new elements have it too, just as it is */
+export const isOne = ({ t, a, each }: Attr): boolean => !each && a.length > 0 && a.every((x, i) => x === a[i % WIDTH[t]]);
+/** That one value on n elements */
+export const oneFor = ({ t, a }: Attr, n: number): Row => rowOf(t, n).map((_, i) => a[i % WIDTH[t]] ?? 0);
 export type Attrs = Map<string, Attr>;
 const copyAttrs = (attrs: Attrs): Attrs => new Map([...attrs].map(([k, v]) => [k, { ...v, a: v.a.slice() }]));
 
@@ -28,15 +35,18 @@ const copyAttrs = (attrs: Attrs): Attrs => new Map([...attrs].map(([k, v]) => [k
 export class GeoMesh {
   me: MeshData;
   attrs: Attrs;
+  /** Which of the flags in the MeshData have a value for each face or edge (Attr.each), by their names as attributes */
+  each: Set<string>;
   /** The object whose mesh it is as it stands; none for what a node has changed */
   of?: Obj;
-  constructor(me = new MeshData(), attrs: Attrs = new Map()) {
+  constructor(me = new MeshData(), attrs: Attrs = new Map(), each: Iterable<string> = []) {
     this.me = me;
     this.attrs = attrs;
+    this.each = new Set(each);
   }
   copy(): GeoMesh {
     const me = bare(this.me);
-    return new GeoMesh(me, copyAttrs(this.attrs));
+    return new GeoMesh(me, copyAttrs(this.attrs), this.each);
   }
 }
 /** A mesh's vertices, edges, faces, flags and slots alone */
@@ -169,7 +179,7 @@ const OWN: Record<string, { t: Kind; domain: Domain; of: (me: MeshData) => Row }
 /** An attribute of a part by name, on the domain it is kept on */
 export function readAttr(c: Comp, name: string): Attr | undefined {
   const own = c.k === 'MESH' ? OWN[name] : undefined;
-  if (own && c.k === 'MESH') return { t: own.t, domain: own.domain, a: own.of(c.mesh.me) };
+  if (own && c.k === 'MESH') return { t: own.t, domain: own.domain, a: own.of(c.mesh.me), ...(c.mesh.each.has(name) && { each: true }) };
   return attrsOf(c).get(name);
 }
 /** Puts an attribute on a part, which is the caller's own copy */
@@ -177,7 +187,9 @@ export function writeAttr(c: Comp, name: string, attr: Attr): void {
   const own = c.k === 'MESH' ? OWN[name] : undefined;
   if (own && c.k === 'MESH') {
     if (attr.domain !== own.domain) return;
-    const me = c.mesh.me;
+    const { me, each } = c.mesh;
+    if (attr.each) each.add(name);
+    else each.delete(name);
     if (name === 'position') me.co = attr.a;
     else if (name === 'sharp_face') me.sharpFace = attr.a;
     else if (name === 'sharp_edge') me.sharpEdge = attr.a;
@@ -187,7 +199,8 @@ export function writeAttr(c: Comp, name: string, attr: Attr): void {
   attrsOf(c).set(name, attr);
 }
 
-/** A mesh as it comes from an object: its UV maps, colors, vertex groups and own attributes become attributes */
+/** A mesh as it comes from an object: its UV maps, colors, vertex groups and own attributes become attributes, which a script
+ * gave a value for each element */
 export function meshIn(from: MeshData, slots: (Material | null)[]): GeoMesh {
   const me = bare(from);
   me.slots = slots;
@@ -220,7 +233,7 @@ export function meshIn(from: MeshData, slots: (Material | null)[]): GeoMesh {
       attrs.set(a.name, { t: 'VECTOR', domain: a.domain, a: v, as: 'FLOAT2' });
     }
   }
-  return new GeoMesh(me, attrs);
+  return new GeoMesh(me, new Map([...attrs].map(([name, a]) => [name, { ...a, each: true }])));
 }
 
 /** A node's own attribute, which no script sees: gone when the modifier is done */

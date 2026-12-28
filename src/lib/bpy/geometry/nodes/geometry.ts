@@ -2,10 +2,10 @@
 import { at, eulerToMat, f32, mul, quatToMat, scaling, translation, type Mat4, type Quat, type Vec3 } from '../../math';
 import { MeshData } from '../../mesh';
 import { Material, unsupported, type SocketType } from '../../scene';
-import { autoHandles } from '../curve-eval';
-import { attributeField, constant, ctxOf, each, full, INDEX, number, pick, POSITION, selected } from '../field';
-import { List, type NodeCall, type NodeFn, type Out } from '../node';
-import { adapted, joinGeos, movedGeo, realized } from '../ops';
+import { autoHandles, usedOnly } from '../curve-eval';
+import { attributeField, constant, ctxOf, each, full, INDEX, pick, POSITION, selected } from '../field';
+import { type NodeCall, type NodeFn, type Out } from '../node';
+import { adapted, joinGeos, movedGeo, realized, withoutEmpty } from '../ops';
 import { Cloud, Curves, domainsOf, Geo, GeoMesh, Instances, readAttr, sizeOf, writeAttr, type Comp, type Domain } from '../set';
 import { instancesOf } from '../shown';
 import { dataKind } from './input';
@@ -61,7 +61,7 @@ export function meshPart(mesh: GeoMesh, keepVert: Uint8Array, keepEdge: Uint8Arr
   me.materialIndex = faces.map((f) => at(from.materialIndex, f));
   me.sharpFace = faces.map((f) => at(from.sharpFace, f));
   me.slots = from.slots;
-  return new GeoMesh(me, new Map([...taken(mesh.attrs, 'POINT', verts), ...taken(mesh.attrs, 'EDGE', edges), ...taken(mesh.attrs, 'FACE', faces), ...taken(mesh.attrs, 'CORNER', corners)]));
+  return new GeoMesh(me, new Map([...taken(mesh.attrs, 'POINT', verts), ...taken(mesh.attrs, 'EDGE', edges), ...taken(mesh.attrs, 'FACE', faces), ...taken(mesh.attrs, 'CORNER', corners)]), mesh.each);
 }
 
 /** The geometry with only the selected elements of a domain, or only the others. mode: whether vertices and edges go
@@ -83,7 +83,8 @@ function separated(c: NodeCall, domain: Domain, invert: boolean, mode: string): 
     }
     return out;
   };
-  return domain === 'INSTANCE' ? part(c.geo('Geometry')) : everywhere(c, c.geo('Geometry'), part);
+  const left = (g: Geo): Geo => withoutEmpty(part(g));
+  return domain === 'INSTANCE' ? left(c.geo('Geometry')) : everywhere(c, c.geo('Geometry'), left);
 }
 
 /** A mesh with the elements of a domain that are flagged, without those that need one that is gone */
@@ -112,7 +113,7 @@ function curvesPart(curves: Curves, keep: Uint8Array, domain: Domain): Curves {
     kept.push(i);
     offsets.push(points.length);
   }
-  return new Curves(Int32Array.from(offsets), new Map([...taken(curves.attrs, 'POINT', points), ...taken(curves.attrs, 'CURVE', kept)]));
+  return usedOnly(new Curves(Int32Array.from(offsets), new Map([...taken(curves.attrs, 'POINT', points), ...taken(curves.attrs, 'CURVE', kept)])));
 }
 
 function setPosition(c: NodeCall): Geo {
@@ -191,7 +192,7 @@ export const GEOMETRY_NODES: Record<string, NodeFn> = {
           me.slots = slots;
           const index = me.materialIndex.slice();
           for (const f of which) index[f] = slot;
-          me.materialIndex = index;
+          writeAttr(comp, 'material_index', { t: 'INT', domain: 'FACE', a: index, ...(which.length < me.faceCount && { each: true }) });
         },
         ['MESH']
       );
@@ -214,9 +215,9 @@ export const GEOMETRY_NODES: Record<string, NodeFn> = {
       if (!name) return c.geo('Geometry');
       const as = type === 'FLOAT2' || type === 'INT8' || type === 'BYTE_COLOR' ? type : undefined;
       // Of a list Blender 5.3 stores zeros: as floats, but for the types that no socket has
-      const list = c.raw('Value') instanceof List;
+      const list = c.zeros('Value');
       const kind = list && !as ? 'VALUE' : dataKind(type);
-      return onDomain(c, domain, (comp) => store(comp, name, kind, domain, list ? number(0) : c.field('Value', kind), c.field('Selection'), as));
+      return onDomain(c, domain, (comp) => store(comp, name, kind, domain, list ?? c.field('Value', kind), c.field('Selection'), as));
     }
   }),
   GeometryNodeCaptureAttribute: (c) => {

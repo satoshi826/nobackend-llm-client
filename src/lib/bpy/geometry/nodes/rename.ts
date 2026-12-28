@@ -1,33 +1,10 @@
 // Rename Attribute: a name, or the start of names, put in place of another
 import { unsupported } from '../../scene';
+import { fits, KNOWN } from '../known';
 import type { NodeCall, NodeFn } from '../node';
-import { attrsOf, readAttr, writeAttr, type Attr, type Comp, type Domain, type Kind } from '../set';
+import { attrsOf, readAttr, writeAttr, type Comp } from '../set';
 import { changed, everywhere } from './util';
 
-/** The attributes Blender knows by name, which are of one kind on one domain only */
-const KNOWN: Record<Comp['k'], Record<string, [Kind, Domain, Attr['as']?] | undefined>> = {
-  MESH: { position: ['VECTOR', 'POINT'], material_index: ['INT', 'FACE'], sharp_face: ['BOOLEAN', 'FACE'], sharp_edge: ['BOOLEAN', 'EDGE'] },
-  POINTCLOUD: { position: ['VECTOR', 'POINT'], radius: ['VALUE', 'POINT'] },
-  CURVE: {
-    position: ['VECTOR', 'POINT'],
-    radius: ['VALUE', 'POINT'],
-    tilt: ['VALUE', 'POINT'],
-    handle_left: ['VECTOR', 'POINT'],
-    handle_right: ['VECTOR', 'POINT'],
-    nurbs_weight: ['VALUE', 'POINT'],
-    custom_normal: ['VECTOR', 'POINT'],
-    handle_type_left: ['INT', 'POINT', 'INT8'],
-    handle_type_right: ['INT', 'POINT', 'INT8'],
-    material_index: ['INT', 'CURVE'],
-    cyclic: ['BOOLEAN', 'CURVE'],
-    resolution: ['INT', 'CURVE'],
-    curve_type: ['INT', 'CURVE', 'INT8'],
-    nurbs_order: ['INT', 'CURVE', 'INT8'],
-    knots_mode: ['INT', 'CURVE', 'INT8'],
-    normal_mode: ['INT', 'CURVE', 'INT8']
-  },
-  INSTANCES: {}
-};
 /** What a mesh is made of, which Blender keeps under these names and lets the node take away */
 const MADE_OF = ['.edge_verts', '.corner_vert', '.corner_edge'];
 
@@ -50,17 +27,16 @@ function removed(comp: Comp, name: string): void {
 function moved(comp: Comp, from: string, to: string, over: boolean): void {
   const attr = has(comp, from) ? readAttr(comp, from) : undefined;
   if (!attr || from === to || from === 'position' || !to || (!over && has(comp, to))) return;
-  const known = KNOWN[comp.k][to];
-  if (known && (attr.t !== known[0] || attr.domain !== known[1] || (known[2] && attr.as !== known[2]))) return;
+  if (!fits(comp.k, to, attr, attr.domain)) return;
   removed(comp, from);
   if (to !== 'position' || comp.k === 'MESH') attrsOf(comp).delete(to);
   writeAttr(comp, to, attr);
 }
 
 function renamed(c: NodeCall, comp: Comp): void {
-  const [old, now, over] = [c.text('Old'), c.text('New'), c.bool('Overwrite')];
-  if (!old) return;
-  const whole = c.text('Mode') !== 'Prefix';
+  const [old, now, over, mode] = [c.text('Old'), c.text('New'), c.bool('Overwrite'), c.text('Mode')];
+  if (!old || !mode) return;
+  const whole = mode !== 'Prefix';
   if (comp.k === 'MESH' && MADE_OF.some((name) => (whole ? name === old : name.startsWith(old)))) throw unsupported(`The geometry node "${c.node.name}" with the name "${old}", which a mesh is made of`, 'Give the name of another attribute.');
   if (whole) return moved(comp, old, now, over);
   const names = new Set([...attrsOf(comp).keys(), ...Object.keys(KNOWN[comp.k])]);

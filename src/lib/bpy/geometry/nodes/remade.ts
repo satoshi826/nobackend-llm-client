@@ -3,7 +3,7 @@ import { at, f32, identity } from '../../math';
 import { MeshData } from '../../mesh';
 import { Mix, type Share } from '../curve-eval';
 import { asBytes, asVectors } from '../ops';
-import { GeoMesh, rowOf, WIDTH, type Attr, type Attrs, type Row } from '../set';
+import { GeoMesh, isOne, oneFor, type Attr, type Attrs, type Row } from '../set';
 import { mixedMatrices, sheared, sized, unsigned } from './matrices';
 
 /** How a new element is mixed. Most nodes take the MEAN of some old ones. Subdivide Mesh takes the MIDDLE of a face that is no
@@ -95,11 +95,9 @@ export class Remade {
     const { t, domain, as } = a;
     if (domain === 'CURVE' || domain === 'INSTANCE') return a.a;
     const [mix, blended] = [this.made[domain], this.blended[domain]];
-    // What all elements have the same Blender keeps as one value for the whole mesh: the new ones have it too, as it is
-    const w = WIDTH[t];
-    if (a.a.length && a.a.every((x, i) => x === a.a[i % w])) return rowOf(t, mix.n).map((_, i) => at(a.a, i % w));
+    if (isOne(a)) return oneFor(a, mix.n);
     if (t === 'BOOLEAN' && this.any) return anyOf(mix, a);
-    const row = as === 'BYTE_COLOR' ? asBytes(a, (bytes) => mix.of(bytes).a.map((x, i) => wholeByte(x, blended.get(i >> 2), () => mix.sources(i >> 2).length))) : mix.of(a).a;
+    const row = as === 'BYTE_COLOR' ? asBytes(a, (bytes) => mix.of(bytes).a.map((x, i) => wholeByte(x, blended.get(i >> 2), () => mix.sources(i >> 2).length))) : mix.of(a, (i) => (blended.get(i) === 'MEAN' ? 64 : 32)).a;
     const none = (i: number): boolean => !mix.sources(i).length;
     // A mix of none is an opaque color, or a matrix that moves nothing; what is like none has zeros. A rotation turns nothing in both
     if (t === 'RGBA') for (const i of blended.keys()) if (none(i)) row[i * 4 + 3] = 1;
@@ -118,18 +116,19 @@ export class Remade {
     return row;
   }
   done(): GeoMesh {
-    const { me: old, attrs: had } = this.from;
+    const { me: old, attrs: had, each } = this.from;
     const me = new MeshData();
+    const flag = (name: string, a: Attr): Row => this.of(each.has(name) ? { ...a, each: true } : a);
     me.co = this.of({ t: 'VECTOR', domain: 'POINT', a: old.co });
     me.edges = this.ends;
-    me.sharpEdge = this.of({ t: 'BOOLEAN', domain: 'EDGE', a: old.sharpEdge });
+    me.sharpEdge = flag('sharp_edge', { t: 'BOOLEAN', domain: 'EDGE', a: old.sharpEdge });
     me.loopStart = this.starts;
     me.loopTotal = this.starts.map((s, f) => (this.starts[f + 1] ?? this.loops.length) - s);
     me.loopVert = this.loops;
-    me.sharpFace = this.of({ t: 'BOOLEAN', domain: 'FACE', a: old.sharpFace });
-    me.materialIndex = this.of({ t: 'INT', domain: 'FACE', a: old.materialIndex });
+    me.sharpFace = flag('sharp_face', { t: 'BOOLEAN', domain: 'FACE', a: old.sharpFace });
+    me.materialIndex = flag('material_index', { t: 'INT', domain: 'FACE', a: old.materialIndex });
     me.slots = old.slots;
     const attrs: Attrs = new Map([...had].map(([name, a]) => [name, { ...a, a: this.of(a) }]));
-    return new GeoMesh(me, attrs);
+    return new GeoMesh(me, attrs, each);
   }
 }

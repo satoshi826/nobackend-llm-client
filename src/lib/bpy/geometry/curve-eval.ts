@@ -1,7 +1,7 @@
 // Curves as they are drawn: the points between a curve's own, how far along the curve each is, and the frame (a
 // tangent and a normal) at each
 import { add, at, cross, dot, f32, length, normalize, scale, slerp, sub, type Quat, type Vec3 } from '../math';
-import { rowOf, WIDTH, type Attr, type Attrs, type Curves } from './set';
+import { Curves, rowOf, WIDTH, type Attr, type Attrs } from './set';
 
 export const [CATMULL_ROM, POLY, BEZIER, NURBS] = [0, 1, 2, 3] as const;
 /** The kinds of a Bézier point's handles, as handle_type_left and handle_type_right count them */
@@ -18,6 +18,16 @@ export const numberOf = (c: Curves, name: string, i: number, other: number): num
   return a ? at(a.a, i) : other;
 };
 export const typeOf = (c: Curves, i: number): number => numberOf(c, 'curve_type', i, POLY);
+/** Curves taken from others, without the attributes that no curve of their kinds goes by */
+export function usedOnly(c: Curves): Curves {
+  const types = Array.from({ length: c.curveCount }, (_, i) => typeOf(c, i));
+  const unused = [
+    ...(types.includes(BEZIER) ? [] : ['handle_left', 'handle_right', 'handle_type_left', 'handle_type_right']),
+    ...(types.includes(NURBS) ? [] : ['nurbs_order', 'nurbs_weight', 'knots_mode']),
+    ...(types.some((t) => t !== POLY) ? [] : ['resolution'])
+  ];
+  return new Curves(c.offsets.slice(), new Map([...c.attrs].filter(([name]) => !unused.includes(name))));
+}
 export const isCyclic = (c: Curves, i: number): boolean => numberOf(c, 'cyclic', i, 0) !== 0;
 
 /** New elements, each made of shares of some old ones */
@@ -40,8 +50,10 @@ export class Mix {
   sources(i: number): number[] {
     return this.from.slice(at(this.start, i), at(this.start, i + 1));
   }
-  /** An attribute's values on the new elements: whole numbers rounded, a switch on from the half */
-  of(a: Attr): Attr {
+  /** An attribute's values on the new elements: whole numbers rounded, a switch on from the half. adds: how
+   * Blender adds up an element's whole numbers, where it is known: in 64 bits, or in steps of 32 */
+  of(a: Attr, adds?: (i: number) => 32 | 64): Attr {
+    const whole = a.t === 'INT';
     const w = WIDTH[a.t];
     const out = rowOf(a.t, this.n);
     for (let i = 0; i < this.n; i++) {
@@ -54,12 +66,19 @@ export class Mix {
         out.set(slerp(q(s), q(s + 1), at(this.part, s + 1)), i * 4);
         continue;
       }
+      // A whole number alone stays as it is, also where 32 bits of a float do not hold it
+      if (whole && e - s === 1 && at(this.part, s) === 1) {
+        out[i] = at(a.a, at(this.from, s));
+        continue;
+      }
+      // Colors kept as bytes and whole numbers are rounded after this, so they take the rounding of Blender's 32 bits
+      const bits = whole ? adds?.(i) : undefined;
+      const short = a.t === 'RGBA' || bits === 32;
       for (let k = 0; k < w; k++) {
         let sum = 0;
-        // Colors kept as bytes are cut after this, so they take the rounding of Blender's 32 bits
-        if (a.t === 'RGBA') for (let j = s; j < e; j++) sum = f32(sum + f32(at(a.a, at(this.from, j) * w + k) * f32(at(this.part, j))));
-        else for (let j = s; j < e; j++) sum += at(a.a, at(this.from, j) * w + k) * at(this.part, j);
-        out[i * w + k] = a.t === 'BOOLEAN' ? Number(f32(sum) >= 0.5) : a.t === 'INT' ? Math.sign(sum) * Math.round(Math.abs(f32(sum))) : sum;
+        if (short) for (let j = s; j < e; j++) sum = f32(sum + f32(f32(at(a.a, at(this.from, j) * w + k)) * f32(at(this.part, j))));
+        else for (let j = s; j < e; j++) sum += at(a.a, at(this.from, j) * w + k) * (bits ? f32(at(this.part, j)) : at(this.part, j));
+        out[i * w + k] = a.t === 'BOOLEAN' ? Number(f32(sum) >= 0.5) : whole ? Math.sign(sum) * Math.round(Math.abs(bits ? sum : f32(sum))) : sum;
       }
     }
     return { ...a, a: out };

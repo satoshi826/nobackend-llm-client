@@ -1,6 +1,7 @@
 // Split to Instances: the elements of each group as a geometry of their own, shown by an instance
 import { at } from '../../math';
 import { edgeKey, MeshData } from '../../mesh';
+import { usedOnly } from '../curve-eval';
 import { attributeField, ctxOf, pick } from '../field';
 import type { NodeCall, NodeFn, Out } from '../node';
 import { Cloud, Curves, domainsOf, Geo, GeoMesh, Instances, type Comp, type Domain } from '../set';
@@ -51,7 +52,7 @@ function groupsOf(c: NodeCall, comp: Comp, domain: Domain): Groups {
 }
 
 /** Some of a mesh's vertices, edges and faces, whose own vertices are among them */
-function meshOf({ me: from, attrs }: GeoMesh, verts: number[], edges: number[], faces: number[]): GeoMesh {
+function meshOf({ me: from, attrs, each }: GeoMesh, verts: number[], edges: number[], faces: number[]): GeoMesh {
   const now = new Map(verts.map((v, i) => [v, i]));
   const place = (v: number): number => now.get(v) ?? 0;
   const corners = faces.flatMap((f) => Array.from({ length: at(from.loopTotal, f) }, (_, i) => at(from.loopStart, f) + i));
@@ -66,7 +67,7 @@ function meshOf({ me: from, attrs }: GeoMesh, verts: number[], edges: number[], 
   me.materialIndex = faces.map((f) => at(from.materialIndex, f));
   me.sharpFace = faces.map((f) => at(from.sharpFace, f));
   me.slots = from.slots;
-  return new GeoMesh(me, new Map([...taken(attrs, 'POINT', verts), ...taken(attrs, 'EDGE', edges), ...taken(attrs, 'FACE', faces), ...taken(attrs, 'CORNER', corners)]));
+  return new GeoMesh(me, new Map([...taken(attrs, 'POINT', verts), ...taken(attrs, 'EDGE', edges), ...taken(attrs, 'FACE', faces), ...taken(attrs, 'CORNER', corners)]), each);
 }
 /** The mesh of each group: with its elements goes what they are made of, and what is made of them alone */
 function meshes(mesh: GeoMesh, domain: Domain, groups: Groups): (g: number) => GeoMesh {
@@ -115,7 +116,7 @@ function pieces(comp: Comp, domain: Domain, groups: Groups): (g: number, to: Geo
     const own = groups.get(g);
     if (!own) return;
     if (comp.k === 'MESH') to.mesh = mesh?.(g);
-    else if (comp.k === 'CURVE') to.curves = domain === 'CURVE' ? curvePieces(comp.curves, domain, own) : curvesOf(comp.curves, own);
+    else if (comp.k === 'CURVE') to.curves = usedOnly(domain === 'CURVE' ? curvePieces(comp.curves, domain, own) : curvesOf(comp.curves, own));
     else if (comp.k === 'POINTCLOUD') to.points = new Cloud(own.length, taken(comp.points.attrs, domain, own));
     else to.instances = new Instances(comp.instances.refs, own.length, taken(comp.instances.attrs, domain, own));
   };

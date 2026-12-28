@@ -1,5 +1,6 @@
 // Edge Paths to Curves: from each start vertex of a mesh a curve through the vertices that follow one another
 import { ctxOf, pick } from '../field';
+import { fits } from '../known';
 import type { NodeFn } from '../node';
 import { adapted, asBytes, taken } from '../ops';
 import { CURVE_TYPES, Curves, Geo, type Attr, type Attrs, type GeoMesh, type Row } from '../set';
@@ -25,20 +26,16 @@ function walks(n: number, isStart: (v: number) => boolean, next: (v: number) => 
   return { offsets, verts };
 }
 
-/** The types of the attributes Blender knows on the points of curves, and those it knows on whole curves alone */
-const ON_POINTS: Record<string, string | undefined> = { radius: 'VALUE', tilt: 'VALUE', nurbs_weight: 'VALUE', custom_normal: 'VECTOR', handle_left: 'VECTOR', handle_right: 'VECTOR', handle_type_left: 'INT8', handle_type_right: 'INT8' };
-const ON_CURVES = ['curve_type', 'cyclic', 'resolution', 'nurbs_order', 'knots_mode', 'normal_mode', 'material_index'];
-
 /** What the points of curves get from the vertices of a mesh: its attributes there, whichever elements they are kept on.
  * Left out are those on a kind of element the mesh has none of, and those whose name says something else on curves */
-function atVertices({ me, attrs }: GeoMesh): Attrs {
+export function atVertices({ me, attrs }: GeoMesh): Attrs {
   const out: Attrs = new Map();
   const toVerts = (a: Attr): Row => adapted(me, a, 'POINT');
   for (const [name, a] of attrs) {
     const { t } = a;
     // Points have no vertex groups: a mesh's are plain values there
     const as = a.as === 'GROUP' ? undefined : a.as;
-    if (!a.a.length || ON_CURVES.includes(name) || (ON_POINTS[name] ?? as ?? t) !== (as ?? t)) continue;
+    if (!a.a.length || !fits('CURVE', name, a, 'POINT')) continue;
     const plain = toVerts(a);
     // Colors kept as bytes are mixed as those; a vertex that nothing with a color meets is opaque, as with the others
     const row = as === 'BYTE_COLOR' && a.domain !== 'POINT' ? asBytes(a, toVerts).map((x, i) => (i % 4 === 3 && plain[i] === 1 ? 1 : x)) : plain;

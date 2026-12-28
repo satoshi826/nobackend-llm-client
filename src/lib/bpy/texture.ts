@@ -158,6 +158,8 @@ const musgrave: Kind = (s) => {
   };
 };
 
+/** How far from the place the noise is read that moves its x, its y and its z, so that each goes its own way: any three will do */
+const APART: Vec3 = [17.3, 41.9, 73.1];
 /** Noise at a place that another noise moves */
 const distorted: Kind = (s) => {
   const [noise, by] = [noiseOf(s.str('noise_basis')), noiseOf(s.str('noise_distortion'))];
@@ -165,7 +167,7 @@ const distorted: Kind = (s) => {
   const way = ([x, y, z]: Vec3, d: number): number => (2 * by([x + d, y + d, z + d]) - 1) * much;
   return (place) => {
     const p = scale(place, 1 / size);
-    return 2 * noise([p[0] + way(p, 13.5), p[1] + way(p, 0), p[2] + way(p, -13.5)]) - 1;
+    return 2 * noise([p[0] + way(p, APART[0]), p[1] + way(p, APART[1]), p[2] + way(p, APART[2])]) - 1;
   };
 };
 

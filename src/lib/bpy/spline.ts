@@ -1,39 +1,51 @@
-// A curve's splines: Blender's automatic handles, and the points a spline is drawn through (a Bézier segment at
+// A curve's splines: the handles of its Bézier points, and the points a spline is drawn through (a Bézier segment at
 // resolution_u steps, a poly spline at its points, a NURBS spline at places spaced evenly over its knots)
-import { add, at, cross, dot, length, normalize, scale, sub, type Quat, type Vec3 } from './math';
+import { across, add, at, cross, dot, f32v, fromColumns, matToQuat, scale, sub, type Quat, type Vec3 } from './math';
 import { evalNotes } from './eval-notes';
 import type { BezierPoint, Curve, Spline, SplinePoint } from './scene';
 
-/** Blender's automatic handles for the points of a Bézier spline whose handles are AUTO or VECTOR */
-export function calcHandles(s: Spline): void {
+/** An automatic handle's length, of the way to the neighbor on its side */
+const AUTOMATIC = 0.3904115;
+/** The automatic handles of a point, from it, by the way to it from the point before and the way on to the point after; none where it has no direction.
+ * uneven: how many times as long as the other one a handle is at most */
+export function automatic(before: Vec3, after: Vec3, uneven = 5): [Vec3, Vec3] | undefined {
+  // A neighbor in the same place, but for rounding, gives a handle as if it were 1 away
+  const far = (way: Vec3): number => (len(way) > 1e-12 ? len(way) : 1);
+  const [a, b] = [far(before), far(after)];
+  const way = add(scale(before, 1 / a), scale(after, 1 / b));
+  const l = len(way);
+  // Points that go straight back and forth leave no more than rounding
+  if (l < 1e-9) return undefined;
+  const [left, right] = [Math.min(a, uneven * b), Math.min(b, uneven * a)];
+  return [scale(way, (-AUTOMATIC * left) / l), scale(way, (AUTOMATIC * right) / l)];
+}
+
+/** Puts the handles of a Bézier spline's points where their types want them */
+export function placeHandles(s: Spline): void {
   const ps = s.bezierPoints;
-  const n = ps.length;
-  ps.forEach((b, i) => {
-    const prev = ps[i - 1] ?? (s.useCyclicU ? ps[n - 1] : undefined);
+  if (ps.length < 2) return;
+  const ways = ps.map((p, i) => {
+    const prev = ps[i - 1] ?? (s.useCyclicU ? ps.at(-1) : undefined);
     const next = ps[i + 1] ?? (s.useCyclicU ? ps[0] : undefined);
-    const p = b.co;
-    const p0 = prev ? prev.co : next ? sub(scale(p, 2), next.co) : p;
-    const p2 = next ? next.co : prev ? sub(scale(p, 2), prev.co) : p;
-    const da = sub(p, p0);
-    const db = sub(p2, p);
-    const la = length(da);
-    const lb = length(db);
-    if (b.handleLeftType === 'AUTO' || b.handleRightType === 'AUTO') {
-      const t = add(la > 0 ? scale(da, 1 / la) : [0, 0, 0], lb > 0 ? scale(db, 1 / lb) : [0, 0, 0]);
-      const l = length(t) * 2.5614;
-      if (l > 0) {
-        // A handle is at most five times as long as the other; a neighbor in the same place counts as 1 away
-        const [a, d] = [la || 1, lb || 1];
-        if (b.handleLeftType === 'AUTO') b.handleLeft = sub(p, scale(t, Math.min(a, 5 * d) / l));
-        if (b.handleRightType === 'AUTO') b.handleRight = add(p, scale(t, Math.min(d, 5 * a) / l));
-      }
-    }
-    if (b.handleLeftType === 'VECTOR') b.handleLeft = add(p, scale(da, -1 / 3));
-    if (b.handleRightType === 'VECTOR') b.handleRight = add(p, scale(db, 1 / 3));
-    // Of two aligned handles the left one follows the right one, unless it is selected
-    const leads = b.handleLeftType !== 'FREE' && (b.handleLeftType !== 'ALIGNED' || (b.handleRightType === 'ALIGNED' && b.selected?.[0]));
-    if (b.handleLeftType === 'ALIGNED' && b.handleRightType !== 'FREE' && !leads) b.handleLeft = sub(p, scale(normalize(sub(b.handleRight, p)), length(sub(b.handleLeft, p))));
-    if (b.handleRightType === 'ALIGNED' && leads) b.handleRight = sub(p, scale(normalize(sub(b.handleLeft, p)), length(sub(b.handleRight, p))));
+    const [before, after] = [prev && sub(p.co, prev.co), next && sub(next.co, p.co)];
+    // At an end it is as if the spline went on straight
+    return [before ?? after ?? p.co, after ?? before ?? p.co] as const;
+  });
+  ps.forEach((p, i) => {
+    const [before, after] = ways[i] ?? [p.co, p.co];
+    const { co, handleLeftType: left, handleRightType: right } = p;
+    const put = (to: 'handleLeft' | 'handleRight', way: Vec3): void => {
+      p[to] = f32v(add(co, way));
+    };
+    const auto = left === 'AUTO' || right === 'AUTO' ? automatic(before, after) : undefined;
+    if (left === 'AUTO' && auto) put('handleLeft', auto[0]);
+    if (right === 'AUTO' && auto) put('handleRight', auto[1]);
+    if (left === 'VECTOR') put('handleLeft', scale(before, -1 / 3));
+    if (right === 'VECTOR') put('handleRight', scale(after, 1 / 3));
+    // An aligned handle turns to be opposite the other, but not one put by hand
+    const opposite = (own: Vec3, other: Vec3): Vec3 => scale(norm(sub(other, co)), -(len(sub(own, co)) || 1));
+    if (left === 'ALIGNED' && right !== 'FREE' && (right !== 'ALIGNED' || !p.selected?.[0])) put('handleLeft', opposite(p.handleLeft, p.handleRight));
+    else if (right === 'ALIGNED' && left !== 'FREE') put('handleRight', opposite(p.handleRight, p.handleLeft));
   });
 }
 
@@ -53,7 +65,7 @@ export function samples(s: Spline): { pts: Sample[]; first?: Vec3; last?: Vec3 }
     const way = (a?: SplinePoint, b?: SplinePoint): Vec3 | undefined => a && b && [b.co[0] - a.co[0], b.co[1] - a.co[1], b.co[2] - a.co[2]];
     return { pts: nurbs(s), first: way(s.points[0], s.points[1]), last: way(s.points.at(-2), s.points.at(-1)) };
   }
-  calcHandles(s);
+  placeHandles(s);
   const ps = s.bezierPoints;
   const res = Math.max(1, s.resolutionU);
   const pts: Sample[] = [];
@@ -126,9 +138,12 @@ function shares(knots: number[], order: number, i: number, t: number): number[] 
   return out;
 }
 
-/** Of samples in one place, one after the other, the last; a closed line's end does not repeat its start */
-export function distinct(pts: Sample[], cyclic: boolean): Sample[] {
-  const together = (a: Sample | undefined, b: Sample | undefined) => !!a && !!b && a.co.every((x, i) => Math.abs(x - at(b.co, i)) < 7 * 2 ** -23);
+/** Two samples are in one place where they are nearer on each axis than this by the spline's resolution, also where that adds none between the points */
+const SAME_PLACE = 1e-5;
+/** Of a spline's samples in one place, one after the other, the last; a closed one's end does not repeat its start */
+export function distinct(pts: Sample[], { useCyclicU: cyclic, resolutionU }: Spline): Sample[] {
+  const near = SAME_PLACE / Math.max(1, resolutionU);
+  const together = (a: Sample | undefined, b: Sample | undefined) => !!a && !!b && a.co.every((x, i) => Math.abs(x - at(b.co, i)) < near);
   const kept = pts.filter((p, i) => !together(p, pts[i + 1]));
   if (cyclic) while (kept.length > 1 && together(kept.at(-1), kept[0])) kept.pop();
   return kept;
@@ -170,21 +185,17 @@ export function frames(dirs: Vec3[], pts: Sample[], cyclic: boolean, { name, twi
   // From a file: a script can set neither
   if (twistMode === 'TANGENT' || twistSmooth) evalNotes.add(`Warning: this bpy does not work out twist_mode TANGENT or twist_smooth of the curve "${name}", and turns it as with MINIMUM: they are kept in the .blend file, and show in Blender.`);
   const tilted = (qs: Quat[]) => qs.map((q, i) => qmul(q, axisAngle([0, 1, 0], at2(pts, i).tilt)));
-  if (twistMode === 'Z_UP') return tilted(dirs.map(vecToQuat));
+  if (twistMode === 'Z_UP') return tilted(dirs.map(yAlong));
   const n = pts.length;
   // A closed spline's frame starts at its last sample
   const from = at2(dirs, cyclic ? n - 1 : 0);
-  const qs: Quat[] = [qmul(between(from, at2(dirs, 0)), vecToQuat(from))];
+  const qs: Quat[] = [qmul(between(from, at2(dirs, 0)), yAlong(from))];
   for (let i = 1; i < n; i++) qs.push(qmul(between(at2(dirs, i - 1), at2(dirs, i)), at2(qs, i - 1)));
+  // Back at the last sample the turn is another one than it started with: each sample takes an even share of what is between them
   if (cyclic) {
-    // Carried on to the start, the frame comes back turned: every sample takes its share of that,
-    // counted, as in Blender, from two samples before the first
-    const back = rotate(qmul(between(at2(dirs, n - 1), at2(dirs, 0)), at2(qs, n - 1)), [0, 0, 1]);
-    const start = rotate(at2(qs, 0), [0, 0, 1]);
-    const turn = Math.atan2(dot(cross(back, start), at2(dirs, 0)), dot(back, start));
-    qs.forEach((q, i) => {
-      qs[i] = qmul(axisAngle(at2(dirs, i), (turn * (i + 2)) / n), q);
-    });
+    const [here, start] = [rotate(at2(qs, n - 1), [1, 0, 0]), rotate(yAlong(from), [1, 0, 0])];
+    const step = Math.atan2(dot(cross(here, start), from), dot(here, start)) / n;
+    return tilted(qs.map((q, i) => qmul(q, axisAngle([0, 1, 0], (i + 2) * step))));
   }
   return tilted(qs);
 }
@@ -219,16 +230,14 @@ function between(a: Vec3, b: Vec3): Quat {
   const l = len(axis);
   return l < 1e-12 ? [1, 0, 0, 0] : axisAngle(scale(axis, 1 / l), Math.acos(Math.max(-1, Math.min(1, dot(a, b)))));
 }
-/** The first sample's frame: Y along the tangent, then turned about it to bring X up, as Blender starts the twist */
-export function vecToQuat(dir: Vec3): Quat {
-  const way = norm(dir);
-  // Straight up or down nothing but rounding turns it: down, Blender's comes out as if leaning to -Y
-  const t: Vec3 = Math.hypot(way[0], way[1]) < 1e-7 ? [0, way[2] < 0 ? -1e-9 : 0, way[2]] : way;
-  const nor0: Vec3 = [t[2], 0, -t[0]];
-  const nor: Vec3 = Math.abs(t[0]) + Math.abs(t[2]) < 1e-4 ? [nor0[0], nor0[1], 1] : nor0;
-  let q = axisAngle(norm(nor), Math.acos(Math.max(-1, Math.min(1, t[1]))));
-  const z = rotate(q, [0, 0, 1]);
-  const angle = -0.5 * Math.atan2(z[2], z[0]);
-  q = qmul([Math.cos(angle), t[0] * Math.sin(angle), t[1] * Math.sin(angle), t[2] * Math.sin(angle)], q);
-  return q;
+/** A direction this little off the vertical counts as straight up or down */
+const UPRIGHT = 3e-4;
+/** What stands on a direction of length 1 and is as near to up as it can be; on one straight up or down, to -Y */
+export const upFrom = (dir: Vec3): Vec3 => across(Math.hypot(dir[0], dir[1]) < UPRIGHT ? [0, -1, 0] : [0, 0, 1], dir);
+/** The turn that lays Y along a direction, with X as near to up as it can be */
+export function yAlong(dir: Vec3): Quat {
+  const y = norm(dir);
+  if (!len(y)) return [1, 0, 0, 0];
+  const x = upFrom(y);
+  return matToQuat(fromColumns(x, y, cross(x, y), [0, 0, 0]));
 }

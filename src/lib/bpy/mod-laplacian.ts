@@ -9,7 +9,7 @@ import { unsupported } from './scene';
 import { Sides } from './sides';
 
 /** Below this Blender takes a corner as having no area, and leaves the mesh around it in a way not reproduced here */
-const NO_AREA = 1e-5;
+const NO_AREA = 0.00001;
 
 /** A vertex's weighted neighbors: how much of the way to their mean it goes, and in which sense */
 interface Row {

@@ -1,10 +1,17 @@
 // Matrices mixed as Blender mixes them: their places, turns and stretches apart
-import { add, at, cross, decompose, det3, dot, eulerToQuat, identity, matToEuler, matToQuat, quatToMat, scale, type Mat4, type Quat, type Vec3 } from '../../math';
+import { add, at, cross, decompose, det3, dot, eulerToQuat, identity, matToEuler, matToQuat, normalizeQuat, quatToMat, scale, type Mat4, type Quat, type Vec3 } from '../../math';
 import { unsupported } from '../../scene';
 import { rowOf, type Kind, type Row } from '../set';
 
 /** A matrix's rotation, by way of Euler angles as Blender takes it: a mirroring matrix gives another than Matrix.decompose */
 export const matRotation = (m: Mat4): Quat => eulerToQuat(matToEuler(m));
+
+/** An instance's rotation: as Matrix.decompose gives it, but made a unit quaternion already where shear puts its squared length this far from 1 */
+export function instanceRotation(m: Mat4): Quat {
+  const { r } = decompose(m);
+  return Math.abs(r.reduce((sum, x) => sum + x * x, 0) - 1) > NOT_UNIT ? normalizeQuat(r) : r;
+}
+const NOT_UNIT = 0.0002;
 
 type Three = [Vec3, Vec3, Vec3];
 /** What is mixed of a matrix: its place, its turn, and what is stretched before the turn, by columns */

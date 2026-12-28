@@ -4,6 +4,7 @@ import { Collection, Material, Obj, unsupported } from '../../scene';
 import { attrOn, attributeField, constant, flag, Field, ID, INDEX, number, POSITION, reading } from '../field';
 import { Thing, type NodeFn } from '../node';
 import { matRotation, movedGeo } from '../ops';
+import { instanceRotation } from './matrices';
 import { Geo, rowOf, type Kind } from '../set';
 import { instancesOf } from '../shown';
 import { blank } from './util';
@@ -143,7 +144,7 @@ export const INPUT_NODES: Record<string, NodeFn> = {
       const c = ctx.comp;
       const out = blank('ROTATION', ctx.n);
       if (c?.k !== 'INSTANCES') return out;
-      for (let i = 0; i < ctx.n; i++) out.set(decompose(Array.from({ length: 16 }, (_, k) => at(c.instances.transforms, i * 16 + k))).r, i * 4);
+      for (let i = 0; i < ctx.n; i++) out.set(instanceRotation(Array.from({ length: 16 }, (_, k) => at(c.instances.transforms, i * 16 + k))), i * 4);
       return out;
     })
   }),

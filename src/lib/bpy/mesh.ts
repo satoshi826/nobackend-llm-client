@@ -3,7 +3,7 @@
 import { domainSize, fitted, isOwn, kept, SIZES, type Attribute } from './attributes';
 import type { ColorAttribute } from './colors';
 import { Column, FLAGS, FLOATS, INTS, UvLayer } from './columns';
-import { add, angle32, at, cornerWeight, det3, dot32, f32, f32v, normalize, normalMatrix, newell, over32, polygonCenter, polygonNormal, scale, sub, transformDir, transformPoint, unit32, type Mat4, type Vec3 } from './math';
+import { add, angle32, at, cornerWeight, cross32, det3, dot32, f32, f32v, normalize, normalMatrix, newell, over32, polygonCenter, polygonNormal, scale, sub, sub32, transformDir, transformPoint, unit32, type Mat4, type Vec3 } from './math';
 import { customNormals, shadedNormals } from './normals';
 import { EdgeMap, Edges } from './rows';
 import type { Material } from './scene';
@@ -474,8 +474,18 @@ export class MeshData {
     }
     return out;
   }
+  /** The normal of one face asked for alone, which rounds otherwise than those of all: a triangle's is over its length, not times one over it as in a bmesh */
   faceNormal(f: number): Vec3 {
-    return polygonNormal(this.facePoints(f));
+    const points = this.facePoints(f);
+    const [a, b, c] = points;
+    return points.length === 3 && a && b && c ? over32(cross32(sub32(a, b), sub32(b, c))) : polygonNormal(points);
+  }
+  /** The normals that angles between faces go by: each face's alone, up for one without area */
+  faceNormalsAlone(): Vec3[] {
+    return Array.from({ length: this.faceCount }, (_, f): Vec3 => {
+      const n = this.faceNormal(f);
+      return n.some(Boolean) ? n : [0, 0, 1];
+    });
   }
   faceNormals(): Vec3[] {
     return Array.from({ length: this.faceCount }, (_, f) => shadedNormal(this.facePoints(f)));
@@ -555,7 +565,7 @@ export class MeshData {
 
   /** What Blender's Smooth by Angle modifier makes of the shading: sharp are the edges past the angle, those marked sharp and those of flat faces */
   smoothByAngle(angle: number): void {
-    const normals = this.faceNormals();
+    const normals = this.faceNormalsAlone();
     this.facesByEdge().forEach((faces, e) => {
       const [f, g] = faces;
       if (faces.some((x) => this.sharpFace[x]) || (faces.length === 2 && angle32(normals[f ?? 0] ?? [0, 0, 0], normals[g ?? 0] ?? [0, 0, 0]) > angle)) this.sharpEdge[e] = 1;

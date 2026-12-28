@@ -8,27 +8,43 @@ import { Sides } from './sides';
 function chains(me: MeshData): { vertices: number[]; cyclic: boolean }[] {
   const sides = new Sides(me);
   const edges = Array.from({ length: me.edges.length / 2 }, (_, e): [number, number] => [at(me.edges, e * 2), at(me.edges, e * 2 + 1)]);
-  return [0, 1].flatMap((count) => {
-    const out = [];
-    // From the last edge, and from the last to the first again and again, each edge that goes on from an end is added there
-    let left = edges.filter(([a, b]) => sides.usesOf(a, b) === count).reverse();
-    for (let first = left.shift(); first; first = left.shift()) {
-      const chain: number[] = [...first];
-      for (let before = -1; before !== left.length; ) {
-        before = left.length;
-        left = left.filter(([a, b]) => {
-          const [start, end] = [at(chain, 0), at(chain, chain.length - 1)];
-          if (a === end || b === end) chain.push(a === end ? b : a);
-          else if (a === start || b === start) chain.unshift(a === start ? b : a);
-          else return true;
-          return false;
-        });
-      }
-      const cyclic = chain[0] === chain.at(-1);
-      out.push({ vertices: cyclic ? chain.slice(0, -1) : chain, cyclic });
+  return [0, 1].flatMap((faces) => joined(edges.filter(([a, b]) => sides.usesOf(a, b) === faces)));
+}
+
+/**
+ * Edges joined end to end. A chain starts with the last edge left, and what goes on at either end is looked for from there
+ * to the first edge, then again from the last one, as Blender's results show
+ */
+function joined(edges: [number, number][]): { vertices: number[]; cyclic: boolean }[] {
+  const left = new Set(edges.keys());
+  const edgesAt = new Map<number, number[]>();
+  edges.forEach((ends, e) => ends.forEach((v) => {
+    const there = edgesAt.get(v);
+    if (there) there.push(e);
+    else edgesAt.set(v, [e]);
+  }));
+  const chains: { vertices: number[]; cyclic: boolean }[] = [];
+  for (let e = edges.length - 1; e >= 0; e--) {
+    const [a, b] = edges[e] ?? [0, 0];
+    if (!left.delete(e)) continue;
+    // From its start back, and from its end on
+    const [before, after] = [[a], [b]];
+    for (let last = e; ; ) {
+      const [front, back] = [before.at(-1) ?? a, after.at(-1) ?? b];
+      const near = [front, back].flatMap((v) => edgesAt.get(v) ?? []).filter((k) => left.has(k));
+      if (!near.length) break;
+      const lower = near.filter((k) => k < last);
+      last = Math.max(...(lower.length ? lower : near));
+      left.delete(last);
+      const [c, d] = edges[last] ?? [0, 0];
+      if (c === back || d === back) after.push(c === back ? d : c);
+      else before.push(c === front ? d : c);
     }
-    return out;
-  });
+    const vertices = [...before.reverse(), ...after];
+    const cyclic = vertices[0] === vertices.at(-1);
+    chains.push({ vertices: cyclic ? vertices.slice(0, -1) : vertices, cyclic });
+  }
+  return chains;
 }
 
 export const meshSplines = (me: MeshData): Spline[] =>

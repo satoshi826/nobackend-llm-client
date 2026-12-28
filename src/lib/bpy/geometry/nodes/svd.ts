@@ -1,77 +1,63 @@
-// Matrix SVD: a matrix as a turn, a scale along the axes and another turn, by Jacobi's method from both sides. Which of
-// the two turns takes a mirroring is as the method ends with, and as in Blender. Where two scales are equal the turns are
-// not settled: rounding decides, here and in Blender, and each may give others
+// Matrix SVD: a matrix as a turn, a scale along the axes and another turn
 import { at, type Mat4 } from '../../math';
 import { each } from '../field';
 import type { NodeFn } from '../node';
 
-type Turn = { c: number; s: number };
-/** Below this share of the largest number on the diagonal another counts as zero, for numbers of 32 bits */
-const SMALL = 2 ** -22;
-const LEAST = 2 ** -126;
-
-/** Turns two rows of a 3 by 3 matrix */
-function rows(m: number[], p: number, q: number, { c, s }: Turn): void {
-  for (let k = 0; k < 3; k++) {
-    const [x, y] = [at(m, p * 3 + k), at(m, q * 3 + k)];
-    m[p * 3 + k] = c * x + s * y;
-    m[q * 3 + k] = c * y - s * x;
+const AXES = [0, 1, 2];
+/** The pairs of axes, in the order they are turned */
+const PAIRS = [[1, 0], [2, 0], [2, 1]] as const;
+/** Two columns of a 3 by 3 matrix by rows, each made of both: x' = c x - s y and y' = s x + c y */
+function turnColumns(m: number[], p: number, q: number, c: number, s: number): void {
+  for (let r = 0; r < 9; r += 3) {
+    const [x, y] = [at(m, r + p), at(m, r + q)];
+    m[r + p] = c * x - s * y;
+    m[r + q] = s * x + c * y;
   }
 }
-function columns(m: number[], p: number, q: number, { c, s }: Turn): void {
-  for (let k = 0; k < 3; k++) {
-    const [x, y] = [at(m, k * 3 + p), at(m, k * 3 + q)];
-    m[k * 3 + p] = c * x - s * y;
-    m[k * 3 + q] = c * y + s * x;
-  }
-}
-/** The turns from the left and from the right that leave nothing beside the diagonal of a 2 by 2 matrix */
-function turns(a: number, b: number, c: number, d: number): [Turn, Turn] {
-  // First one that makes it symmetric
-  const apart = c - b;
-  const size = Math.hypot(a + d, apart);
-  const even: Turn = Math.abs(apart) < LEAST ? { c: 1, s: 0 } : { c: ((a + d) / size) * Math.sign(apart), s: Math.abs(apart) / size };
-  const [x, y, z] = [even.c * a + even.s * c, even.c * b + even.s * d, even.c * d - even.s * b];
-  if (2 * Math.abs(y) < LEAST) return [even, { c: 1, s: 0 }];
-  const tau = (x - z) / (2 * Math.abs(y));
-  const t = tau > 0 ? 1 / (tau + Math.hypot(tau, 1)) : 1 / (tau - Math.hypot(tau, 1));
-  const n = 1 / Math.hypot(t, 1);
-  const right = { c: n, s: -t * Math.sign(y) * n };
-  return [{ c: even.c * right.c + even.s * right.s, s: even.s * right.c - even.c * right.s }, right];
-}
 
-function decomposed(m: Mat4): { u: number[]; s: number[]; v: number[] } {
-  const unit = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-  const [u, v] = [[...unit], [...unit]];
-  const own = [0, 1, 2, 4, 5, 6, 8, 9, 10].map((i) => at(m, i));
-  const scale = Math.max(...own.map(Math.abs)) || 1;
-  const w = own.map((x) => x / scale);
-  const diagonal = (): number => Math.max(...[0, 4, 8].map((i) => Math.abs(at(w, i))));
-  let largest = diagonal();
-  for (let done = false, round = 0; !done && round < 50; round++) {
-    done = true;
-    for (const [p, q] of [[1, 0], [2, 0], [2, 1]] as const) {
-      const limit = Math.max(LEAST, SMALL * largest);
-      if (Math.abs(at(w, p * 3 + q)) <= limit && Math.abs(at(w, q * 3 + p)) <= limit) continue;
-      done = false;
-      const [left, right] = turns(at(w, p * 4), at(w, p * 3 + q), at(w, q * 3 + p), at(w, q * 4));
-      rows(w, p, q, left);
-      columns(u, p, q, { c: left.c, s: -left.s });
-      columns(w, p, q, right);
-      columns(v, p, q, right);
-      largest = Math.max(largest, Math.abs(at(w, p * 4)), Math.abs(at(w, q * 4)));
+/**
+ * The singular value decomposition m = u s v^T of the first 3 by 3 numbers of a matrix, u and v by rows, s from the
+ * largest to the smallest. Jacobi's method from both sides (Kogbetliantz, 1955): pair of axes after pair of axes, m is
+ * turned from the left and from the right so that the two numbers beside its diagonal become 0, until all are
+ */
+function decomposed(from: Mat4): { u: number[]; s: number[]; v: number[] } {
+  const m = AXES.flatMap((r) => AXES.map((c) => at(from, r * 4 + c)));
+  const [u, v] = [[1, 0, 0, 0, 1, 0, 0, 0, 1], [1, 0, 0, 0, 1, 0, 0, 0, 1]];
+  const small = 1e-15 * Math.max(...m.map(Math.abs));
+  for (let round = 0, turned = true; turned && round < 30; round++) {
+    turned = false;
+    for (const [p, q] of PAIRS) {
+      const [a, b, c, d] = [at(m, p * 4), at(m, p * 3 + q), at(m, q * 3 + p), at(m, q * 4)];
+      if (Math.max(Math.abs(b), Math.abs(c)) <= small) continue;
+      turned = true;
+      // Turned by this from the left, the two by two numbers are symmetric
+      const even = b === c ? 0 : Math.atan2(c - b, a + d);
+      const [cos, sin] = [Math.cos(even), Math.sin(even)];
+      const [first, beside, last] = [cos * a + sin * c, cos * b + sin * d, cos * d - sin * b];
+      // And then by the smaller of the two angles that make them diagonal, from both sides
+      const half = (last - first) / 2;
+      const angle = beside ? Math.atan((half < 0 ? -beside : beside) / (Math.abs(half) + Math.hypot(half, beside))) : 0;
+      const [x, y] = [Math.cos(angle), Math.sin(angle)];
+      turnColumns(m, p, q, x, y);
+      turnColumns(v, p, q, x, y);
+      const [l, k] = [Math.cos(angle - even), Math.sin(angle - even)];
+      turnColumns(u, p, q, l, k);
+      for (const r of AXES) {
+        const [e, f] = [at(m, p * 3 + r), at(m, q * 3 + r)];
+        m[p * 3 + r] = l * e - k * f;
+        m[q * 3 + r] = k * e + l * f;
+      }
     }
   }
-  const s = [0, 1, 2].map((i) => Math.abs(at(w, i * 4)) * scale);
-  for (let i = 0; i < 3; i++) if (at(w, i * 4) < 0) for (let k = 0; k < 3; k++) u[k * 3 + i] = -at(u, k * 3 + i);
-  // The largest first
-  for (let i = 0; i < 3; i++) {
-    const most = s.indexOf(Math.max(...s.slice(i)), i);
-    if (!at(s, most) || most === i) continue;
-    [s[i], s[most]] = [at(s, most), at(s, i)];
-    for (const x of [u, v]) for (let k = 0; k < 3; k++) [x[k * 3 + i], x[k * 3 + most]] = [at(x, k * 3 + most), at(x, k * 3 + i)];
+  const sizes = AXES.map((k) => Math.abs(at(m, k * 4)));
+  // Largest first, each time in place of the one that stood there
+  const order = [...AXES];
+  for (const k of AXES) {
+    const most = order.indexOf(order.slice(k).reduce((a, b) => (at(sizes, b) > at(sizes, a) ? b : a)));
+    [order[k], order[most]] = [at(order, most), at(order, k)];
   }
-  return { u, s, v };
+  const arranged = (w: number[], sign: (k: number) => number): number[] => AXES.flatMap((r) => order.map((k) => at(w, r * 3 + k) * sign(k)));
+  return { u: arranged(u, (k) => (at(m, k * 4) < 0 ? -1 : 1)), s: order.map((k) => at(sizes, k)), v: arranged(v, () => 1) };
 }
 
 export const SVD_NODES: Record<string, NodeFn> = {

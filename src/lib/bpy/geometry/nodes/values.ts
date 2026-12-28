@@ -11,13 +11,20 @@ const mat = (get: Get, j: number): Mat4 => Array.from({ length: 16 }, (_, k) => 
 /** A field worked out from others whose value is a row of numbers */
 const rows = (t: Kind, inputs: Field[], fn: (get: Get) => number[]): Field => each(t, inputs, (get, put) => fn(get).forEach((x, k) => put(k, x)));
 
-const within = (x: number): number => Math.min(1, Math.max(0, x));
-/** How much red, green and blue a place on the color wheel has, before it is mixed with gray */
-const wheel = (h: number): number[] => [Math.abs(h * 6 - 3) - 1, 2 - Math.abs(h * 6 - 2), 2 - Math.abs(h * 6 - 4)].map(within);
+/** The full color of a hue: each of red, green and blue is whole up to a sixth of the wheel from its own place, and gone from a third on; past the wheel's ends the color is that of the end */
+function pureOf(hue: number): number[] {
+  const h = saturate(hue);
+  return [0, 1 / 3, 2 / 3].map((own) => {
+    const away = Math.abs(h - own);
+    return saturate(2 - 6 * Math.min(away, 1 - away));
+  });
+}
+const saturate = (x: number): number => Math.max(0, Math.min(1, x));
 const FROM: Record<string, ((x: Vec3) => number[]) | undefined> = {
   RGB: (x) => x,
-  HSV: ([h, s, v]) => wheel(h).map((x) => ((x - 1) * s + 1) * v),
-  HSL: ([h, s, l]) => wheel(h).map((x) => (x - 0.5) * (1 - Math.abs(2 * l - 1)) * s + l)
+  HSV: ([h, s, v]) => pureOf(h).map((x) => v * (1 - s * (1 - x))),
+  // The spread of the three is the widest at half the lightness
+  HSL: ([h, s, l]) => pureOf(h).map((x) => l + s * (1 - Math.abs(2 * l - 1)) * (x - 0.5))
 };
 /** Where on the wheel a color is, its largest and its smallest part */
 function onWheel(rgb: Vec3): Vec3 {
@@ -34,8 +41,9 @@ const TO: Record<string, ((x: Vec3) => number[]) | undefined> = {
   },
   HSL: (rgb) => {
     const [h, most, least] = onWheel(rgb);
-    const l = Math.min(1, (most + least) / 2);
-    return [h, (most - least) / ((l > 0.5 ? 2 - most - least : most + least) || 1), l];
+    const whole = most + least;
+    // Of a color over 1 the lightness ends at 1, and the saturation can be any number, as in Blender
+    return [h, most === least ? 0 : (most - least) / (whole > 1 ? 2 - whole : whole), Math.min(1, whole / 2)];
   }
 };
 const modeOf = (c: NodeCall, modes: typeof FROM): ((x: Vec3) => number[]) => {

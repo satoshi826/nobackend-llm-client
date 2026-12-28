@@ -31,7 +31,7 @@ export function subdivideEdges(bm: BMesh, edges: BMEdge[], cuts: number, gridFil
     const { from, mid } = (e && onEdge.get(e)) ?? { from: start, mid: [] };
     return from === start ? mid : [...mid].reverse();
   };
-  // Of what the patterns make, Blender gives back the edges of two cut edges and what a grid fill makes
+  // Of what is made inside the faces, Blender gives back the edges of two cut edges and what a grid fill makes
   const made: Made = new Set();
   // From the last face to the first, as Blender takes them
   for (const { corners, cut } of plans.reverse()) {
@@ -53,7 +53,7 @@ export function subdivideEdges(bm: BMesh, edges: BMEdge[], cuts: number, gridFil
       for (let i = 0; i <= Math.floor(cuts / 2) && i < cuts; i++) joinTo(bm, a[i], c[cuts - 1 - i]);
     } else if (gridFill && count === n && n < 5) {
       if (n === 4) fillQuad(bm, ring, cuts, made);
-      else fillTriangle(bm, corners, ring, cuts, made);
+      else fillTriangle(bm, ring, cuts, made);
     }
   }
   const verts = bm.verts.all.filter((v) => !wasVert.has(v));
@@ -69,30 +69,26 @@ export function subdivideEdges(bm: BMesh, edges: BMEdge[], cuts: number, gridFil
 /** Elements the cuts make, to which what a function makes is added */
 type Made = Set<BMEdge | BMFace>;
 
-/** The grid of a quad with all its edges cut: lines from the first edge to the third, then what joins them */
+/** The grid of a quad with all its edges cut: the sides are the new vertices on each edge, around the face */
 function fillQuad(bm: BMesh, [bottom = [], right = [], top = [], left = []]: BMVert[][], cuts: number, made: Made): void {
-  const lines = bottom.map((v, i) => cutBetween(bm, v, top[cuts - 1 - i], cuts, made));
-  let before = [...left].reverse();
-  for (const line of [...lines, right]) {
-    line.forEach((v, j) => joinTo(bm, v, before[j], made));
-    before = line;
-  }
+  const across = bottom.map((v, i) => cutBetween(bm, v, top[cuts - 1 - i], cuts, made));
+  const columns = [[...left].reverse(), ...across, right];
+  columns.slice(1).forEach((column, i) => column.forEach((v, k) => joinTo(bm, v, columns[i]?.[k], made)));
 }
 
-/** The grid of a triangle with all its edges cut: rows from the third corner down to the first edge, then what joins them */
-function fillTriangle(bm: BMesh, [a, b]: BMVert[], [base = [], right = [], left = []]: BMVert[][], cuts: number, made: Made): void {
+/** The same of a triangle: rows from its last corner down to the base, each with one vertex more, and a zigzag between two */
+function fillTriangle(bm: BMesh, [base = [], right = [], left = []]: BMVert[][], cuts: number, made: Made): void {
   const rows = left.map((v, i) => {
     const end = right[cuts - 1 - i];
-    return end ? [v, ...cutBetween(bm, v, end, i, made), end] : [];
+    const between = cutBetween(bm, v, end, i, made);
+    return { between, all: [v, ...between, ...(end ? [end] : [])] };
   });
-  if (a && b) rows.push([a, ...base, b]);
-  rows.forEach((row, r) => {
-    const next = rows[r + 1];
-    for (let k = 0; next && k <= r; k++) {
-      joinTo(bm, row[k], next[k + 1], made);
-      joinTo(bm, row[k + 1], next[k + 1], made);
-    }
-  });
+  rows.forEach(({ all }, i) =>
+    (rows[i + 1]?.between ?? base).forEach((v, k) => {
+      joinTo(bm, all[k], v, made);
+      joinTo(bm, all[k + 1], v, made);
+    }),
+  );
 }
 
 /** Cuts an edge into equal parts from one end on, and with it the corners of the faces on it; the edge keeps its last part */

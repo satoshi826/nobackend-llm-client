@@ -12,7 +12,6 @@ interface Fan {
   closed: boolean;
 }
 
-
 /** Of each corner, the ones after and before it around its face */
 export interface Beside {
   next: Int32Array;
@@ -187,8 +186,26 @@ export function fromShares(me: MeshData, shares: ArrayLike<number>): Vec3[] {
   return out;
 }
 
-/** How alike two normals of a fan are to be one: 0.8 degrees */
+/** The cosine from which two normals of a fan are one: 0.8 degrees between them */
 const SAME = 0.9999;
+/** Marks the edges of the mesh between corners around a vertex whose normals are to stay apart, so that each fan left has one normal */
+function markApart(me: MeshData, normals: Vec3[], marked: Edges): void {
+  const { next } = around(me);
+  const mark = (l: number) => marked.of(at(me.loopVert, l), at(me.loopVert, at(next, l)));
+  for (const { loops, closed } of cornerFans(me, next)) {
+    const first = at(loops, 0);
+    // Told from the first of those before it that are one, so that small steps do not add up
+    let one = first;
+    const apart = (l: number): boolean => dot(normals[one] ?? [0, 0, 1], normals[l] ?? [0, 0, 1]) < SAME;
+    loops.forEach((l, i) => {
+      if (!apart(l)) return;
+      mark(at(loops, i - 1));
+      one = l;
+    });
+    // Between the ends of an open fan there is no edge: Blender marks the one after its first corner then
+    if (apart(first)) mark(closed ? at(loops, loops.length - 1) : first);
+  }
+}
 
 /**
  * Gives the corners normals of their own, those of the shading where one is zero. A fan has one normal, so an edge
@@ -200,18 +217,7 @@ export function giveNormals(me: MeshData, given: Vec3[]): void {
   const of = (l: number): Vec3 => normals[l] ?? [0, 0, 1];
   const { next } = around(me);
   const marked = new Edges();
-  const mark = (l: number) => marked.of(at(me.loopVert, l), at(me.loopVert, at(next, l)));
-  for (const { loops, closed } of cornerFans(me, next)) {
-    const [first = 0] = loops;
-    let as = first;
-    loops.forEach((l, i) => {
-      if (dot(of(l), of(as)) > SAME) return;
-      mark(at(loops, i - 1));
-      as = l;
-    });
-    // The last is beside the first around a vertex; of an open fan Blender marks the edge after its first then
-    if (as !== first && dot(of(as), of(first)) <= SAME) mark(closed ? at(loops, loops.length - 1) : first);
-  }
+  markApart(me, normals, marked);
   for (let e = 0; e < me.sharpEdge.length; e++) if (marked.has(at(me.edges, e * 2), at(me.edges, e * 2 + 1))) me.sharpEdge[e] = 1;
   for (const { loops } of cornerFans(me, next)) {
     const n = normalize(loops.map(of).reduce(add));

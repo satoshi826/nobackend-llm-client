@@ -2,13 +2,13 @@
 import { f32 } from '../math';
 import { missing } from '../rna';
 import { ALIGN_X, ALIGN_Y, BpyError, Curve, FACTOR_MAPPINGS, newBezierPoint, newSpline, newSplinePoint, newFormat, Obj, OVERFLOWS, TextCurve, unsupported, VectorFont, type BezierPoint, type CharFormat, type HandleType, type Spline, type SplinePoint, type TextBox } from '../scene';
-import { calcHandles } from '../spline';
+import { placeHandles } from '../spline';
 import { ASSIGN, bool, enumOf, int, num, pointer, str, vec4 } from '../values';
 import { materials } from './material';
 import { choice, datablock, fixed, flag, float, integer, itemOf, ofItem, places, vector, movable, type List, type Place, type Prop, type Struct } from './struct';
 
 /** The last frame Blender counts to */
-const MAXFRAME = 1048574;
+const LAST_FRAME = 1048574;
 
 /** What a reference to a part of a curve names */
 const spline = (o: Curve, p: Place): Spline | undefined => o.splines[p.i];
@@ -49,7 +49,7 @@ const handle = (key: 'handleLeft' | 'handleRight'): Prop<Curve> => {
     ...prop,
     get: (o, p) => {
       const x = spline(o, p);
-      if (x) calcHandles(x);
+      if (x) placeHandles(x);
       return prop.get(o, p);
     }
   };
@@ -117,7 +117,7 @@ export const curveStructs = {
       fill_rule: { get: (o) => o.fillRule, set: (o, v) => (o.fillRule = enumOf(v, ['EVEN_ODD', 'NONZERO'], ASSIGN)) },
       use_path: { get: (o) => o.usePath, set: (o, v, p) => (o.usePath = bool(v, p.what)) },
       use_path_follow: { get: (o) => o.usePathFollow, set: (o, v, p) => (o.usePathFollow = bool(v, p.what)) },
-      path_duration: { get: (o) => o.pathDuration, set: (o, v, p) => (o.pathDuration = Math.max(1, Math.min(MAXFRAME, int(v, p.what, p.float)))) },
+      path_duration: { get: (o) => o.pathDuration, set: (o, v, p) => (o.pathDuration = Math.max(1, Math.min(LAST_FRAME, int(v, p.what, p.float)))) },
       eval_time: { get: (o) => o.evalTime, set: (o, v, p) => (o.evalTime = f32(num(v, p.what))) },
       twist_mode: {
         get: (o) => o.twistMode,

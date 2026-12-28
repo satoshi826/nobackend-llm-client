@@ -8,13 +8,16 @@ import { arr, obj } from './gltfread';
 import { add, f32, f32v, invert, length, mul, scale, sub, transformDir, type Vec3 } from './math';
 import { newFormat, newSpline, Obj, unsupported, type BezierPoint, type CharFormat, type Spline, type TextBox, type TextCurve, type VectorFont } from './scene';
 
-/** Tabs go to the next multiple of this, at size 1, past one that is nearer than the slack */
-const TAB = 2;
-const TAB_SLACK = 0.01;
 /** Kerning is said in this part of a character's width */
 const KERNING = 1 / 40;
 /** How far under its place an underline is, at size 1 */
 const UNDER = 0.05;
+/** By how much of an em characters are apart for each 1 of spacing above 1 */
+const SPREAD = 0.5;
+/** How far apart the places are that a tab goes to, at size 1 */
+const TAB = 2;
+/** How near the size that fits is searched for, at size 1 */
+const ENOUGH = 1e-4;
 
 // Fonts ---------------------------------------------------------------------------------------------------------
 
@@ -84,7 +87,7 @@ interface Line {
   /** Its first letter, and the one after its last */
   from: number;
   to: number;
-  /** Without what stands after its last letter, and with the space or the hyphen it was broken at */
+  /** Without what stands after its last letter, and with it: the space or the hyphen it was broken at, or the room the letter leaves */
   width: number;
   whole: number;
   /** Among how many places Justify shares out what is free */
@@ -95,8 +98,6 @@ interface Line {
 interface Laid {
   places: Place[];
   lines: Line[];
-  /** The letters after which one ends because the box was too narrow */
-  breaks: Set<number>;
   /** The box more text would go on in */
   next: TextBox | undefined;
 }
@@ -116,7 +117,7 @@ function lettersOf(c: TextCurve): Letter[] {
     const width = (drawn?.advance ?? 0) * unit;
     // Closer than 1, a character takes that share of its width
     const kerned = format.kerning * KERNING * width;
-    const step = width * Math.min(c.spaceCharacter, 1) + (char === ' ' ? width * (c.spaceWord - 1) : 0) + kerned;
+    const step = width * Math.min(c.spaceCharacter, 1) + kerned + (char === ' ' ? (width + kerned) * (c.spaceWord - 1) : 0);
     return { char, lacking, format, drawn, unit, width, kerned, step };
   });
   const some = (chars: Set<string>): string => [...chars].slice(0, 8).join(' ');
@@ -125,110 +126,131 @@ function lettersOf(c: TextCurve): Letter[] {
   return letters;
 }
 
-/** What is added after each character where they are further apart than 1: that much of half an em */
-const wider = (c: TextCurve): number => Math.max(c.spaceCharacter - 1, 0) / 2;
+/** What is added after each character where they are further apart than 1 */
+const wider = (c: TextCurve): number => Math.max(c.spaceCharacter - 1, 0) * SPREAD;
 
 /** How many lines a box with a height has room for */
 const roomIn = (c: TextCurve, box: TextBox, size: number): number => (box.height && c.spaceLine > 0 ? Math.max(1, Math.floor(box.height / (size * c.spaceLine) + 1e-6)) : Infinity);
 
-/** All lines of a text: from box to box where one is full, the rest in the last. Lines end where a space or a hyphen allows it */
-function layOut(c: TextCurve, letters: Letter[], size: number, narrow = true): Laid {
-  const closer = Math.min(c.spaceCharacter, 1);
-  const spaced = wider(c);
-  const [places, lines]: [Place[], Line[]] = [[], []];
-  const breaks = new Set<number>();
-  const boxes = [...c.boxes];
-  let box = boxes.shift();
-  let [x, word, from, gaps, row, blank] = [0, 0, 0, 0, 0, true];
-  // The end of the text counts as a letter without width: a line that is too long is broken there too
-  for (let i = 0; box; i++) {
+/** Where the letter after another starts */
+const onward = (c: TextCurve, { char, step }: Letter, x: number): number => (char === '\t' ? (Math.floor(f32(x) / TAB) + 1) * TAB : x + step + wider(c));
+
+/**
+ * Where a line ends: after a newline, after the last space or hyphen up to the letter that is too far, or with the text.
+ * to: the letter after its last. The text's first letter breaks nothing, and a word with no such place before its end
+ * stays whole. The end of the text is looked at too, like a letter without a width: a last one needs the room it leaves
+ */
+function endOf(c: TextCurve, letters: Letter[], from: number, room: number): { to: number; tooFar?: number; last?: boolean } {
+  let [x, to] = [0, 0];
+  for (let i = from; i <= letters.length; i++) {
     const l = letters[i];
-    const char = l?.char ?? '';
-    const own = char === '\n' ? 0 : (l?.width ?? 0);
-    const wasBlank = blank;
-    blank = char === ' ' || char === '\n' || char === '\t';
-    if (narrow && box.width && char !== '\n' && !breaks.has(i) && x + own > box.width / size) {
-      let j = i;
-      while (j >= from && letters[j]?.char !== ' ' && letters[j]?.char !== '-') j--;
-      const before = places[j - 1];
-      if (before && j >= from) {
-        // As Blender does, it goes on from the letter before the break: one that ended the line above gets a line of
-        // its own, and a space there counts again among the gaps
-        breaks.add(j);
-        gaps += letters[j]?.char === ' ' ? -1 : 1;
-        ({ x, word } = before);
-        i = j - 2;
-        continue;
-      }
-    }
-    if (l && blank && !wasBlank) word++;
-    if (l) places[i] = { x, line: lines.length, word };
-    if (l && char !== '\n' && !breaks.has(i)) {
-      if (char === ' ') gaps++;
-      x = char === '\t' ? (Math.floor((x + TAB_SLACK) / TAB) + 1) * TAB : x + l.step + spaced;
-      continue;
-    }
-    const wrapped = breaks.has(i);
-    const none = !l && from >= letters.length;
-    // What closer characters take from a space comes back where the line is broken at it
-    lines.push({ box, row, from, to: l ? i + 1 : i, width: none ? 0 : x - spaced + (wrapped ? own * (1 - closer) : 0), whole: none ? 0 : x + (wrapped ? own : 0), gaps, wrapped });
-    [x, from, gaps] = [0, i + 1, 0];
-    row++;
-    if (boxes.length && row >= roomIn(c, box, size)) [box, row] = [boxes.shift(), 0];
-    if (!l) break;
+    if (l?.char === '\n') return { to: i + 1 };
+    if (i && (l?.char === ' ' || l?.char === '-')) to = i + 1;
+    if (to && x + (l?.width ?? 0) > room) return { to, tooFar: i };
+    if (l) x = onward(c, l, x);
   }
-  return { places: places.slice(0, letters.length), lines, breaks, next: box };
+  return { to: letters.length, last: true };
 }
 
-/** How near the size at which a text just fits its boxes Blender looks for it, as a share of the size */
-const FIT = 1e-4;
-/** The size at which it is all in its boxes, no larger than its own */
-function fittingSize(c: TextCurve, letters: Letter[]): number {
-  const [box] = c.boxes;
-  const last = c.boxes.at(-1);
-  // Of several boxes, one without a width or a height has room for all
-  if (c.overflow !== 'SCALE' || !box || !last || (last !== box && c.boxes.some((b) => !b.width || !b.height))) return c.size;
-  const { lines } = layOut(c, letters, c.size);
-  if (box.width && (!box.height || lines.length === 1)) {
-    // Blender adds up the parts its lines are broken into, each without the space that goes with its last character
-    let [sum, widest] = [0, 0];
-    for (const l of lines) {
-      sum += l.whole;
-      widest = Math.max(widest, sum);
-      if (!l.wrapped) sum = 0;
+/**
+ * All lines of a text, from box to box where one is full, the rest in the last, and then where the letters are on them.
+ * At a break Blender's text shows this of the letter before it:
+ * - it lies on the line that is broken, even where it ended the one before. It then has a line of its own
+ * - a blank there, after which the letter that was too far had begun another word, ends a word twice
+ * - Justify counts the spaces up to the letter that was too far, and those of this letter and the break again
+ */
+function layOut(c: TextCurve, letters: Letter[], size: number, narrow = true): Laid {
+  const lines: Line[] = [];
+  /** The letters before a break: the line they lie on, and the letter that was too far */
+  const twice = new Map<number, { line: number; tooFar: number }>();
+  let [boxed, row] = [0, 0];
+  const boxAt = (k: number): TextBox => c.boxes[k] ?? { x: 0, y: 0, width: 0, height: 0 };
+  const spaces = (from: number, to: number): number => letters.slice(from, to).filter((l) => l.char === ' ').length;
+  const add = (from: number, to: number, wrapped: boolean, counted: number): void => {
+    // Of a space it is broken at neither side is a gap
+    const gaps = Math.max(0, counted + (letters[to - 1]?.char === ' ' ? -2 : 1));
+    lines.push({ box: boxAt(boxed), row: row++, from, to, width: 0, whole: 0, gaps, wrapped });
+    if (boxed < c.boxes.length - 1 && row >= roomIn(c, boxAt(boxed), size)) [boxed, row] = [boxed + 1, 0];
+  };
+  for (let from = 0, done = false; !done; ) {
+    const { width } = boxAt(boxed);
+    const { to, tooFar, last = false } = endOf(c, letters, from, narrow && width ? width / size : Infinity);
+    if (tooFar === undefined) add(from, to, false, 0);
+    else {
+      const before = to - 2;
+      twice.set(before, { line: lines.length, tooFar });
+      if (before < from) add(from, from, letters[before]?.char !== '\n', spaces(from, tooFar) + spaces(before, from));
+      add(from, to, true, before < from ? spaces(from, to) : spaces(from, tooFar) + spaces(before, to));
     }
-    return Math.min(c.size, box.width / widest);
+    from = to;
+    done = last;
+  }
+
+  const places: Place[] = [];
+  const blank = (i: number): boolean => i < 0 || /^[ \t\n]$/.test(letters[i]?.char ?? '');
+  let word = 0;
+  lines.forEach((line, n) => {
+    let x = 0;
+    letters.slice(line.from, line.to).forEach((l, k) => {
+      const i = line.from + k;
+      const again = twice.get(i);
+      if (blank(i)) word += Number(!blank(i - 1)) + Number(!!again && !(blank(again.tooFar) && blank(again.tooFar - 1)));
+      places.push({ x, line: again?.line ?? n, word });
+      x = onward(c, l, x);
+    });
+    // What it ends with counts in the whole width alone, but for the part of its width that characters closer than 1 leave out, as in Blender
+    if (line !== lines.at(-1)) x = places[line.to - 1]?.x ?? 0;
+    const broken = line.wrapped ? letters[line.to - 1] : undefined;
+    line.width = x - wider(c) + (broken?.width ?? 0) * Math.max(0, 1 - c.spaceCharacter);
+    line.whole = x + (broken?.step ?? 0);
+  });
+  return { places, lines, next: boxAt(boxed) };
+}
+
+/** The largest size at which it is all in its boxes, up to its own */
+function fittingSize(c: TextCurve, letters: Letter[]): number {
+  const last = c.boxes.at(-1);
+  if (c.overflow !== 'SCALE' || !last) return c.size;
+  const { lines, places } = layOut(c, letters, c.size);
+  if (c.boxes.length === 1 && (!last.height || lines.length === 1)) {
+    // The lines stay as they were typed. Where one would have been broken, that character counts with its width alone, whatever the spacing, as in Blender
+    let [longest, sofar] = [0, 0];
+    for (const { to, whole, wrapped } of lines) {
+      sofar += wrapped ? (places[to - 1]?.x ?? 0) + (letters[to - 1]?.width ?? 0) : whole;
+      longest = Math.max(longest, sofar);
+      if (!wrapped) sofar = 0;
+    }
+    return last.width && longest ? Math.min(c.size, last.width / longest) : c.size;
   }
   const fits = (size: number): boolean => layOut(c, letters, size).lines.every((l) => l.box !== last || l.row < roomIn(c, last, size));
   if (fits(c.size)) return c.size;
-  let low = Math.min(c.size, last.height / (lines.length * c.spaceLine));
-  // Smaller letters take fewer lines, so the largest size that fits is looked for by halves
-  if (box.width) for (let top = c.size; top - low > FIT * c.size * c.size; ) {
-    const middle = (low + top) / 2;
-    if (fits(middle)) low = middle;
-    else top = middle;
+  // Halved from where as many lines as now would fit the last box. It ends early, as in Blender, whose text is a little smaller than it could be
+  let [small, large] = [last.height / (lines.length * c.spaceLine), c.size];
+  while (large - small > ENOUGH * c.size ** 2) {
+    const size = (small + large) / 2;
+    if (fits(size)) small = size;
+    else large = size;
   }
-  return low;
+  return small;
 }
 
 /** Spreads the lines over the width their boxes have */
 function spread(c: TextCurve, letters: Letter[], laid: Laid, size: number): Laid {
   if (!c.boxes[0]?.width || (c.alignX !== 'JUSTIFY' && c.alignX !== 'FLUSH')) return laid;
-  const { places, lines, breaks } = laid;
+  const { places, lines } = laid;
   const moves: number[] = [];
   const wide = ({ box }: Line): number => box.width / size;
   if (c.alignX === 'FLUSH') places.forEach((p, i) => {
     const l = lines[p.line];
     if (l) moves[i] = ((i - l.from) * (wide(l) - l.width)) / Math.max(1, l.to - l.from - (l === lines.at(-1) ? 1 : 2));
   });
-  // Justify widens the spaces up to a break alike, by what is free on the line they start on
-  else for (const last of breaks) {
-    let from = last;
-    while (from > 0 && letters[from - 1]?.char !== '\n' && !breaks.has(from - 1)) from--;
+  // Justify widens the spaces of a line up to its break alike, by what is free on the line that its first letter lies on
+  else for (const { from, to, wrapped } of lines) {
+    if (!wrapped) continue;
     const line = lines[places[from]?.line ?? 0];
     // Where that line counts no gaps, Blender divides by 0 and the letters after the first space are infinitely far away: here they keep their places
     const share = line?.gaps ? (wide(line) - line.width) / line.gaps : 0;
-    for (let i = from, moved = 0; i <= last; i++) moves[i] = letters[i]?.char === ' ' && i < last ? (moved += share) : moved;
+    for (let i = from, moved = 0; i < to; i++) moves[i] = letters[i]?.char === ' ' && i < to - 1 ? (moved += share) : moved;
   }
   return { ...laid, places: places.map((p, i) => ({ ...p, x: p.x + (moves[i] ?? 0) })), lines: lines.map((l) => (moves[l.to - 1] ? { ...l, width: wide(l) } : l)) };
 }

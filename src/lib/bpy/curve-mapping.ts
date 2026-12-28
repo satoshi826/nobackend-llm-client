@@ -1,6 +1,7 @@
 // The curves of Float Curve, RGB Curves and Vector Curves, and of a modifier's falloff: their points, and what they
-// give, read as in Blender from a table of 257 values that is made of the curve when it is updated
-import { f32 } from './math';
+// give, as they were when last updated
+import { add, at, f32, f32v, length, normalize, scale, sub, type Vec3 } from './math';
+import { automatic } from './spline';
 
 export const POINT_HANDLES = ['AUTO', 'AUTO_CLAMPED', 'VECTOR'] as const;
 export const EXTENDS = ['HORIZONTAL', 'EXTRAPOLATED'] as const;
@@ -21,21 +22,7 @@ export interface CurveMapping {
   black: number[];
   white: number[];
   /** What the curves gave when they were last updated: changed points count from the next update on */
-  tables?: CurveTable[];
-}
-
-type Vec = [number, number];
-/** An end of a curve: its point, and the way on from there */
-interface End {
-  at: Vec;
-  way: Vec;
-}
-interface CurveTable {
-  from: number;
-  to: number;
-  y: Float32Array;
-  start: End;
-  end: End;
+  tables?: CurveReader[];
 }
 
 const newPoint = (): CurvePoint => ({ x: 0, y: 0, handle: 'AUTO', select: false });
@@ -55,170 +42,111 @@ export const falloffName = (type: string): string | undefined => FALLOFFS[type];
 export const newFalloff = (): CurveMapping => newMapping(1, 0);
 export const isMapping = (v: unknown): v is CurveMapping => typeof v === 'object' && v !== null && 'curves' in v && 'useClip' in v;
 
-/** How many pieces a table has */
+/** How many even steps a render reads a curve at */
 export const STEPS = 256;
-/** How many places of the curve between two points a table is made of, in straight lines */
-const PLACES = 32;
-/** How far up a curve is right beyond an end that it leaves straight up */
-const STEEP = 10000;
 
-// All in 32-bit floats: where two points are in the same place, what is lost on the way says which of them the table takes
-const sub = (a: Vec, b: Vec): Vec => [f32(a[0] - b[0]), f32(a[1] - b[1])];
-/** A place and so many times a way from it */
-const along = (a: Vec, way: Vec, by: number): Vec => [f32(a[0] + f32(way[0] * by)), f32(a[1] + f32(way[1] * by))];
-const long = ([x, y]: Vec): number => f32(Math.sqrt(f32(f32(x * x) + f32(y * y))));
-const [THIRD, ROUND] = [f32(1 / 3), f32(2.5614)];
+/** A curve is drawn by hand as Bézier pieces, each a line of this many steps */
+const PIECES = 31;
+/** How far up or down a curve is beyond an end where it goes straight up or down */
+const FAR = 10000;
 
-/** Where the handles of a curve's points are, before and after each */
-function handlesOf(ps: CurvePoint[]): { left: Vec; right: Vec }[] {
-  const all = ps.map((p, i) => {
-    const [before, after] = [ps[i - 1], ps[i + 1]];
-    const at: Vec = [p.x, p.y];
-    // An end has the neighbor it has on its other side too
-    const beside = before ?? after;
-    const other: Vec = !beside ? [0, 0] : beside === before ? sub(at, [beside.x, beside.y]) : sub([beside.x, beside.y], at);
-    const [into, on] = [other, after ? sub([after.x, after.y], at) : other];
-    if (p.handle === 'VECTOR') return { left: along(at, into, -THIRD), right: along(at, on, THIRD) };
-    const [a, b] = [long(into) || 1, long(on) || 1];
-    const way: Vec = [f32(f32(on[0] / b) + f32(into[0] / a)), f32(f32(on[1] / b) + f32(into[1] / a))];
-    const by = f32(long(way) * ROUND);
-    // With no way to point in they are where Blender starts them
-    if (!by) return { left: [0, 0] satisfies Vec, right: [0, 0] satisfies Vec };
-    const [left, right] = [along(at, way, -f32(a / by)), along(at, way, f32(b / by))];
-    if (p.handle === 'AUTO_CLAMPED' && before && after) {
-      // Level where the curve turns, and never past a neighbor's height
-      if (into[1] * on[1] <= 0) left[1] = right[1] = p.y;
-      else {
-        if ((left[1] - before.y) * into[1] < 0) left[1] = before.y;
-        if ((after.y - right[1]) * on[1] < 0) right[1] = after.y;
-      }
-    }
-    return { left, right };
+/** The handles of the points, from them: to the left and to the right, none longer than what is between two points allows */
+function handlesOf(points: CurvePoint[], places: Vec3[]): [Vec3, Vec3][] {
+  const way = (k: number): Vec3 | undefined => places[k] && places[k + 1] && sub(places[k + 1] ?? [0, 0, 0], places[k] ?? [0, 0, 0]);
+  const out = points.map(({ handle }, k): [Vec3, Vec3] => {
+    const [before = [0, 0, 0], after = [0, 0, 0]] = [way(k - 1) ?? way(k), way(k) ?? way(k - 1)];
+    const [left, right] = (handle !== 'VECTOR' && automatic(before, after, Infinity)) || [scale(before, -1 / 3), scale(after, 1 / 3)];
+    if (handle !== 'AUTO_CLAMPED' || !way(k - 1) || !way(k)) return [left, right];
+    // Level where the points turn, else no farther up or down than the next one
+    const level = before[1] * after[1] <= 0;
+    const held = (h: Vec3, to: number): Vec3 => [h[0], level ? 0 : Math.sign(h[1]) * Math.min(Math.abs(h[1]), Math.abs(to)), 0];
+    return [held(left, before[1]), held(right, after[1])];
   });
-  // An automatic end points at the handle beside it, as far as that lies on its own side
-  const aim = (i: number, near: Vec | undefined, side: 'left' | 'right'): void => {
-    const [p, h] = [ps[i], all[i]];
-    if (!p || !h || !near || p.handle !== 'AUTO') return;
-    const at: Vec = [p.x, p.y];
-    const way = sub([side === 'right' ? Math.max(near[0], p.x) : Math.min(near[0], p.x), near[1]], at);
-    const l = long(way);
-    if (l) h[side] = along(at, way, f32(long(sub(h[side], at)) / l));
-  };
-  const n = ps.length;
-  if (n > 2) {
-    aim(0, all[1]?.left, 'right');
-    aim(n - 1, all[n - 2]?.right, 'left');
+  // An automatic handle at an end points at the handle that comes toward it, but never out of the curve
+  const last = points.length - 1;
+  for (const [k, side, to] of [[0, 1, 1], [last, 0, last - 1]] as const) {
+    const [own, beside, from, next] = [out[k], out[to], places[k], places[to]];
+    if (points[k]?.handle !== 'AUTO' || last < 2 || !own || !beside || !from || !next) continue;
+    const [x, y] = sub(add(next, beside[1 - side] ?? next), from);
+    own[side] = scale(normalize([side ? Math.max(0, x) : Math.min(0, x), y, 0]), length(own[side]));
   }
-  return all;
-}
-
-/** One of the numbers of a Bézier curve at even steps, each from the one before */
-function stepped(a: number, b: number, c: number, d: number): number[] {
-  const n = PLACES - 1;
-  const one = f32(f32(3 * f32(b - a)) / n);
-  const two = f32(f32(3 * f32(f32(a - 2 * b) + c)) / n ** 2);
-  const three = f32(f32(f32(d - a) + f32(3 * f32(b - c))) / n ** 3);
-  let v = a;
-  let by = f32(f32(one + two) + three);
-  let turn = f32(2 * two + f32(6 * three));
-  return Array.from({ length: PLACES }, () => {
-    const now = v;
-    v = f32(v + by);
-    by = f32(by + turn);
-    turn = f32(turn + f32(6 * three));
-    return now;
-  });
-}
-
-/** The places of a curve that its table is made of */
-function placesOf(ps: CurvePoint[], handles: { left: Vec; right: Vec }[]): { x: number[]; y: number[] } {
-  const out: { x: number[]; y: number[] } = { x: [], y: [] };
-  for (let i = 0; i + 1 < ps.length; i++) {
-    const [p, q, from, to] = [ps[i], ps[i + 1], handles[i]?.right, handles[i + 1]?.left];
-    if (!p || !q || !from || !to) continue;
-    const [a, d]: [Vec, Vec] = [[p.x, p.y], [q.x, q.y]];
-    // Handles that would run over each other are both cut to where they meet
-    const [ahead, back] = [sub(from, a), sub(to, d)];
-    const [gap, both] = [f32(d[0] - a[0]), f32(Math.abs(ahead[0]) + Math.abs(back[0]))];
-    const [b, c] = both > gap ? [along(a, ahead, f32(gap / both)), along(d, back, f32(gap / both))] : [from, to];
-    out.x.push(...stepped(a[0], b[0], c[0], d[0]));
-    out.y.push(...stepped(a[1], b[1], c[1], d[1]));
+  // Two that would run past each other are both cut
+  for (let k = 0; k < last; k++) {
+    const [a, b, w] = [out[k], out[k + 1], way(k)?.[0] ?? 0];
+    if (!a || !b) continue;
+    const both = a[1][0] - b[0][0];
+    if (both > w) [a[1], b[0]] = [scale(a[1], w / both), scale(b[0], w / both)];
   }
   return out;
 }
 
-/** What a curve gives beyond one of its ends. One that has no way on from there (two points in one place) stays level, where Blender gives no number */
-const beyond = ({ at, way }: End, x: number, extend: CurveMapping['extend']): number =>
-  extend === 'HORIZONTAL' || (!way[0] && !way[1]) ? at[1] : at[1] + (way[0] ? ((x - at[0]) * way[1]) / way[0] : (x < at[0]) === way[1] > 0 ? -STEEP : STEEP);
-
-function tableOf(ps: CurvePoint[], { clip, extend }: CurveMapping): CurveTable {
-  const [first = newPoint(), last = first] = [ps[0], ps.at(-1)];
-  const [a, b]: [Vec, Vec] = [[first.x, first.y], [last.x, last.y]];
-  const handles = handlesOf(ps);
-  const start: End = { at: a, way: sub(handles[0]?.right ?? a, a) };
-  const end: End = { at: b, way: sub(b, handles.at(-1)?.left ?? b) };
-  const [from, to] = [Math.min(clip[0], first.x), Math.max(clip[2], last.x)];
-  const places = placesOf(ps, handles);
-  const place = (i: number): Vec => [places.x[i] ?? first.x, places.y[i] ?? first.y];
-  const top = places.x.length - 1;
-  const y = new Float32Array(STEPS + 1);
-  const step = f32(f32(to - from) / STEPS);
-  let i = 1;
-  for (let k = 0; k <= STEPS; k++) {
-    const x = Math.min(to, f32(from + f32(k * step)));
-    if (x < first.x || x > last.x) {
-      y[k] = beyond(x < first.x ? start : end, x, extend);
-      continue;
+function readerOf(points: CurvePoint[], m: CurveMapping): CurveReader {
+  const places = points.map(({ x, y }): Vec3 => [x, y, 0]);
+  const handles = handlesOf(points, places);
+  const drawn: Vec3[] = places.slice(0, 1);
+  for (let k = 0; k + 1 < places.length; k++) {
+    const [a, b, right, left] = [places[k], places[k + 1], handles[k]?.[1], handles[k + 1]?.[0]];
+    if (!a || !b || !right || !left) continue;
+    const [p, q] = [add(a, right), add(b, left)];
+    for (let i = 1; i <= PIECES; i++) {
+      const [t, u] = [i / PIECES, 1 - i / PIECES];
+      drawn.push(f32v(add(add(scale(a, u ** 3), scale(p, 3 * u * u * t)), add(scale(q, 3 * u * t * t), scale(b, t ** 3)))));
     }
-    while (i < top && place(i)[0] <= x) i++;
-    const [[x0, y0], [x1, y1]] = [place(i - 1), place(i)];
-    y[k] = x >= x1 ? y1 : y0 + ((y1 - y0) * (x - x0)) / (x1 - x0);
   }
-  // Beyond the table it goes on from the table's own ends
-  return { from, to, y, start: { at: [from, y[0] ?? 0], way: start.way }, end: { at: [to, y[STEPS] ?? 0], way: end.way } };
+  const [first, last]: [Vec3, Vec3] = [drawn[0] ?? [0, 0, 0], drawn.at(-1) ?? [0, 0, 0]];
+  /** What is beyond a place, there at y: level, or the way the handle of the end points; one that goes straight up ends far away. A changed extend counts at once */
+  const beyond = (x0: number, y: number, [w, h]: Vec3) => (x: number): number => (m.extend === 'HORIZONTAL' ? y : w ? y + (h / w) * (x - x0) : y + Math.sign(h) * FAR);
+  // Straight up from one point to the next there is no room for handles
+  const toward = (handle: Vec3 | undefined, end: Vec3, next: Vec3): Vec3 => (handle && length(handle) ? scale(handle, -1) : sub(end, next));
+  const out = toward(handles[0]?.[1], first, places[1] ?? first);
+  const on = toward(handles.at(-1)?.[0], last, places.at(-2) ?? last);
+  const [before, after] = [beyond(first[0], first[1], out), beyond(last[0], last[1], on)];
+  const [from, to] = [Math.min(m.clip[0], first[0]), Math.max(m.clip[2], last[0])];
+  let k = 0;
+  const table = Float32Array.from({ length: STEPS + 1 }, (_, i) => {
+    const x = from + ((to - from) * i) / STEPS;
+    if (x < first[0]) return before(x);
+    if (x > last[0]) return after(x);
+    // Of points above each other the last counts, but at the end the first
+    while (x < last[0] ? (drawn[k + 1]?.[0] ?? Infinity) <= x : (drawn[k + 1]?.[0] ?? Infinity) < x) k++;
+    const [a, b] = [drawn[k] ?? first, drawn[k + 1] ?? last];
+    return b[0] > a[0] ? a[1] + ((x - a[0]) / (b[0] - a[0])) * (b[1] - a[1]) : b[1];
+  });
+  const [lower, upper] = [beyond(from, at(table, 0), out), beyond(to, at(table, STEPS), on)];
+  return {
+    from,
+    to,
+    at: (x) => {
+      if (x < from) return lower(x);
+      if (x > to) return upper(x);
+      const p = ((x - from) / (to - from)) * STEPS;
+      const i = Math.min(STEPS - 1, Math.floor(p));
+      return f32(at(table, i) + (p - i) * (at(table, i + 1) - at(table, i)));
+    }
+  };
 }
-const tablesOf = (m: CurveMapping): CurveTable[] => m.curves.map((ps) => tableOf(ps, m));
+const readersNow = (m: CurveMapping): CurveReader[] => m.curves.map((ps) => readerOf(ps, m));
 
-/** Makes the tables where there are none yet, as Blender does before a curve is read */
-export const initialize = (m: CurveMapping): CurveTable[] => (m.tables ??= tablesOf(m));
+/** Makes the curves ready where they are not yet, as Blender does before one is read */
+export const initialize = (m: CurveMapping): CurveReader[] => (m.tables ??= readersNow(m));
 /** Puts the points in order and the curves in use as they are now. Selected points are moved together into the clipping bounds */
 export function update(m: CurveMapping): void {
-  const { clip: [x0, y0, x1, y1] } = m;
-  for (const ps of m.curves) {
-    if (m.useClip) {
-      const by: Vec = [0, 0];
-      const chosen = ps.filter((p) => p.select);
-      for (const { x, y } of chosen) {
-        if (x < x0) by[0] = Math.max(by[0], x0 - x);
-        if (x > x1) by[0] = Math.min(by[0], x1 - x);
-        if (y < y0) by[1] = Math.max(by[1], y0 - y);
-        if (y > y1) by[1] = Math.min(by[1], y1 - y);
-      }
-      for (const p of chosen) [p.x, p.y] = [f32(p.x + by[0]), f32(p.y + by[1])];
+  for (const points of m.curves) {
+    const chosen = m.useClip ? points.filter((p) => p.select) : [];
+    for (const [axis, low, high] of [['x', m.clip[0], m.clip[2]], ['y', m.clip[1], m.clip[3]]] as const) {
+      // As far as the one farthest outside asks; where they are on both sides, the last of them decides
+      const by = chosen.reduce((so, { [axis]: v }) => (v > high ? Math.min(so, high - v) : v < low ? Math.max(so, low - v) : so), 0);
+      for (const p of chosen) p[axis] = f32(p[axis] + by);
     }
-    ps.sort((a, b) => a.x - b.x);
+    points.sort((a, b) => a.x - b.x);
   }
-  m.tables = tablesOf(m);
+  m.tables = readersNow(m);
 }
 
-/** A curve as it is read: where its table goes from and to, and what it gives at a place */
+/** A curve as it is read: where it goes from and to, and what it gives at a place */
 export interface CurveReader {
   from: number;
   to: number;
   at: (x: number) => number;
 }
-export const readersOf = (m: CurveMapping): CurveReader[] =>
-  (m.tables ?? tablesOf(m)).map(({ from, to, y, start, end }) => {
-    const by = STEPS / (to - from);
-    return {
-      from,
-      to,
-      at: (x) => {
-        if (x < from || x > to) return beyond(x < from ? start : end, x, m.extend);
-        const p = (x - from) * by;
-        const k = Math.floor(p);
-        const a = y[k] ?? 0;
-        return a + ((y[k + 1] ?? a) - a) * (p - k);
-      }
-    };
-  });
+export const readersOf = (m: CurveMapping): CurveReader[] => m.tables ?? readersNow(m);

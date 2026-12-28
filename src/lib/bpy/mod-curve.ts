@@ -5,7 +5,7 @@ import { add, at, cross, invert, length, mul, scale, slerp, sub, transformPoint,
 import type { MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { Curve, Obj, TextCurve } from './scene';
-import { distinct, frames, rotate, samples, tangents, vecToQuat } from './spline';
+import { distinct, frames, rotate, samples, tangents, yAlong } from './spline';
 
 /** A place and a frame at any distance along the curve: past an open curve's ends it goes on straight, a closed one goes round */
 type Path = (distance: number) => { co: Vec3; radius: number; offset: (y: number, z: number) => Vec3 };
@@ -15,14 +15,14 @@ function pathOf(c: Curve): { length: number; at: Path } | undefined {
   if (!spline) return undefined;
   const { pts: all, first, last } = samples(spline);
   const cyclic = spline.useCyclicU;
-  const pts = distinct(all, cyclic);
+  const pts = distinct(all, spline);
   if (pts.length < 2) return undefined;
   const flat = c.dimensions === '2D';
   // A closed flat curve goes round clockwise, whichever way its points do
   if (flat && cyclic && pts.reduce((sum, p, i) => sum + cross(pts[i - 1]?.co ?? pts.at(-1)?.co ?? p.co, p.co)[2], 0) > 0) pts.reverse();
   const dirs = tangents(pts, cyclic, first, last);
   // A flat curve is not twisted along, nor tilted: it stands the same way up everywhere
-  const qs = flat ? dirs.map(vecToQuat) : frames(dirs, pts, cyclic, c);
+  const qs = flat ? dirs.map(yAlong) : frames(dirs, pts, cyclic, c);
   if (cyclic) {
     pts.push(...pts.slice(0, 1));
     qs.push(...qs.slice(0, 1));

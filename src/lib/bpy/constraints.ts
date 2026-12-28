@@ -6,7 +6,7 @@ import RNA from './constraint-rna.json';
 import { across, add, at, axisAngleToQuat, column, cross, det3, dot, eulerToMat, f32, fromColumns, identity, invert, length, matToEuler, matToQuat, mul, mulQuat, normalize, quatToMat, scale, sizes, slerp, sub, transformDir, transformPoint, turnOf, upright, type Mat4, type Space, type Vec3 } from './math';
 import type { Curve, Obj } from './scene';
 import { settingsRna } from './settings';
-import { calcHandles, rotate } from './spline';
+import { placeHandles, rotate } from './spline';
 
 /** A constraint of an object, or of a bone it poses: they are worked out in order */
 export interface Constraint {
@@ -306,7 +306,7 @@ function boundsOf(curve: Curve): [Vec3, Vec3] {
   };
   for (const s of curve.splines) {
     for (const p of s.points) reach(p.co, p.radius);
-    if (s.bezierPoints.length) calcHandles(s);
+    if (s.bezierPoints.length) placeHandles(s);
     for (const p of s.bezierPoints) {
       reach(p.co, p.radius);
       reach(p.handleLeft, 0);

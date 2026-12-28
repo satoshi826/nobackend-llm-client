@@ -48,8 +48,8 @@ const DETOUR = 5;
 /** A chain that still turns this much in a step has not come to rest */
 const SWING = 0.05;
 /** How short a bone may get, beside its chain, and how little a way is free that is not locked */
-const LEAST = 0.001;
-const STIFFEST = 0.01;
+const LEAST = 0.01;
+const STIFFEST = 0.0001;
 /** The way of a joint that is no turn, after its three axes */
 const LENGTH = 3;
 const AXES: Vec3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];

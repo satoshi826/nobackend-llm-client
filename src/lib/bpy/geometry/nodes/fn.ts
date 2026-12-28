@@ -1,5 +1,5 @@
 // The nodes that work a value out of others: random values, comparisons, whole numbers, switches and rotations
-import { at, axisAngleToQuat, cross, dot, eulerToQuat, f32, identity, matToEuler, mulQuat, normalize, normalizeQuat, quatToMat, slerp, type Quat, type Vec3 } from '../../math';
+import { angle32, at, axisAngleToQuat, cross, dot, eulerToQuat, f32, identity, matToEuler, mulQuat, normalize, normalizeQuat, quatToMat, slerp, type Quat, type Vec3 } from '../../math';
 import { unsupported } from '../../scene';
 import { constant, convert, each, Field, flag, ID, type Get } from '../field';
 import { hash2, hash3, unit } from '../hash';
@@ -79,11 +79,6 @@ const COMPARE: Record<string, ((a: number, b: number, e: number) => boolean) | u
 };
 const ROUNDING: Record<string, ((x: number) => number) | undefined> = { ROUND: rounded, FLOOR: (x) => Math.floor(x), CEILING: (x) => Math.ceil(x), TRUNCATE: (x) => Math.trunc(x) };
 
-/** The angle between two unit vectors, from how far apart their ends are; one that is zero is 60 degrees from any */
-function between(a: Vec3, b: Vec3): number {
-  const apart = (sign: number): number => 2 * Math.asin(Math.min(1, Math.hypot(a[0] - sign * b[0], a[1] - sign * b[1], a[2] - sign * b[2]) / 2));
-  return dot(a, b) >= 0 ? apart(1) : Math.PI - apart(-1);
-}
 /** The rotation that takes a rotation's axis to a vector the short way, or about a pivot axis only; factor: how much of the way */
 function aligned(rot: Quat, axis: Vec3, pivot: Vec3 | undefined, vector: Vec3, factor: number): Quat {
   const to = normalize(vector);
@@ -96,10 +91,10 @@ function aligned(rot: Quat, axis: Vec3, pivot: Vec3 | undefined, vector: Vec3, f
     about = turned(rot, pivot);
     const flat = (v: Vec3): Vec3 => normalize([v[0] - about[0] * dot(v, about), v[1] - about[1] * dot(v, about), v[2] - about[2] * dot(v, about)]);
     const [a, b] = [flat(old), flat(to)];
-    angle = between(a, b) * (dot(cross(a, b), about) < 0 ? -1 : 1);
+    angle = angle32(a, b) * (dot(cross(a, b), about) < 0 ? -1 : 1);
   } else {
     about = normalize(cross(old, to));
-    angle = between(old, to);
+    angle = angle32(old, to);
     // Opposite ways: any axis across the old one turns it over
     if (!about.some(Boolean)) about = normalize(cross(old, Math.abs(old[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]));
   }

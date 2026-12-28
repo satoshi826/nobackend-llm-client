@@ -2,7 +2,7 @@
 // it they are (0 at its start, 1 at its end), and how it is turned there
 import { add, cross, dot, length, normalize, scale, slerp, sub, type Quat, type Vec3 } from './math';
 import type { Curve, Obj } from './scene';
-import { distinct, frames, samples, tangents, vecToQuat } from './spline';
+import { distinct, frames, samples, tangents, yAlong } from './spline';
 
 /** A place on the path */
 export interface On {
@@ -34,14 +34,14 @@ export function pathOf(o: Obj, once = false): Path | undefined {
   if (!curve || !spline) return undefined;
   const cyclic = spline.useCyclicU;
   const { pts: all, first, last } = samples(spline);
-  const pts = distinct(all, cyclic);
+  const pts = distinct(all, spline);
   if (pts.length < 2) return undefined;
   const flat = curve.dimensions === '2D';
   // A closed flat curve goes round clockwise, whichever way its points do
   if (flat && cyclic && pts.reduce((sum, p, i) => sum + cross(pts[i - 1]?.co ?? pts.at(-1)?.co ?? p.co, p.co)[2], 0) > 0) pts.reverse();
   const dirs = tangents(pts, cyclic, first, last);
   // A flat curve is not twisted along: it stands the same way up everywhere
-  const turns = flat ? dirs.map(vecToQuat) : frames(dirs, pts, cyclic, curve);
+  const turns = flat ? dirs.map(yAlong) : frames(dirs, pts, cyclic, curve);
   const stops = pts.map((p, i): On => ({ co: p.co, turn: turns[i] ?? [1, 0, 0, 0], radius: p.radius }));
   // Walked along once, a closed one has no radius where it ends in Blender
   if (cyclic) stops.push(...stops.slice(0, 1).map((s) => (once ? { ...s, radius: 0 } : s)));

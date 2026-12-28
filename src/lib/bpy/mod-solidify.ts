@@ -1,9 +1,9 @@
 // The Solidify modifier, simple (EXTRUDE) mode: each vertex gets a copy along its normal, the original moved by
-// thickness·(offset+1)/2 and the copy by thickness·(offset−1)/2 (swapped when the normals flip or the thickness is negative, not both; with even thickness,
-// each scaled by the mean of 1/cos from its faces to its normal, a face with a narrower corner there counting more). The
+// thickness·(offset+1)/2 and the copy by thickness·(offset−1)/2 (swapped when the normals flip or the thickness is negative, not both;
+// with even thickness, farther where the walls would else be thinner). The
 // copies make a shell with the faces reversed, and each edge of a single face gets a rim face joining it to its copy. A
 // vertex group makes it thinner, down to the share of the thickness outside the group; the copies and the vertices of the
-// rim may be put in groups of their own. With thickness_clamp no vertex goes further than its shortest edge over the clamp,
+// rim may be put in groups of their own. With thickness_clamp no vertex goes too far beside short edges,
 // and with rim only there is no shell: just the rim and the copies it needs
 import { faceless, groupLayer } from './carry';
 import { UvLayer } from './columns';
@@ -18,43 +18,15 @@ export function solidify(me: MeshData, s: Settings, ctx: EvalContext, _o: Obj, {
   const n = me.vertCount;
   const t = s.num('thickness');
   const ofs = s.num('offset');
-  let ofsOrig = (ofs + 1) / 2;
-  let ofsNew = (ofs - 1) / 2;
+  let ofKept = (ofs + 1) / 2;
+  let ofCopy = (ofs - 1) / 2;
   // A negative thickness grows to the other side, so the two trade places to keep the shell facing out
-  if (s.bool('use_flip_normals') !== t < 0) [ofsOrig, ofsNew] = [ofsNew, ofsOrig];
+  if (s.bool('use_flip_normals') !== t < 0) [ofKept, ofCopy] = [ofCopy, ofKept];
   const nrm = s.bool('use_quality_normals') ? qualityNormals(me) : me.vertexNormals();
-  const factor = Array.from({ length: n }, () => 1);
-  if (s.bool('use_even_offset')) {
-    // One on no face stays in its place
-    for (const v of faceless(me)) factor[v] = 0;
-    const sum = Array.from({ length: n }, () => 0);
-    const acc = Array.from({ length: n }, () => 0);
-    for (let f = 0; f < me.faceCount; f++) {
-      const fn = me.faceNormal(f);
-      const vs = me.faceVerts(f);
-      vs.forEach((v, i) => {
-        const p = me.vert(at(vs, (i + vs.length - 1) % vs.length));
-        const q = me.vert(at(vs, (i + 1) % vs.length));
-        const c = me.vert(v);
-        const a = Math.PI - angle(sub(p, c), sub(q, c));
-        const d = Math.abs(dot(nrm[v] ?? [0, 0, 1], fn));
-        sum[v] = at(sum, v) + (d > 1e-6 ? 1 / d : 1e6) * a;
-        acc[v] = at(acc, v) + a;
-      });
-    }
-    for (let v = 0; v < n; v++) if (at(acc, v) > 0) factor[v] = at(sum, v) / at(acc, v);
-  }
+  // How many times as far as the thickness says each vertex goes
+  const factor = s.bool('use_even_offset') ? evenly(me, nrm) : new Float64Array(n).fill(1);
   const clamp = s.num('thickness_clamp');
-  if (clamp > 0 && t !== 0) {
-    const shortest = Array.from({ length: n }, () => Infinity);
-    for (let e = 0; e < me.edges.length; e += 2) {
-      const [a, b] = [at(me.edges, e), at(me.edges, e + 1)];
-      const d = length(sub(me.vert(a), me.vert(b)));
-      shortest[a] = Math.min(at(shortest, a), d);
-      shortest[b] = Math.min(at(shortest, b), d);
-    }
-    for (let v = 0; v < n; v++) factor[v] = at(factor, v) * Math.min(1, at(shortest, v) / (clamp * Math.abs(t)));
-  }
+  if (clamp > 0) shortestEdges(me).forEach((l, v) => (factor[v] = at(factor, v) * Math.min(1, l / (clamp * Math.abs(t)))));
   const share = influence(groups, s);
   const least = s.num('thickness_vertex_group');
   const out = new MeshData();
@@ -84,21 +56,19 @@ export function solidify(me: MeshData, s: Settings, ctx: EvalContext, _o: Obj, {
   const copied = Array.from({ length: n }, (_, v) => v).filter((v) => !rimOnly || rimVerts.has(v));
   const copies = new Map(copied.map((v, i) => [v, n + i]));
   const copy = (v: number) => copies.get(v) ?? v;
-  for (let v = 0; v < n; v++) place(ofsOrig)(v);
-  for (const v of copied) place(ofsNew)(v);
+  for (let v = 0; v < n; v++) place(ofKept)(v);
+  for (const v of copied) place(ofCopy)(v);
   // The edges copied: all of them, or with rim only those of the border
   const doubled = Array.from({ length: edges }, (_, e) => e).filter((e) => !rimOnly || single[e]);
   out.keepEdges(me);
   for (const e of doubled) out.addEdge(copy(at(me.edges, e * 2)), copy(at(me.edges, e * 2 + 1)), me.markOf(e));
   if (rim) {
     for (let v = 0; v < n; v++) if (rimVerts.has(v)) out.addEdge(v, copy(v), { sharp: 0, seam: 0, crease: s.num('edge_crease_rim') });
-    const outer = s.num('edge_crease_outer');
-    const inner = s.num('edge_crease_inner');
-    if (outer || inner) doubled.forEach((e, i) => {
-      if (!single[e]) return;
-      out.crease[e] = Math.min(1, at(me.crease, e) + outer);
-      out.crease[edges + i] = Math.min(1, at(me.crease, e) + inner);
-    });
+    const more = (e: number, by: number): void => {
+      if (by) out.crease[e] = Math.min(1, (out.crease[e] ?? 0) + by);
+    };
+    single.forEach((open, e) => open && more(e, s.num('edge_crease_outer')));
+    doubled.forEach((e, i) => single[e] && more(edges + i, s.num('edge_crease_inner')));
   }
   out.uvLayers = me.uvLayers.map((l) => new UvLayer(l.name, l.uv));
   out.activeUv = me.activeUv;
@@ -144,6 +114,40 @@ export function solidify(me: MeshData, s: Settings, ctx: EvalContext, _o: Obj, {
     out.setNormals([...own, ...turned.map((l) => scale(own[l] ?? UP, -1)), ...out.cornerNormals().slice(own.length * 2)]);
   }
   return out;
+}
+
+/**
+ * How many times the thickness each vertex goes along its normal for walls as thick as asked: what each of its faces needs,
+ * 1 / the cosine between the normals, counted by how far the face's corner is from straight. 0 for a vertex on no face
+ */
+function evenly(me: MeshData, normals: Vec3[]): Float64Array {
+  const far = new Float64Array(me.vertCount);
+  const counted = new Float64Array(me.vertCount);
+  for (let f = 0; f < me.faceCount; f++) {
+    const n = me.faceNormal(f);
+    const corners = me.faceVerts(f).map((v) => me.vert(v));
+    me.faceVerts(f).forEach((v, i) => {
+      const p = corners[i] ?? UP;
+      const share = Math.PI - angle(sub(corners.at(i - 1) ?? UP, p), sub(corners[(i + 1) % corners.length] ?? UP, p));
+      const along = Math.abs(dot(normals[v] ?? UP, n));
+      far[v] = at(far, v) + share / (along < FLAT_ON ? 1 : along);
+      counted[v] = at(counted, v) + share;
+    });
+  }
+  return far.map((x, v) => (counted[v] ? x / at(counted, v) : 0));
+}
+/** The cosine under which a normal lies in the face, which says nothing about its thickness */
+const FLAT_ON = 1e-12;
+
+/** The length of the shortest edge at each vertex; endless where there is none */
+function shortestEdges(me: MeshData): Float64Array {
+  const shortest = new Float64Array(me.vertCount).fill(Infinity);
+  for (let e = 0; e < me.edges.length; e += 2) {
+    const [a, b] = [at(me.edges, e), at(me.edges, e + 1)];
+    const l = length(sub(me.vert(a), me.vert(b)));
+    for (const v of [a, b]) shortest[v] = Math.min(at(shortest, v), l);
+  }
+  return shortest;
 }
 
 /**

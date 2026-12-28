@@ -125,9 +125,10 @@ def variable_lacunarity(position, distortion, *, noise_type1="PERLIN_ORIGINAL", 
     """noise_type2 at the position moved by noise_type1 times distortion."""
     what = "variable_lacunarity()"
     x, y, z = _pos(position, what)
-    b1, b2 = _basis_of(noise_type1, what), _basis_of(noise_type2, what)
-    dx, dy, dz = [_noise(b1, x + by, y + by, z + by) * float(distortion) for by in (13.5, 0, -13.5)]
-    return _told(_noise(b2, x + dx, y + dy, z + dz), what)
+    by, of = _basis_of(noise_type1, what), _basis_of(noise_type2, what)
+    distortion = float(distortion)
+    moved = [c + distortion * _noise(by, x, y, z, n) for n, c in enumerate((x, y, z))]
+    return _told(_noise(of, *moved), what)
 
 
 def voronoi(position, *, distance_metric="DISTANCE", exponent=2.5):

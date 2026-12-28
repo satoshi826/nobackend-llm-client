@@ -4,6 +4,9 @@ from array import array
 
 from . import Matrix, Quaternion, Vector, _about, _dot, _f32, _seq, _sum32, _unit
 
+# The sine of the angle between two directions below which they lie on one line
+_STRAIGHT = 1.2e-7
+
 
 class Methods:
     @classmethod
@@ -41,15 +44,14 @@ class Methods:
 
     def orthogonal(self):
         """A vector at a right angle to this one"""
-        if len(self._v) == 2:
-            return Vector._new([-self._v[1], self._v[0]])
-        x, y, z = self._v[:3]
-        ax, ay, az = abs(x), abs(y), abs(z)
-        if ax > ay and ax > az:
-            return Vector._new([-y - z, x, x])
-        if ay > az and ay >= ax:
-            return Vector._new([y, -x - z, y])
-        return Vector._new([z, z, -x - y])
+        v = self._v.tolist()
+        if len(v) == 2:
+            return Vector._new([-v[1], v[0]])
+        # Of the longest part, the last of those alike, all three are made, so that it is never near zero length
+        most = max(range(3), key=lambda k: (abs(v[k]), k))
+        out = [v[most]] * 3
+        out[most] = -_f32(sum(x for k, x in enumerate(v) if k != most))
+        return Vector._new(out)
 
     def angle_signed(self, o, fallback=None):
         """The angle to another 2D vector, clockwise positive"""
@@ -66,9 +68,10 @@ class Methods:
         """Turned a part of the way to another vector, both taken as directions"""
         a, b = self.normalized(), Vector(o).normalized()
         d = max(-1.0, min(1.0, a.dot(b)))
-        if a.length == 0 or b.length == 0 or d < -0.999999:
+        short = min(self.length, Vector(o).length) < 2 ** -23
+        if short or d < -0.999999:
             if fallback is None:
-                raise ValueError("Vector.slerp(): zero length vectors unsupported" if a.length == 0 or b.length == 0 else "Vector.slerp(): opposite vectors unsupported")
+                raise ValueError("Vector.slerp(): zero length vectors unsupported" if short else "Vector.slerp(): opposite vectors unsupported")
             return fallback
         th = math.acos(d)
         if th < 1e-6:
@@ -148,15 +151,9 @@ class Methods:
         self._write()
 
     def rotation_difference(self, o):
-        """The shortest rotation from this vector to another (Blender's rotation_between_vecs_to_quat)"""
-        a, b = (Vector(_unit(v)) for v in (self._v, Vector(o)._v))
-        axis = a.cross(b)
-        opposite = _sum32([x * y for x, y in zip(a, b)]) < 0
-        if axis.length > 1e-12:
-            # By the sine of half the angle, which stays exact where the cosine does not
-            c = a + b if opposite else a - b
-            half = _f32(math.asin(min(1.0, _f32(_f32(math.sqrt(_sum32([x * x for x in c]))) / 2))))
-            return Quaternion(axis, math.pi - 2 * half if opposite else 2 * half)
-        if opposite:
-            return Quaternion._new(_about(self.orthogonal()._v, _f32(math.pi)))
-        return Quaternion()
+        """The shortest rotation from this vector to another"""
+        a, b = _unit(self._v), _unit(Vector(o)._v)
+        axis = Vector._new(a).cross(Vector._new(b))
+        if axis.length < _STRAIGHT:
+            return Quaternion._new([1.0, 0.0, 0.0, 0.0] if _dot(a, b) > 0 else _about(Vector._new(a).orthogonal()._v, _f32(math.pi)))
+        return Quaternion._new(_about(axis._v, _f32(math.atan2(axis.length, _dot(a, b)))))

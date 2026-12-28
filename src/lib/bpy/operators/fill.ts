@@ -3,6 +3,7 @@ import { beautifyFill } from '../beautify';
 import { deleteGeom, type BMEdge, type BMesh, type BMVert } from '../bmesh';
 import { bridgeLoops } from '../bridge';
 import { connectVerts } from '../connect';
+import { connectPair } from '../connect-pair';
 import { subdivideRings } from '../edge-ring';
 import { closedLoops } from '../edit';
 import { solidify } from '../extrude';
@@ -20,7 +21,7 @@ import { symmetrize } from '../symmetrize';
 import { triangulateFaces } from '../triangulate';
 import type { OpArgs } from './args';
 import { chosen, edit, selection } from './mesh';
-import { editedMeshes, type OpFn } from './operator';
+import { CANCELLED, FINISHED, type OpFn } from './operator';
 
 const QUADS = { BEAUTY: 'BEAUTY', FIXED: 'FIXED', FIXED_ALTERNATE: 'ALTERNATE', SHORTEST_DIAGONAL: 'SHORT_EDGE', LONGEST_DIAGONAL: 'LONG_EDGE' } as const;
 const DIRECTIONS = { NEGATIVE_X: '-X', POSITIVE_X: 'X', NEGATIVE_Y: '-Y', POSITIVE_Y: 'Y', NEGATIVE_Z: '-Z', POSITIVE_Z: 'Z' } as const;
@@ -63,13 +64,15 @@ function oppositeSides(bm: BMesh, loop: BMVert[], quarter: boolean): BMEdge[] {
   });
 }
 
-/** Connects the selected vertices across faces; the new edges are selected with them */
-const connect: OpFn = edit((bm, a) => {
+/** Connects the selected vertices, two of them also across several faces that are not hidden; the new edges are selected with them, and given */
+function connectChosen(bm: BMesh): BMEdge[] {
   const verts = chosen(bm.verts);
   const [v, w, ...more] = verts;
-  if (v && w && !more.length && !v.faces.some((f) => f.verts.includes(w))) throw unsupported(`${a.op} across several faces`, 'Cut them with bpy.ops.mesh.bisect, or connect the vertices of one face at a time.');
-  selectOnly(bm, [...verts, ...connectVerts(bm, verts, new Set(), false)]);
-}, 'verts');
+  const hidden = <T extends { hide: boolean }>(of: readonly T[]): Set<T> => new Set(of.filter((x) => x.hide));
+  const made = v && w && !more.length ? connectPair(bm, [v, w], hidden(bm.verts.all), hidden(bm.faces.all)) : connectVerts(bm, verts, new Set(), false);
+  selectOnly(bm, [...verts, ...made]);
+  return made;
+}
 
 export const FILL_OPS: Record<string, OpFn> = {
   'mesh.quads_convert_to_tris': edit((bm, a) => {
@@ -154,11 +157,19 @@ export const FILL_OPS: Record<string, OpFn> = {
     const r = beautifyFill(bm, chosen(bm.edges).filter((e) => (faceAngle(e) ?? 0) <= most), 'AREA');
     for (const x of [...r.edges, ...r.faces]) setSelect(x, true);
   }, 'edges'),
-  'mesh.vert_connect': connect,
+  'mesh.vert_connect': edit((bm) => (connectChosen(bm).length ? FINISHED : CANCELLED), 'verts'),
   'mesh.vert_connect_path': (s, a) => {
-    // It goes by the order they were selected in, which a script's selection does not have
-    if (editedMeshes(s, a.op).some(({ bm }) => chosen(bm.verts).length > 2)) throw new BpyError('RuntimeError', 'Error: Invalid selection order');
-    return connect(s, a);
+    const outcomes = new Set<string>();
+    const result = edit((bm) => {
+      const { length } = chosen(bm.verts);
+      // It goes by the order they were selected in, which a script's selection does not have; for two there is but one
+      if (length && length !== 2) outcomes.add('Error: Invalid selection order');
+      else outcomes.add(length && !connectChosen(bm).length ? 'Error: Could not connect vertices' : '');
+    })(s, a);
+    // Of several meshes one that fails is passed over, unless all fail alike
+    const [outcome, ...others] = outcomes;
+    if (outcome && !others.length) throw new BpyError('RuntimeError', outcome);
+    return result;
   },
   'mesh.solidify': edit((bm, a) => {
     selectOnly(bm, solidify(bm, selection(bm), a.num('thickness', 0.01)));

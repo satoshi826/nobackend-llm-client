@@ -4,6 +4,10 @@ import math
 from . import Quaternion, _acos, _f32, _rotation, _sum32
 
 
+# How alike two quaternions are, by their dot product, from which on they are mixed evenly
+_ALIKE = _f32(0.9999)
+
+
 class Methods:
     def invert(self):
         self._v[:] = self.inverted()._v
@@ -58,7 +62,7 @@ class Methods:
             d = -d
         factor = _f32(factor)
         wa, wb = _f32(1 - factor), factor
-        if d < 0.9999:
+        if d < _ALIKE:
             th = _acos(d)
             s = _f32(math.sin(th))
             wa, wb = (_f32(_f32(math.sin(_f32(w * th))) / s) for w in (wa, wb))

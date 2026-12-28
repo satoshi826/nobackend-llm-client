@@ -26,6 +26,8 @@ function curveLength(other: unknown): number {
   return along * length([stretched(0), stretched(4), stretched(8)]);
 }
 
+/** Copies nearer than this count as in one place, and how much is added to the length they are to fit */
+const [NO_WAY, SLACK] = [1e-6, 1e-6];
 /** What moves each copy from the one before */
 function step(me: MeshData, s: Settings, o: Obj): Mat4 {
   const lo: Vec3 = [Infinity, Infinity, Infinity];
@@ -52,7 +54,7 @@ export function array(me: MeshData, s: Settings, ctx: EvalContext, o: Obj): Mesh
   if (fit !== 'FIXED_COUNT') {
     const each = f32(length([at(offset, 3), at(offset, 7), at(offset, 11)]));
     const room = fit === 'FIT_LENGTH' ? s.num('fit_length') : curveLength(s.get('curve'));
-    count = each > 1e-6 ? Math.floor(f32(f32(room + 1.1e-6) / each)) + 1 : 1;
+    count = each > NO_WAY ? Math.floor(f32(f32(room + SLACK) / each)) + 1 : 1;
   }
   // The offset k times over, in Blender's numbers; without an offset object it only moves, k times as far
   const turns = offset.some((x, i) => i % 4 !== 3 && x !== at(identity(), i));

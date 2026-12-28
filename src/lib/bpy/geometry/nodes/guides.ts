@@ -11,6 +11,9 @@ export interface Guide {
   root: Vec3;
 }
 
+/** How far from a guide a point is at least taken to be, so that a guide in its very place has a share too */
+const LEAST_FAR = 1e-6;
+
 /** For a point, the guides of a group nearest to it with their shares: by how near each is, less what the next one left
  * out would have, so that a guide's share is nothing where it stops being among the nearest. The nearest is first */
 export function nearestGuides(all: Guide[], most: number): (p: Vec3) => Near[] {
@@ -39,7 +42,7 @@ export function nearestGuides(all: Guide[], most: number): (p: Vec3) => Near[] {
       best.splice(i < 0 ? best.length : i, 0, one);
       best.length = Math.min(best.length, most + 1);
     }
-    const weight = (far: number): number => 1 / Math.max(far, 1e-6);
+    const weight = (far: number): number => 1 / Math.max(far, LEAST_FAR);
     const last = best.length > most ? weight(best[most]?.far ?? 0) : 0;
     const shares = best.slice(0, most).map((x) => ({ guide: x.id, share: weight(x.far) - last }));
     const whole = shares.reduce((sum, x) => sum + x.share, 0);
@@ -47,10 +50,13 @@ export function nearestGuides(all: Guide[], most: number): (p: Vec3) => Near[] {
   };
 }
 
-/** A direction straight across from another, as Blender picks it: beside the axis it goes along most */
-function across([x, y, z]: Vec3): Vec3 {
-  const [a, b, c] = [Math.abs(x), Math.abs(y), Math.abs(z)];
-  return normalize(a > b && a > c ? [-y - z, x, x] : b > c ? [y, -x - z, y] : [z, z, -x - y]);
+/** A direction straight across from another: as much along the two axes the other goes least along, and along the third what makes it straight */
+function across(v: Vec3): Vec3 {
+  const sizes = v.map(Math.abs);
+  const main = sizes.lastIndexOf(Math.max(...sizes));
+  const out: Vec3 = [1, 1, 1];
+  out[main] = -v.reduce((sum, x, k) => (k === main ? sum : sum + x), 0) / at(v, main);
+  return normalize(out);
 }
 /** The turn that takes one direction to another, the short way */
 export function turn(from: Vec3, to: Vec3): (v: Vec3) => Vec3 {

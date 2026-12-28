@@ -48,12 +48,12 @@ def _sum32(terms):
     return t
 
 
-def _unit(v):
-    """An axis or a matrix's column at length 1; a Vector's own normalized() rounds its length once"""
-    d = _f32(math.sqrt(_sum32([x * x for x in v])))
-    if d <= 1e-35:
+def _unit(v, least=1e-35):
+    """An axis or a matrix's column at length 1, or zeros where the square of its length is no more than that; a Vector's own normalized() rounds its length once"""
+    square = _sum32([x * x for x in v])
+    if square <= least:
         return [0.0] * len(v)
-    k = _f32(1 / d)
+    k = _f32(1 / _f32(math.sqrt(square)))
     return array("f", [x * k for x in v]).tolist()
 
 
@@ -453,41 +453,15 @@ class Vector(_Bound):
         self._write()
 
     def to_track_quat(self, track="Z", up="Y"):
-        axes = {"X": 0, "Y": 1, "Z": 2, "-X": 3, "-Y": 4, "-Z": 5}
-        if track not in axes:
+        if track.lstrip("-") not in ("X", "Y", "Z") or len(track) > 2:
             raise ValueError("only X, -X, Y, -Y, Z or -Z for track axis")
         if up not in ("X", "Y", "Z"):
             raise ValueError("only X, Y or Z for up axis")
-        axis = axes[track]
-        upflag = axes[up]
-        if axis % 3 == upflag:
+        if track[-1] == up:
             raise ValueError("Can't have the same axis for track and up")
-        if len(self) != 3:
+        if len(self._v) != 3:
             raise ValueError("only for 3D vectors")
-        l = _f32(math.sqrt(_sum32([c * c for c in self._v])))
-        if l == 0.0:
-            return Quaternion()
-        t = self._v.tolist()
-        if axis > 2:
-            axis -= 3
-            t = [-c for c in t]
-        i, j = (axis + 1) % 3, (axis + 2) % 3
-        nor = [0.0, 0.0, 0.0]
-        nor[i], nor[j] = -t[j], t[i]
-        if abs(t[i]) + abs(t[j]) < _f32(1e-4):
-            nor[i] = 1.0
-        q = Quaternion._new(_about(nor, _acos(_f32(t[axis] / l))))
-        if axis != upflag:
-            x, y, z = (row[2] for row in q.to_matrix()._m)
-            if axis == 0:
-                a = 0.5 * _angle(math.atan2(z, y)) if upflag == 1 else -0.5 * _angle(math.atan2(y, z))
-            elif axis == 1:
-                a = -0.5 * _angle(math.atan2(z, x)) if upflag == 0 else 0.5 * _angle(math.atan2(x, z))
-            else:
-                a = 0.5 * _angle(math.atan2(-y, -x)) if upflag == 0 else -0.5 * _angle(math.atan2(-x, -y))
-            k = _f32(_f32(math.sin(a)) / l)
-            q = Quaternion((math.cos(a), t[0] * k, t[1] * k, t[2] * k)) @ q
-        return q
+        return _tracked(self._v, track, up)
 
     def freeze(self):
         return self
@@ -575,27 +549,31 @@ class Euler(_Bound):
         return Euler._new(self._v, self._order)
 
     def to_matrix(self):
-        (i, j, k), sign = _axes(self._order)
-        a, b, c = (sign * self._v[n] for n in (i, j, k))
-        ci, cj, ch, si, sj, sh = math.cos(a), math.cos(b), math.cos(c), math.sin(a), math.sin(b), math.sin(c)
-        cc, cs, sc, ss = ci * ch, ci * sh, si * ch, si * sh
-        rows = [[0.0] * 3 for _ in range(3)]
-        rows[i][i], rows[i][j], rows[i][k] = cj * ch, sj * sc - cs, sj * cc + ss
-        rows[j][i], rows[j][j], rows[j][k] = cj * sh, sj * ss + cc, sj * cs - sc
-        rows[k][i], rows[k][j], rows[k][k] = -sj, cj * si, cj * ci
-        return Matrix._new(rows)
+        m = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+        for axis in _axes(self._order):
+            c, s = math.cos(self._v[axis]), math.sin(self._v[axis])
+            # A turn about one axis mixes the rows of the two others
+            p, q = (axis + 1) % 3, (axis + 2) % 3
+            m[p], m[q] = [c * a - s * b for a, b in zip(m[p], m[q])], [s * a + c * b for a, b in zip(m[p], m[q])]
+        return Matrix._new(m)
 
     def to_quaternion(self):
-        (i, j, k), sign = _axes(self._order)
-        a, b, c = self._v[i] * 0.5, sign * self._v[j] * 0.5, self._v[k] * 0.5
-        ci, cj, ch, si, sj, sh = math.cos(a), math.cos(b), math.cos(c), math.sin(a), math.sin(b), math.sin(c)
-        cc, cs, sc, ss = ci * ch, ci * sh, si * ch, si * sh
-        q = [cj * cc + sj * ss, 0.0, 0.0, 0.0]
-        q[1 + i], q[1 + j], q[1 + k] = cj * sc - sj * cs, sign * (cj * ss + sj * cc), cj * cs - sj * sc
+        q = [1.0, 0.0, 0.0, 0.0]
+        for axis in _axes(self._order):
+            half = self._v[axis] / 2
+            c, s = math.cos(half), math.sin(half)
+            # Half a turn's sine moves each part into the one the axis leads to
+            a, b, d = 1 + axis, 1 + (axis + 1) % 3, 1 + (axis + 2) % 3
+            q[0], q[a], q[b], q[d] = c * q[0] - s * q[a], c * q[a] + s * q[0], c * q[b] - s * q[d], c * q[d] + s * q[b]
         return Quaternion._new(q)
 
     def freeze(self):
         return self
+
+
+# The sine of half an angle from which on the axis of a quaternion is brought to length 1. Measured in Blender to lie
+# between 0.000488 and 0.000598, two sines in a row that 32-bit cosines give; this is the middle
+_LEAST_SINE = 0.000543
 
 
 class Quaternion(_Bound):
@@ -653,8 +631,7 @@ class Quaternion(_Bound):
         if name == "axis":
             w, x, y, z = self.normalized()._v
             s = _f32(math.sin(_acos(w)))
-            # As it is where the angle is too small to divide by
-            axis = (x / s, y / s, z / s) if s >= 0.0005 else (x, y, z)
+            axis = (x / s, y / s, z / s) if s >= _LEAST_SINE else (x, y, z)
             return Vector(axis if any(axis) else (0.0, 1.0, 0.0))
         if name == "magnitude":
             return _f32(math.sqrt(_sum32([a * a for a in self._v])))
@@ -682,7 +659,8 @@ class Quaternion(_Bound):
         return Quaternion._new(self._v)
 
     def normalized(self):
-        q = _unit(self._v)
+        # Down to the last square that 32 bits hold in full
+        q = _unit(self._v, 2 ** -126)
         return Quaternion._new(q if any(q) else [0.0, 1.0, 0.0, 0.0])
 
     def normalize(self):
@@ -732,17 +710,7 @@ class Quaternion(_Bound):
                 _sum32((w1 * z2, z1 * w2, x1 * y2, -y1 * x2)),
             ])
         if isinstance(o, Vector):
-            w, x, y, z = self._v
-            a, b, c = o._v
-            t0 = _sum32((-x * a, -y * b, -z * c))
-            t1 = _sum32((w * a, y * c, -z * b))
-            t2 = _sum32((w * b, z * a, -x * c))
-            t3 = _sum32((w * c, x * b, -y * a))
-            return Vector._new([
-                _sum32((-t0 * x, t1 * w, -t2 * z, t3 * y)),
-                _sum32((-t0 * y, t2 * w, -t3 * x, t1 * z)),
-                _sum32((-t0 * z, t3 * w, -t1 * y, t2 * x)),
-            ])
+            return Vector._new((self @ Quaternion._new([0.0, *o._v]) @ self.conjugated())._v[1:])
         return NotImplemented
 
     def __mul__(self, o):
@@ -992,6 +960,8 @@ class Matrix(_Bound):
                 raise ValueError("Matrix.Rotation(): axis must be 'X', 'Y', 'Z' or a vector")
         else:
             n = _unit(array("f", _seq(axis)))
+            if not any(n):
+                c = 1.0
             t = _f32(1 - c)
             x, y, z = array("f", [a * s for a in n])
             (xx, xy, xz), (_, yy, yz), (_, _, zz) = (array("f", [a * t for a in array("f", [a * b for b in n])]) for a in n)
@@ -1118,8 +1088,8 @@ class Matrix(_Bound):
         n = min(3, self.col_size_)
         rows = self._rows()
         for c in range(n):
-            d = _f32(math.sqrt(_sum32([row[c] * row[c] for row in rows[:3]])))
-            k = _f32(1 / d) if d > 1e-35 else 0.0
+            square = _sum32([row[c] * row[c] for row in rows[:3]])
+            k = _f32(1 / _f32(math.sqrt(square))) if square > 1e-35 else 0.0
             for row in rows:
                 row[c] *= k
         return Matrix._new(rows)
@@ -1128,36 +1098,29 @@ class Matrix(_Bound):
         return self.inverted()
 
     def to_euler(self, order="XYZ", euler_compat=None):
-        (i, j, k), sign = _axes(order)
-        m = self.to_3x3().normalized()
+        i, j, k = _axes(order)
+        cols = [_unit([row[c] for row in self._m[:3]]) for c in range(3)]
+        # The axes of three of the orders are left-handed: the same matrix with the angles the other way
+        hand = 1 if (i + 1) % 3 == j else -1
+        level = _f32(math.hypot(cols[i][i], cols[i][j]))
 
-        def M(a, b):
-            return m._m[b][a]
-        cy = math.hypot(M(i, i), M(i, j))
-        if cy > 16 * 1.1920929e-07:
-            e1 = (math.atan2(M(j, k), M(k, k)), math.atan2(-M(i, k), cy), math.atan2(M(i, j), M(i, i)))
-            e2 = (math.atan2(-M(j, k), -M(k, k)), math.atan2(-M(i, k), -cy), math.atan2(-M(i, j), -M(i, i)))
-        else:
-            e1 = e2 = (math.atan2(-M(k, j), M(j, j)), math.atan2(-M(i, k), cy), 0.0)
-
-        def placed(t):
-            out = [0.0, 0.0, 0.0]
-            for axis, a in zip((i, j, k), t):
-                out[axis] = sign * a
-            return out if euler_compat is None else _continuous(out, euler_compat)
-        a, b = placed(e1), placed(e2)
-        old = (0.0, 0.0, 0.0) if euler_compat is None else list(euler_compat)
-        far = [sum(abs(x - y) for x, y in zip(e, old)) for e in (a, b)]
-        return Euler._new(b if far[0] > far[1] else a, order)
+        def angles(side):
+            return [math.atan2(side * cols[j][k], side * cols[k][k]), math.atan2(-cols[i][k], side * level), math.atan2(side * cols[i][j], side * cols[i][i])]
+        # Where the first and the last turn about one axis, only the first is told
+        sets = [angles(1), angles(-1)] if level > _ONE_AXIS else [[math.atan2(-cols[k][j], cols[j][j]), math.atan2(-cols[i][k], level), 0.0]]
+        turned = []
+        for told in sets:
+            e = [0.0, 0.0, 0.0]
+            for axis, a in zip((i, j, k), told):
+                e[axis] = _f32(hand * a)
+            turned.append(e)
+        near = list(euler_compat._v) if euler_compat is not None else [0.0, 0.0, 0.0]
+        if euler_compat is not None:
+            turned = [_continuous(e, near) for e in turned]
+        return Euler._new(min(turned, key=lambda e: sum(abs(a - b) for a, b in zip(e, near))), order)
 
     def freeze(self):
         return self
-
-
-def _axes(order):
-    """The axes an order names, and -1 for an odd one, which is an even one seen in a mirror"""
-    i, j, k = ("XYZ".index(c) for c in order)
-    return (i, j, k), 1 if (j - i) % 3 == 1 else -1
 
 
 def _rotation(o):
@@ -1169,9 +1132,50 @@ def _rotation(o):
     raise TypeError("rotate(other): expected an Euler, Quaternion or Matrix")
 
 
+# How far a vector may lean, as a sine, for Blender to take it as upright when Z is to point along it
+_UPRIGHT = 0.0000707
+
+
+def _tracked(v, track, up):
+    """The rotation that points an axis along a vector, with another as near to world Z as it can be"""
+    v = _unit(v)
+    if not any(v):
+        return Quaternion._new([1.0, 0.0, 0.0, 0.0])
+    way = -1.0 if track[0] == "-" else 1.0
+    axis = [float(c == track[-1]) for c in "XYZ"]
+    x, y, z = v
+    level = math.hypot(x, y)
+    already = z * way > 0
+    if axis[2] and level < _UPRIGHT:
+        # No side is nearer to world Z: these are the ones that Blender ends up with
+        if already and up == "X":
+            top = [-1.0, 0.0, 0.0]
+        else:
+            top = [0.0, 1.0 if already and math.copysign(1.0, x) != way else -1.0, 0.0]
+    elif not level:
+        # As if it leaned a little towards the axis
+        top = [-z * way * a for a in axis]
+    else:
+        top = [-x * z, -y * z, level * level]
+    # The shortest turn that points the axis there, and then one about it
+    first = Vector._new(axis).rotation_difference([way * a for a in v])
+    side, along = first @ Vector._new([float(c == up) for c in "XYZ"]), Vector._new(v)
+    top = Vector._new(top)
+    return Quaternion._new(_about(v, math.atan2(along.dot(side.cross(top)), side.dot(top)))) @ first
+
+
+# The cosine of the middle angle up to which the two others turn about the same axis
+_ONE_AXIS = 3.75e-5
+
+
+def _axes(order):
+    return ["XYZ".index(c) for c in order]
+
+
 def _continuous(e, old):
     """Angles moved by whole turns to lie next to others"""
-    return [a - round((a - b) / (2 * math.pi)) * 2 * math.pi if abs(a - b) > math.pi else a for a, b in zip(e, old)]
+    turn = _f32(2 * math.pi)
+    return [_f32(a - _f32(round((a - b) / turn) * turn)) if abs(a - b) > math.pi else a for a, b in zip(e, old)]
 
 
 for _cls, _names in (

@@ -123,13 +123,14 @@ function around(s: Session, a: OpArgs, height: (p: Vec3) => number): string[] {
 }
 
 /**
- * The turns of a face's corners, from 0 to 1, where it crosses the end of the turn: those more than half a turn before
- * the greatest go on past 1, where that leaves them nearer to the rest
+ * The turns of a face's corners, from 0 to 1, brought together where it crosses the end of the turn: some go on past 1,
+ * so that the face stays whole on the map. Those are the corners more than half a turn before the middle of the ones
+ * that lie within half a turn of the last
  */
 function joined(turns: number[]): number[] {
   const last = Math.max(...turns);
-  const first = Math.min(...turns.filter((u) => last - u <= 0.5));
-  return turns.map((u) => (u < (last + first) / 2 - 0.5 ? u + 1 : u));
+  const middle = (last + Math.min(...turns.filter((u) => last - u <= 0.5))) / 2;
+  return turns.map((u) => (middle - u > 0.5 ? u + 1 : u));
 }
 
 /** The active object's mesh, which has any UV maps a script gave it through a bmesh of edit mode */

@@ -13,6 +13,9 @@ import { atOnce, posedAt } from './stands';
 export const skinBones = (me: MeshData, armature: Armature): { bone: Bone; group: VertexGroup }[] =>
   armature.bones.flatMap((bone) => (bone.deform ? me.groups.filter((g) => g.name === bone.name).map((group) => ({ bone, group })) : []));
 
+/** A vertex whose weights come to no more than this together stays where it is */
+const NO_WEIGHT = 0.0001;
+
 export function deform(me: MeshData, s: Settings, ctx: EvalContext, o: Obj): MeshData {
   const by = s.get('object');
   if (!(by instanceof Obj) || !(by.data instanceof Armature)) return me;
@@ -39,7 +42,7 @@ export function deform(me: MeshData, s: Settings, ctx: EvalContext, o: Obj): Mes
       const q = transformPoint(into, p);
       here.push(...near.map((bone) => ({ bone, weight: inEnvelope(bone, q) * bone.envelopeWeight })));
     }
-    if (here.reduce((n, { weight }) => n + weight, 0) <= 1e-4) continue;
+    if (here.reduce((n, { weight }) => n + weight, 0) <= NO_WEIGHT) continue;
     const m = carried(here.flatMap(({ bone, weight }) => {
       const c = carriers.get(bone);
       return c ? [{ ...c, weight }] : [];

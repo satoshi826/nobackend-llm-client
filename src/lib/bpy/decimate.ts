@@ -102,8 +102,6 @@ function collapsed(co: Vec3[], triangles: Triangle[], want: number, me: MeshData
     let k = 0;
     if (q) for (let i = 0; i < 4; i++) for (let j = i; j < 4; j++) q[k] = (q[k++] ?? 0) + weight * at(r, i) * at(r, j);
   };
-  // The mean size of the faces at each vertex, which their planes count by
-  const sizes = !wanted ? [] : co.map((_, v) => [...of(v)].reduce((sum, t) => sum + length(normal(t.verts)), 0) / (of(v).size || 1));
   // The triangles on each edge
   const sides = new EdgeMap<Triangle[]>(triangles.length * 1.5);
   for (const t of triangles) {
@@ -146,12 +144,7 @@ function collapsed(co: Vec3[], triangles: Triangle[], want: number, me: MeshData
     const found = places.map((x) => ({ x, cost: costAt(q, x) })).reduce((x, y) => (y.cost < x.cost - 1e-15 ? y : x));
     // Of edges that cost nothing (on a plane), the short ones go first
     let [cost, long] = [Math.max(0, found.cost), dot(sub(to, from), sub(to, from))];
-    if (wanted) {
-      // As if every face counted alike, which is what Blender's factor is for
-      cost /= (at(sizes, a) + at(sizes, b)) / 2 || 1;
-      if (cost > 1e-12) cost += wanted.factor * (2 - wa - wb) * Math.sqrt(long);
-      else long /= (1 + wanted.factor * (wa + wb)) ** 2;
-    }
+    if (wanted) [cost, long] = weighted(cost, long, (wa + wb) / 2, wanted.factor);
     heap.push({ cost: cost + 1e-9 * long ** 2, a, b, to: found.x, age: at(ages, a) + at(ages, b) });
   };
   for (const [a, b] of ends) offer(a, b);
@@ -174,10 +167,7 @@ function collapsed(co: Vec3[], triangles: Triangle[], want: number, me: MeshData
 
     const along = share(p(a), p(b), to);
     slideCorners(gone, of(a), of(b), a, b, along);
-    if (wanted) {
-      wanted.w[a] = at(wanted.w, a) * (1 - along) + at(wanted.w, b) * along;
-      sizes[a] = (at(sizes, a) + at(sizes, b)) / 2;
-    }
+    if (wanted) wanted.w[a] = at(wanted.w, a) * (1 - along) + at(wanted.w, b) * along;
     // Of two edges that become one, the marks of either stay
     if (marks) for (const v of next2(b)) {
       const [was, is = UNMARKED] = [marks.get(b, v), marks.get(a, v)];
@@ -199,6 +189,15 @@ function collapsed(co: Vec3[], triangles: Triangle[], want: number, me: MeshData
   const alive = new Set(around.flatMap((ts) => [...ts]));
   return triangles.filter((t) => alive.has(t));
 }
+/**
+ * What an edge costs, and its length squared, when its ends are in the group by a share: the less, the later it goes, and
+ * the later the longer it is, so that the faces left are the larger the more they are in the group
+ */
+function weighted(cost: number, long: number, share: number, factor: number): [number, number] {
+  return [cost + WANTED * factor * (1 / share - 1) * long ** 1.5, long / share];
+}
+/** How much a group counts beside the shape: it leaves the faces spread over a sphere and a plane about as Blender does, at any factor */
+const WANTED = 0.3;
 /** How much more than a face of its size a border counts */
 const BORDER = 10;
 

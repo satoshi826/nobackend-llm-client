@@ -101,21 +101,29 @@ export function openResult(outside: Cut, inside: Cut, op: string, ownerOf: Owner
       else part[partOf(i)] = partOf(other);
     }
   });
-  // Of each piece, how much there is, how much has something of the other mesh around it and how much is inside that
-  const sizes = new Map<number, [all: number, near: number, within: number]>();
-  tris.forEach(({ v: [a, b, c], mesh }, i) => {
-    const [A, B, C] = [vert(a), vert(b), vert(c)];
-    const around = shutIn(scale(add(add(A, B), C), 1 / 3), real[1 - mesh] ?? []);
-    const size = length(cross(sub(B, A), sub(C, A)));
-    const sum = sizes.get(partOf(i)) ?? [0, 0, 0];
-    sizes.set(partOf(i), [sum[0] + size, sum[1] + (around > 0 ? size : 0), sum[2] + (around >= 3 ? size : 0)]);
+  // Whole pieces stay or go, by where most of their area is
+  const pieces = new Map<number, number[]>();
+  tris.forEach((_, i) => {
+    const piece = pieces.get(partOf(i));
+    if (piece) piece.push(i);
+    else pieces.set(partOf(i), [i]);
   });
-  // A piece that goes through an opening is partly inside
-  const split = [...sizes.values()].some(([all, , within]) => within > all * 1e-6 && within < all * (1 - 1e-6));
-  const kept = tris.filter(({ mesh }, i) => {
-    const [all, near, within] = sizes.get(partOf(i)) ?? [0, 0, 0];
-    return op === 'INTERSECT' || (op === 'DIFFERENCE' && mesh > 0) ? within > all / 2 : near <= all / 2;
-  });
+  let split = false;
+  const kept = [...pieces.values()].flatMap((of) => {
+    const mesh = tris[at(of, 0)]?.mesh ?? 0;
+    const within = op === 'INTERSECT' || (op === 'DIFFERENCE' && mesh > 0);
+    let [all, right] = [0, 0];
+    for (let k = 0; k < of.length; k += Math.ceil(of.length / SAMPLES)) {
+      const [a, b, c] = (tris[at(of, k)]?.v ?? [0, 0, 0]).map(vert);
+      if (!a || !b || !c) continue;
+      const size = length(cross(sub(b, a), sub(c, a)));
+      const seen = Math.max(...(real[1 - mesh] ?? []).map((tree) => fromBehind(tree, scale(add(add(a, b), c), 1 / 3))));
+      all += size;
+      if (within ? seen >= INSIDE : seen < 1) right += size;
+    }
+    split ||= right > 0 && right < all;
+    return right > all / 2 ? of : [];
+  }).sort((i, j) => i - j).flatMap((i) => tris[i] ?? []);
   const triVerts = kept.flatMap(({ v: [a, b, c], mesh, normal }) => {
     const facing = dot(cross(sub(vert(b), vert(a)), sub(vert(c), vert(a))), normal) >= 0;
     return facing === (op === 'DIFFERENCE' && mesh > 0) ? [a, c, b] : [a, b, c];
@@ -123,15 +131,15 @@ export function openResult(outside: Cut, inside: Cut, op: string, ownerOf: Owner
   return { split, idle: !seams.count, cut: { numTri: kept.length, vertProperties: Float32Array.from(co), triVerts: Uint32Array.from(triVerts), faceID: Uint32Array.from(kept, (t) => t.id) } };
 }
 
-const WAYS: Vec3[] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
-/** In how many of the six directions along the axes the first that is met from a point faces away from it */
-function shutIn(p: Vec3, trees: TriTree[]): number {
+/** At how many of its triangles a piece is asked where it is */
+const SAMPLES = 50;
+/** The six ways along the axes, aslant as Blender's are, so that none runs along a face or an edge */
+const WAYS = [1, -1].flatMap((s): Vec3[] => [[s, s * 0.05, s * 0.01], [s * 0.01, s, s * 0.05], [s * 0.05, s * 0.01, s]]);
+/** On how many of the ways the first face met is seen from behind. A mesh that may have openings has a point inside from half of them on, and one outside where there is none, as in Blender: what is neither goes in every operation */
+function fromBehind(tree: TriTree, p: Vec3): number {
   return WAYS.filter((way) => {
-    let [far, behind] = [Infinity, false];
-    for (const tree of trees) {
-      const hit = tree.ahead(p, way, far);
-      if (hit.tri >= 0 && hit.far < far) [far, behind] = [hit.far, dot(tree.normal(hit.tri), way) > 0];
-    }
-    return behind;
+    const { tri } = tree.ahead(p, way, Infinity);
+    return tri >= 0 && dot(tree.normal(tri), way) > 0;
   }).length;
 }
+const INSIDE = WAYS.length / 2;

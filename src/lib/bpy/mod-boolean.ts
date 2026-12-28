@@ -5,7 +5,7 @@
 import { readingFace } from './bevel-uv';
 import { carriedOf, carry, colorLayers, groupOf, isOfColors, isOfCorners, isOfVertices, restoreCarried, type Carried } from './carry';
 import { isCarried, UvLayer } from './columns';
-import { angle, at, cross, dot, length, normalize, polygonNormal, sub, type Vec3 } from './math';
+import { angle, at, cross, dot, length, polygonNormal, sub, type Vec3 } from './math';
 import { MeshData, type EdgeMark } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { evalNotes } from './eval-notes';
@@ -377,24 +377,72 @@ function marksOn(me: MeshData, f: number, marks?: EdgeMap<EdgeMark>): ((p: Vec3,
   return sides.length ? (p, q) => sides.find(({ on }) => on(p) && on(q))?.mark : undefined;
 }
 
-/**
- * Takes out the vertices of a border or between two faces only where their edge runs almost straight on, as it does where it crosses
- * the cut of a source face into triangles
- */
+/** The cosine of the turn at a vertex from which on an edge counts as going straight on there */
+const STRAIGHT = 0.9999;
+/** Takes out the vertices in the middle of a straight edge, in place: between two faces or on a border, where the triangles of a source face were cut */
 function dropStraight(m: MeshData, faces: number[][], stays: (v: number) => boolean): void {
-  const around = new Map<number, number[][]>();
-  for (const f of faces) for (const v of f) {
-    const list = around.get(v);
-    if (list) list.push(f);
-    else around.set(v, [f]);
+  // Two corners of a vertex are enough to know: where more faces meet, it stays
+  const [first, second, uses] = [new Int32Array(m.vertCount), new Int32Array(m.vertCount), new Int32Array(m.vertCount)];
+  const rings = new Rings(faces);
+  rings.vert.forEach((v, c) => {
+    if (!uses[v]) first[v] = c;
+    else second[v] = c;
+    uses[v] = at(uses, v) + 1;
+  });
+  const left = faces.map((f) => f.length);
+  const { vert, next, last } = rings;
+  uses.forEach((n, v) => {
+    if (!n || n > 2 || stays(v)) return;
+    const corners = n === 1 ? [at(first, v)] : [at(first, v), at(second, v)];
+    const [a, b] = corners.map((c) => [at(vert, at(last, c)), at(vert, at(next, c))]);
+    if (!a || (b && (a[0] !== b[1] || a[1] !== b[0])) || corners.some((c) => at(left, at(rings.face, c)) < 4)) return;
+    const [into, on] = [sub(m.vert(v), m.vert(at(a, 0))), sub(m.vert(at(a, 1)), m.vert(v))];
+    if (dot(into, on) <= STRAIGHT * length(into) * length(on)) return;
+    for (const c of corners) {
+      rings.join(at(last, c), at(next, c));
+      left[at(rings.face, c)] = at(left, at(rings.face, c)) - 1;
+      vert[c] = -1;
+    }
+  });
+  faces.forEach((f, i) => {
+    if (left[i] === f.length) return;
+    const start = rings.firstOf(i);
+    f.splice(0, f.length, ...rings.from(f.findIndex((_, k) => vert[start + k] !== -1) + start));
+  });
+}
+
+/** The corners of faces one after another, each linked to the one before and after it */
+class Rings {
+  readonly vert: Int32Array;
+  readonly face: Int32Array;
+  readonly next: Int32Array;
+  readonly last: Int32Array;
+  private readonly starts: number[] = [];
+  constructor(faces: number[][]) {
+    this.vert = Int32Array.from(faces.flat());
+    [this.face, this.next, this.last] = [new Int32Array(this.vert.length), new Int32Array(this.vert.length), new Int32Array(this.vert.length)];
+    let c = 0;
+    faces.forEach((f, i) => {
+      this.starts.push(c);
+      f.forEach((_, k) => {
+        this.face[c + k] = i;
+        this.join(c + k, c + ((k + 1) % f.length));
+      });
+      c += f.length;
+    });
   }
-  for (const [v, [f, g, more]] of around) {
-    if (!f || more || f === g || f.length < 4 || (g && g.length < 4) || stays(v)) continue;
-    const i = f.indexOf(v);
-    const [a, b] = [at(f, (i + f.length - 1) % f.length), at(f, (i + 1) % f.length)];
-    if (dot(normalize(sub(m.vert(v), m.vert(a))), normalize(sub(m.vert(b), m.vert(v)))) <= 0.9999) continue;
-    f.splice(i, 1);
-    g?.splice(g.indexOf(v), 1);
+  firstOf(face: number): number {
+    return at(this.starts, face);
+  }
+  join(a: number, b: number): void {
+    this.next[a] = b;
+    this.last[b] = a;
+  }
+  /** The vertices of the ring a corner is in, from that corner on */
+  from(corner: number): number[] {
+    const out = [at(this.vert, corner)];
+    for (let c = at(this.next, corner); c !== corner; c = at(this.next, c)) out.push(at(this.vert, c));
+    return out;
   }
 }
 
@@ -429,56 +477,60 @@ function delaunay(tris: number[][], co: (v: number) => Vec3): number[][] {
 }
 
 /**
- * Triangles joined into as few faces as go without a vertex twice in one, over the longest edges first: a face with a
- * hole becomes two around it
+ * The triangles of a flat face joined into few faces, none with a vertex twice: a face with a hole becomes two around it.
+ * The longest edges between them go first, so that the shortest are left, as in Blender
  */
 function joinTriangles(tris: number[][], length: (a: number, b: number) => number): number[][] {
-  // The face each triangle has become part of
-  const joined = tris.map((_, i) => i);
-  const faceOf = (i: number): number => {
-    let f = i;
-    while (at(joined, f) !== f) f = at(joined, f);
-    joined[i] = f;
+  if (tris.length === 1) return tris;
+  const rings = new Rings(tris);
+  const { vert, next, last } = rings;
+  // The corner whose edge runs the other way beside each corner's; -1 on the border
+  const beside = new Int32Array(vert.length).fill(-1);
+  const inner: { c: number; far: number }[] = [];
+  const open = new EdgeMap<number>();
+  vert.forEach((a, c) => {
+    const b = at(vert, at(next, c));
+    const other = open.get(a, b);
+    if (other === undefined || vert[other] === a || beside[other] !== -1) return void open.set(a, b, c);
+    [beside[c], beside[other]] = [other, c];
+    inner.push({ c, far: length(a, b) });
+  });
+  // Which face a triangle is in by now, and the vertices of each
+  const into = tris.map((_, t) => t);
+  const faceOf = (c: number): number => {
+    let f = at(rings.face, c);
+    while (into[f] !== f) f = into[f] = at(into, at(into, f));
     return f;
   };
-  const loops: (number[] | undefined)[] = tris.map((t) => [...t]);
-  const across = new EdgeMap<number>();
-  const inner: { a: number; b: number; f: number; g: number; length: number }[] = [];
-  tris.forEach((t, f) => {
-    for (let i = 0; i < 3; i++) {
-      const a = at(t, i), b = at(t, (i + 1) % 3);
-      const g = across.get(a, b);
-      if (g === undefined) across.set(a, b, f);
-      else inner.push({ a, b, f, g, length: length(a, b) });
+  const verts = tris.map((t) => new Set(t));
+  const sizeOf = (f: number): number => verts[f]?.size ?? 0;
+  const gone = new Uint8Array(vert.length);
+  for (const { c } of inner.sort((a, b) => b.far - a.far)) {
+    const [f, g] = [faceOf(c), faceOf(at(beside, c))];
+    if (f === g) continue;
+    // All they share has to be one row of edges, or the vertices beyond it would be in the face twice
+    let [from, to, shared] = [c, c, 2];
+    while (beside[at(last, from)] === next[at(beside, from)] && at(last, from) !== to) [from, shared] = [at(last, from), shared + 1];
+    while (beside[at(next, to)] === last[at(beside, to)] && at(next, to) !== from) [to, shared] = [at(next, to), shared + 1];
+    const [few, many] = sizeOf(f) < sizeOf(g) ? [f, g] : [g, f];
+    const [small, large] = [verts[few] ?? new Set<number>(), verts[many] ?? new Set<number>()];
+    for (const v of small) if (large.has(v)) shared--;
+    if (shared) continue;
+    for (const v of small) large.add(v);
+    into[few] = many;
+    const [before, after, start, end] = [at(last, from), at(next, to), at(next, at(beside, from)), at(last, at(beside, to))];
+    for (let k = from; ; k = at(next, k)) {
+      gone[k] = gone[at(beside, k)] = 1;
+      // What lies inside the row is in no face any more
+      if (k !== from) large.delete(at(vert, k));
+      if (k === to) break;
     }
-  });
-  for (const { a, b, f, g } of inner.sort((x, y) => y.length - x.length)) {
-    const from = faceOf(f), to = faceOf(g);
-    const A = loops[from], B = loops[to];
-    if (from === to || !A || !B) continue;
-    // The run of edges the two share, from its first corner in A to its last, which B has the other way round
-    const cornerAt = (l: number[], i: number) => at(l, (i + 2 * l.length) % l.length);
-    let [start, end, shared] = [A.indexOf(a), A.indexOf(b), 2];
-    let [otherStart, otherEnd] = [B.indexOf(a), B.indexOf(b)];
-    const least = Math.min(A.length, B.length);
-    for (; shared < least && cornerAt(A, end + 1) === cornerAt(B, otherEnd - 1); shared++) {
-      end = (end + 1) % A.length;
-      otherEnd = (otherEnd - 1 + B.length) % B.length;
-    }
-    for (; shared < least && cornerAt(A, start - 1) === cornerAt(B, otherStart + 1); shared++) {
-      start = (start - 1 + A.length) % A.length;
-      otherStart = (otherStart + 1) % B.length;
-    }
-    const inB = new Set(B);
-    if (A.reduce((n, v) => n + (inB.has(v) ? 1 : 0), 0) !== shared) continue;
-    const part = (l: number[], first: number, last: number) => (first <= last ? l.slice(first, last) : [...l.slice(first), ...l.slice(0, last)]);
-    loops[to] = [...part(A, end, start), ...part(B, otherStart, otherEnd)];
-    loops[from] = undefined;
-    joined[from] = to;
+    rings.join(before, start);
+    rings.join(end, after);
   }
-  return loops.flatMap((l) => {
-    if (!l) return [];
-    const first = l.indexOf(l.reduce((x, y) => Math.min(x, y)));
-    return [[...l.slice(first), ...l.slice(0, first)]];
+  const lowest = new Map<number, number>();
+  vert.forEach((v, c) => {
+    if (!gone[c] && v < (vert[lowest.get(faceOf(c)) ?? -1] ?? Infinity)) lowest.set(faceOf(c), c);
   });
+  return [...lowest.values()].map((c) => rings.from(c));
 }

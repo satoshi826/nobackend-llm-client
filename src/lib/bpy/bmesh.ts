@@ -101,12 +101,17 @@ export function cornerSides({ verts }: BMFace, i: number): [Vec3, Vec3] {
 /** The angle of a face at a corner, and the face's normal */
 export const cornerTurn = ({ face, i }: BMLoop): [number, Vec3] => [angle(...cornerSides(face, i)), face.normal];
 
+/** The least cosine between the normals of a vertex and a face with which shellFactor reckons: at a face more on edge the vertex goes no further than asked */
+const LEAST_COS = f32(1e-8);
 /**
  * How far a vertex moves along a normal for the faces at its corners to move by 1: their mean by the angles there. With
  * no corner it is 1
  */
 export function shellFactor(turns: [number, Vec3][], normal: Vec3): number {
-  const parts = turns.map(([by, face]) => [by, 1 / Math.max(1e-8, Math.abs(dot(normal, face)))]);
+  const parts = turns.map(([by, face]) => {
+    const cos = Math.abs(dot(normal, face));
+    return [by, cos < LEAST_COS ? 1 : 1 / cos];
+  });
   const total = parts.reduce((sum, [a = 0]) => sum + a, 0);
   return total ? f32(parts.reduce((sum, [a = 0, d = 1]) => sum + a * d, 0) / total) : 1;
 }
@@ -276,7 +281,7 @@ export class BMesh {
 
   /**
    * faces.new(): the edges it lacks are made from the last corner to the first, then around. Operators
-   * (BM_face_create_verts) start from the first corner instead: fromFirst
+   * start from the first corner instead: fromFirst
    */
   newFace(verts: BMVert[], mustBeNew = true, fromFirst = false): BMFace {
     if (verts.length < 3) throw new BpyError('ValueError', 'faces.new(verts): sequence too short (0)'.replace('0', String(verts.length)));
@@ -543,21 +548,21 @@ export class BMesh {
   }
 }
 
-/** The faces linked across edges: islands */
-function islands(bm: BMesh, faces: BMFace[]): BMFace[][] {
-  const left = new Set(faces);
-  const out: BMFace[][] = [];
-  for (const start of faces) {
-    if (!left.has(start)) continue;
+/** The faces linked across edges, each with whether it is wound against the first of its island. An edge of three faces or more links none */
+function islands(bm: BMesh): Map<BMFace, boolean>[] {
+  const left = new Set(bm.faces.all);
+  const out: Map<BMFace, boolean>[] = [];
+  for (const start of left) {
     left.delete(start);
-    const island = [start];
-    for (let i = 0; i < island.length; i++) {
-      const f = island[i];
-      if (!f) continue;
-      for (const e of bm.faceEdges(f)) for (const g of bm.facesOfEdge(e)) if (left.has(g)) {
-        left.delete(g);
-        island.push(g);
-      }
+    const island = new Map([[start, false]]);
+    // A map gives what is added while it is gone through too
+    for (const [f, against] of island) {
+      f.verts.forEach((v, i) => {
+        const w = f.verts[(i + 1) % f.verts.length];
+        const e = w && bm.edgeBetween(v, w);
+        const beside = e ? bm.facesOfEdge(e) : [];
+        for (const g of beside) if (beside.length === 2 && left.delete(g)) island.set(g, (g.verts[(g.verts.indexOf(v) + 1) % g.verts.length] === w) !== against);
+      });
     }
     out.push(island);
   }
@@ -565,99 +570,59 @@ function islands(bm: BMesh, faces: BMFace[]): BMFace[][] {
 }
 
 /**
- * recalc_face_normals: each island's faces are made to agree with their neighbours, and the island turned so that the
- * face at its corner furthest out points away from the centre. As in Blender, the centre is the faces' area-weighted
- * mean divided once more by their number, so it lies near the origin and an island beside it may be turned inward.
+ * recalc_face_normals: the faces of each island turned to agree with their neighbours, and the island to face the way it
+ * does in Blender. Faces that are not given count for that too, but stay as they are
  */
 export function recalcFaceNormals(bm: BMesh, faces: BMFace[]): void {
-  for (const island of islands(bm, faces)) {
-    let total = 0;
-    let sum: Vec3 = [0, 0, 0];
-    for (const f of island) {
-      const a = faceArea(f);
-      total += a;
-      sum = add(sum, scale(edgeWeightedCenter(f), a));
-    }
-    const cent = total > 0 ? scale(sum, 1 / total / island.length) : sum;
-    const { face: best, facing } = outermost(bm, island, cent);
-    if (!best) continue;
-    // A lone flat face faces neither way: it stays
-    if (facing < -1e-6) bm.reverseFace(best);
-    // Flood from it: a neighbour that runs a shared edge the same way is flipped
-    const done = new Set([best]);
-    const queue = [best];
-    const inIsland = new Set(island);
-    while (queue.length) {
-      const f = queue.shift();
-      if (!f) break;
-      const n = f.verts.length;
-      for (let i = 0; i < n; i++) {
-        const a = f.verts[i];
-        const b = f.verts[(i + 1) % n];
-        if (!a || !b) continue;
-        const e = bm.edgeBetween(a, b);
-        if (!e) continue;
-        const around = bm.facesOfEdge(e);
-        if (around.length !== 2) continue;
-        for (const g of around) {
-          if (g === f || done.has(g) || !inIsland.has(g)) continue;
-          const j = g.verts.indexOf(a);
-          if (g.verts[(j + 1) % g.verts.length] === b) bm.reverseFace(g);
-          done.add(g);
-          queue.push(g);
-        }
-      }
-    }
+  const given = new Set(faces);
+  for (const island of islands(bm)) {
+    const turning = [...island].filter(([f]) => given.has(f));
+    if (!turning.length) continue;
+    const outward = facesOut(bm, island);
+    for (const [f, against] of turning) if (against === outward) bm.reverseFace(f);
   }
 }
 
-/**
- * The face of an island that says which way is out, and how far it faces out (the cosine): at the vertex furthest from
- * the centre, along the edge most square to that direction, the face whose corner there faces most along it
- */
-function outermost(bm: BMesh, island: BMFace[], cent: Vec3): { face?: BMFace; facing: number } {
-  let far: BMVert | undefined;
-  let dist = -1;
-  for (const f of island) for (const v of f.verts) {
-    const d = length(sub(v.co, cent));
-    if (d > dist) {
-      dist = d;
-      far = v;
-    }
-  }
-  if (!far) return { facing: 0 };
-  const out = normalize(sub(far.co, cent));
-  let square = Infinity;
-  let faces: BMFace[] = [];
-  const inIsland = new Set(island);
-  for (const e of far.edges) {
-    const own = bm.facesOfEdge(e).filter((f) => inIsland.has(f));
-    const along = Math.abs(dot(normalize(sub(e.other(far).co, far.co)), out));
-    if (own.length && along < square) {
-      square = along;
-      faces = own;
-    }
-  }
-  let best: { face?: BMFace; facing: number } = { facing: 0 };
-  for (const face of faces) {
-    const facing = dot(cornerNormal(face, far), out);
-    if (!best.face || Math.abs(facing) > Math.abs(best.facing)) best = { face, facing };
-  }
-  return best;
-}
+/** The least slope that says which way a surface faces, the rest is rounding */
+const LEVEL = 1e-6;
 
 /**
- * The normal of a face at one of its corners, on the side the face's own normal is; the face's own at a corner with no
- * angle. Its own is the one last computed, as in Blender: from before a script moved the vertices, or none on a new
- * face, which then has the one its winding gives
+ * Whether an island whose faces are turned to agree with its first one faces outward: at the vertex farthest out, where the
+ * surface can only bend back, by the edge most level there and the steeper corner beside it
  */
-function cornerNormal(f: BMFace, v: BMVert): Vec3 {
-  const i = f.verts.indexOf(v);
-  const n = f.verts.length;
-  const co = (k: number): Vec3 => f.verts[k % n]?.co ?? v.co;
-  const c = cross(sub(co(i + 1), v.co), sub(co(i + n - 1), v.co));
-  if (length(c) < 1e-12) return length(f.normal) ? f.normal : polygonNormal(f.verts.map((w) => w.co));
-  return scale(c, (dot(c, f.normal) < 0 ? -1 : 1) / length(c));
+function facesOut(bm: BMesh, island: Map<BMFace, boolean>): boolean {
+  const faces = [...island.keys()].map((f) => ({ f, area: faceArea(f), center: edgeWeightedCenter(f) }));
+  const total = faces.reduce((sum, { area }) => sum + area, 0);
+  // The middle of the island, over the number of its faces: large open meshes face away from the origin, as they do in Blender
+  const middle = scale(faces.map(({ area, center }) => scale(center, area)).reduce(add), 1 / (total * faces.length || 1));
+  const outmost = highest([...island.keys()].flatMap((f) => f.verts), (v) => length(sub(v.co, middle)));
+  if (!outmost) return true;
+  const { co } = outmost;
+  const out = normalize(sub(co, middle));
+  const beside = (e: BMEdge): BMFace[] => bm.facesOfEdge(e).filter((f) => island.has(f));
+  const level = highest(outmost.edges.filter((e) => beside(e).length), (e) => -Math.abs(dot(normalize(sub(e.other(outmost).co, co)), out)));
+  const slopes = (level ? beside(level) : []).map((f) => {
+    const i = f.verts.indexOf(outmost);
+    const [before, after] = [f.verts.at(i - 1), f.verts[(i + 1) % f.verts.length]];
+    const turn = before && after ? normalize(cross(sub(co, before.co), sub(after.co, co))) : f.normal;
+    // A corner with an edge of no length has no turn; a hollow one turns against the normal its face holds, also an old one
+    const corner = turn.some(Boolean) ? turn : bm.calcNormal(f);
+    return dot(corner, out) * (dot(corner, f.normal) < 0 ? -1 : 1) * (island.get(f) ? -1 : 1);
+  });
+  const slope = highest(slopes, Math.abs) ?? 0;
+  // A flat island goes by its face farthest out, so a flat face alone stays
+  const farthest = highest(faces, ({ center }) => length(sub(center, middle)))?.f;
+  return Math.abs(slope) < LEVEL ? !(farthest && island.get(farthest)) : slope > 0;
+}
+
+/** The first of the items with the most of something */
+function highest<T>(items: T[], of: (x: T) => number): T | undefined {
+  let [most, found]: [number, T | undefined] = [-Infinity, undefined];
+  for (const x of items) {
+    const much = of(x);
+    if (much > most) [most, found] = [much, x];
+  }
+  return found;
 }
 
 /** The mean of a face's corners, each weighted by the length of its two edges */

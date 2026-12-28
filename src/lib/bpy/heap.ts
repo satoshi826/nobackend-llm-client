@@ -4,7 +4,7 @@ interface Node<T> {
   cost: number;
   at: number;
 }
-/** The elements by cost, the lowest first; of equal ones Blender's heap decides, so this one sifts as it does */
+/** The elements by cost, the lowest first; which of equal ones comes first shows in the results */
 export class Heap<T> {
   private tree: Node<T>[] = [];
   private nodes = new Map<T, Node<T>>();
@@ -50,21 +50,15 @@ export class Heap<T> {
     else if (n.cost > was) this.down(n);
     return true;
   }
-  /** Taken up to the top past all above it, and out from there: that too decides the order of equal ones */
+  /** Takes an element out, wherever it waits; one that does not is left */
   delete(of: T): void {
     const n = this.nodes.get(of);
     if (!n) return;
-    this.nodes.delete(of);
-    while (n.at) {
-      const { at } = n;
-      const parent = this.tree[(at - 1) >> 1];
-      if (!parent) return;
-      this.place(n, parent.at);
-      this.place(parent, at);
-    }
     const last = this.tree.pop();
-    if (!last || last === n) return;
-    this.place(last, 0);
+    this.nodes.delete(of);
+    if (!last || n === last) return;
+    this.place(last, n.at);
+    this.up(last);
     this.down(last);
   }
 }

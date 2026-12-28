@@ -44,15 +44,15 @@ function acrossFrom(me: MeshData, f: number, a: number, b: number): number | und
 
 /** The angle between the two faces at each edge, and with a sign, minus where they fold inwards; 0 where there are not two */
 function angles(me: MeshData, signed: boolean): number[] {
-  const normals = me.faceNormals();
+  const normals = me.faceNormalsAlone();
   return me.facesByEdge().map(([f, g, ...more], e) => {
     if (f === undefined || g === undefined || more.length) return 0;
     const [n, m] = [normals[f] ?? UP, normals[g] ?? UP];
     const angle = angle32(n, m);
     if (!signed) return angle;
-    // They fold inwards where the second face's triangle at the edge rises from the middle of the first
+    // They fold inwards where the second face's triangle at the edge rises from the middle of the first, or lies level with it
     const across = acrossFrom(me, g, at(me.edges, e * 2), at(me.edges, e * 2 + 1));
-    return across !== undefined && dot(n, sub(me.vert(across), me.faceCenter(f))) > 0 ? -angle : angle;
+    return across !== undefined && dot(n, sub(me.vert(across), me.faceCenter(f))) >= 0 ? 0 - angle : angle;
   });
 }
 

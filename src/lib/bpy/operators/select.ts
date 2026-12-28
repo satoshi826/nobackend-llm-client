@@ -50,6 +50,18 @@ const regions = (bm: BMesh, stops: (e: BMEdge) => boolean): Map<BMFace, Set<BMFa
   return of;
 };
 
+/** The elements in the order in which Blender takes them at random for a seed: select_random takes the first of them */
+function mixed<T>(of: readonly T[], seed: number): T[] {
+  const out = [...of];
+  const draw = randoms(seed);
+  // Each trades places with any of all, not only of those left as in a fair shuffle: so Blender's come out
+  for (let i = out.length - 1; i >= 0; i--) {
+    const j = draw.next().value % out.length;
+    out.splice(i, 1, ...out.splice(j, 1, ...out.slice(i, i + 1)));
+  }
+  return out;
+}
+
 export const SELECT_OPS: Record<string, OpFn> = {
   'mesh.select_all': edit((bm, a) => {
     const action = a.enum('action', ['TOGGLE', 'SELECT', 'DESELECT', 'INVERT'], 'TOGGLE');
@@ -145,14 +157,8 @@ export const SELECT_OPS: Record<string, OpFn> = {
   }),
   'mesh.select_random': edit((bm, a) => {
     const ratio = a.num('ratio', 0.5, 0, 1);
-    const random = randoms(a.int('seed', 0, 0));
     const on = a.enum('action', ['SELECT', 'DESELECT'], 'SELECT') === 'SELECT';
-    const all = [...ofMode(bm)];
-    for (let i = all.length - 1; i >= 0; i--) {
-      const j = random.next().value % all.length;
-      const [x, y] = [all[i], all[j]];
-      if (x && y) [all[i], all[j]] = [y, x];
-    }
+    const all = mixed(ofMode(bm), a.int('seed', 0, 0));
     for (const x of all.slice(0, Math.floor(all.length * ratio))) setSelect(x, on);
     flushMode(bm);
   }),

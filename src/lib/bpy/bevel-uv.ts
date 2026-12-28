@@ -19,57 +19,90 @@ export interface UvSource {
   within?: boolean;
 }
 
-/** Of two faces beside a beveled edge, or three at a corner, the one its middle takes its UVs from comes first */
+/**
+ * Of two faces beside a beveled edge, or three at a corner, the one its middle takes its UVs from comes first, where
+ * the UV map does not run on between them. On a mesh that is edited, a selected face comes before one that is not.
+ * Then, as Blender is measured to choose: within one piece of the map the face with the lower material, then the one
+ * whose middle lies lower (in z, then x, then y). Between two pieces the piece that stands first: they stand in the
+ * order of their first faces, but the piece of the mesh's lowest face has changed places with the piece of face 1
+ * (unless it holds the highest face as well), and then the piece of its highest face with the piece of face 0. A
+ * face's middle is that of the box around it
+ */
 export function facesInOrder(me: MeshData, sides: Sides, editing: boolean): (a: number, b: number) => number {
-  const middles = Array.from({ length: me.faceCount }, (_, f) => {
-    const co = me.facePoints(f);
-    return [2, 0, 1].map((axis) => {
-      const values = co.map((p) => p[axis] ?? 0);
-      return f32((Math.min(...values) + Math.max(...values)) / 2);
-    });
-  });
-  const height = (f: number) => middles[f]?.[0] ?? 0;
-  let low = 0, high = 0;
-  for (let f = 1; f < me.faceCount; f++) {
-    if (height(f) < height(low)) low = f;
-    if (height(f) > height(high)) high = f;
-  }
-  // The islands of the UV map, numbered by their first faces; then the lowest face's takes the number of the second
-  // face's, and the highest face's the first number
-  const island: number[] = [];
-  const beside = new Map<number, number[]>();
-  for (const [e, ends] of sides.edges.ends.entries()) {
-    const [a, b] = sides.facesOn(e);
-    if (a === undefined || b === undefined || !mapJoined(me, a, b, ends, false)) continue;
-    beside.set(a, [...(beside.get(a) ?? []), b]);
-    beside.set(b, [...(beside.get(b) ?? []), a]);
-  }
-  let count = 0;
-  for (let f = 0; f < me.faceCount; f++) {
-    if (island[f] !== undefined) continue;
-    const todo = [f];
-    island[f] = count;
-    for (let x = todo.pop(); x !== undefined; x = todo.pop()) for (const y of beside.get(x) ?? []) {
-      if (island[y] !== undefined) continue;
-      island[y] = count;
-      todo.push(y);
-    }
-    count++;
-  }
-  const lowest = at(island, low);
-  const highest = at(island, high);
-  const swap = (one: number, two: number) => island.forEach((x, f) => {
-    if (x === one) island[f] = two;
-    else if (x === two) island[f] = one;
-  });
-  if (lowest !== highest) swap(lowest, island[1] ?? 0);
-  swap(highest, 0);
-  const chosen = (f: number) => Number(!editing || (me.select?.face[f] ?? true));
-  return (a, b) => {
-    const [ma = [], mb = []] = [middles[a], middles[b]];
-    const axis = ma.findIndex((x, i) => x !== mb[i]);
-    return chosen(b) - chosen(a) || at(island, a) - at(island, b) || at(me.materialIndex, a) - at(me.materialIndex, b) || (axis < 0 ? a - b : at(ma, axis) - at(mb, axis));
+  const left = (f: number): number => (editing && me.select && !me.select.face[f] ? 1 : 0);
+  // The pieces: faces that the map runs on between, found the first time two faces are asked for
+  let piece: Int32Array | undefined;
+  const pieceOf = (f: number): number => {
+    piece ??= piecesOf(me, sides);
+    let root = f;
+    while (piece[root] !== root) root = piece[root] ?? root;
+    return root;
   };
+  // The middle of the box around the face: Blender is measured to go by it, not by the mean of the corners
+  const middles = new Map<number, Vec3>();
+  const middle = (f: number): Vec3 => {
+    let m = middles.get(f);
+    if (!m) {
+      const points = me.facePoints(f);
+      const along = (k: number) => (Math.min(...points.map((q) => at(q, k))) + Math.max(...points.map((q) => at(q, k)))) / 2;
+      m = [along(0), along(1), along(2)];
+      middles.set(f, m);
+    }
+    return m;
+  };
+  const lower = (a: number, b: number): number => {
+    const [p, q] = [middle(a), middle(b)];
+    return p[2] - q[2] || p[0] - q[0] || p[1] - q[1];
+  };
+  // The pieces' places: in the order of their first faces; then the piece of the mesh's lowest face changes places
+  // with the piece of face 1 (not when it holds the highest face too), and the piece of its highest face with the
+  // piece of face 0, both by where they stood
+  let place: Map<number, number> | undefined;
+  const placeOf = (f: number): number => {
+    if (!place) {
+      const pieces: number[] = [];
+      let [lowest, highest] = [0, 0];
+      for (let g = 0; g < me.faceCount; g++) {
+        if (pieceOf(g) === g) pieces.push(g);
+        if (at(middle(g), 2) < at(middle(lowest), 2)) lowest = g;
+        if (at(middle(g), 2) > at(middle(highest), 2)) highest = g;
+      }
+      const at0 = new Map(pieces.map((root, i) => [root, i]));
+      const swap = (f: number, g: number) => {
+        const [i, j] = [at0.get(pieceOf(f)) ?? 0, at0.get(pieceOf(g)) ?? 0];
+        [pieces[i], pieces[j]] = [at(pieces, j), at(pieces, i)];
+      };
+      if (me.faceCount > 1 && pieceOf(lowest) !== pieceOf(highest)) swap(1, lowest);
+      swap(0, highest);
+      place = new Map(pieces.map((root, i) => [root, i]));
+    }
+    return place.get(pieceOf(f)) ?? 0;
+  };
+  return (a, b) => {
+    if (a === b || left(a) !== left(b)) return left(a) - left(b);
+    if (pieceOf(a) === pieceOf(b)) return (me.materialIndex[a] ?? 0) - (me.materialIndex[b] ?? 0) || lower(a, b) || a - b;
+    return placeOf(a) - placeOf(b);
+  };
+}
+
+/** For each face a face of its piece of the UV map, towards the one that stands for the piece */
+function piecesOf(me: MeshData, sides: Sides): Int32Array {
+  const piece = Int32Array.from({ length: me.faceCount }, (_, f) => f);
+  const root = (f: number): number => {
+    while (piece[f] !== f) f = piece[f] = piece[piece[f] ?? f] ?? f;
+    return f;
+  };
+  for (let e = 0; e < sides.count; e++) {
+    const [l, k] = [sides.first[e] ?? -1, sides.second[e] ?? -1];
+    if (l < 0 || k < 0) continue;
+    const [f, g] = [sides.faceOf[l] ?? 0, sides.faceOf[k] ?? 0];
+    const [rf, rg] = [root(f), root(g)];
+    if (rf === rg) continue;
+    const start = at(me.loopStart, f);
+    const next = l + 1 === start + at(me.loopTotal, f) ? start : l + 1;
+    if (mapJoined(me, f, g, [at(me.loopVert, l), at(me.loopVert, next)], false)) piece[Math.max(rf, rg)] = Math.min(rf, rg);
+  }
+  return piece;
 }
 
 const uvAt = (me: MeshData, layer: number, f: number, v: number): [number, number] => {
@@ -78,10 +111,21 @@ const uvAt = (me: MeshData, layer: number, f: number, v: number): [number, numbe
   return [at(uv, corner * 2), at(uv, corner * 2 + 1)];
 };
 
+/**
+ * How near the UVs of two faces at a vertex are for the map to run on between the faces: the square of their distance
+ * under this. Blender is measured to change there (0.00315 runs on, 0.00317 does not; along both axes 0.00223 and 0.00224)
+ */
+const UV_NEAR = 1e-5;
+/** How near they are for the corners of a new vertex to be evened out: under this along each axis (0.000099 is, 0.000101 is not) */
+const UV_SAME = 1e-4;
+const uvApart = (me: MeshData, layer: number, f: number, g: number, v: number): [number, number] => {
+  const [a, b] = [uvAt(me, layer, f, v), uvAt(me, layer, g, v)];
+  return [Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])];
+};
 /** Whether the UV map runs on from one face to the other at the vertices */
 const uvJoined = (me: MeshData, layer: number, f: number, g: number, vertices: number[]) => vertices.every((v) => {
-  const [a, b] = [uvAt(me, layer, f, v), uvAt(me, layer, g, v)];
-  return Math.abs(a[0] - b[0]) < 1e-4 && Math.abs(a[1] - b[1]) < 1e-4;
+  const [du, dv] = uvApart(me, layer, f, g, v);
+  return du * du + dv * dv < UV_NEAR;
 });
 
 /** Whether the UV maps run on from one face to another at these vertices, as where there is none; and the colors of the corners, if asked */
@@ -136,7 +180,7 @@ export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rin
     // The faces around a vertex in groups that have it at one place of the UV map
     const groups = new Map<number, number[]>();
     const groupsOf = ({ v, faces }: { v: number; faces: number[] }): number[] => {
-      const have = groups.get(v) ?? faces.map((f) => faces.findIndex((g) => uvJoined(me, layer, f, g, [v])));
+      const have = groups.get(v) ?? faces.map((f) => faces.findIndex((g) => uvApart(me, layer, f, g, v).every((d) => d < UV_SAME)));
       groups.set(v, have);
       return have;
     };

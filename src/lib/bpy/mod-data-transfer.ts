@@ -124,13 +124,15 @@ function mixer(s: Settings, share: number): Mix {
   return (own, given) => own + (to(own, given) - own) * factor;
 }
 const blend = (mode: string): Mix => (own, given) => ({ MIX: (own + given) / 2, ADD: own + given, SUB: own - given, MUL: own * given })[mode] ?? given;
+/** The cosine above which two normals are nearly alike */
+const ALIKE = 0.9999;
 function mixedNormal(s: Settings, own: Vec3, given: Vec3, share: number): Vec3 {
   const to = blend(s.str('mix_mode'));
   const full = normalize([to(own[0], given[0]), to(own[1], given[1]), to(own[2], given[2])]);
   const t = s.num('mix_factor') * share;
   const along = Math.min(1, Math.max(-1, dot(own, full)));
   // Nearly alike, Blender goes farther toward it than the factor says
-  return turned(own, full, Math.acos(along), along > 1 - 1e-4 ? Math.sqrt(Math.max(0, t)) : t);
+  return turned(own, full, Math.acos(along), along > ALIKE ? Math.sqrt(Math.max(0, t)) : t);
 }
 
 // Where each item takes from ------------------------------------------------------------------------------------

@@ -17,11 +17,15 @@ export function profilesOf(c: Curve): Profile[] {
   if (c.bevelMode === 'OBJECT') {
     const splines = c.bevelObject?.data instanceof Curve ? c.bevelObject.data.splines : [];
     return splines.flatMap((s) => {
-      const pts = distinct(samples(s).pts, s.useCyclicU);
+      const { pts } = samples(s);
       // From its first point: a closed Bézier spline's samples start on the way to it
       const start = pts.findIndex((p) => p.segment >= 0);
-      const points = [...pts.slice(start), ...pts.slice(0, start)].map(({ co }): Vec2 => [-co[0], co[1]]);
-      return points.length > 1 ? [{ points, closed: s.useCyclicU, caps: () => fill([points], []).tris }] : [];
+      const around = [...pts.slice(start), ...pts.slice(0, start)];
+      const flat = (ps: Sample[]): Vec2[] => ps.map(({ co }) => [-co[0], co[1]]);
+      // Points in one place all have their side of the tube, as in Blender; an end is filled between those apart
+      const apart = distinct(around, s);
+      const nth = (i: number): number => around.findIndex((p) => p === apart[i]);
+      return around.length > 1 ? [{ points: flat(around), closed: s.useCyclicU, caps: () => fill([flat(apart)], []).tris.map(([a, b, c]) => [nth(a), nth(b), nth(c)]) }] : [];
     });
   }
   const section = crossSection(c);

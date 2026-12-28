@@ -1,6 +1,7 @@
 // The nodes that make several of an element, or one of several: Duplicate Elements, Merge by Distance
-import { add, at, length, scale, sub } from '../../math';
+import { at, length, sub } from '../../math';
 import { MeshData } from '../../mesh';
+import { joinShort } from '../../mod-other';
 import { unsupported } from '../../scene';
 import { nearX } from '../../weld';
 import { attributeField, ctxOf, pick } from '../field';
@@ -158,21 +159,13 @@ function mergeByDistance(c: NodeCall): Geo {
   }, ['MESH', 'POINTCLOUD']));
 }
 
-/** The same along the edges, one after another: what hangs together at both ends becomes one where their middles are no further apart than the distance */
+/** The same in the mode Connected, as the Weld modifier has it: the vertex each vertex becomes */
 function joined(me: MeshData, dist: number, takes: (v: number) => boolean): number[] {
-  const map = Array.from({ length: me.vertCount }, (_, i) => i);
-  const sets = map.map((v) => ({ middle: me.vert(v), n: 1 }));
-  const root = (v: number): number => (map[v] === v ? v : root(at(map, v)));
-  for (let e = 0; e < me.edges.length; e += 2) {
-    const [a, b] = [at(me.edges, e), at(me.edges, e + 1)];
-    const [p, q] = [Math.min(root(a), root(b)), Math.max(root(a), root(b))];
-    const [to, from] = [sets[p], sets[q]];
-    if (p === q || !to || !from || !takes(a) || !takes(b) || length(sub(to.middle, from.middle)) > dist) continue;
-    to.n += from.n;
-    to.middle = add(to.middle, scale(sub(from.middle, to.middle), from.n / to.n));
-    map[q] = p;
-  }
-  return map.map((_, v) => root(v));
+  const map = Array.from({ length: me.vertCount }, (_, v) => v);
+  joinShort(me, dist, false, takes, (into, others) => {
+    for (const v of others) map[v] = into;
+  });
+  return map;
 }
 
 export const ELEMENT_NODES: Record<string, NodeFn> = {

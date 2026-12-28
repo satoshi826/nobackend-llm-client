@@ -35,6 +35,9 @@ function placeOf(s: Settings): (p: Vec3) => [number, number] | undefined {
   };
 }
 
+/** The most alpha that is as none: a color is not divided by it */
+const NO_ALPHA = 0.0001;
+
 export function imageShade(s: Settings): (p: Vec3) => { intensity: number; rgb: Vec3; alpha: number } {
   const image = s.get('image');
   if (!(image instanceof Image) || !image.width || !image.height) return () => NOTHING;
@@ -79,7 +82,7 @@ export function imageShade(s: Settings): (p: Vec3) => { intensity: number; rgb: 
     const read = s.bool('use_calculate_alpha') ? Math.max(r, g, b) : s.bool('use_alpha') ? own : 1;
     const alpha = inverted ? 1 - read : read;
     // Its color as it is, unless the alpha counts as darkness
-    const by = counts && alpha > 1e-4 ? 1 / alpha : 1;
+    const by = counts && alpha > NO_ALPHA ? 1 / alpha : 1;
     return { intensity: alpha, rgb: [r * by, g * by, b * by], alpha };
   };
 }

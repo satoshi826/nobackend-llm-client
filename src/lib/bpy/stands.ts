@@ -1,6 +1,6 @@
 // Where objects and posed bones stand, their constraints worked out. A thing that is asked for while it is being worked
 // out, as one that follows what follows it, stands there as if it had none
-import { atRest, boneLength, hangOf, parentOf, posedMatrix, poseMatrix, restMatrix, type Bone, type Hang } from './bones';
+import { atRest, boneLength, hangOf, parentOf, posedMatrix, poseMatrix, restMatrix, type Bone } from './bones';
 import { alongCurve } from './constraint-spline';
 import { evalNotes } from './eval-notes';
 import { carried, inEnvelope, type Carrier } from './deform';
@@ -149,7 +149,7 @@ function parentPosed(o: Obj, a: Armature, b: Bone): Mat4 | undefined {
   return parent && posedAt(o, a, parent);
 }
 /** A posed bone in the world, from where its pose is in the armature */
-function boneStand(o: Obj, b: Bone, pose: Mat4, from: () => Hang): Stand {
+function boneStand(o: Obj, b: Bone, pose: Mat4, from: () => Space): Stand {
   const place = worldOf(o);
   const rest = restMatrix(b);
   const mode = o.pose.find((p) => p.bone === b.id)?.rotationMode ?? '';
@@ -194,7 +194,7 @@ export function posedAt(o: Obj, a: Armature, b: Bone): Mat4 {
 }
 
 /** What a posed bone's place is told from now */
-export const posedFrom = (o: Obj, a: Armature, b: Bone): Hang => hangOf(a.bones, b, parentPosed(o, a, b));
+export const posedFrom = (o: Obj, a: Armature, b: Bone): Space => hangOf(a.bones, b, parentPosed(o, a, b));
 
 /** Where an object or a posed bone of it is, for a driver: in the world, by its own numbers alone, or with its constraints beside what it hangs on */
 export function placeFor(o: Obj, boneName: string, name: string): { m: Mat4; mode: string; euler: Vec3 } | undefined {

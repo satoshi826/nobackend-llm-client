@@ -1,7 +1,7 @@
-// bmesh.ops.spin: extrudes (or duplicates) geometry around an axis in steps, as Blender's bmo_spin_exec does
-import { BMEdge, BMVert, weld, type BMElem, type BMesh } from './bmesh';
-import { duplicate, extrudeFaceRegion } from './extrude';
-import { f32, invert, mul, normalize, transformDir, translation, type Mat4, type Vec3 } from './math';
+// bmesh.ops.spin: extrudes (or duplicates) geometry around an axis in steps, as Blender does
+import { BMVert, weld, type BMElem, type BMesh } from './bmesh';
+import { copiesOf, duplicate as copy, extrudeFaceRegion } from './extrude';
+import { axisAngleToMat, f32, f32v, invert, mul, scale, transformPoint, translation, type Mat4, type Vec3 } from './math';
 
 export interface Spin {
   cent: Vec3;
@@ -17,54 +17,36 @@ export interface Spin {
   duplicate: boolean;
 }
 
-/** Gives the last ring */
-export function spin(bm: BMesh, geom: BMElem[], { cent, axis, dvec = [0, 0, 0], angle, steps, space, merge: useMerge, flip: useNormalFlip, duplicate: useDuplicate }: Spin): BMElem[] {
-  let last = geom;
-  const r = axisAngle(normalize(axis), angle / steps);
-  const rotate = mul(mul(invert(space), mul(mul(translation(cent), r), translation([-cent[0], -cent[1], -cent[2]]))), space);
-  const usesDvec = dvec.some((x) => x !== 0);
-  const vertsOf = (g: BMElem[]) => g.filter((x): x is BMVert => x instanceof BMVert);
-  // Each vert of the latest ring, and the vert of the first ring it came from: the last ring merges onto the first
-  let origin = new Map<BMVert, BMVert>(last.flatMap((x) => (x instanceof BMVert ? [x] : x instanceof BMEdge ? [x.v1, x.v2] : x.verts)).map((v) => [v, v]));
+/** Extrudes the elements around the axis, or copies them, in so many steps; merge joins the last ring to the first. Gives the last ring */
+export function spin(bm: BMesh, geom: BMElem[], { cent, axis, dvec = [0, 0, 0], angle, steps, space, merge, flip, duplicate }: Spin): BMElem[] {
+  // With fewer steps there is no ring to close
+  const closes = merge && !duplicate && steps > 2;
+  const within = (m: Mat4): Mat4 => mul(mul(f32v(invert(space)), m), space);
+  const rings: BMElem[][] = [geom];
+  const from = new Map<BMVert, BMVert>();
+  let moved: Mat4 = translation([0, 0, 0]);
   for (let i = 0; i < steps; i++) {
-    if (useDuplicate) {
-      const d = duplicate(bm, last);
-      last = [...d.verts.values(), ...d.edges.values(), ...d.faces.values()];
-      bm.transformVerts(rotate, vertsOf(last));
-    } else {
-      const x = extrudeFaceRegion(bm, last, { keepOrig: useMerge, normalFlip: useNormalFlip && i === 0, normalFromAdjacent: i !== 0, keepSide: true });
-      const next = new Map<BMVert, BMVert>();
-      for (const [prev, copy] of x.dupe.verts) {
-        const o = origin.get(prev);
-        if (o) next.set(copy, o);
-      }
-      origin = next;
-      if (useMerge && i === steps - 1) {
-        weld(bm, origin);
-        last = last.filter((e) => e.alive);
-      } else {
-        bm.transformVerts(rotate, vertsOf(x.geom));
-        last = x.geom;
-      }
+    const last = rings[i] ?? [];
+    // Only the first walls are flipped; those after them run as the ones beside them do
+    const dupe = duplicate ? copy(bm, last, i > 0) : extrudeFaceRegion(bm, last, { normalFlip: flip && !i, normalFromAdjacent: i > 0, keepSide: true, keepOrig: closes }).dupe;
+    for (const [v, n] of dupe.verts) {
+      const first = from.get(v) ?? v;
+      from.set(n, first);
+      n.co = [...first.co];
     }
-    if (usesDvec) {
-      dvec = transformDir(r, dvec);
-      bm.transformVerts(mul(mul(invert(space), translation(dvec)), space), vertsOf(last));
-    }
+    // Each ring is the first one turned by all steps so far at once, so that no rounding adds up from ring to ring; the
+    // moves of all those steps are turned as far too
+    const turn = axisAngleToMat(axis, f32(f32(angle) * f32((i + 1) / steps)));
+    moved = within(translation(f32v(scale(transformPoint(turn, dvec), i + 1))));
+    bm.transformVerts(within(mul(mul(translation(cent), turn), translation(scale(cent, -1)))), [...dupe.verts.values()]);
+    bm.transformVerts(moved, [...dupe.verts.values()]);
+    rings.push(copiesOf(dupe));
   }
-  return last.filter((x) => x.alive);
-}
-
-/** axis_angle_normalized_to_mat3, in float32 as Blender keeps it */
-function axisAngle(n: Vec3, angle: number): Mat4 {
-  const c = Math.cos(angle);
-  const s = Math.sin(angle);
-  const t = 1 - c;
-  const [x, y, z] = n;
-  return [
-    t * x * x + c, t * x * y - s * z, t * x * z + s * y, 0,
-    t * x * y + s * z, t * y * y + c, t * y * z - s * x, 0,
-    t * x * z - s * y, t * y * z + s * x, t * z * z + c, 0,
-    0, 0, 0, 1
-  ].map(f32);
+  if (closes) {
+    const vertsOf = (ring?: BMElem[]): BMVert[] => ring?.filter((x) => x instanceof BMVert) ?? [];
+    weld(bm, new Map(vertsOf(rings.pop()).map((v) => [v, from.get(v) ?? v])));
+    // The moves of the whole turn fall on the ring that is now the last, as in Blender
+    bm.transformVerts(moved, vertsOf(rings.at(-1)));
+  }
+  return rings.at(-1) ?? [];
 }

@@ -74,7 +74,7 @@ function strengthAt(s: Source, x: number, y: number, z: number): number {
 
 // The corners of a cell are numbered by their place: 4 for x, 2 for y and 1 for z. Its sides, each seen from outside:
 const SIDES = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]];
-/** The edges of a cell, by their corners, in the order that decides where a polygon is cut */
+/** The edges of a cell, by their corners, the lower first, in the order of Bloomenthal's polygonizer, which decides where a polygon is cut */
 const EDGES: [number, number][] = [[0, 1], [2, 3], [0, 2], [1, 3], [4, 5], [6, 7], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
 
 /** The faces of a cell whose corners inside are the bits of a number: each over edges of the cell */
@@ -206,7 +206,9 @@ function surface(sources: Source[], size: number, threshold: number): MeshData {
   return me;
 }
 
-/** Where the surface crosses an edge: halved twice, then as if the field grew evenly, as Blender has it */
+/** How often an edge is halved before the field counts as growing evenly */
+const HALVINGS = 2;
+/** Where the surface crosses an edge: halved, then as if the field grew evenly */
 function crossing(field: (x: number, y: number, z: number) => number, from: Vec3, start: number, axis: number, size: number, end: number): Vec3 {
   const on = (t: number): Vec3 => {
     const p: Vec3 = [...from];
@@ -214,7 +216,7 @@ function crossing(field: (x: number, y: number, z: number) => number, from: Vec3
     return p;
   };
   let [a, fa, b, fb] = [0, start, 1, end];
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < HALVINGS; i++) {
     const m = (a + b) / 2;
     const fm = field(...on(m));
     if (fm > 0 === fa > 0) [a, fa] = [m, fm];

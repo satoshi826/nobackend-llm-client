@@ -125,22 +125,22 @@ result = [
           0.050980392156862786,
         ],
         [
-          -0.03463253751397133,
-          -0.11164683103561401,
-          -0.05506867915391922,
+          -0.16014741361141205,
+          -0.3475567698478699,
+          0.09143999963998795,
         ],
         0.25344129948277794,
         [
-          -0.10544110834598541,
-          -0.1910666972398758,
-          -0.2457711398601532,
+          -0.19268512725830078,
+          -0.5016833543777466,
+          0.07200607657432556,
         ],
         -0.07128275325557597,
         0.9470186602014697,
         0.9979442454687538,
         1.0558101870875403,
         1.6190627028180242,
-        0.0077615772250915205,
+        -0.03274979483058988,
         [
           0.6254901960784294,
           0.6764705882352977,
@@ -2021,6 +2021,112 @@ def error(**kw):
 result = [len(me.vertices), len(me.polygons), [p.index for p in me.polygons if p.select], sum(v.select for v in me.vertices), error(smoothness=1), error(quadcorner="FAN")]
 bpy.ops.wm.read_factory_settings()`);
     expect(r).toEqual([20, 14, [0, 6, 7, 8, 9, 10, 11, 12, 13], 16, expect.stringMatching(/smoothness=1/), expect.stringMatching(/STRAIGHT_CUT/)]);
+  });
+
+  test('two vertices are joined straight across the faces between them, and by the operators of edit mode too', () => {
+    const r = run(`import bpy, bmesh, math
+def grid(n):
+    bm = bmesh.new()
+    vs = [bm.verts.new((x, y, 0)) for y in range(n + 1) for x in range(n + 1)]
+    for y in range(n):
+        for x in range(n):
+            i = y * (n + 1) + x
+            bm.faces.new([vs[j] for j in (i, i + 1, i + n + 2, i + n + 1)])
+    bm.normal_update()
+    bm.faces.ensure_lookup_table()
+    return bm, vs
+def joined(ends, faces=(), verts=()):
+    bm, vs = grid(3)
+    r = bmesh.ops.connect_vert_pair(bm, verts=[vs[i] for i in ends], faces_exclude=[bm.faces[i] for i in faces], verts_exclude=[vs[i] for i in verts])
+    bm.verts.index_update()
+    return [sorted(sorted(v.index for v in e.verts) for e in r['edges']), [[round(c, 4) for c in v.co] for v in bm.verts][16:], len(bm.faces)]
+def edited(op, ends, hide=()):
+    bm, vs = grid(3)
+    me = bpy.data.meshes.new('m')
+    bm.to_mesh(me)
+    o = bpy.data.objects.new('o', me)
+    bpy.context.scene.collection.objects.link(o)
+    for x in bpy.context.selected_objects:
+        x.select_set(False)
+    bpy.context.view_layer.objects.active = o
+    for x in [*me.vertices, *me.edges, *me.polygons]:
+        x.select = False
+    for i in ends:
+        me.vertices[i].select = True
+    for i in hide:
+        me.polygons[i].hide = True
+    bpy.ops.object.mode_set(mode='EDIT')
+    try:
+        r = list(op())
+    except RuntimeError as e:
+        r = str(e).strip()
+    bpy.ops.object.mode_set(mode='OBJECT')
+    bpy.data.objects.remove(o)
+    return [r, len(me.polygons), [v.index for v in me.vertices if v.select]]
+def eight():
+    bm = bmesh.new()
+    bm.faces.new([bm.verts.new((math.sin(math.tau * (i + 0.3) / 8), math.sin(2 * math.tau * (i + 0.3) / 8), 0)) for i in range(8)])
+    bm.normal_update()
+    bmesh.ops.triangulate(bm, faces=bm.faces[:], ngon_method='BEAUTY')
+    bm.verts.index_update()
+    return sorted(sorted(v.index for v in f.verts) for f in bm.faces)
+def excluded(i):
+    bm = bmesh.new()
+    vs = [bm.verts.new(p) for p in [(0, 0, 0), (1, 1, 0), (1, 0, 0), (0, 1, 0.5), (1, 0, 1), (0, 1, 1)]]
+    fs = [bm.faces.new([vs[i] for i in f]) for f in [(0, 2, 1, 3), (0, 4, 1, 5)]]
+    bm.normal_update()
+    bmesh.ops.connect_verts(bm, verts=vs[:2], faces_exclude=[fs[i]])
+    return [len(f.verts) for f in bm.faces]
+path, plain = bpy.ops.mesh.vert_connect_path, bpy.ops.mesh.vert_connect
+result = [[joined((0, 14)), joined((0, 15)), joined((0, 14), faces=(4,)), joined((0, 3), verts=(1,)), joined((0,))], [edited(plain, (0, 14)), edited(plain, (0, 14), (4,)), edited(path, (0, 14), (4,)), edited(path, (0, 14, 3))], eight(), [excluded(i) for i in (0, 1)]]`);
+    const across = [[[0, 18], [14, 16], [16, 17], [17, 18]], [[1.3333, 2, 0], [1, 1.5, 0], [0.6667, 1, 0]], 13];
+    const none = [[], [], 9];
+    const edited = [[['FINISHED'], 13, [0, 14, 16, 17, 18]], [['CANCELLED'], 9, [0, 14]], ['Error: Could not connect vertices', 9, [0, 14]], ['Error: Invalid selection order', 9, [0, 3, 14]]];
+    const eight = [[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 7], [4, 5, 6], [4, 6, 7]];
+    expect(r).toEqual([[across, [[[0, 5], [5, 10], [10, 15]], [], 12], none, none, none], edited, eight, [[4, 4], [3, 4, 3]]]);
+  });
+  test('of several faces or edges that would do, the ones Blender takes are cut, turned and flipped, also in a tiny mesh', () => {
+    const r = run(`import bpy, bmesh
+def part(points, faces):
+    bm = bmesh.new()
+    vs = [bm.verts.new(p) for p in points]
+    for f in faces:
+        bm.faces.new([vs[i] for i in f])
+    bm.normal_update()
+    return bm, vs
+def shape(bm):
+    bm.verts.index_update()
+    return [[v.index for v in f.verts] for f in bm.faces]
+def connected(check):
+    bm, vs = part([(0, 0, 0), (1, 1, 0), (1, 0, 0), (0, 1, 0.5), (1, 0, 1), (0, 1, 1)], [(0, 2, 1, 3), (0, 4, 1, 5)])
+    bmesh.ops.connect_verts(bm, verts=vs[:2], check_degenerate=check)
+    return [len(f.verts) for f in bm.faces]
+def cut(size):
+    bm, vs = part([(x * size, y * size, 0) for x, y in ((0, 0), (4, 0), (5, 3), (3, 5), (1, 4.5), (-1, 2))], [range(6)])
+    bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    return sorted(sorted(f) for f in shape(bm))
+def turned(size):
+    bm, vs = part([(0, 0, 0), (size, 0, 0), (size * 1.5, size * 1.5, 0), (0, size, 0)], [(0, 1, 2), (0, 2, 3)])
+    bmesh.ops.beautify_fill(bm, faces=bm.faces[:], edges=bm.edges[:], method="AREA")
+    return sorted(sorted(f) for f in shape(bm))
+def spun(flip):
+    bm, vs = part([(1, 0, 0), (1, 0, 1)], [])
+    bm.edges.new(vs)
+    bmesh.ops.spin(bm, geom=vs + bm.edges[:], axis=(0, 0, 1), cent=(0, 0, 0), angle=1.5, steps=3, use_normal_flip=flip)
+    bm.normal_update()
+    return sorted(f.normal.dot(f.calc_center_median()) > 0 for f in bm.faces)
+result = [[connected(c) for c in (False, True)], [cut(s) for s in (1, 1e-4, 1e-6)], [turned(s) for s in (1, 1e-4, 1e-6)], [spun(f) for f in (False, True)]]`);
+    const hexagon = [[0, 1, 4], [0, 4, 5], [1, 2, 4], [2, 3, 4]];
+    const even = [[0, 1, 3], [1, 2, 3]];
+    expect(r).toEqual([
+      // The flatter face is cut, and with check_degenerate the last that holds the cut
+      [[3, 4, 3], [4, 3, 3]],
+      // Triangles under about 1e-12 count as without area
+      [hexagon, hexagon, [[0, 1, 5], [1, 2, 3], [1, 3, 4], [1, 4, 5]]],
+      [even, even, [[0, 1, 2], [0, 2, 3]]],
+      // use_normal_flip turns the walls of every step
+      [[false, false, false], [true, true, true]]
+    ]);
   });
 
   test('triangulate, subdivide_edges and convex_hull make Blender\'s faces in its order, and give back what it gives', () => {

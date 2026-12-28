@@ -116,13 +116,19 @@ function pairsOf(bm: BMesh, a: Chain, b: Chain, twist: number): [BMVert, BMVert]
   return pairs((((turn - (twist && twist + 1)) % n) + n) % n);
 }
 
-/** What the corners on one side of a new face take their UVs from: the face on the edge there, or else any at each vertex or the other */
+/**
+ * The corners of faces that are there from which a new face's two corners at v and w, on one side of it, take their UVs and
+ * the rest: those of the face on the edge, else one at each vertex, of which one on no face takes the other's
+ */
 function corners(bm: BMesh, v: BMVert, w: BMVert): [BMLoop | undefined, BMLoop | undefined] {
   const e = v === w ? undefined : bm.edgeBetween(v, w);
-  const [l] = e ? bm.loopsOfEdge(e) : [];
-  const own = (x: BMVert): BMLoop | undefined => (l ? { face: l.face, i: l.face.verts.indexOf(x) } : bm.loopsOfVert(x)[0]);
-  const [p, q] = [own(v), own(w)];
-  return [p ?? q, q ?? p];
+  const [beside] = e ? bm.loopsOfEdge(e) : [];
+  if (beside) {
+    const next = { face: beside.face, i: (beside.i + 1) % beside.face.verts.length };
+    return beside.face.verts[beside.i] === v ? [beside, next] : [next, beside];
+  }
+  const own = (x: BMVert): BMLoop | undefined => bm.loopsOfVert(x)[0];
+  return [own(v) ?? own(w), own(w) ?? own(v)];
 }
 
 function band(bm: BMesh, pairs: [BMVert, BMVert][], closed: boolean): BMFace[] {
@@ -136,7 +142,7 @@ function band(bm: BMesh, pairs: [BMVert, BMVert][], closed: boolean): BMFace[] {
     if (verts.length < 3) return [];
     const have = bm.faceWithVerts(verts);
     if (have) return [have];
-    for (const [v, w] of [[a, b], [c, d]] as const) bm.newEdge(v, w, false);
+    for (const [v, w] of [[a, b], [d, c]] as const) bm.newEdge(v, w, false);
     const f = bm.newFace(verts, false, true);
     const like = la ?? lb;
     if (like) bm.copyTo(f, like.face);

@@ -104,7 +104,7 @@ export function weldModifier(me: MeshData, s: Settings): MeshData {
  * The CONNECTED mode: edge after edge, the groups at its ends become one when their middles are no further apart than
  * the threshold; with loose_edges only edges without a face count
  */
-function joinShort(me: MeshData, thr: number, loose: boolean, takes: (v: number) => boolean, join: (into: number, others: number[]) => void): void {
+export function joinShort(me: MeshData, thr: number, loose: boolean, takes: (v: number) => boolean, join: (into: number, others: number[]) => void): void {
   const faced = loose ? new Sides(me).edges : undefined;
   // Each group by its lowest vertex: its vertices and the sum of their places
   const groups = new Map<number, { verts: number[]; sum: Vec3 }>();
@@ -151,69 +151,59 @@ export function displace(me: MeshData, s: Settings, _: unknown, o: Obj): MeshDat
   return out;
 }
 
+/** For a bend about X, Y and Z: the axis it runs along, the one it turns toward, and the one it leaves */
+const BENDS = [[2, 1, 0], [2, 0, 1], [0, 1, 2]];
+/** The least distance between the limits, so that nothing is divided by 0 */
+const NARROWEST = 2 ** -23;
+/** Less of a turn than this for each unit of length is no bend */
+const STRAIGHT = 1e-6;
 /** Simple Deform: twist, bend, taper or stretch along an axis, between limits of the mesh's extent on it */
 export function simpleDeform(me: MeshData, s: Settings, _: unknown, o: Obj): MeshData {
-  const mode = s.str('deform_method');
+  const method = s.str('deform_method');
   const axis = 'XYZ'.indexOf(s.str('deform_axis'));
-  const bend = mode === 'BEND';
-  const limitAxis = bend ? (axis === 2 ? 0 : 2) : axis;
-  // With an origin object all is done in its space
+  const [l = 2, a = 0, b = 1] = method === 'BEND' ? (BENDS[axis] ?? []) : [axis, (axis + 1) % 3, (axis + 2) % 3];
   const origin = s.get('origin');
-  const to = origin instanceof Obj ? mul(invert(origin.matrixWorld), o.matrixWorld) : undefined;
-  const from = to && invert(to);
-  const points = Array.from({ length: me.vertCount }, (_, v) => (to ? transformPoint(to, me.vert(v)) : me.vert(v)));
-  // A locked axis takes no part: its coordinate is taken out before the deform and put back after. Bend has no locks, and
-  // the deform axis none either
-  const locked = [0, 1, 2].map((i) => !bend && i !== axis && s.bool(`lock_${'xyz'[i]}`));
-  let lower = Infinity;
-  let upper = -Infinity;
-  for (const p of points) {
-    lower = Math.min(lower, p[limitAxis] ?? 0);
-    upper = Math.max(upper, p[limitAxis] ?? 0);
+  const into = origin instanceof Obj ? mul(invert(origin.matrixWorld), o.matrixWorld) : undefined;
+  const back = into && invert(into);
+  const places = Array.from({ length: me.vertCount }, (_x, v) => (into ? transformPoint(into, me.vert(v)) : me.vert(v)));
+  let [low, high] = [Infinity, -Infinity];
+  for (const p of places) {
+    low = Math.min(low, at(p, l));
+    high = Math.max(high, at(p, l));
   }
-  const lim = s.nums('limits');
-  const lo = f32(lower + (upper - lower) * at(lim, 0));
-  const hi = f32(lower + (upper - lower) * at(lim, 1));
-  const factor = f32(s.num(bend || mode === 'TWIST' ? 'angle' : 'factor') / Math.max(1.1920929e-7, hi - lo));
-  if (bend && Math.abs(factor) < 1e-6) return me;
-  const out = me.copy();
+  const [from = 0, to = 0] = s.nums('limits').map((share) => f32(low + share * (high - low)));
+  // How much each unit of length between the limits turns or grows by
+  const rate = f32(s.num(method === 'TWIST' || method === 'BEND' ? 'angle' : 'factor') / Math.max(NARROWEST, to - from));
+  if (method === 'BEND' && Math.abs(rate) < STRAIGHT) return me;
+  // A locked axis stays as it is, and the other goes as if there were nothing on it; a bend knows no locks
+  const locks = [s.bool('lock_x'), s.bool('lock_y'), s.bool('lock_z')];
   const share = influence(me.groups, s);
-  for (let v = 0; v < me.vertCount; v++) {
-    const src = points[v] ?? [0, 0, 0];
-    const cut: Vec3 = [locked[0] ? src[0] : 0, locked[1] ? src[1] : 0, locked[2] ? src[2] : 0];
-    const free = sub(src, cut);
-    // The deform axis taken to Z (bend keeps its own axes)
-    let co: Vec3 = bend || axis === 2 ? [...free] : axis === 0 ? [free[1], free[2], free[0]] : [free[2], free[0], free[1]];
-    const dcut: Vec3 = [0, 0, 0];
-    const la = bend ? limitAxis : 2;
-    const val = Math.min(hi, Math.max(lo, at(co, la)));
-    dcut[la] = at(co, la) - val;
-    co[la] = val;
-    const [x, y, z] = co;
-    if (mode === 'TWIST') {
-      const t = z * factor;
-      co = [x * Math.cos(t) - y * Math.sin(t), x * Math.sin(t) + y * Math.cos(t), z];
-      co = [co[0] + dcut[0], co[1] + dcut[1], co[2] + dcut[2]];
-    } else if (mode === 'TAPER') {
-      const k = z * factor;
-      co = [x + x * k + dcut[0], y + y * k + dcut[1], z + dcut[2]];
-    } else if (mode === 'STRETCH') {
-      const k = z * z * factor - factor + 1;
-      co = [x * k + dcut[0], y * k + dcut[1], z * (1 + factor) + dcut[2]];
-    } else {
-      const t = (axis === 2 ? x : z) * factor;
-      const sn = Math.sin(t);
-      const cs = Math.cos(t);
-      const r = 1 / factor;
-      if (axis === 0) co = [x + dcut[0], (y - r) * cs + r + sn * dcut[2], -(y - r) * sn + cs * dcut[2]];
-      else if (axis === 1) co = [(x - r) * cs + r + sn * dcut[2], y + dcut[1], -(x - r) * sn + cs * dcut[2]];
-      else co = [-(y - r) * sn + cs * dcut[0], (y - r) * cs + r + sn * dcut[0], z + dcut[2]];
-    }
-    const back = add(bend || axis === 2 ? co : axis === 0 ? [co[2], co[0], co[1]] : [co[1], co[2], co[0]], cut);
+  const out = me.copy();
+  places.forEach((p, v) => {
     const w = share(v);
-    const moved = w === 1 ? back : add(src, scale(sub(back, src), w));
-    out.setVert(v, from ? transformPoint(from, moved) : moved);
-  }
+    if (!w) return;
+    const along = at(p, l);
+    const held = Math.min(to, Math.max(from, along));
+    const much = f32(held * rate);
+    const moved: Vec3 = [...p];
+    if (method === 'BEND') {
+      // Around a center to the side; what is past the limits goes straight on
+      const [center, past] = [1 / rate, along - held];
+      const [cos, sin, far] = [Math.cos(much), Math.sin(much), center - at(p, a)];
+      moved[l] = far * sin + past * cos;
+      moved[a] = center - far * cos + past * sin;
+    } else {
+      const [x, y] = [locks[a] ? 0 : at(p, a), locks[b] ? 0 : at(p, b)];
+      // Two rows of the matrix that turns the two axes across, or sizes them
+      const grown = method === 'TAPER' ? 1 + much : 1 - rate + much * held;
+      const [cos, sin] = method === 'TWIST' ? [Math.cos(much), Math.sin(much)] : [grown, 0];
+      moved[a] = x * cos - y * sin + (at(p, a) - x);
+      moved[b] = x * sin + y * cos + (at(p, b) - y);
+      if (method === 'STRETCH') moved[l] = along + much;
+    }
+    const mixed = w === 1 ? moved : add(p, scale(sub(moved, p), w));
+    out.setVert(v, back ? transformPoint(back, mixed) : mixed);
+  });
   return out;
 }
 

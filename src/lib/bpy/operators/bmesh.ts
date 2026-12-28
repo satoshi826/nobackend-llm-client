@@ -7,6 +7,7 @@ import { bisectPlane } from '../bisect';
 import { BMEdge, BMesh, BMFace, BMVert, deleteGeom, recalcFaceNormals, removeDoubles, weldVerts, type BMElem, type DeleteContext } from '../bmesh';
 import { bridgeLoops } from '../bridge';
 import { connectVerts } from '../connect';
+import { connectPair } from '../connect-pair';
 import { dissolveDegenerate } from '../degenerate';
 import { dissolveLimited, type Delimit } from '../dissolve-limit';
 import { dissolveEdges, dissolveFaces, dissolveVerts, splitEdges } from '../dissolve';
@@ -228,6 +229,11 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     return { faces: out(s, r.faces), edges: out(s, r.edges) };
   },
   grid_fill: (s, bm, a) => ({ faces: out(s, gridFill(bm, a.elems('edges', BMEdge), { material: a.int('mat_nr', 0), smooth: a.bool('use_smooth', false), simple: a.bool('use_interp_simple', false) })) }),
+  connect_vert_pair: (s, bm, a) => {
+    const [v, w, ...more] = a.elems('verts', BMVert);
+    const [notVerts, notFaces] = [new Set(a.elems('verts_exclude', BMVert)), new Set(a.elems('faces_exclude', BMFace))];
+    return { edges: v && w && !more.length ? out(s, connectPair(bm, [v, w], notVerts, notFaces)) : [] };
+  },
   connect_verts: (s, bm, a) => ({ edges: out(s, connectVerts(bm, a.elems('verts', BMVert), new Set(a.elems('faces_exclude', BMFace)), a.bool('check_degenerate', false))) }),
   beautify_fill: (s, bm, a) => {
     if (a.bool('use_restrict_tag', false)) throw unsupported('bmesh.ops.beautify_fill(use_restrict_tag=True)', 'Give only the edges that may turn.');

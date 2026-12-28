@@ -2,7 +2,7 @@
 // vertices stand at the ends, at the bends and along the edges, where Blender 5.3 puts them; where three or more edges
 // meet, the rings nearest the vertex are joined by their convex hull
 import { hullTriangles } from './hull';
-import { add, angle, at, cross, dot, f32, length, normalize, scale, sub, type Vec3 } from './math';
+import { add, angle, at, cross, dot, f32, length, normalize, scale, sub, UP, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import type { Settings } from './modifiers';
 import { unsupported } from './scene';
@@ -96,16 +96,8 @@ export function skinSurface(co: Vec3[], edges: [number, number][], radii: [numbe
   const rows = edges.map(([a, b], e) => {
     const way = ways[e];
     if (!way) return [];
-    const [pa, pb, ra, rb] = [co[a] ?? [0, 0, 0], co[b] ?? [0, 0, 0], radii[a] ?? [0, 0], radii[b] ?? [0, 0]] satisfies [Vec3, Vec3, [number, number], [number, number]];
-    const [ma, mb] = [(ra[0] + ra[1]) / 2, (rb[0] + rb[1]) / 2];
-    // As many as fit about square, closer together at the thin end
-    const fit = ma + mb > 0 ? Math.min(MOST_RINGS, Math.floor(f32(f32(length(sub(pb, pa))) / f32(ma + mb)))) : 0;
-    const n = Math.max(fit, degree(a) > 2 && degree(b) > 2 ? 2 : 0);
-    const power = ma > 0 ? (mb / ma + 1) / 2 : 1;
-    const row = Array.from({ length: n }, (_, i) => {
-      const t = ((i + 1) / (n + 1)) ** power;
-      return ring(add(pa, scale(sub(pb, pa), t)), way, [ra[0] + (rb[0] - ra[0]) * t, ra[1] + (rb[1] - ra[1]) * t]);
-    });
+    const row = ringsBetween(sub(co[b] ?? way.z, co[a] ?? way.z), radii[a] ?? [0, 0], radii[b] ?? [0, 0], degree(a) > 2 && degree(b) > 2 ? 2 : 0)
+      .map(({ t, radius }) => ring(add(co[a] ?? way.z, scale(sub(co[b] ?? way.z, co[a] ?? way.z), t)), way, radius));
     const start = ringAt.get(`${a} ${e}`);
     const end = ringAt.get(`${b} ${e}`);
     const all = [...(start ? [start] : []), ...row, ...(end ? [end] : [])];
@@ -138,35 +130,43 @@ export function skinSurface(co: Vec3[], edges: [number, number][], radii: [numbe
   // Rings that share a vertex leave a side less
   return { points, faces: faces.map((f) => f.filter((v, i) => v !== f[(i + 1) % f.length])).filter((f) => new Set(f).size === f.length && f.length > 2) };
 }
-/** Blender cuts an edge no finer */
-const MOST_RINGS = 1000;
 
-/** The way of every edge, from the roots on: the last edge of a vertex first, each tube turned as little as it can from the one before */
+/** The most rings along an edge */
+const MOST_RINGS = 128;
+/**
+ * The rings between the ends of an edge: as many as go in at the thickness of the two ends together, and closer to each
+ * other near a thin start than near a thick end. t is the share of the way
+ */
+function ringsBetween(along: Vec3, start: [number, number], end: [number, number], least: number): { t: number; radius: [number, number] }[] {
+  const [first, last] = [(start[0] + start[1]) / 2, (end[0] + end[1]) / 2];
+  const count = Math.max(least, Math.min(MOST_RINGS, Math.floor(f32(length(along) / (first + last))) || 0));
+  const power = first ? (first + last) / (2 * first) : 1;
+  return Array.from({ length: count }, (_, i) => {
+    const t = ((i + 1) / (count + 1)) ** power;
+    return { t, radius: [start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t] };
+  });
+}
+
+/** The way of every edge, from the roots on, each tube turned as little as it can from the one before */
 function traceWays(co: Vec3[], edges: [number, number][], edgesOf: number[][], roots: number[]): (Way | undefined)[] {
   const ways: (Way | undefined)[] = edges.map(() => undefined);
-  const seen = new Set<number>();
-  const stack: { v: number; way: Way | undefined; e: number }[] = [];
-  const next = (v: number, before: Way | undefined) => {
-    for (const e of edgesOf[v] ?? []) if (!ways[e]) stack.push({ v, way: before, e });
-  };
-  for (const root of roots) {
-    if (seen.has(root)) continue;
-    seen.add(root);
-    next(root, undefined);
-    for (let top = stack.pop(); top; top = stack.pop()) {
-      const { v, way: before, e } = top;
-      const [a = 0, b = 0] = edges[e] ?? [];
-      if (ways[e]) continue;
-      const to = v === a ? b : a;
-      const z = normalize(sub(co[to] ?? [0, 0, 0], co[v] ?? [0, 0, 0]));
-      const way = { ...(before ? turned(before, z) : firstWay(z)), from: v };
-      ways[e] = way;
-      if (seen.has(to)) continue;
-      seen.add(to);
-      next(to, (edgesOf[to]?.length ?? 0) > 2 ? undefined : way);
-    }
+  const reached = new Set(roots);
+  // Around a loop the last edge of a vertex is walked first, and the last root's walk goes before the others'
+  const waiting = roots.map((from): { from: number; before?: Way } => ({ from }));
+  for (let next = waiting.pop(); next; next = waiting.pop()) {
+    const { from, before } = next;
+    const e = edgesOf[from]?.findLast((k) => !ways[k]);
+    if (e === undefined) continue;
+    waiting.push(next);
+    const [a, b] = edges[e] ?? [0, 0];
+    const to = a === from ? b : a;
+    const z = normalize(sub(co[to] ?? UP, co[from] ?? UP));
+    const way = { ...(before && edgesOf[from]?.length === 2 && !roots.includes(from) ? turned(before, z) : firstWay(z)), from };
+    ways[e] = way;
+    waiting.push({ from: to, before: way });
+    reached.add(to);
   }
-  if (ways.includes(undefined)) throw unsupported('A Skin modifier on a part without a root', 'Mark one vertex of each separate part: mesh.skin_vertices[0].data[i].use_root = True.');
+  if (co.some((_, v) => !reached.has(v))) throw unsupported('A Skin modifier on a part of a mesh without a root', 'Mark a vertex of each connected part as one: mesh.skin_vertices[0].data[i].use_root = True.');
   return ways;
 }
 
@@ -218,7 +218,8 @@ function branch(points: Vec3[], arms: Arm[], mirrored: number[]): number[][] {
     }
   }));
   const corners = [...new Set(rings.flatMap((r) => r.verts))];
-  const hull = hullTriangles(corners.map(p)).map((t) => t.map((i) => at(corners, i)));
+  // Arms that lie side by side have all their corners in one ring, and go out from it with nothing in between, as in Blender
+  const hull = (hullTriangles(corners.map(p)) ?? []).map((t) => t.map((i) => at(corners, i)));
   const within = (r: Ring): number[][] => hull.filter((t) => t.every((v) => r.verts.includes(v)));
   const loose = arms.filter(({ ring: r }) => within(r).length !== new Set(r.verts).size - 2);
   const open = new Set(arms.filter((a) => !loose.includes(a)).flatMap((a) => within(a.ring)));

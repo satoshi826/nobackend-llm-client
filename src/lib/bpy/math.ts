@@ -27,10 +27,12 @@ export const scale = (a: Vec3, s: number): Vec3 => [a[0] * s, a[1] * s, a[2] * s
 export const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 export const length = (a: Vec3): number => Math.sqrt(dot(a, a));
+/** The length up to which a vector counts as zero */
+const NO_LENGTH = 3.1622776e-18;
 /** a normalized; the zero vector stays zero, as Blender's normalize leaves it */
 export const normalize = (a: Vec3): Vec3 => {
   const l = length(a);
-  return l > 1e-35 ? scale(a, 1 / l) : [0, 0, 0];
+  return l > NO_LENGTH ? scale(a, 1 / l) : [0, 0, 0];
 };
 /** The angle between two vectors, 0 when either is zero */
 export const angle = (a: Vec3, b: Vec3): number => {
@@ -51,7 +53,7 @@ export const cornerWeight = (a: Vec3, b: Vec3): number => {
 export const over32 = (v: Vec3): Vec3 => {
   const a: Vec3 = [f32(v[0]), f32(v[1]), f32(v[2])];
   const l = f32(Math.sqrt(square(a)));
-  return l > 1e-35 ? [f32(a[0] / l), f32(a[1] / l), f32(a[2] / l)] : [0, 0, 0];
+  return l > NO_LENGTH ? [f32(a[0] / l), f32(a[1] / l), f32(a[2] / l)] : [0, 0, 0];
 };
 
 /** 32-bit vectors' dot product */
@@ -81,9 +83,9 @@ export function newell(vs: Vec3[]): Vec3 {
 }
 /** A 32-bit vector at length 1; zero stays zero */
 export function unit32(n: Vec3): Vec3 {
-  const l = square(n);
-  const by = f32(1 / f32(Math.sqrt(l)));
-  return l > 1e-35 ? [f32(n[0] * by), f32(n[1] * by), f32(n[2] * by)] : [0, 0, 0];
+  const l = f32(Math.sqrt(square(n)));
+  const by = f32(1 / l);
+  return l > NO_LENGTH ? [f32(n[0] * by), f32(n[1] * by), f32(n[2] * by)] : [0, 0, 0];
 }
 
 /**
@@ -133,44 +135,68 @@ export const transformDir = (m: Mat4, [x, y, z]: Vec3): Vec3 => [
 export const translation = (v: Vec3): Mat4 => [1, 0, 0, v[0], 0, 1, 0, v[1], 0, 0, 1, v[2], 0, 0, 0, 1];
 export const scaling = (v: Vec3): Mat4 => [v[0], 0, 0, 0, 0, v[1], 0, 0, 0, 0, v[2], 0, 0, 0, 0, 1];
 
+/** The axes in the sequence an order such as 'XYZ' turns about them */
+const axesOf = (order: string): number[] => Array.from(order, (axis) => 'XYZ'.indexOf(axis));
+
 /** The rotation of an Euler angle in one of Blender's orders: 'XYZ' rotates about X first */
 export function eulerToMat(e: Vec3, order = 'XYZ'): Mat4 {
-  const [i, j, k, parity] = ORDERS[order] ?? [0, 1, 2, false];
-  const sign = parity ? -1 : 1;
-  const [a, b, c] = [sign * at(e, i), sign * at(e, j), sign * at(e, k)];
-  const ci = Math.cos(a), cj = Math.cos(b), ck = Math.cos(c);
-  const si = Math.sin(a), sj = Math.sin(b), sk = Math.sin(c);
   const m = identity();
-  const set = (r: number, x: number, y: number, z: number) => {
-    m[r * 4 + i] = 0 + f32(x);
-    m[r * 4 + j] = 0 + f32(y);
-    m[r * 4 + k] = 0 + f32(z);
-  };
-  set(i, cj * ck, sj * (si * ck) - ci * sk, sj * (ci * ck) + si * sk);
-  set(j, cj * sk, sj * (si * sk) + ci * ck, sj * (ci * sk) - si * ck);
-  set(k, -sj, cj * si, cj * ci);
-  return m;
+  for (const axis of axesOf(order)) {
+    const [cos, sin] = [Math.cos(at(e, axis)), Math.sin(at(e, axis))];
+    // A turn about one axis mixes the rows of the two others
+    const [p, q] = [((axis + 1) % 3) * 4, ((axis + 2) % 3) * 4];
+    for (let c = 0; c < 3; c++) {
+      const [u, v] = [at(m, p + c), at(m, q + c)];
+      m[p + c] = cos * u - sin * v;
+      m[q + c] = sin * u + cos * v;
+    }
+  }
+  return f32v(m);
 }
 
+/** The unit quaternion of an Euler angle in one of Blender's orders */
 export function eulerToQuat(e: Vec3, order = 'XYZ'): Quat {
-  const [i, j, k, parity] = ORDERS[order] ?? [0, 1, 2, false];
-  const [a, b, c] = [at(e, i) / 2, (parity ? -at(e, j) : at(e, j)) / 2, at(e, k) / 2];
-  const ci = Math.cos(a), cj = Math.cos(b), ck = Math.cos(c);
-  const si = Math.sin(a), sj = Math.sin(b), sk = Math.sin(c);
-  const q: Quat = [cj * ci * ck + sj * si * sk, 0, 0, 0];
-  q[i + 1] = cj * si * ck - sj * ci * sk;
-  q[j + 1] = (parity ? -1 : 1) * (sj * ci * ck + cj * si * sk);
-  q[k + 1] = cj * ci * sk - sj * si * ck;
+  let q: Quat = [1, 0, 0, 0];
+  for (const axis of axesOf(order)) {
+    const half = at(e, axis) / 2;
+    const turn: Quat = [Math.cos(half), 0, 0, 0];
+    turn[axis + 1] = Math.sin(half);
+    q = mulQuat(turn, q);
+  }
   return q;
 }
 
+/** The length of a 32-bit quaternion, squared */
+const squareQuat = (q: Quat): number => f32(square([q[0], q[1], q[2]]) + f32(q[3] * q[3]));
+/** normalizeQuat in 32 bits at each step: it gives another last bit, which matrices show */
+const unitQuat32 = (q: Quat): Quat => {
+  const l = f32(Math.sqrt(squareQuat(q)));
+  const by = f32(1 / l);
+  return l > NO_LENGTH ? f32v([q[0] * by, q[1] * by, q[2] * by, q[3] * by]) : [1, 0, 0, 0];
+};
+
+/** The rotation matrix of a quaternion of any length, in 32 bits */
 export function quatToMat(q: Quat): Mat4 {
-  const n = normalizeQuat(q);
-  const [w, x, y, z] = [n[0] * Math.SQRT2, n[1] * Math.SQRT2, n[2] * Math.SQRT2, n[3] * Math.SQRT2];
+  const [w, x, y, z] = unitQuat32(q);
   return f32v([
-    1 - y * y - z * z, x * y - w * z, x * z + w * y, 0,
-    x * y + w * z, 1 - x * x - z * z, y * z - w * x, 0,
-    x * z - w * y, y * z + w * x, 1 - x * x - y * y, 0,
+    1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), 0,
+    2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x), 0,
+    2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y), 0,
+    0, 0, 0, 1
+  ]);
+}
+
+/** The rotation about an axis of any length by Rodrigues' formula, in 32 bits at each step: through a quaternion the last bits are others */
+export function axisAngleToMat(axis: Vec3, angle: number): Mat4 {
+  const [x, y, z] = unit32(axis);
+  const [cos, sin] = [f32(Math.cos(angle)), f32(Math.sin(angle))];
+  const rest = f32(1 - cos);
+  const both = (a: number, b: number): number => f32(f32(a * b) * rest);
+  const [sx, sy, sz] = [f32(x * sin), f32(y * sin), f32(z * sin)];
+  return f32v([
+    both(x, x) + cos, both(x, y) - sz, both(x, z) + sy, 0,
+    both(x, y) + sz, both(y, y) + cos, both(y, z) - sx, 0,
+    both(x, z) - sy, both(y, z) + sx, both(z, z) + cos, 0,
     0, 0, 0, 1
   ]);
 }
@@ -184,7 +210,7 @@ export const mulQuat = (a: Quat, b: Quat): Quat => [
 ];
 export const normalizeQuat = (q: Quat): Quat => {
   const l = Math.hypot(...q);
-  return l > 1e-35 ? [q[0] / l, q[1] / l, q[2] / l, q[3] / l] : [1, 0, 0, 0];
+  return l > NO_LENGTH ? [q[0] / l, q[1] / l, q[2] / l, q[3] / l] : [1, 0, 0, 0];
 };
 
 export const axisAngleToQuat = (axis: Vec3, a: number): Quat => {
@@ -202,37 +228,25 @@ export function slerp(a: Quat, b: Quat, t: number): Quat {
   return [mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2]), mix(a[3], b[3])];
 }
 
-/** The quaternion of a rotation matrix with unit axes (Blender's mat3_normalized_to_quat) */
+/** How far from 1 the squared length of a matrix's quaternion may be: more comes of axes that are not at right angles */
+const NEARLY_UNIT = 0.0006;
+
+/** The unit quaternion of a rotation matrix with unit axes, its first part not negative */
 export function matToQuat(m: Mat4): Quat {
-  const m00 = at(m, 0), m01 = at(m, 4), m02 = at(m, 8);
-  const m10 = at(m, 1), m11 = at(m, 5), m12 = at(m, 9);
-  const m20 = at(m, 2), m21 = at(m, 6), m22 = at(m, 10);
-  // Blender's mat[i][j] is column i, row j; the names above follow it
-  let q: Quat;
-  if (m22 < 0) {
-    if (m00 > m11) {
-      const t = 1 + m00 - m11 - m22;
-      const s = 0.5 / Math.sqrt(t);
-      q = [(m12 - m21) * s, t * s, (m01 + m10) * s, (m20 + m02) * s];
-    } else {
-      const t = 1 - m00 + m11 - m22;
-      const s = 0.5 / Math.sqrt(t);
-      q = [(m20 - m02) * s, (m01 + m10) * s, t * s, (m12 + m21) * s];
-    }
-  } else if (m00 < -m11) {
-    const t = 1 - m00 - m11 + m22;
-    const s = 0.5 / Math.sqrt(t);
-    q = [(m01 - m10) * s, (m20 + m02) * s, (m12 + m21) * s, t * s];
-  } else {
-    const t = 1 + m00 + m11 + m22;
-    const s = 0.5 / Math.sqrt(t);
-    q = [t * s, (m12 - m21) * s, (m20 - m02) * s, (m01 - m10) * s];
-  }
-  if (q[0] < 0) q = [-q[0], -q[1], -q[2], -q[3]];
-  return normalizeQuat(q);
+  const [xx, yy, zz] = [at(m, 0), at(m, 5), at(m, 10)];
+  // The matrix has the products of the parts, two by two. All are divided by one part that is never small (Mike Day's choice)
+  const k = zz < 0 ? (xx > yy ? 1 : 2) : xx < -yy ? 3 : 0;
+  const squared = [xx, yy, zz].reduce((sum, v, i) => f32(sum + (k === 0 || k === i + 1 ? v : -v)), 1);
+  const withW = [at(m, 9) - at(m, 6), at(m, 2) - at(m, 8), at(m, 4) - at(m, 1)];
+  const products = k === 0 ? [0, ...withW] : [at(withW, k - 1), ...[0, 1, 2].map((i) => at(m, (k - 1) * 4 + i) + at(m, i * 4 + k - 1))];
+  const four = f32(2 * f32(Math.sqrt(squared))) * (at(products, 0) < 0 ? -1 : 1);
+  const by = f32(1 / four);
+  const part = (i: number): number => (i === k ? four / 4 : f32(f32(at(products, i)) * by));
+  const q: Quat = [part(0), part(1), part(2), part(3)];
+  return Math.abs(squareQuat(q) - 1) > NEARLY_UNIT ? unitQuat32(q) : q;
 }
 
-/** A matrix's columns' lengths, negated all three when it mirrors (Blender's mat4_to_size + is_negative) */
+/** A matrix's columns' lengths, negated all three when it mirrors */
 function columnScale(m: Mat4): Vec3 {
   const s: Vec3 = [columnLength(m, 0), columnLength(m, 1), columnLength(m, 2)];
   return det3(m) < 0 ? [-s[0], -s[1], -s[2]] : s;
@@ -249,42 +263,29 @@ export function decompose(m: Mat4): { t: Vec3; r: Quat; s: Vec3 } {
   return { t: [at(m, 3), at(m, 7), at(m, 11)], r: matToQuat(rot), s };
 }
 
-/** Blender's rotation orders: the axes in turn, and whether the order is odd (its angles negated) */
-const ORDERS: Record<string, [number, number, number, boolean]> = {
-  XYZ: [0, 1, 2, false],
-  XZY: [0, 2, 1, true],
-  YXZ: [1, 0, 2, true],
-  YZX: [1, 2, 0, false],
-  ZXY: [2, 0, 1, false],
-  ZYX: [2, 1, 0, true]
-};
+/** The cosine of the middle angle up to which the two others turn about the same axis: only the first is told then */
+const ONE_AXIS = 3.75e-5;
 
-/** The Euler angles of a rotation matrix in an order, the branch Blender picks of the two (mat3_normalized_to_eulO) */
+/** The Euler angles of a rotation matrix in an order: of the two sets that give the turn, the one that turns less in all */
 export function matToEuler(m: Mat4, order = 'XYZ'): Vec3 {
-  const [i, j, k, parity] = ORDERS[order] ?? [0, 1, 2, false];
-  const n = normalizedColumns(m);
-  // Blender's mat[a][b] is column a, row b
-  const M = (a: number, b: number) => at(n, b * 4 + a);
-  const cy = f32(Math.hypot(M(i, i), M(i, j)));
-  const e1: Vec3 = [0, 0, 0];
-  const e2: Vec3 = [0, 0, 0];
-  if (cy > 16 * 1.1920929e-7) {
-    e1[i] = Math.atan2(M(j, k), M(k, k));
-    e1[j] = Math.atan2(-M(i, k), cy);
-    e1[k] = Math.atan2(M(i, j), M(i, i));
-    e2[i] = Math.atan2(-M(j, k), -M(k, k));
-    e2[j] = Math.atan2(-M(i, k), -cy);
-    e2[k] = Math.atan2(-M(i, j), -M(i, i));
-  } else {
-    e1[i] = Math.atan2(-M(k, j), M(j, j));
-    e1[j] = Math.atan2(-M(i, k), cy);
-    e2[i] = e1[i];
-    e2[j] = e1[j];
-  }
-  const sign = parity ? -1 : 1;
-  const a1: Vec3 = [e1[0] * sign, e1[1] * sign, e1[2] * sign];
-  const a2: Vec3 = [e2[0] * sign, e2[1] * sign, e2[2] * sign];
-  return Math.abs(a1[0]) + Math.abs(a1[1]) + Math.abs(a1[2]) > Math.abs(a2[0]) + Math.abs(a2[1]) + Math.abs(a2[2]) ? a2 : a1;
+  const [i = 0, j = 1, k = 2] = axesOf(order);
+  // A column without a length stays zero, as in Blender
+  const over = [0, 1, 2].map((c) => columnLength(m, c)).map((l) => (l > NO_LENGTH ? f32(1 / l) : 0));
+  const cell = (r: number, c: number): number => f32(at(m, r * 4 + c) * at(over, c));
+  const level = f32(Math.hypot(cell(i, i), cell(j, i)));
+  const angles = (side: number): number[] => [
+    Math.atan2(side * cell(k, j), side * cell(k, k)),
+    Math.atan2(-cell(k, i), side * level),
+    Math.atan2(side * cell(j, i), side * cell(i, i))
+  ];
+  const all = (set: number[]): number => set.reduce((sum, a) => sum + Math.abs(a), 0);
+  const [near, far] = level > ONE_AXIS ? [angles(1), angles(-1)] : [[Math.atan2(-cell(j, k), cell(j, j)), Math.atan2(-cell(k, i), level), 0]];
+  const least = far && all(far) < all(near) ? far : near;
+  // The axes of the other three orders are left-handed: the same matrix with the angles the other way
+  const hand = (i + 1) % 3 === j ? 1 : -1;
+  const e: Vec3 = [0, 0, 0];
+  [i, j, k].forEach((axis, n) => (e[axis] = f32(hand * at(least, n))));
+  return e;
 }
 
 /** The length of a column in 32 bits */
@@ -293,16 +294,6 @@ const columnLength = (m: Mat4, c: number): number => {
   return f32(Math.sqrt(f32(f32(f32(x * x) + f32(y * y)) + f32(z * z))));
 };
 
-function normalizedColumns(m: Mat4): Mat4 {
-  const n = identity();
-  for (let c = 0; c < 3; c++) {
-    const k = f32(1 / (columnLength(m, c) || 1));
-    for (let r = 0; r < 3; r++) n[r * 4 + c] = f32(at(m, r * 4 + c) * k);
-  }
-  return n;
-}
-
-/** The inverse of a matrix; a matrix with no inverse gives the identity's zero-safe answer (inverted_safe) */
 export function invert(m: Mat4): Mat4 {
   const inv = Array.from({ length: 16 }, () => 0);
   const a = (i: number) => m[i] ?? 0;

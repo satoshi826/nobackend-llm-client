@@ -6,12 +6,14 @@ import type { MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { Lattice, Obj } from './scene';
 
+/** The tension of the cardinal spline; 0.5 is that of Catmull and Rom */
+const CARDINAL = 0.71;
 /** The weights of the points before the place and after it (two each), `f` of the way between the middle two */
 function weights(kind: Lattice['interpolationU'], f: number): number[] {
   if (kind === 'KEY_LINEAR') return [0, 1 - f, f, 0];
   const [f2, f3] = [f * f, f * f * f];
   if (kind === 'KEY_BSPLINE') return [(1 - f) ** 3 / 6, (3 * f3 - 6 * f2 + 4) / 6, (-3 * f3 + 3 * f2 + 3 * f + 1) / 6, f3 / 6];
-  const c = kind === 'KEY_CARDINAL' ? 0.71 : 0.5;
+  const c = kind === 'KEY_CARDINAL' ? CARDINAL : 0.5;
   return [-c * f3 + 2 * c * f2 - c * f, (2 - c) * f3 + (c - 3) * f2 + 1, (c - 2) * f3 + (3 - 2 * c) * f2 + c * f, c * f3 - c * f2];
 }
 

@@ -8,8 +8,8 @@ import { unsupported } from './scene';
 
 type Tri = [number, number, number];
 
-/** The hull's triangles facing out, without the corners that lie on an edge or in a flat part */
-export function hullTriangles(p: Vec3[]): Tri[] {
+/** The hull's triangles facing out, without the corners that lie on an edge or in a flat part; undefined of points in one plane, which have none to face out of */
+export function hullTriangles(p: Vec3[]): Tri[] | undefined {
   const size = Math.max(0, ...p.map((v) => length(sub(v, p[0] ?? v))));
   const eps = 1e-7 * size;
   const far = (d: (v: Vec3) => number): number => {
@@ -33,8 +33,7 @@ export function hullTriangles(p: Vec3[]): Tri[] {
   const n = cross(along, sub(y, o));
   const i3 = far((v) => Math.abs(dot(n, sub(v, o))) / length(n));
   if (p.length === 3) return [[0, 1, 2]];
-  // Blender's turns to one side or the other by no rule to be seen from outside
-  if (i3 < 0) throw unsupported('bmesh.ops.convex_hull of vertices in one plane', 'Make the face with bm.faces.new.');
+  if (i3 < 0) return undefined;
 
   const height = ([a, b, c]: Tri, v: Vec3): number => {
     const [A, B, C] = [p[a], p[b], p[c]];
@@ -119,7 +118,10 @@ export function convexHull(bm: BMesh, input: BMElem[], existing = false): Hull {
   const kept = new Set<BMFace>();
   const made = new Set<BMFace>();
   const flat = (f: BMFace) => f.verts.every(({ co }) => Math.abs(dot(f.normal, sub(co, f.verts[0]?.co ?? co))) < 1e-5);
-  for (const t of hullTriangles(verts.map((v) => v.co))) {
+  const tris = hullTriangles(verts.map((v) => v.co));
+  // Blender's turns to one side or the other by no rule to be seen from outside
+  if (!tris) throw unsupported('bmesh.ops.convex_hull of vertices in one plane', 'Make the face with bm.faces.new.');
+  for (const t of tris) {
     const corners = t.flatMap((i) => verts[i] ?? []);
     const there = existing ? corners[0]?.faces.find((g) => given.has(g) && flat(g) && corners.every((v) => g.verts.includes(v))) : undefined;
     if (there) kept.add(there);

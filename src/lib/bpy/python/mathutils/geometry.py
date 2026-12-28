@@ -36,22 +36,33 @@ def distance_point_to_plane(pt, plane_co, plane_no):
     return (_v(pt) - _v(plane_co)).dot(_v(plane_no).normalized())
 
 
+# How small the slope of a line against a plane is for the two to count as parallel
+_PARALLEL = 1.2e-7
+
+
 def intersect_line_plane(line_a, line_b, plane_co, plane_no, no_flip=False):
     a, u, n = _v(line_a), _v(line_b) - _v(line_a), _v(plane_no)
     d = n.dot(u)
-    if abs(d) < 1.1920929e-07:
+    if abs(d) < _PARALLEL:
         return None
     return a - u * (n.dot(a - _v(plane_co)) / d)
 
 
 def intersect_plane_plane(plane_a_co, plane_a_no, plane_b_co, plane_b_no):
-    na, nb = _v(plane_a_no), _v(plane_b_no)
-    d = na.cross(nb)
-    det = d.length_squared
-    if det < 1e-12:
+    """The point of the planes' line nearest to the origin, and the line's direction"""
+    n, m = _v(plane_a_no), _v(plane_b_no)
+    along = n.cross(m)
+    if not any(along):
         return None, None
-    co = (d.cross(nb) * -na.dot(_v(plane_a_co)) + na.cross(d) * -nb.dot(_v(plane_b_co))) * (1 / det)
-    return -co if (na.dot(co) - na.dot(_v(plane_a_co))) ** 2 > (na.dot(-co) - na.dot(_v(plane_a_co))) ** 2 else co, d.normalized()
+    # From the origin straight to the first plane, then within it straight to the second. In 64 bits, which Vector.dot is not:
+    # the way is far between nearly parallel planes
+    def dot(p, q):
+        return sum(x * y for x, y in zip(p, q))
+    slant = dot(n, m) / dot(n, n)
+    first = dot(n, _v(plane_a_co)) / dot(n, n)
+    within = [y - x * slant for x, y in zip(n, m)]
+    rest = (dot(m, _v(plane_b_co)) - dot(n, m) * first) / dot(within, within)
+    return Vector([x * first + w * rest for x, w in zip(n, within)]), along.normalized()
 
 
 def intersect_line_line(v1, v2, v3, v4):

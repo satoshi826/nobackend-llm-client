@@ -1,7 +1,8 @@
 // Points and instances: scattering points on faces, putting an instance on each point, and moving instances
-import { at, axisAngleToQuat, decompose, det3, eulerToMat, f32, invert, matToEuler, mul, mulQuat, normalize, quatToMat, scale, scaling, transformPoint, translation, type Mat4, type Quat, type Vec3 } from '../../math';
+import { add, at, column, cross, dot, f32, fromColumns, matToEuler, matToQuat, mul, normalize, quatToMat, scale, scaling, transformPoint, translation, type Mat4, type Quat, type Vec3 } from '../../math';
 import { MeshData } from '../../mesh';
 import { triangulate } from '../../polyfill';
+import { upFrom } from '../../spline';
 import { attributeField, attrOn, ctxOf, full, ID, pick, POSITION, selected, type Field } from '../field';
 import { bitsOf, draws, hash2, hash3, unit } from '../hash';
 import type { NodeCall, NodeFn } from '../node';
@@ -11,19 +12,20 @@ import { composed } from './geometry';
 import { normals } from './input';
 import { blank, changed, everywhere, taken } from './util';
 
-/** The rotation that points Z along a vector with Y up; straight up it is half a turn */
+/** The rotation that points Z along a vector, with Y as near to up as it can be */
 function trackZ(v: Vec3): Quat {
-  const l = f32(Math.hypot(v[0], v[1], v[2]));
-  if (l === 0) return [1, 0, 0, 0];
-  const flat = Math.abs(v[0]) + Math.abs(v[1]) < f32(1e-4);
-  const nor: Vec3 = flat ? [1, v[0], 0] : [-v[1], v[0], 0];
-  const long = Math.hypot(nor[0], nor[1]);
-  const q = axisAngleToQuat([nor[0] / long, nor[1] / long, 0], Math.acos(Math.min(1, Math.max(-1, f32(v[2] / l)))));
-  const m = quatToMat(q);
-  const a = at(m, 8) || at(m, 9) ? -0.5 * Math.atan2(at(m, 8), at(m, 9)) : Math.PI / 2;
-  const k = f32(f32(Math.sin(a)) / l);
-  return mulQuat([Math.cos(a), v[0] * k, v[1] * k, v[2] * k], q);
+  const z = normalize(v);
+  if (!z.some(Boolean)) return [1, 0, 0, 0];
+  const y = upFrom(z);
+  return matToQuat(fromColumns(cross(y, z), y, z, [0, 0, 0]));
 }
+/** A turn about an axis by Rodrigues' formula, which where the axis has no length only shrinks by the cosine, as in Blender */
+function turnAbout(axis: Vec3, a: number): Mat4 {
+  const turned = (v: Vec3): Vec3 => add(add(scale(v, Math.cos(a)), scale(cross(axis, v), Math.sin(a))), scale(axis, dot(axis, v) * (1 - Math.cos(a))));
+  return fromColumns(turned([1, 0, 0]), turned([0, 1, 0]), turned([0, 0, 1]), [0, 0, 0]);
+}
+/** What sets the random numbers of one seed of Distribute Points on Faces apart from the next's */
+const SEED_STEP = 5383843;
 
 /** A mesh's attributes at points inside its triangles: each point has three corners and their shares. Those of edges stay behind */
 function mixed({ me, attrs }: GeoMesh, corners: Int32Array, shares: Float32Array): Attrs {
@@ -84,7 +86,7 @@ function distribute(c: NodeCall, { mesh, points }: Geo, normalName: string, rota
       const twice = Math.hypot(n[0], n[1], n[2]);
       const density = poisson ? most : (wanted(l0) + wanted(l1) + wanted(l2)) / 3;
       const expected = f32(f32(twice / 2) * f32(density));
-      const draw = draws(hash2(tri, Math.imul(seed, 5383843)));
+      const draw = draws(hash2(tri, Math.imul(seed, SEED_STEP)));
       // The whole part for sure, and one more as often as the rest says
       const count = Math.floor(expected) + Number(draw() < f32(expected - Math.floor(expected)));
       for (let p = 0; p < count; p++) {
@@ -115,10 +117,10 @@ function distribute(c: NodeCall, { mesh, points }: Geo, normalName: string, rota
   attrs.set('position', { t: 'VECTOR', domain: 'POINT', a: part(co, 3) });
   attrs.set('radius', { t: 'VALUE', domain: 'POINT', a: new Float32Array(n).fill(0.05) });
   attrs.set('id', { t: 'INT', domain: 'POINT', a: Int32Array.from(which, (i) => at(ids, i)) });
-  const nor = part(directions, 3);
-  attrs.set(normalName, { t: 'VECTOR', domain: 'POINT', a: nor });
+  const facing = part(directions, 3);
+  attrs.set(normalName, { t: 'VECTOR', domain: 'POINT', a: facing });
   const rot = new Float32Array(n * 4);
-  for (let i = 0; i < n; i++) rot.set(trackZ([at(nor, i * 3), at(nor, i * 3 + 1), at(nor, i * 3 + 2)]), i * 4);
+  for (let i = 0; i < n; i++) rot.set(trackZ([at(facing, i * 3), at(facing, i * 3 + 1), at(facing, i * 3 + 2)]), i * 4);
   attrs.set(rotationName, { t: 'ROTATION', domain: 'POINT', a: rot });
   return withoutEmpty(new Geo({ points: new Cloud(n, attrs) }));
 }
@@ -271,11 +273,9 @@ export const POINT_NODES: Record<string, NodeFn> = {
         const r = quatToMat([get(0, 0), get(0, 1), get(0, 2), get(0, 3)]);
         const pivot: Vec3 = [get(1, 0), get(1, 1), get(1, 2)];
         if (!get(2, 0)) return mul(about(pivot, r), m);
-        // About the pivot and the axes of the instance's own space, with its scale left as it is. Where a scale mirrors
-        // them, each of the three Euler angles goes the other way round
-        const own = quatToMat(decompose(m).r);
-        const turn = det3(m) < 0 ? eulerToMat(scale(matToEuler(r), -1)) : r;
-        return mul(about(transformPoint(m, pivot), mul(mul(own, turn), invert(own))), m);
+        // About the pivot and each of the instance's own axes in turn, also where a scale mirrors them or they are not at right angles
+        const turns = matToEuler(r).map((a, k) => turnAbout(normalize(column(m, k)), a));
+        return mul(about(transformPoint(m, pivot), turns.reduce((before, t) => mul(t, before))), m);
       })
   }),
   GeometryNodeScaleInstances: (c) => ({

@@ -1,7 +1,7 @@
 // bmesh.ops.connect_verts: a face is split between each two of the given vertices that follow each other around it
 import type { BMEdge, BMesh, BMFace, BMVert } from './bmesh';
 import { faceSplit } from './bmesh-utils';
-import { cross, dot, length, newell, sub, unit32, type Vec3 } from './math';
+import { angle, cross, dot, length, polygonNormal, sub, type Vec3 } from './math';
 import { flushMode } from './select';
 
 type Pair = readonly [BMVert, BMVert];
@@ -9,65 +9,52 @@ type Pair = readonly [BMVert, BMVert];
 /** Gives the new edges, and those of the faces that were there between two of the vertices. onlyInside: no split that leaves its face or crosses its outline */
 export function connectVerts(bm: BMesh, verts: BMVert[], exclude: Set<BMFace>, onlyInside: boolean): BMEdge[] {
   const given = new Set(verts);
-  const made = new Set<BMEdge>();
-  const doubled = new Set<BMFace>();
-  const joined = ([a, b]: Pair): boolean => a.edges.some((e) => e.other(a) === b && made.has(e));
-  const faces = new Set(verts.flatMap((v) => bm.loopsOfVert(v).map((l) => l.face)));
-  for (const f of [...faces].reverse()) {
-    if (exclude.has(f)) continue;
-    const ends = runEnds(f, given);
-    // What one face joined no other does, except that the round is closed again wherever something of it is open
-    const open = ends.slice(1).flatMap((b, i): Pair[] => (ends[i] ? [[ends[i], b]] : [])).filter((pair) => apart(f, pair) && !joined(pair));
-    const [first, last] = [ends[0], ends.at(-1)];
-    if (first && last && ends.length > 2 && open.length) open.push([first, last]);
-    const cuts = open.filter((pair) => flattest(pair) === f && (!onlyInside || inside(f, pair)));
-    const parts = [f];
-    for (const pair of cuts) {
-      const part = parts.find((g) => apart(g, pair));
-      if (!part) continue;
+  // The face met last is cut first, as the numbers of the new faces and edges show
+  const met = [...new Set(verts.flatMap((v) => bm.loopsOfVert(v).map((l) => l.face)))].reverse();
+  const cuts = met.map((f) => ({ f, pairs: cutsOf(f, given).filter((p) => !onlyInside || (!exclude.has(f) && inside(f, p))) }));
+  // One face for two vertices, as the edge between them is there for the others: the one that bends least at it, and of
+  // equal ones the first met, or with onlyInside the last met that holds it. Without onlyInside an excluded face counts
+  // too: where it bends least, no face is cut
+  const best = new Map<BMVert, Map<BMVert, { f: BMFace; bend: number }>>();
+  const bestOf = ([a, b]: Pair) => best.get(a)?.get(b) ?? best.get(b)?.get(a);
+  for (const { f, pairs } of cuts) {
+    for (const pair of pairs) {
       const [a, b] = pair;
-      const { face } = faceSplit(part, a, b, [], true, undefined);
-      face.select = f.select;
-      face.hide = f.hide;
-      parts.push(face);
-      for (const g of [part, face]) if (bm.facesOfVert(a).some((x) => x !== g && sameVerts(x, g))) doubled.add(g);
-      const e = bm.edgeBetween(a, b);
-      if (e) made.add(e);
+      const known = bestOf(pair);
+      const bend = onlyInside ? 0 : bendAt(f, pair);
+      if (!known) best.set(a, (best.get(a) ?? new Map<BMVert, { f: BMFace; bend: number }>()).set(b, { f, bend }));
+      else if (!onlyInside && bend <= known.bend) Object.assign(known, { f, bend });
     }
   }
-  // A part over the vertices another face has goes, though it may have been cut further since
-  for (const f of doubled) bm.killFace(f);
-  flushMode(bm);
-  return bm.edges.all.filter((e) => given.has(e.v1) && given.has(e.v2) && bm.facesOfEdge(e).length > 0);
-}
-
-/** The given vertices of a face, of a run of neighbours only its ends */
-function runEnds({ verts }: BMFace, given: Set<BMVert>): BMVert[] {
-  const isGiven = (i: number) => verts.slice(i % verts.length, (i % verts.length) + 1).some((v) => given.has(v));
-  return verts.filter((_, i) => isGiven(i) && !(isGiven(i + verts.length - 1) && isGiven(i + 1)));
-}
-
-const sameVerts = (f: BMFace, g: BMFace): boolean => f.verts.length === g.verts.length && f.verts.every((v) => g.verts.includes(v));
-
-/** Whether a face has both vertices and they are not next to each other in it */
-const apart = ({ verts }: BMFace, [a, b]: Pair): boolean => {
-  const [i, j] = [verts.indexOf(a), verts.indexOf(b)];
-  return i >= 0 && j >= 0 && ![0, 1, verts.length - 1].includes(Math.abs(i - j));
-};
-
-/** Of the faces that a cut between two vertices could go through, the one it folds least; the first where that is even */
-function flattest(pair: Pair): BMFace | undefined {
-  const [a, b] = pair;
-  let best: { f: BMFace; along: number } | undefined;
-  for (const { face: f } of a.bm.loopsOfVert(a)) {
-    if (!apart(f, pair)) continue;
-    const [from, to] = [f.verts.indexOf(a), f.verts.indexOf(b)];
-    const round = [...f.verts, ...f.verts].map((v) => v.co);
-    const [one, two] = from < to ? [round.slice(from, to + 1), round.slice(to, from + f.verts.length + 1)] : [round.slice(from, to + f.verts.length + 1), round.slice(to, from + 1)];
-    const along = dot(unit32(newell(one)), unit32(newell(two)));
-    if (!best || along > best.along) best = { f, along };
+  for (const { f, pairs } of cuts) {
+    if (exclude.has(f)) continue;
+    const parts = [f];
+    for (const pair of pairs) {
+      const [a, b] = pair;
+      const part = bestOf(pair)?.f === f && parts.find((x) => x.verts.includes(a) && x.verts.includes(b));
+      if (part) parts.push(faceSplit(part, a, b, [], true, undefined).face);
+    }
   }
-  return best?.f;
+  flushMode(bm);
+  return bm.edges.all.filter((e) => given.has(e.v1) && given.has(e.v2) && bm.facesOfEdge(e).length);
+}
+
+/** Between which corners a face is cut: the given ones as they follow each other, of several side by side only the two ends */
+function cutsOf({ verts }: BMFace, given: Set<BMVert>): Pair[] {
+  const n = verts.length;
+  const isGiven = verts.map((v) => given.has(v));
+  const ends = verts.flatMap((v, i) => (isGiven[i] && !(isGiven.at(i - 1) && isGiven[(i + 1) % n]) ? [{ v, i }] : []));
+  // From each to the one after it, and from the first to the last
+  const pairs = ends.map((to, k) => ({ from: ends[k - 1], to })).slice(1);
+  if (ends.length > 2) pairs.push(...ends.slice(-1).map((to) => ({ from: ends[0], to })));
+  return pairs.flatMap(({ from, to }): Pair[] => (from && to.i - from.i > 1 && to.i - from.i < n - 1 ? [[from.v, to.v]] : []));
+}
+
+/** The angle between the two parts of a face cut between two of its vertices */
+function bendAt({ verts }: BMFace, [a, b]: Pair): number {
+  const [i, j] = [verts.indexOf(a), verts.indexOf(b)].sort((x, y) => x - y);
+  const [one, two] = [verts.slice(i, (j ?? 0) + 1), [...verts.slice(j), ...verts.slice(0, (i ?? 0) + 1)]].map((part) => polygonNormal(part.map((v) => v.co)));
+  return one && two ? angle(one, two) : 0;
 }
 
 /** Whether the line between two vertices of a face stays in it; it may touch the outline and run along it */

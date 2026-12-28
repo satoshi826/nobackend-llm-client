@@ -8,34 +8,44 @@ import { unsupported } from './scene';
 const { box, middle, round, square }: { box: Partial<Record<string, number[]>>; middle: number[]; round: Partial<Record<string, number>>; square: Partial<Record<string, number>> } = corners;
 
 export interface RoundCorner {
-  /** The points of the border from bound vertex k to the next, both ends included */
+  /** The points of the border from rim point k to the next, both ends included */
   border(k: number): Vec3[];
-  /** The point p steps from bound vertex k towards the next and q towards the one before, both at least 1 and at most half */
+  /** The point p steps from rim point k towards the next and q towards the one before, both at least 1 and at most half */
   inside(k: number, p: number, q: number): Vec3;
 }
 
 /**
- * A corner of three or more beveled edges at v: edges[k] is the direction of the edge between bound vertices k and k + 1,
- * and angles holds the angles between the faces at the edges, in degrees; even: the bound vertices are as far from every edge
+ * A corner of three or more beveled edges at v: edges[k] is the direction of the edge between rim points k and k + 1,
+ * and angles holds the angles between the faces at the edges, in degrees; even: the rim points are as far from every edge
  */
 export interface CornerShape {
   v: Vec3;
   edges: Vec3[];
   angles: number[];
-  bounds: Vec3[];
+  rim: Vec3[];
   even: boolean;
-  /** Whether there are edges that stay between the two at each bound vertex */
+  /** Whether there are edges that stay between the two at each rim point */
   across?: boolean[];
   /** The corners the borders are round in, where these are not on the edges: a bevel of the vertex itself has them at v */
   middles?: Vec3[];
 }
 
-export function boxLike({ v, edges, angles, bounds, even }: CornerShape): boolean {
+/** The turn, in radians, up to which two edges run on straight: Blender changes at 2e-4 where they meet in the middle */
+const STRAIGHT_ON = 2e-4;
+/**
+ * Between what the angles of the faces at the edges, in degrees, have to be at a corner like a box's: each of them, and
+ * their sum. Blender's shape changes at an eighth of a turn from the box's 90 and 270 degrees; a corner on the upper
+ * limits themselves, as an eight-sided prism's, mostly has the other shape, so these are a hair inside
+ */
+const EACH = [45, 135 - 1e-3] as const;
+const SUM = [225, 315 - 1e-3] as const;
+/** Whether a corner has the one shape of a box's corners, stretched to fit */
+export function boxLike({ v, edges, angles, rim, even }: CornerShape): boolean {
   if (edges.length !== 3) return false;
   const sum = angles.reduce((a, b) => a + b, 0);
   // Where edges in and edges out meet, one face turns by more than a half around v
-  const reflex = bounds.some((b, k) => dot(sub(b, v), add(turn(edges, k), turn(edges, k + 2))) < 0);
-  return even && !reflex && sum > 225 && sum < 315 && angles.every((a) => a > 45 && a < 135);
+  const reflex = rim.some((b, k) => dot(sub(b, v), add(turn(edges, k), turn(edges, k + 2))) < 0);
+  return even && !reflex && sum > SUM[0] && sum < SUM[1] && angles.every((a) => a > EACH[0] && a < EACH[1]);
 }
 
 /**
@@ -87,46 +97,46 @@ export function profileLine(s: Vec3, m: Vec3, e: Vec3, n: number, profile: numbe
 
 /** The points of a corner with n segments; straightIn: its borders run straight in to a corner, at one unlike a box's */
 export function roundCorner(shape: CornerShape, n: number, profile: number): RoundCorner {
-  const { v, edges, angles, bounds, middles, across } = shape;
+  const { v, edges, angles, rim, middles, across } = shape;
   const half = Math.floor(n / 2);
   const straightIn = profile === 0;
   if (!straightIn && profile !== 0.5) {
     // Of the other profiles only the middle point of a box's corner is known: it lies on their superellipsoid
     if (n !== 2 || !boxLike(shape)) throw unsupported(`Bevel with profile ${profile} where three or more beveled edges meet`, 'Use at most 2 segments on corners like a box\'s, 1 elsewhere, or profile 0.5.');
-    const center = scale(sub(bounds.reduce((a, b) => add(a, b)), v), 0.5);
+    const center = scale(sub(rim.reduce((a, b) => add(a, b)), v), 0.5);
     const out = 3 ** (-1 / exponent(profile));
     return {
-      border: (k) => profileLine(turn(bounds, k), sub(add(turn(bounds, k), turn(bounds, k + 1)), center), turn(bounds, k + 1), n, profile),
-      inside: () => bounds.reduce((sum, b) => add(sum, scale(sub(b, center), out)), center)
+      border: (k) => profileLine(turn(rim, k), sub(add(turn(rim, k), turn(rim, k + 1)), center), turn(rim, k + 1), n, profile),
+      inside: () => rim.reduce((sum, b) => add(sum, scale(sub(b, center), out)), center)
     };
   }
   if (!straightIn && boxLike(shape)) {
     const table = box[n];
     if (!table) throw unsupported('Bevel with that many segments at a corner where three beveled edges meet', `Use at most ${Object.keys(box).at(-1)} segments.`);
-    const center = scale(sub(bounds.reduce((a, b) => add(a, b)), v), 0.5);
-    const axes = bounds.map((b) => sub(b, center));
+    const center = scale(sub(rim.reduce((a, b) => add(a, b)), v), 0.5);
+    const axes = rim.map((b) => sub(b, center));
     return {
-      border: (k) => arc(turn(bounds, k), sub(add(turn(bounds, k), turn(bounds, k + 1)), center), turn(bounds, k + 1), n, chordAngle),
+      border: (k) => arc(turn(rim, k), sub(add(turn(rim, k), turn(rim, k + 1)), center), turn(rim, k + 1), n, chordAngle),
       inside: (k, p, q) => [0, 1, 2].reduce<Vec3>((a, i) => add(a, scale(turn(axes, k + i), at(table, ((p - 1) * half + q - 1) * 3 + i))), center)
     };
   }
   const full = (straightIn ? square : round)[n];
   if (full === undefined) throw unsupported('Bevel with that many segments at a corner where beveled edges meet', `Use at most ${Object.keys(round).at(-1)} segments.`);
-  const borders = bounds.map((s, k): Border => {
-    const e = turn(bounds, k + 1);
+  const borders = rim.map((s, k): Border => {
+    const e = turn(rim, k + 1);
     const m = middles ? turn(middles, k) : cornerOf(v, s, e, turn(edges, k), across && (turn(across, k) || turn(across, k + 1)) ? undefined : [turn(edges, k + edges.length - 1), turn(edges, k + 1)]);
     return { points: (count) => (straightIn ? legs : arc)(s, m, e, count), center: straightIn || isFlat(s, m, e) ? undefined : sub(add(s, e), m) };
   });
   // The surface has a power of two segments, at least four; the points of other numbers are read off the next of those
   const fine = Math.max(4, 2 ** Math.ceil(Math.log2(n)));
-  const surface = subdivided(borders, add(scale(v, 1 - full), scale(bounds.reduce((a, b) => add(a, b)), full / bounds.length)), fine);
+  const surface = subdivided(borders, add(scale(v, 1 - full), scale(rim.reduce((a, b) => add(a, b)), full / rim.length)), fine);
   // Two edges that run on straight, neither between faces in one plane, are one edge: the points inside lie on it, and of a
   // round border those of its last half. Any others end at it, one or one on each side
   const count = edges.length;
   const ahead = count === 3 ? 1 : 2;
   const bent = (k: number) => turn(angles, k) < 179;
-  const straight = count < 5 ? edges.findIndex((d, k) => dot(d, turn(edges, k + ahead)) < -Math.cos(1e-4) && bent(k) && bent(k + ahead)) : -1;
-  const onto = straight < 0 ? undefined : (straightIn ? notch : roundEdge)(v, turn(edges, straight), turn(bounds, straight), turn(bounds, straight + 1));
+  const straight = count < 5 ? edges.findIndex((d, k) => dot(d, turn(edges, k + ahead)) < -Math.cos(STRAIGHT_ON) && bent(k) && bent(k + ahead)) : -1;
+  const onto = straight < 0 ? undefined : (straightIn ? notch : roundEdge)(v, turn(edges, straight), turn(rim, straight), turn(rim, straight + 1));
   const along = (k: number) => [straight, (straight + ahead) % count].includes(k % count);
   // With an even count, the points on the line that runs along such an edge halfway across it
   const midway = (k: number, p: number, q: number) => 2 * half === n && ((p === half && along(k)) || (q === half && along(k + count - 1)));
@@ -142,10 +152,10 @@ export function roundCorner(shape: CornerShape, n: number, profile: number): Rou
     },
     inside(k, p, q) {
       // A point on the line between two sectors is taken in the one it leaves along its own border
-      if (n % 2 === 0 && q === half && p < half) return this.inside(k + bounds.length - 1, q, p);
+      if (n % 2 === 0 && q === half && p < half) return this.inside(k + rim.length - 1, q, p);
       const middle = 2 * p === n && 2 * q === n;
       const x = middle ? fine / 2 : at(turn(places, k), p);
-      const y = middle ? fine / 2 : fine - at(turn(places, k + bounds.length - 1), n - q);
+      const y = middle ? fine / 2 : fine - at(turn(places, k + rim.length - 1), n - q);
       const i = Math.floor(x);
       const j = Math.floor(y);
       let sum: Vec3 = [0, 0, 0];
@@ -178,12 +188,12 @@ interface Border {
   center: Vec3 | undefined;
 }
 
-/** A point of the surface: p steps from bound vertex k towards the next and q towards the one before */
+/** A point of the surface: p steps from rim point k towards the next and q towards the one before */
 type Surface = (k: number, p: number, q: number) => Vec3;
 
 /**
  * The surface inside the borders with n (a power of two from 4) segments. Around its middle it has as many sectors as there are
- * bound vertices, each with the bound vertex and half of the two borders beside it. It starts from the bound vertices, the
+ * rim points, each with the rim point and half of the two borders beside it. It starts from the rim points, the
  * points halfway along the borders and a middle point, and doubles the segments: each new point is Catmull-Clark's, less
  * the second differences of the borders one and two steps away (their weights are a cubic B-spline's, times 1/12 and 1/48)
  */
@@ -236,17 +246,24 @@ function subdivided(borders: Border[], center: Vec3, n: number): Surface {
 const NEAR = [6 / 96, 4 / 96, 1 / 96];
 
 const pointOf = (lines: (Vec3 | undefined)[][], k: number, i: number): Vec3 => turn(lines, k)[i] ?? [0, 0, 0];
+/**
+ * The one name of a place of a patch with n segments that several sectors have: p steps along a border from its rim
+ * point (q is 0 then), the middle of an even patch in sector 0, or a place inside the one sector it lies in
+ */
+export function placeOf(count: number, n: number, k: number, p: number, q: number): [number, number, number] {
+  const s = ((k % count) + count) % count;
+  if (q === 0) return p === n ? [(s + 1) % count, 0, 0] : [s, p, 0];
+  if (p === 0) return [(s + count - 1) % count, n - q, 0];
+  if (2 * p > n) return placeOf(count, n, s + 1, q, n - p);
+  if (2 * q > n || (2 * q === n && 2 * p < n)) return placeOf(count, n, s + count - 1, n - q, p);
+  return [2 * p === n && 2 * q === n ? 0 : s, p, q];
+}
 /** The surface with n segments whose points inside a sector, those at its end towards the next one included, `inside` gives */
 function surfaceOf(lines: Vec3[][], n: number, inside: Surface): Surface {
-  const count = lines.length;
-  const point: Surface = (k, p, q) => {
-    if (!q) return pointOf(lines, k, p);
-    if (!p) return pointOf(lines, k + count - 1, n - q);
-    if (2 * p > n) return point(k + 1, q, n - p);
-    if (2 * q > n || (2 * q === n && 2 * p < n)) return point(k + count - 1, n - q, p);
-    return inside(k % count, p, q);
+  return (k, p, q) => {
+    const [s, i, j] = placeOf(lines.length, n, k, p, q);
+    return j === 0 ? pointOf(lines, s, i) : inside(s, i, j);
   };
-  return point;
 }
 /** The second difference of a line's points at each but the ends, whose own place may be another */
 const bendsOf = (line: Vec3[], own = line): (Vec3 | undefined)[] => line.map((p, i) => {

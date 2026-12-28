@@ -12,7 +12,7 @@ interface Part {
 }
 
 /** How many times less each size counts than the next larger one, from the setting; with 1 and 100 only the smallest or the largest count */
-const step = (weight: number): number => (weight > 52 ? (weight - 50) / 2 : weight / 50);
+const step = (weight: number): number => Math.max(weight / 50, (weight - 50) / 2);
 
 /** The mean of faces around a vertex. Sizes within the threshold of the largest of them count as one */
 function weighted(parts: Part[], weight: number, threshold: number): Vec3 {

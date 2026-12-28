@@ -81,17 +81,12 @@ function open(bytes: Uint8Array): Face | undefined {
 }
 /** What Blender draws for a character a font lacks, whatever the font has for it: a frame. em: the height of the font's box, line: of a line */
 function box(em: number, ascent: number, line: number): Drawn {
-  const advance = line / 2;
-  const thick = advance / 10;
-  const [left, right, top] = [advance / 20, advance - em / 20, ascent * (0.9 - line / em / 10)];
-  const outline = (points: [number, number][]): Outline => ({ cubic: false, points: points.map(([x, y]) => ({ x, y, on: true })) });
-  return {
-    advance,
-    outlines: [
-      outline([[left, 0], [left, top], [right, top], [right, 0]]),
-      outline([[right - thick, thick], [right - thick, top - thick], [left + thick, top - thick], [left + thick, thick]])
-    ]
-  };
+  const [advance, thick] = [line / 2, line / 20];
+  const [left, right, top] = [line / 40, advance - em / 20, ascent * (0.9 - (0.1 * line) / em)];
+  const straight = (...corners: [number, number][]): Outline => ({ cubic: false, points: corners.map(([x, y]) => ({ x, y, on: true })) });
+  // The inner one runs the other way round, which leaves it open
+  const [l, r, t] = [left + thick, right - thick, top - thick];
+  return { advance, outlines: [straight([left, 0], [left, top], [right, top], [right, 0]), straight([r, thick], [r, t], [l, t], [l, thick])] };
 }
 /** Family and style, in English where the font says them so */
 function nameIn(t: DataView | undefined): string {

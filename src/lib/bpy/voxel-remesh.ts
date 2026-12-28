@@ -6,10 +6,13 @@ import type { MeshData } from './mesh';
 import { voxelSurface } from './remesh';
 import { TriTree, type Spot } from './tri-tree';
 
+/** How far outside the mesh the surface is drawn when its volume is kept, in voxels */
+const OUTSIDE = 0.3;
+
 /** volume: the vertices are moved onto the mesh; attributes: its UV maps, colors, groups, materials and shading go over */
 export function voxelRemesh(me: MeshData, { size, volume, attributes }: { size: number; volume: boolean; attributes: boolean }): MeshData {
   // Drawn from a little outside, the surface reaches into the corners the voxels cut off
-  const out = voxelSurface(me, size, volume ? 0.3 : 0);
+  const out = voxelSurface(me, size, volume ? OUTSIDE : 0);
   out.calcEdges();
   const tree = new TriTree(me);
   if (volume) {

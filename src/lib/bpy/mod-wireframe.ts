@@ -40,7 +40,8 @@ interface OpenEdge {
   way: Vec3;
   normal: Vec3;
 }
-const NO_EDGE: OpenEdge = { way: [0, 0, 0], normal: [0, 0, 0] };
+/** The least a sine or a cosine counts as, so that no point goes endlessly far */
+const LEAST = 1e-7;
 
 export function wireframe(me: MeshData, s: Settings, ctx: EvalContext): MeshData {
   const even = s.bool('use_even_offset');
@@ -73,16 +74,19 @@ export function wireframe(me: MeshData, s: Settings, ctx: EvalContext): MeshData
   const rails = new Map<number, [number, number]>();
   for (let v = 0; v < me.vertCount; v++) if (onFace.has(v)) rails.set(v, [point(v, [0, 0, 0], offset - 1), point(v, [0, 0, 0], offset + 1)]);
 
-  /** The point outside an open edge's vertex: across the two open edges there, in the mean of their faces' planes */
+  /** The point outside an open edge's vertex: across the two open edges there, in the mean of their faces' planes, or across the only one */
   const outer = new Map<number, number>();
   const outside = (v: number): number => {
     const found = outer.get(v);
     if (found !== undefined) return found;
-    const [a = NO_EDGE, b = a] = [into.get(v), onward.get(v)].filter((e) => e !== undefined);
-    const m = normalize(add(a.normal, b.normal));
-    const flat = (x: Vec3) => sub(x, scale(m, dot(x, m)));
-    const by = even ? 1 / Math.max(1e-8, Math.cos(angle(flat(a.way), flat(b.way)) / 2)) : 1;
-    const made = point(v, scale(normalize(cross(add(a.way, b.way), m)), by), offset);
+    const [before, after] = [into.get(v) ?? onward.get(v), onward.get(v) ?? into.get(v)];
+    if (!before || !after) return at(rails.get(v) ?? [], 0);
+    const normal = normalize(add(before.normal, after.normal));
+    const across = normalize(cross(normalize(add(before.way, after.way)), normal));
+    // How far the two turn from each other in that plane says how much longer it has to be
+    const flat = (way: Vec3): Vec3 => sub(way, scale(normal, dot(way, normal)));
+    const by = even ? 1 / Math.max(LEAST, Math.cos(angle(flat(before.way), flat(after.way)) / 2)) : 1;
+    const made = point(v, scale(across, by), offset);
     outer.set(v, made);
     return made;
   };
@@ -96,7 +100,7 @@ export function wireframe(me: MeshData, s: Settings, ctx: EvalContext): MeshData
     let way = normalize(add(a, b));
     if (!way.some((x) => Math.abs(x) > 1e-4)) way = normalize(inward);
     else if (dot(way, inward) < 0) way = scale(way, -1);
-    const by = even ? 1 / Math.max(1e-8, Math.sin(angle(a, b) / 2)) : 1;
+    const by = even ? 1 / Math.max(LEAST, Math.sin(angle(a, b) / 2)) : 1;
     return point(v, scale(way, by), offset);
   };
 

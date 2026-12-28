@@ -1,9 +1,9 @@
 // Blender's primitives (bmesh.ops.create_* and the mesh.primitive_*_add operators): the same vertices, faces, corner
 // order, edges and UVs as Blender 5.3 makes them, built into a BMesh through a matrix
 import { UvLayer } from './columns';
-import { add, at, f32, f32v, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
-import { doubleTargets } from './doubles';
+import { add, at, f32, f32v, length32, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
 import { BMesh, BMVert, weld, type BMFace } from './bmesh';
+import { doubleTargets } from './doubles';
 import { MeshData } from './mesh';
 
 /** A face's UVs, in the mesh's UV map: a mesh without one gets none, as in Blender (the operators make it first) */
@@ -55,50 +55,31 @@ export function createGrid(bm: BMesh, m: Mat4, xSeg: number, ySeg: number, size:
 
 export type Fill = 'NOTHING' | 'NGON' | 'TRIFAN';
 
+/** create_circle: a ring of edges, empty, with one face, or with a fan around a vertex in the middle; gives its vertices, the middle first */
 export function createCircle(bm: BMesh, m: Mat4, segments: number, radius: number, fill: Fill, calcUvs: boolean): BMVert[] {
-  const center = fill === 'TRIFAN' ? vert(bm, m, [0, 0, 0]) : undefined;
-  const ring: BMVert[] = [];
-  const r = f32(radius);
-  const pos = (i: number): Vec3 => {
-    const [x, y] = unitCircle(i, segments);
-    return [f32(-r * x), f32(r * y), 0];
-  };
-  const uvOf = (i: number) => {
-    const a = (2 * Math.PI * i) / segments;
-    return [0.5 - 0.5 * Math.sin(a), 0.5 + 0.5 * Math.cos(a)];
-  };
-  for (let i = 0; i < segments; i++) {
-    const v = vert(bm, m, pos(i));
-    const prev = ring[ring.length - 1];
-    ring.push(v);
-    if (prev) {
-      bm.newEdge(v, prev, false);
-      if (center) {
-        bm.newEdge(v, center, false);
-        const f = bm.newFace([center, prev, v], false);
-        if (calcUvs) setUv(bm, f, [0.5, 0.5, ...uvOf(i - 1), ...uvOf(i)]);
-      }
+  const middle = fill === 'TRIFAN' ? [vert(bm, m, [0, 0, 0])] : [];
+  // From the top to the left. The map has the circle as large as it can be
+  const places = Array.from({ length: segments }, (_, i) => unitCircle(segments - i, segments));
+  const ring = places.map(([x, y]) => vert(bm, m, [f32(f32(radius) * x), f32(f32(radius) * y), 0]));
+  const uv = (i: number): number[] => (places[i % segments] ?? [0, 0]).map((x) => 0.5 + x / 2);
+  ring.forEach((v, i) => {
+    const next = ring[(i + 1) % segments] ?? v;
+    bm.newEdge(next, v, false);
+    for (const c of middle) {
+      const face = bm.newFace([c, v, next], false);
+      if (calcUvs) setUv(bm, face, [0.5, 0.5, ...uv(i), ...uv(i + 1)]);
     }
+  });
+  if (fill === 'NGON') {
+    const face = bm.newFace(ring, false);
+    if (calcUvs) setUv(bm, face, ring.flatMap((_, i) => uv(i)));
   }
-  const first = ring[0];
-  const last = ring[ring.length - 1];
-  if (first && last && first !== last) {
-    bm.newEdge(first, last, false);
-    if (center) {
-      const f = bm.newFace([center, last, first], false);
-      if (calcUvs) setUv(bm, f, [0.5, 0.5, ...uvOf(segments - 1), ...uvOf(0)]);
-    } else if (fill === 'NGON') {
-      const f = bm.newFace(ring, false);
-      if (calcUvs) setUv(bm, f, ring.flatMap((_, i) => uvOf(i)));
-    }
-  }
-  return center ? [center, ...ring] : ring;
+  return [...middle, ...ring];
 }
 
 /**
  * create_cone (and the cylinder and cone operators): rings at the bottom (radius1) and top (radius2); a ring of
- * radius 0 is one vertex. Caps are n-gons or triangle fans. The corner and edge orders are Blender's, which come out
- * of its building the caps as fans and dissolving them
+ * radius 0 is one vertex. Caps are n-gons or triangle fans. The corner and edge orders are Blender's
  */
 export function createCone(bm: BMesh, m: Mat4, segments: number, r1: number, r2: number, depth: number, fill: Fill, calcUvs: boolean): BMVert[] {
   const n = segments;
@@ -209,63 +190,73 @@ export function createCone(bm: BMesh, m: Mat4, segments: number, r1: number, r2:
 /** The corners of a cap that looks up, by their places in its ring */
 const topCap = (n: number): number[] => [1, 0, ...Array.from({ length: n - 2 }, (_, k) => n - 1 - k)];
 
-/** How near the copies of a point have to be, against the sphere's radius */
-const MERGE = 1e-5;
-
-/** create_uvsphere: the poles and rings of each meridian, from the top */
+/** create_uvsphere: u segments around and v rings from pole to pole; gives its vertices */
 export function createUvSphere(bm: BMesh, m: Mat4, u: number, v: number, radius: number, calcUvs: boolean): BMVert[] {
-  // A half circle turned about its lower pole in u steps; then the poles' copies merge, and the last half circle with
-  // the first. The steps are in 32 bits, as their rounding decides which copy stays, and so the order of the vertices
-  const R = f32(radius);
-  if (!R) return [vert(bm, m, [0, 0, 0])];
-  const turn = f32((2 * Math.PI) / u);
-  const c = f32(Math.cos(turn));
-  const s = f32(Math.sin(turn));
-  const zz = f32(f32(1 - c) + c);
-  const drop = f32(f32(zz * R) - R);
-  let arc = Array.from({ length: v + 1 }, (_, r): Vec3 => {
-    const [y, z] = unitCircle(r, 2 * v);
-    return [0, f32(R * y), f32(R * z)];
+  // An arc from the top to the bottom, turned step by step until it is back where it began, then welded there and at the
+  // poles. Each step rounds, and which of the points that meet stays gives the order of what is left: both show
+  const places = Array.from({ length: v + 1 }, (_, j): Vec3 => {
+    const [out, up] = unitCircle(j, 2 * v);
+    return [0, f32(f32(radius) * out), f32(f32(radius) * up)];
   });
-  const points: Vec3[] = [];
-  for (let j = 0; j <= u; j++) {
-    points.push(...arc);
-    arc = arc.map(([x, y, z]): Vec3 => [f32(f32(c * x) + f32(s * y)), f32(f32(-s * x) + f32(c * y)), f32(f32(zz * z) + drop)]);
+  const step = f32((2 * Math.PI) / u);
+  const [cos, sin] = [f32(Math.cos(step)), f32(Math.sin(step))];
+  // Along the axis nothing would move, but for the rounding: Rodrigues' formula has 1 - cos + cos there, from the lower pole on
+  const along = f32(f32(1 - cos) + cos);
+  const bottom = f32(-radius);
+  const down = f32(bottom - f32(along * bottom));
+  for (let i = 0; i < u * (v + 1); i++) {
+    const [x, y, z] = point(places, i);
+    places.push([f32(f32(cos * x) + f32(sin * y)), f32(f32(cos * y) - f32(sin * x)), f32(f32(along * z) + down)]);
   }
-  // Made and merged apart, then given to the mesh in the order that leaves
-  const own = new BMesh();
-  if (calcUvs) own.uvLayers = [''];
-  let last = arc.map((_, r) => own.newVert(point(points, r)));
-  const made = [...last];
-  last.slice(1).forEach((x, r) => own.newEdge(last[r] ?? x, x));
-  const k = Math.floor((3 * u) / 4);
-  for (let j = 0; j < u; j++) {
-    const next = last.map((_, r) => own.newVert(point(points, (j + 1) * (v + 1) + r)));
-    next.slice(1).forEach((x, r) => own.newEdge(next[r] ?? x, x));
-    const a = (((k - j) % u) + u) % u || u;
-    const uv = (side: number, r: number) => [r % v ? (a - side) / u : (2 * a - 1) / u / 2, 1 - r / v];
-    // From the lower pole up
-    for (let r = v - 1; r >= 0; r--) {
-      const f = own.newFace([...last.slice(r, r + 2).reverse(), ...next.slice(r, r + 2)], false);
-      if (calcUvs) setUv(own, f, [...uv(0, r + 1), ...uv(0, r), ...uv(1, r), ...uv(1, r + 1)]);
-    }
-    made.push(...next);
-    last = next;
+  const vs = places.map((p) => vert(bm, m, p));
+  const segments: BMFace[][] = [];
+  for (let i = 0; i <= u; i++) {
+    const on = (arc: number, j: number): BMVert[] => vs.slice(arc * (v + 1) + j, arc * (v + 1) + j + 1);
+    for (let j = 0; j < v; j++) for (const [a, b] of [[...on(i, j), ...on(i, j + 1)]]) if (a && b) bm.newEdge(a, b, false);
+    const faces: BMFace[] = [];
+    for (let j = v; i && j > 0; j--) faces.push(bm.newFace([...on(i - 1, j), ...on(i - 1, j - 1), ...on(i, j - 1), ...on(i, j)], false));
+    if (i) segments.push(faces);
   }
-  const into = new Map<BMVert, BMVert>();
-  for (const [i, t] of doubleTargets(points, MERGE * radius)) {
-    const [x, y] = [made[i], made[t]];
-    if (x && y) into.set(x, y);
+  // The nearest of points that do not meet are those beside each other in the first ring
+  const meet = radius * Math.min(1 / v, Math.sin(Math.PI / v) * Math.sin(Math.PI / u));
+  const target = new Map<BMVert, BMVert>();
+  for (const [i, j] of doubleTargets(places, meet)) {
+    const [from, into] = [vs[i], vs[j]];
+    if (from && into) target.set(from, into);
   }
-  weld(own, into);
-  const verts = new Map(own.verts.all.map((x) => [x, vert(bm, m, x.co)]));
-  const to = (x: BMVert): BMVert => verts.get(x) ?? x;
-  for (const e of own.edges.all) bm.newEdge(to(e.v1), to(e.v2), false);
-  for (const f of own.faces.all) {
-    const copy = bm.newFace(f.verts.map(to), false);
-    if (calcUvs) setUv(bm, copy, f.uv.get('') ?? []);
-  }
-  return [...verts.values()];
+  weld(bm, target);
+  if (calcUvs) mapSphere(bm, segments, new Map(vs.map((x, i) => [x, point(places, i)])));
+  return vs.filter((x) => x.alive);
+}
+
+/** Gives a sphere's faces their UVs by where its points lie as seen from the middle, moved to the left as far as there is nothing on the map */
+function mapSphere(bm: BMesh, segments: BMFace[][], places: Map<BMVert, Vec3>): void {
+  const n = segments.length;
+  const isPole = ([x, y]: Vec3): boolean => x === 0 && y === 0;
+  // A size and not a share of the radius: spheres of a ten thousandth and less have all their points here
+  const nearAxis = ([x, y]: Vec3): boolean => Math.max(Math.abs(x), Math.abs(y)) < f32(1e-4);
+  const across = ([x, y]: Vec3): number => f32(f32(f32(Math.atan2(y, x)) / f32(2 * Math.PI)) + 0.5);
+  const up = (p: Vec3): number => f32(1 - f32(f32(Math.acos(f32(p[2] / length32(p)))) / f32(Math.PI)));
+  const mapped = segments.flatMap((faces, i) => {
+    // The first segment starts three quarters across. In quarter segments, whole numbers tell which one the map's end cuts
+    const middle = (((3 * n - 2 - 4 * i) % (4 * n)) + 4 * n) % (4 * n);
+    return faces.filter((f) => f.alive).map((f) => {
+      const at = f.verts.map((v): Vec3 => places.get(v) ?? [0, 0, 0]);
+      const pole = at.findIndex(isPole);
+      // A cut segment goes on past the end, but for what has nothing away from the axis
+      const beside = (middle < 2 && !(pole >= 0 && at.every(nearAxis)) ? middle + 4 * n : middle) / (4 * n);
+      const us = at.map((p) => {
+        const x = across(p);
+        return f32(x + Math.round(beside - x));
+      });
+      // A pole lies between the two other corners, and so does what is as good as at the pole beside it
+      const [one = 0, two = 0] = us.filter((_, k) => k !== pole);
+      return { f, at, us: us.map((u, k) => (pole >= 0 && at.slice(k, k + 1).every(nearAxis) ? f32((one + two) / 2) : u)) };
+    });
+  });
+  // Not under 0, where a point on the map's end may come out by a rounding
+  const left = Math.max(0, mapped.reduce((a, { us }) => Math.min(a, ...us), 1));
+  for (const { f, at, us } of mapped) setUv(bm, f, at.flatMap((p, k) => [f32((us[k] ?? 0) - left), up(p)]));
 }
 
 /** The place of a point round the unit circle, from the top towards the right, exact where a whole one is and alike in each eighth */
@@ -290,17 +281,23 @@ const ICO_FACES = [[0, 1, 2], [1, 0, 5], [0, 2, 3], [0, 3, 4], [0, 4, 5], [1, 5,
 
 /** The faces laid out flat, corner by corner: elevenths across, and rows of triangles up */
 const ICO_UVS = [[[2, 0], [3, 1], [1, 1]], [[3, 1], [4, 0], [5, 1]], [[10, 0], [11, 1], [9, 1]], [[8, 0], [9, 1], [7, 1]], [[6, 0], [7, 1], [5, 1]], [[3, 1], [5, 1], [4, 2]], [[1, 1], [3, 1], [2, 2]], [[9, 1], [11, 1], [10, 2]], [[7, 1], [9, 1], [8, 2]], [[5, 1], [7, 1], [6, 2]], [[3, 1], [4, 2], [2, 2]], [[1, 1], [2, 2], [0, 2]], [[9, 1], [10, 2], [8, 2]], [[7, 1], [8, 2], [6, 2]], [[5, 1], [6, 2], [4, 2]], [[2, 2], [4, 2], [3, 3]], [[0, 2], [2, 2], [1, 3]], [[8, 2], [10, 2], [9, 3]], [[6, 2], [8, 2], [7, 3]], [[4, 2], [6, 2], [5, 3]]];
-/** An eleventh, rounded up as Blender's table has it, and the rows */
+/** An eleventh, rounded up as in Blender's UVs, and the rows */
 const icoAcross = (x: number) => Math.ceil((x / 11) * 1e6) / 1e6;
 const ICO_ROWS = [0, 0.157461, 0.314921, 0.472382];
 
 const point = (ps: Vec3[], i: number): Vec3 => ps[i] ?? [0, 0, 0];
 
+/** The corners of an icosahedron (ICO_VERTS, of radius 1) for a radius, in 32 bits as Blender rounds them */
+function icoCorners(radius: number): Vec3[] {
+  // Hundredths of the radius times a hundred times the corner: the two round otherwise than the corner times the radius
+  const part = f32(f32(radius) / 100);
+  return ICO_VERTS.map((v) => f32v(scale(f32v(scale(v, 100)), part)));
+}
+
 /** create_icosphere: an icosahedron, each edge cut in 2^(subdivisions - 1), the new points moved onto the sphere */
 export function createIcosphere(bm: BMesh, m: Mat4, subdivisions: number, radius: number, calcUvs: boolean): BMVert[] {
   const n = 2 ** (Math.max(1, subdivisions) - 1);
   const size = f32(radius);
-  const unit = f32(size / 200);
   // Once an edge is cut, every point is moved onto the sphere; the corners alone lie a little off it
   const onSphere = (p: Vec3): Vec3 => {
     const [x, y, z] = p;
@@ -311,7 +308,7 @@ export function createIcosphere(bm: BMesh, m: Mat4, subdivisions: number, radius
     let p = a;
     return Array.from({ length: parts - 1 }, (_, k) => (p = f32v(add(p, f32v(scale(f32v(sub(b, p)), f32(1 / (parts - k))))))));
   };
-  const corners = ICO_VERTS.map((p): Vec3 => f32v(scale(f32v(scale(p, 200)), unit)));
+  const corners = icoCorners(size);
   const on = corners.map(onSphere);
   const vs = on.map((p) => vert(bm, m, p));
   const put = (p: Vec3): number => {
@@ -382,11 +379,13 @@ function turn32(angle: number): [number, number] {
   return [f32(Math.cos(a)), f32(Math.sin(a))];
 }
 
-/**
- * Where the UVs of a torus's segments start: halfway across the map, or half a segment further when they are odd in
- * number. Some even numbers (10, 20, 22) start a whole segment further too: a remainder of 64-bit numbers says which
- */
-const firstOnMap = (segments: number): number => Math.round((0.5 + (0.5 % (1 / segments))) * segments);
+/** The column of the UV map that a torus's first segment has, or the row that its first ring's first corner has */
+const firstOnMap = (segments: number): number => {
+  // What is left over of half a map after whole segments goes on top of it. Where a segment's share of the map rounds up
+  // (a tenth, for one), nearly a whole segment is left over
+  const share = 1 / segments;
+  return Math.round((0.5 + (0.5 % share)) * segments);
+};
 
 /** mesh.primitive_torus_add: rings about Z from +X, each of them from its outermost point up. A quad starts at its ring's corner */
 export function torusMesh(major: number, minor: number, majorSegments: number, minorSegments: number, uvs: boolean): MeshData {

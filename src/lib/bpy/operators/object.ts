@@ -15,7 +15,7 @@ import { rotationOf } from '../placed';
 import { titled } from '../rna';
 import { Armature, BpyError, Camera, copyInto, Curve, dataType, EMPTY_TYPES, Lattice, Light, Mesh, MetaBall, Obj, ShaderNode, TextCurve, unsupported, type Modifier, type ObjectType } from '../scene';
 import { addShape, removeShape } from '../shapes';
-import { calcHandles } from '../spline';
+import { placeHandles } from '../spline';
 import { parentMatrix, parentPlace } from '../stands';
 import { shownMesh } from '../structs/object';
 import { letters } from '../text';
@@ -68,7 +68,7 @@ function applyToCurve(s: Session, o: Obj, own: Curve, m: Modifier, single: boole
   o.data = c;
   if (o.modifiers[0] !== m) s.messages.push('Info: Applied modifier was not first, result may not be as expected');
   if (MOVES.has(m.type)) c.splines = movedSplines([c.splines], (points) => applyModifier(points, m, o, evalContext(o))).flat();
-  c.splines.forEach(calcHandles);
+  c.splines.forEach(placeHandles);
   s.messages.push('Info: Applied modifier only changed CV points, not tessellated/bevel vertices');
   o.modifiers = o.modifiers.filter((x) => x !== m);
   return FINISHED;

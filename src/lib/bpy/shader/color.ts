@@ -152,9 +152,15 @@ function mix(c: NodeCall): Outputs {
   return { Result_Color: props.get('clamp_result') === true ? eachOf(out, saturate) : out };
 }
 
+const TENSION = 0.71;
 /** How much each of four stops in a row gives between the middle two */
 const SPLINES: Record<string, ((t: number) => number[]) | undefined> = {
-  CARDINAL: (t) => [-0.71 * t ** 3 + 1.42 * t * t - 0.71 * t, 1.29 * t ** 3 - 2.29 * t * t + 1, -1.29 * t ** 3 + 1.58 * t * t + 0.71 * t, 0.71 * t ** 3 - 0.71 * t * t],
+  // Hermite's curve, whose slope at a stop is a share of the way between the stops beside it
+  CARDINAL: (t) => {
+    const [out, into] = [TENSION * t * (1 - t) ** 2, TENSION * t * t * (1 - t)];
+    const on = t * t * (3 - 2 * t);
+    return [-out, 1 - on + into, on + out, -into];
+  },
   B_SPLINE: (t) => [(1 - t) ** 3 / 6, (3 * t ** 3 - 6 * t * t + 4) / 6, (-3 * t ** 3 + 3 * t * t + 3 * t + 1) / 6, t ** 3 / 6]
 };
 /** The color a ramp has at a place between 0 and 1 */

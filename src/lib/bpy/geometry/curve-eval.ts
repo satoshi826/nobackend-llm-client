@@ -1,6 +1,7 @@
 // Curves as they are drawn: the points between a curve's own, how far along the curve each is, and the frame (a
 // tangent and a normal) at each
 import { add, at, cross, dot, f32, length, normalize, scale, slerp, sub, type Quat, type Vec3 } from '../math';
+import { automatic } from '../spline';
 import { Curves, rowOf, WIDTH, type Attr, type Attrs } from './set';
 
 export const [CATMULL_ROM, POLY, BEZIER, NURBS] = [0, 1, 2, 3] as const;
@@ -286,8 +287,10 @@ function tangents(points: Vec3[], cyclic: boolean): Vec3[] {
   return out.map((t) => (way = length(t) > 0 ? t : way));
 }
 
+/** With less of a tangent level than this it counts as upright */
+const LEAST_LEVEL = 1e-4;
 /** What is level across a tangent */
-const level = (t: Vec3): Vec3 => (Math.abs(t[0]) + Math.abs(t[1]) < f32(1e-4) ? [1, 0, 0] : normalize([t[1], -t[0], 0]));
+const level = (t: Vec3): Vec3 => (Math.abs(t[0]) + Math.abs(t[1]) < LEAST_LEVEL ? [1, 0, 0] : normalize([t[1], -t[0], 0]));
 /** A vector turned about an axis of length 1 */
 function turned(v: Vec3, axis: Vec3, a: number): Vec3 {
   const [c, s] = [Math.cos(a), Math.sin(a)];
@@ -379,15 +382,12 @@ export function autoHandles(c: Curves): void {
       // An end has a neighbor as if the curve went on straight
       const da = first ? sub(s.co(s.point(k + 1)), co) : sub(co, s.co(s.point(k - 1)));
       const db = last ? da : sub(s.co(s.point(k + 1)), co);
-      const [la, lb] = [length(da) || 1, length(db) || 1];
-      const way = add(scale(da, 1 / la), scale(db, 1 / lb));
-      const l = length(way) * 2.5614;
+      const auto = types.includes(AUTO) ? automatic(da, db) : undefined;
       const handles = [left, right].map((h, side) => {
-        const [t, d, own, other] = side ? [types[1], db, lb, la] : [types[0], scale(da, -1), la, lb];
-        if (t === VECTOR) return add(co, scale(d, 1 / 3));
-        // An automatic handle is at most five times as long as the other, and stays where all points are in one place
-        if (t === AUTO && Math.max(length(da), length(db)) > 1e-6 && l > 0) return add(co, scale(way, ((side ? 1 : -1) * Math.min(own, 5 * other)) / l));
-        return vecAt(h.a, p);
+        if (types[side] === VECTOR) return add(co, scale(side ? db : da, side ? 1 / 3 : -1 / 3));
+        // It stays where the points give no direction
+        const to = types[side] === AUTO ? auto?.[side] : undefined;
+        return to ? add(co, to) : vecAt(h.a, p);
       });
       // An aligned handle turns to be opposite one of another kind; two of them stay as they are
       const side = types[0] === ALIGN ? 0 : 1;

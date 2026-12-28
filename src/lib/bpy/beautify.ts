@@ -1,23 +1,22 @@
 // bmesh.ops.beautify_fill: the edges between two triangles turned to the other diagonal where that is better
 import type { BMEdge, BMesh, BMFace, BMVert } from './bmesh';
-import { angle, cross, length, sub, type Vec3 } from './math';
+import { angle32, polygonNormal } from './math';
 import { Heap } from './heap';
 import { edgeGain } from './polyfill';
 
 export type BeautifyMethod = 'AREA' | 'ANGLE';
 
 type Four = [BMVert, BMVert, BMVert, BMVert];
-const normalOf = (a: BMVert, b: BMVert, c: BMVert): Vec3 => cross(sub(b.co, a.co), sub(c.co, a.co));
 
 /** What is gained when the edge b-d of the triangles (a, b, d) and (b, c, d) becomes a-c: more even triangles, or a smaller angle between them */
 function gain(method: BeautifyMethod, [a, b, c, d]: Four): number {
-  if (method === 'ANGLE') {
-    const now = [normalOf(a, b, d), normalOf(b, c, d)] as const;
-    const then = [normalOf(a, b, c), normalOf(a, c, d)] as const;
-    return [...now, ...then].some((n) => length(n) < 1e-9) ? 0 : angle(...now) - angle(...then);
-  }
-  const more = edgeGain(a.co, b.co, c.co, d.co);
-  return Number.isFinite(more) ? more : 0;
+  if (method === 'AREA') return edgeGain(a.co, b.co, c.co, d.co, true);
+  // For faces in one plane the last bit decides, so each normal is taken at the corner where Blender's fits: the second given
+  const between = (...sides: [BMVert, BMVert, BMVert][]): number => {
+    const [m, n] = sides.map((side) => polygonNormal(side.map((v) => v.co)));
+    return m && n ? angle32(m, n) : 0;
+  };
+  return between([d, a, b], [d, b, c]) - between([c, a, b], [c, d, a]);
 }
 
 /**
@@ -44,17 +43,24 @@ export function beautifyFill(bm: BMesh, edges: BMEdge[], method: BeautifyMethod,
     const four = around(e);
     return four && may(four[0], four[2]) && !bm.edgeBetween(four[0], four[2]) ? -gain(method, four) : 0;
   };
-  for (const e of edges) waiting.add(e, cost(e));
+  // One that gains nothing stays out: among as good ones it would change which comes first
+  const wait = (e: BMEdge, now: number): void => {
+    if (now >= 0) waiting.delete(e);
+    else if (!waiting.update(e, () => now)) waiting.add(e, now);
+  };
+  const free = new Set(edges);
+  for (const e of edges) wait(e, cost(e));
   // Every turn gains, so this ends; the bound is for rounding
   for (let turn = 0; turn < edges.length * edges.length; turn++) {
     const { first: best } = waiting;
-    const four = best && best.cost < -1e-5 ? around(best.of) : undefined;
+    const four = best && around(best.of);
     if (!best || !four) break;
     const [a, b, c, d] = four;
     const old = sides(best.of);
     const [like] = old;
     const uv = new Map(old.flatMap((f) => f.verts.map((v, i) => [v, bm.cornerLayers.map((l) => f.uv.get(l)?.slice(i * 2, i * 2 + 2) ?? [0, 0])] as const)));
     waiting.delete(best.of);
+    free.delete(best.of);
     turned.delete(best.of);
     // The two become one face, which is split again: the first takes a new slot, the second one that was left
     const triangle = (verts: BMVert[]): BMFace => {
@@ -73,9 +79,9 @@ export function beautifyFill(bm: BMesh, edges: BMEdge[], method: BeautifyMethod,
     const e = bm.edgeBetween(a, c);
     if (e) {
       turned.add(e);
-      waiting.add(e, 0);
+      free.add(e);
     }
-    for (const x of [bm.edgeBetween(d, a), bm.edgeBetween(a, b), bm.edgeBetween(b, c), bm.edgeBetween(c, d)]) if (x) waiting.update(x, () => cost(x));
+    for (const x of [bm.edgeBetween(d, a), bm.edgeBetween(a, b), bm.edgeBetween(b, c), bm.edgeBetween(c, d)]) if (x && free.has(x)) wait(x, cost(x));
   }
   return { edges: [...turned], faces: [...faces] };
 }

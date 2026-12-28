@@ -3,7 +3,7 @@
 // an edge bevel; offset_type is OFFSET (the distance along the edge) or PERCENT (of the edge). The shape and normals are
 // Blender's; so are the UVs on the faces, with 1 segment and with 2 on a box. Inside other patches some are up to 0.02 off,
 // as Blender reads them by rules not found
-import { profileLine, roundCorner, turn, type RoundCorner } from './bevel-corner';
+import { placeOf, profileLine, roundCorner, turn, type RoundCorner } from './bevel-corner';
 import { bevelUvs, facesInOrder, mapJoined, type UvSource } from './bevel-uv';
 import { add, at, f32v, length, normalize, scale, sub, type Vec3 } from './math';
 import { MeshData, UNMARKED, type EdgeMark } from './mesh';
@@ -18,8 +18,8 @@ interface Ring {
   /** faces[k] lies between the edges to ring[k] and ring[k + 1]; -1 on an open border */
   faces: number[];
   /** The new vertex on each edge */
-  bounds: number[];
-  /** The new vertices from bounds[k] to bounds[k + 1], both included */
+  rim: number[];
+  /** The new vertices from rim[k] to rim[k + 1], both included */
   lines: number[][];
   round?: RoundCorner;
 }
@@ -27,7 +27,7 @@ interface Ring {
 const unfit = () => unsupported('Bevel of vertices where faces do not make one fan', 'Bevel vertices of surfaces only, without loose or branching edges.');
 
 /** The faces around v in order, from an open border if it has one */
-function ringOf(me: MeshData, v: number, faces: number[], near: number[]): { ring: number[]; faces: number[] } {
+export function ringOf(me: MeshData, v: number, faces: number[], near: number[]): { ring: number[]; faces: number[] } {
   // By the edge out of v: the face and the edge in
   const outOf = new Map<number, { f: number; prev: number }>();
   for (const f of faces) {
@@ -95,21 +95,21 @@ export function bevelVertices(me: MeshData, picked: number[], asked: number, n: 
   const rings = new Map<number, Ring>();
   for (const [v, near] of [...others].sort(([a], [b]) => a - b)) {
     const around = facesOf.get(v);
-    const r: Ring = { v, ...(around ? ringOf(me, v, around, near) : { ring: near, faces: [-1, -1] }), bounds: [], lines: [] };
+    const r: Ring = { v, ...(around ? ringOf(me, v, around, near) : { ring: near, faces: [-1, -1] }), rim: [], lines: [] };
     rings.set(v, r);
     const along = r.ring.map((w) => sub(P(w), P(v)));
-    const bounds = along.map((d) => add(P(v), percent ? scale(d, amount / 100) : scale(normalize(d), amount)));
-    r.bounds = bounds.map((p) => addAt(r, p));
+    const rim = along.map((d) => add(P(v), percent ? scale(d, amount / 100) : scale(normalize(d), amount)));
+    r.rim = rim.map((p) => addAt(r, p));
     // Three edges or more have a patch, whose borders the profiles are
     const corner = near.length > 2 && n > 1;
     if (corner && profile !== 0.5) throw unsupported(`Bevel of vertices with profile ${profile} where three or more edges meet`, 'Use 1 segment or profile 0.5.');
-    if (corner) r.round = roundCorner({ v: P(v), edges: [], angles: [], bounds, even: false, middles: bounds.map(() => P(v)) }, n, profile);
+    if (corner) r.round = roundCorner({ v: P(v), edges: [], angles: [], rim, even: false, middles: rim.map(() => P(v)) }, n, profile);
     // With two edges, a second profile only where a second face has its own
     const count = near.length === 2 && at(r.faces, 1) < 0 ? 1 : near.length;
     for (let k = 0; k < count; k++) {
       const back = near.length === 2 && k === 1 ? r.lines[0]?.toReversed() : undefined;
-      const inner = () => (r.round?.border(k) ?? profileLine(turn(bounds, k), P(v), turn(bounds, k + 1), n, profile)).slice(1, -1).map((p) => addAt(r, p));
-      r.lines[k] = back ?? [at(r.bounds, k), ...inner(), at(r.bounds, (k + 1) % near.length)];
+      const inner = () => (r.round?.border(k) ?? profileLine(turn(rim, k), P(v), turn(rim, k + 1), n, profile)).slice(1, -1).map((p) => addAt(r, p));
+      r.lines[k] = back ?? [at(r.rim, k), ...inner(), at(r.rim, (k + 1) % near.length)];
     }
   }
 
@@ -144,21 +144,18 @@ export function bevelVertices(me: MeshData, picked: number[], asked: number, n: 
     const look = whole ? before(0) : best;
     const middle = (k: number): UvSource => (whole ? { face: before(k) } : { face: best, within: true, onto: edgeOf(at(reads, (k + 1) % count) === best ? (k + 1) % count : k) });
     if (n === 1) {
-      patches.push(face(r.bounds, look, sectors.map((k) => (whole ? { face: before(k) } : { face: best, within: true }))));
+      patches.push(face(r.rim, look, sectors.map((k) => (whole ? { face: before(k) } : { face: best, within: true }))));
       continue;
     }
-    // The points of each sector: p steps from its bound vertex towards the next one, q towards the one before
+    // The new vertex of a sector p steps from its rim point towards the next one and q towards the one before, made where it is not there yet
     const made = new Map<number, number>();
     const point = (k: number, p: number, q: number): number => {
-      if (p > half || (p === half && n % 2 === 0 && q < half)) return point((k + 1) % count, q, n - p);
-      if (q === 0) return at(turn(r.lines, k), p);
-      if (p === 0) return at(turn(r.lines, k + count - 1), n - q);
-      const key = n % 2 === 0 && p === half && q === half ? -1 : (k * n + p) * n + q;
-      const have = made.get(key);
-      if (have !== undefined) return have;
-      const index = addAt(r, r.round?.inside(k, p, q) ?? P(r.v));
-      made.set(key, index);
-      return index;
+      const [s, i, j] = placeOf(count, n, k, p, q);
+      if (j === 0) return at(turn(r.lines, s), i);
+      const key = (s * n + i) * n + j;
+      const have = made.get(key) ?? addAt(r, r.round?.inside(s, i, j) ?? P(r.v));
+      made.set(key, have);
+      return have;
     };
     for (const k of sectors) for (let q = 0; q < half; q++) for (let p = 0; p < n - half; p++) {
       const corners: [number, number][] = [[p, q], [p + 1, q], [p + 1, q + 1], [p, q + 1]];
@@ -187,7 +184,7 @@ export function bevelVertices(me: MeshData, picked: number[], asked: number, n: 
   bevelUvs(me, out, sources, madeAt, vertOf, new Map());
   const end = (v: number, w: number) => {
     const r = rings.get(v);
-    return r ? at(r.bounds, r.ring.indexOf(w)) : at(vertOf, v);
+    return r ? at(r.rim, r.ring.indexOf(w)) : at(vertOf, v);
   };
   // The edges without faces: those as before, the profiles, then those that end at a new vertex
   const loose = Array.from({ length: me.edges.length / 2 }, (_, e): [number, number] => [at(me.edges, e * 2), at(me.edges, e * 2 + 1)]).filter((e) => !sides.edges.has(...e));

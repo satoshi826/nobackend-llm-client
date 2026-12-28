@@ -27,7 +27,7 @@ export function curveToMesh(c: Curve, shapes = shapesOf(c)): MeshData {
   for (const s of shapes.flat()) {
     const cyclic = s.useCyclicU;
     const { pts: all, first, last } = samples(s);
-    const pts = profiles.length ? distinct(all, cyclic) : all;
+    const pts = profiles.length ? distinct(all, s) : all;
     if (pts.length < 2) continue;
     const base = me.vertCount;
     if (!profiles.length) {

@@ -68,6 +68,8 @@ const ranked = (n: number): Noise => (p) => nearest(p)[n]?.far ?? 0;
 const between: Noise = (p) => ranked(1)(p) - ranked(0)(p);
 /** Any number for each cell of the grid */
 export const cells: Noise = (p) => (hash(Math.floor(p[0]), Math.floor(p[1]), Math.floor(p[2])) >>> 0) / 2 ** 32;
+/** How fast crackle rises to 1 from the border between two cells */
+const STEEP = 10;
 const BASES: Record<string, Noise | undefined> = {
   ORIGINAL_PERLIN: slopes(1.46),
   IMPROVED_PERLIN: slopes(1.39),
@@ -76,7 +78,7 @@ const BASES: Record<string, Noise | undefined> = {
   VORONOI_F3: ranked(2),
   VORONOI_F4: ranked(3),
   VORONOI_F2_F1: between,
-  VORONOI_CRACKLE: (p) => Math.min(1, 10 * between(p)),
+  VORONOI_CRACKLE: (p) => Math.min(1, STEEP * between(p)),
   CELL_NOISE: cells
 };
 

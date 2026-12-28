@@ -10,31 +10,31 @@ import { curvePieces } from './elements';
 import { cornersOf } from './mesh-ops';
 import { domainOf, taken } from './util';
 
-/** The groups in the order Blender has them, which is that of the slots of its hash table: at most half full, and a
- * group whose slot is taken goes on to others by a rule that all 64 bits of its number go into */
-function inSlots(groups: Iterable<number>): number[] {
-  const free = (n: number): (number | undefined)[] => Array.from({ length: n }, () => undefined);
-  let slots = free(8);
+/**
+ * The groups in the order Blender has them: that of a hash table's slots, twice as many whenever they would be more than
+ * half full. The next slot to try when one is taken is found as in CPython's dict, from all 64 bits of the number
+ */
+function inSlots(groups: Set<number>): number[] {
+  let slots = Array.from({ length: 8 }, (): number | undefined => undefined);
   const put = (g: number): void => {
-    let slot = g;
-    let rest = BigInt.asUintN(64, BigInt(g));
-    while (slots[slot & (slots.length - 1)] !== undefined) {
-      rest >>= 5n;
-      slot = (Math.imul(slot, 5) + 1 + Number(rest & 0xffffffffn)) | 0;
+    const last = slots.length - 1;
+    let i = g & last;
+    for (let bits = BigInt.asUintN(64, BigInt(g)); slots[i] !== undefined; ) {
+      bits >>= 5n;
+      i = (i * 5 + 1 + Number(BigInt.asUintN(31, bits))) & last;
     }
-    slots[slot & (slots.length - 1)] = g;
+    slots[i] = g;
   };
-  const all = (): number[] => slots.filter((g) => g !== undefined);
-  let n = 0;
+  let count = 0;
   for (const g of groups) {
-    if (++n * 2 > slots.length) {
-      const had = all();
-      slots = free(slots.length * 2);
-      had.forEach(put);
+    if (++count * 2 > slots.length) {
+      const before = slots;
+      slots = Array.from({ length: before.length * 2 }, () => undefined);
+      for (const x of before) if (x !== undefined) put(x);
     }
     put(g);
   }
-  return all();
+  return slots.filter((x) => x !== undefined);
 }
 
 type Groups = Map<number, number[]>;

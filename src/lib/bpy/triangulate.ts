@@ -42,7 +42,7 @@ export function triangulateFaces(bm: BMesh, faces: BMFace[], quad: QuadMethod, n
       const tri = corners.slice(t, t + 3);
       const own = tri.flatMap((c) => verts[c] ?? []);
       const keep = t + 3 === corners.length;
-      const g = keep ? f : bm.newFace(own, false, true);
+      const g = keep ? f : bm.newFace(own, false);
       if (keep) bm.setFaceVerts(f, own);
       g.smooth = f.smooth;
       g.materialIndex = f.materialIndex;

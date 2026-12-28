@@ -8,6 +8,9 @@ import { textureShare } from './mod-texture';
 import type { EvalContext, Settings } from './modifiers';
 import { Obj } from './scene';
 
+/** The damping_time that counts when it is 0 */
+const DAMPING = 10;
+
 export function wave(me: MeshData, s: Settings, _: EvalContext, o: Obj): MeshData {
   const time = clock.frame() - s.num('time_offset');
   const height = s.num('height');
@@ -15,8 +18,8 @@ export function wave(me: MeshData, s: Settings, _: EvalContext, o: Obj): MeshDat
   const narrowness = s.num('narrowness');
   const front = time * s.num('speed');
   const lifetime = s.num('lifetime');
-  // Past its lifetime a wave dies down over damping_time, which is 10 when left 0
-  const left = lifetime && time > lifetime ? Math.max(0, 1 - Math.sqrt((time - lifetime) / (s.num('damping_time') || 10))) : 1;
+  // Past its lifetime a wave dies down over damping_time
+  const left = lifetime && time > lifetime ? Math.max(0, 1 - Math.sqrt((time - lifetime) / (s.num('damping_time') || DAMPING))) : 1;
   // What a bell curve has fallen to at the width, taken off so that the ripple ends at 0
   const foot = Math.exp(-((width * narrowness) ** 2));
   const source = s.get('start_position_object');
@@ -40,7 +43,7 @@ export function wave(me: MeshData, s: Settings, _: EvalContext, o: Obj): MeshDat
     const distance = alongX && alongY ? Math.hypot(x, y) : alongX ? x : alongY ? y : 0;
     let from = distance - front;
     // A cyclic wave repeats every two widths behind its front
-    if (cyclic) from = ((from - width) % (2 * width)) + width;
+    if (cyclic && from < width) from -= 2 * width * Math.round(from / (2 * width));
     if (!(from > -width && from < width)) continue;
     const fade = radius > 0 ? Math.max(0, 1 - Math.abs(distance) / radius) : 1;
     const up = height * (Math.exp(-((from * narrowness) ** 2)) - foot) * left * fade * share(v) * textured(v);

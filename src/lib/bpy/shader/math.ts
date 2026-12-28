@@ -58,6 +58,8 @@ const SHARED: Record<string, Fn | undefined> = {
   COSINE: (a) => Math.cos(a),
   TANGENT: (a) => Math.tan(a)
 };
+/** The least difference that Compare takes for none */
+const ALIKE = 2 ** -23;
 const MATH: Record<string, Fn | undefined> = {
   ...SHARED,
   LOGARITHM: (a, b) => (a > 0 && b > 0 ? divide(Math.log(a), Math.log(b)) : 0),
@@ -66,7 +68,7 @@ const MATH: Record<string, Fn | undefined> = {
   EXPONENT: (a) => Math.exp(a),
   LESS_THAN: (a, b) => Number(a < b),
   GREATER_THAN: (a, b) => Number(a > b),
-  COMPARE: (a, b, c) => Number(a === b || Math.abs(fround(a - b)) <= Math.max(c, 1e-5)),
+  COMPARE: (a, b, c) => Number(a === b || Math.abs(fround(a - b)) <= Math.max(c, ALIKE)),
   SMOOTH_MIN: smoothMin,
   SMOOTH_MAX: (a, b, c) => -smoothMin(-a, -b, c),
   TRUNC: (a) => Math.trunc(a),

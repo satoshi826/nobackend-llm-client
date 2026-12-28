@@ -53,9 +53,11 @@ function noise(x: number, y: number): number {
   const mix = (a: number, b: number, t: number) => a + (b - a) * t;
   return 0.3308 * mix(mix(slope(0, 0), slope(1, 0), fade(fx)), mix(slope(0, 1), slope(1, 1), fade(fx)), fade(fy));
 }
+/** Where the noise is read at its offset: the golden section, as its zeros in Blender show */
+const START = 0.618034;
 /** The noise of a modifier at a frame, 0 to 1 */
 function noiseOf(m: FModifier, frame: number): number {
-  const x = (frame - num(m, 'offset')) / (num(m, 'scale') || 1) + 0.61803398874;
+  const x = (frame - num(m, 'offset')) / (num(m, 'scale') || 1) + START;
   let [sum, weight, part, by] = [0, 0, 1, 1];
   for (let i = 0; i <= num(m, 'depth'); i++) {
     sum += part * noise(x * by, num(m, 'phase') * by);
@@ -99,7 +101,7 @@ const TIMED: Record<string, Timed | undefined> = {
 const FUNCTIONS: Record<string, ((x: number) => number | undefined) | undefined> = {
   SIN: Math.sin, COS: Math.cos, TAN: Math.tan,
   SQRT: (x) => (x > 0 ? Math.sqrt(x) : undefined), LN: (x) => (x > 1 ? Math.log(x) : undefined),
-  SINC: (x) => (Math.abs(x) > 0.0001 ? Math.sin(Math.PI * x) / (Math.PI * x) : 1)
+  SINC: (x) => (x ? Math.sin(Math.PI * x) / (Math.PI * x) : 1)
 };
 type Valued = (m: FModifier, v: number, frame: number) => number;
 const VALUED: Record<string, Valued | undefined> = {

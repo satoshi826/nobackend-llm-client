@@ -1,7 +1,10 @@
 """The methods of Matrix that scripts seldom use"""
 import math
 
-from . import Matrix, Quaternion, Vector, _column, _f32, _rotation, _row, _unit
+from . import Matrix, Quaternion, Vector, _column, _f32, _rotation, _row, _sum32, _unit
+
+# How far from 1 the squared length of a rotation matrix's quaternion may be
+_NEARLY_UNIT = 0.0006
 
 
 class Methods:
@@ -153,32 +156,21 @@ class Methods:
         return Vector._new(s)
 
     def to_quaternion(self):
-        m = self.to_3x3()
-        columns = [_unit(c) for c in zip(*(-m if m.determinant() < 0 else m)._m)]
-
-        def M(i, j):
-            return columns[i][j]
-        # The largest of the four parts first: the others are divided by it. `odd` names its axis, or w
-        d = [M(0, 0), M(1, 1), M(2, 2)]
-        if d[2] < 0:
-            odd = 0 if d[0] > d[1] else 1
-        else:
-            odd = 2 if d[0] < -d[1] else None
-        t = 1.0
-        for i in range(3):
-            t = _f32(t + (d[i] if odd in (None, i) else -d[i]))
-        s = _f32(2 * _f32(math.sqrt(t)))
-        turn = [M(1, 2) - M(2, 1), M(2, 0) - M(0, 2), M(0, 1) - M(1, 0)]
-        if odd is not None and turn[odd] < 0:
-            s = -s
-        k = _f32(1 / s)
-        if odd is None:
-            q = [0.25 * s, *(_f32(a) * k for a in turn)]
-        else:
-            q = [_f32(turn[odd]) * k, *(_f32(M(odd, i) + M(i, odd)) * k for i in range(3))]
-            q[1 + odd] = 0.25 * s
-        # Columns not at right angles do not give a length of 1
-        return Quaternion._new(q if abs(sum(a * a for a in q) - 1) < 1e-5 else _unit(q))
+        m = list(zip(*(_unit([row[c] for row in self._m[:3]]) for c in range(3))))
+        if Matrix(m).determinant() < 0:
+            m = [[-x for x in row] for row in m]
+        # The matrix has the products of the parts, two by two. All are divided by one part that is never small (Mike Day's choice)
+        xx, yy, zz = m[0][0], m[1][1], m[2][2]
+        k = (1 if xx > yy else 2) if zz < 0 else 3 if xx < -yy else 0
+        squared = _sum32([1.0, *(v if k in (0, i + 1) else -v for i, v in enumerate((xx, yy, zz)))])
+        with_w = [m[2][1] - m[1][2], m[0][2] - m[2][0], m[1][0] - m[0][1]]
+        products = [0.0, *with_w] if k == 0 else [with_w[k - 1], *(m[k - 1][i] + m[i][k - 1] for i in range(3))]
+        four = _f32(2 * _f32(math.sqrt(squared))) * (-1 if products[0] < 0 else 1)
+        by = _f32(1 / four)
+        q = [_f32(_f32(p) * by) for p in products]
+        q[k] = four / 4
+        # Axes that are not at right angles give another length
+        return Quaternion._new(_unit(q) if abs(_sum32([x * x for x in q]) - 1) > _NEARLY_UNIT else q)
 
     def decompose(self):
         t = Vector._new([self._m[0][3], self._m[1][3], self._m[2][3]])

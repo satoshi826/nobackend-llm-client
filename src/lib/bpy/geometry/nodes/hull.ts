@@ -32,7 +32,7 @@ function hullOf(p: Vec3[]): number[][] {
 
 /** The hull with the triangles in one plane joined */
 function joined(p: Vec3[], size: number): number[][] {
-  const tris = hullTriangles(p);
+  const tris = hullTriangles(p) ?? [];
   const over = new Map(tris.flatMap((t, i) => t.map((a, k): [string, number] => [`${a},${t[(k + 1) % 3]}`, i])));
   const done = new Set<number>();
   return tris.flatMap((seed, first) => {

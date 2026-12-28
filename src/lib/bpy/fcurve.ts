@@ -18,10 +18,12 @@ const isHeld = (type: KeyHandle): boolean => type === 'FREE' || type === 'ALIGNE
 const SIDES = ['left', 'right'] as const satisfies Side[];
 const OTHER = { left: 'right', right: 'left' } as const;
 
+/** Keys nearer than this are at one frame */
+const SAME_FRAME = 0.01;
 /** Puts a value at a frame: over the key there, or as a new key that runs on like the one before it */
 export function insertKey(curve: FCurve, frame: number, value: number): Key {
   settle(curve);
-  const there = curve.keys.find((k) => Math.abs(k.frame - frame) < 0.01);
+  const there = curve.keys.find((k) => Math.abs(k.frame - f32(frame)) < SAME_FRAME);
   if (there) {
     there.value = f32(value);
     return there;
@@ -53,7 +55,7 @@ export type Handles = Record<Side, [number, number]>;
 type Vec = [number, number];
 
 /** What a handle's length is of the way to the next key: where the bend goes on over the keys, and where each has the mean of the slopes beside it */
-const [EVEN, PLAIN] = [1 / 3, 1 / 2.5614];
+const [EVEN, PLAIN] = [1 / 3, 0.3904115];
 
 /** The way from a key to the one on a side: how many frames, and how steep */
 interface Way {
@@ -86,6 +88,8 @@ export function handlesOf(curve: FCurve, settling = false): Handles[] {
     const lone = curve.extrapolation !== 'LINEAR' && auto[i] === true && !(ways[i]?.left && ways[i].right);
     const turns = !left || !right || left.d * right.d <= 0;
     const mean = left && right ? (left.d + right.d) / 2 : 0;
+    // The steepest at which neither handle passes the value of its next key
+    const most = left && right ? Math.min(Math.abs(left.d), Math.abs(right.d)) / part : 0;
     const put = (side: Side): Vec => {
       const kept = k.at?.[side];
       if (kept) return [...kept];
@@ -93,7 +97,6 @@ export function handlesOf(curve: FCurve, settling = false): Handles[] {
       const { h, d } = own[i]?.[side] ?? own[i]?.[OTHER[side]] ?? { h: 1 / part, d: 0 };
       const x = (side === 'left' ? -h : h) * (isAuto(handleType(k, side)) ? part : EVEN);
       if (!isAuto(handleType(k, side))) return [x, x * d];
-      const most = Math.abs(d) / part;
       const slope = lone ? 0 : handleType(k, side) === 'AUTO' ? mean : turns ? 0 : Math.max(-most, Math.min(most, mean));
       return [x, x * slope];
     };

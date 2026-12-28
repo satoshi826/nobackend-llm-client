@@ -38,7 +38,7 @@ export function outlineMesh(c: Curve, shapes: Spline[][]): MeshData {
   const drawn = shapes.map((splines) => {
     const lines = splines.map((s): Line => {
       const { pts: all, first, last } = samples(s);
-      const pts = profile ? distinct(all, s.useCyclicU) : all;
+      const pts = profile ? distinct(all, s) : all;
       return { s, points: pts.map((p) => [p.co[0], p.co[1]]), heights: pts.map((p) => p.co[2]), samples: pts, ends: [first && [first[0], first[1]], last && [last[0], last[1]]] };
     }).filter((l) => l.points.length > 1);
     const closed = lines.filter((l) => l.s.useCyclicU);

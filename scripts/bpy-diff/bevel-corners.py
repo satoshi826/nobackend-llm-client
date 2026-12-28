@@ -1,13 +1,13 @@
 # Refreshes src/lib/bpy/bevel-corners.json from Blender: what shapes a bevel's corner where three or more beveled edges
 # meet. Run: Blender -b --factory-startup --python scripts/bpy-diff/bevel-corners.py
 #
-# A corner has as many sectors as beveled edges, each with a bound vertex and half of the two borders beside it; a point is
-# p steps from the bound vertex towards the next one and q towards the one before.
+# A corner has as many sectors as beveled edges, each with a rim point and half of the two borders beside it; a point is
+# p steps from the rim point towards the next one and q towards the one before.
 # - box, by the number of segments: a corner like a box's. The points of one sector (the others follow by turning it), row
-#   by row for p and q from 1 to half the segments, in the corner's own axes: its center is 0, the bound vertices are at 1.
+#   by row for p and q from 1 to half the segments, in the corner's own axes: its center is 0, the rim points are at 1.
 # - Any other corner is a subdivided surface (`patch` below, as subdivided in bevel-corner.ts does it):
 #   - round (profile 0.5) and square (profile 0, borders straight in to a corner and out), by the number of segments: how
-#     far from the beveled vertex to the mean of the bound vertices the middle point starts.
+#     far from the beveled vertex to the mean of the rim points the middle point starts.
 #   - middle: 1 over how much less than 1/8 the middle point's weight is, for M beveled edges: a sum of M^2, 1, M^-2, ...
 import json
 import math

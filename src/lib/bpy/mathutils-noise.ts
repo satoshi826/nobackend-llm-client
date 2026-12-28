@@ -15,12 +15,15 @@ const between = (t: number, a: number, b: number): number => a + t * (b - a);
 type Noise = (x: number, y: number, z: number) => number;
 const finite: Noise = (x, y, z) => x - x + (y - y) + (z - z);
 
-/** Where the three of a vector are read, beside the position */
+/** Where the three numbers of a vector of noise are read, beside the position: far apart, so that they have nothing to do with each other */
 const ASIDE: Record<number, Vec3 | undefined> = [
-  [9.321, -1.531, -7.951],
-  [31.416, -47.853, 12.793],
-  [-233.145, -113.408, -185.31]
+  [19.1, 73.7, 41.3],
+  [-57.9, 11.3, -83.6],
+  [37.7, -95.2, 61.9]
 ];
+
+/** How much steeper than the distances themselves the noise VORONOI_CRACKLE rises beside a crack */
+const STEEP = 10;
 
 /** tables: three, one after the other, each the numbers 0 to 255 shuffled and then again the same */
 export function noises(tables: Uint8Array) {
@@ -76,7 +79,7 @@ export function noises(tables: Uint8Array) {
     smooth(third),
     ...[0, 1, 2, 3].map((n) => scattered((d) => at(d, n))),
     scattered((d) => at(d, 1) - at(d, 0)),
-    scattered((d) => Math.min(1, 10 * (at(d, 1) - at(d, 0)))),
+    scattered((d) => Math.min(1, STEEP * (at(d, 1) - at(d, 0)))),
     (x, y, z) => 2 * inCell(x, y, z, 0) - 1
   ];
   const noise = (basis: number, x: number, y: number, z: number): number => (bases[basis] ?? original)(x, y, z);
@@ -101,46 +104,33 @@ export function noises(tables: Uint8Array) {
       }
       return sum;
     },
-    /** Musgrave's fractals: whole octaves and a part of one more, each lacunarity times finer and fade times as strong as the last */
+    /**
+     * Musgrave's fractals ("Texturing and Modeling"): octaves of noise, each `weaker` times as strong as the one before
+     * and `lacunarity` times as fine; a fraction of an octave at the end is as much weaker. In all but the first two how
+     * strong an octave is depends also on what is there already, so that low ground is smooth and high ground rough
+     */
     fractal(kind: string, basis: number, x: number, y: number, z: number, weaker: number, lacunarity: number, octaves: number, offset: number, gain: number): number {
-      const n = (f: number): number => noise(basis, x * f, y * f, z * f);
-      const whole = Math.floor(octaves);
-      const rest = octaves - whole;
-      let [amp, f] = [1, 1];
-      const finer = (): void => {
-        amp *= weaker;
-        f *= lacunarity;
-      };
-      if (kind === 'fractal' || kind === 'multi') {
-        let sum = kind === 'multi' ? 1 : 0;
-        const add = (v: number): number => (kind === 'multi' ? sum * (v + 1) : sum + v);
-        for (let i = 0; i < whole; i++, finer()) sum = add(n(f) * amp);
-        return rest ? add(rest * n(f) * amp) : sum;
-      }
-      if (kind === 'ridged') {
-        let signal = (offset - Math.abs(n(1))) ** 2;
-        let sum = signal;
-        finer();
-        for (let i = 1; i < whole; i++, finer()) {
-          signal = (offset - Math.abs(n(f))) ** 2 * Math.max(0, Math.min(1, signal * gain));
-          sum += signal * amp;
+      let value = kind === 'multi' ? 1 : 0;
+      let [strength, fine, rough] = [1, 1, 1];
+      for (let left = octaves; left > 0; left--) {
+        const v = noise(basis, x * fine, y * fine, z * fine);
+        const share = strength * Math.min(1, left);
+        if (kind === 'fractal') value += share * v;
+        else if (kind === 'multi') value *= 1 + share * v;
+        else if (kind === 'hetero') value += share * (v + offset) * (left === octaves ? 1 : value);
+        else if (kind === 'hybrid') {
+          value += rough * share * (v + offset);
+          rough = Math.min(1, rough * gain * strength * (v + offset));
+        } else {
+          // The noise folded at zero, its ridges sharpened
+          const ridge = rough * (offset - Math.abs(v)) ** 2;
+          value += share * ridge;
+          rough = Math.max(0, Math.min(1, ridge * gain));
         }
-        return sum;
+        strength *= weaker;
+        fine *= lacunarity;
       }
-      let sum = n(1) + offset;
-      let weight = gain * sum;
-      finer();
-      if (kind === 'hetero') {
-        for (let i = 1; i < whole; i++, finer()) sum += (n(f) + offset) * amp * sum;
-        return rest ? sum + rest * (n(f) + offset) * amp * sum : sum;
-      }
-      for (let i = 1; i < whole; i++, finer()) {
-        const signal = (n(f) + offset) * amp;
-        weight = Math.min(weight, 1);
-        sum += weight * signal;
-        weight *= gain * signal;
-      }
-      return rest ? sum + rest * (n(f) + offset) * amp : sum;
+      return value;
     }
   };
 }

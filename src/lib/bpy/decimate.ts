@@ -49,6 +49,8 @@ function planar(me: MeshData, s: Settings): MeshData {
 export function decimate(me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, { groups }: MeshData): MeshData {
   const type = s.str('decimate_type');
   if (type === 'UNSUBDIV') throw unsupported("DecimateModifier.decimate_type 'UNSUBDIV'", 'Use COLLAPSE with ratio, or DISSOLVE.');
+  // Blender leaves so few faces alone
+  if (me.faceCount <= 3) return me;
   if (type === 'DISSOLVE') return planar(me, s);
   const triangles: Triangle[] = [];
   for (let f = 0; f < me.faceCount; f++) {

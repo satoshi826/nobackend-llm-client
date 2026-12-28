@@ -83,7 +83,7 @@ export function dissolveEdges(bm: BMesh, edges: BMEdge[], withVerts: boolean): v
 /** bmesh.ops.dissolve_faces: one face for all that hang together, given back; withVerts takes out the vertices left on a line */
 export function dissolveFaces(bm: BMesh, faces: BMFace[], withVerts: boolean): BMFace[] {
   const before = edgeCounts(faces.flatMap((f) => f.verts));
-  const left = new Set([...faces].sort((a, b) => a.slot - b.slot));
+  const left = new Set(faces);
   const regions = [...left].flatMap((start) => {
     if (!left.delete(start)) return [];
     const region = [start];

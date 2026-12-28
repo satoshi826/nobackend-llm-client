@@ -1,7 +1,7 @@
 {
   "about": "Written by `npm run sizes -- --write`; npm run sizes (and, for the app's numbers, npm run e2e) fails when one moves by more than its margin (a size 1 KB, a count at all)",
   "precacheGzipBytes": {
-    "value": 1779707,
+    "value": 1779720,
     "what": "The Service Worker's install list (precache in sw.js): its files gzipped (level 9), summed"
   },
   "precacheFiles": {

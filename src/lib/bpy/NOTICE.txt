@@ -1,8 +1,8 @@
 How bpy, bmesh and mathutils (src/lib/bpy) were made, and what they hold that follows the code of others.
 
-They are written anew in TypeScript from Blender's manual and Python API reference, and from what Blender 5.3 itself
-gives when the same script runs in it (npm run bpy-diff compares the two). None of Blender's source code, which is
-under the GPL, is here.
+They are written for this project in TypeScript and Python, from what Blender 5.3 does: the same script runs in both and
+the results are compared (npm run bpy-diff). How that goes is in docs/bpy.md, "How it is made". None of Blender's
+source code, which is under the GPL, is here.
 
 One part of what Blender ships is not under the GPL and was read: its glTF add-on, io_scene_gltf2 (glTF-Blender-IO,
 Apache-2.0). Of its exporter, how lights, cameras, nodes and the tree of objects are written, before the glTF writer

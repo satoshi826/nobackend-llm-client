@@ -2,6 +2,16 @@
 
 Rules for bpy, bmesh and mathutils in the sandbox's Python (`python3` and `blender -b`).
 
+## How it is made
+
+- bpy, bmesh and mathutils are written for this project, in TypeScript and Python. None of Blender's source code is in them.
+- **What Blender does is measured from outside.** A script runs in an installed Blender 5.3 and in bpy, and the results are compared (see Checks). What bpy does is written to match the results.
+- **Names, arguments and defaults** come from what Blender's Python interface says of itself when a script asks it.
+- **The layout of `.blend` files** comes from files that Blender saves: each one describes its own.
+- **No file of Blender's that is under the GPL is opened for this work**: not its source, and not the Python scripts that come with it. *Why:* this project is under the MIT License.
+- The glTF writer follows Blender's glTF add-on in part, which is under the Apache License 2.0. `src/lib/bpy/NOTICE.txt` says in what.
+- Blender is not part of the app, and this project is not affiliated with the Blender Foundation.
+
 ## Compatibility
 
 - **Blender 5.3's interface by default.** A script written for Blender 5.3 runs here unchanged, with the same names, arguments, defaults and results. *Why:* models know Blender's API well, so they write working scripts without learning anything new.

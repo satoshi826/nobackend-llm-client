@@ -106,4 +106,6 @@ iPhone 和 iPad 的 Safari 会删除 7 天未打开的网站的数据。通过�
 
 采用 [MIT 许可证](LICENSE)。所含软件的许可证在构建时写入 `dist/` 中名称以 `licenses` 开头的文件。
 
+运行 Blender 脚本的 `bpy` 是为本项目编写的，不包含 Blender 的源代码。编写时在 Blender 5.3 中运行相同的脚本，并对比结果。详情见 [How it is made](docs/bpy.md#how-it-is-made)（英文）。本项目与 Blender Foundation 没有合作关系。
+
 本软件按原样提供，不附带任何担保。API 费用和发送给服务商的内容由你自己负责。本项目与所支持的服务商没有合作关系。

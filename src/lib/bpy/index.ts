@@ -1,5 +1,8 @@
 // bpy, bmesh and mathutils for Pyodide: the Python facade (python/) over the core in this folder. The host gives a
-// Pyodide; installBpy puts the Python modules in its filesystem and the core where they reach it (_bpy_core)
+// Pyodide; installBpy puts the Python modules in its filesystem and the core where they reach it (_bpy_core).
+//
+// Written for this project from what Blender 5.3 does when scripts run in it, with none of Blender's source code:
+// docs/bpy.md, "How it is made", and NOTICE.txt
 import { Session } from './api';
 import type { BlendPart } from './blend/index';
 import type { MakeArray, SharedArray } from './columns';

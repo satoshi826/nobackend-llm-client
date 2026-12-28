@@ -32,6 +32,9 @@ describe('model lists', () => {
     expect(reasoning({ mandatory: true, supported_efforts: ['high', 'medium', 'none'], default_effort: 'medium' })).toMatchObject({ reasoningEffort: ['high', 'medium'], defaultEffort: 'medium' });
     expect(reasoning({ mandatory: false, default_enabled: true, supports_max_tokens: true }).reasoningEffort).toEqual(['none']);
     expect(reasoning({ mandatory: true, default_enabled: true }).reasoningEffort).toBeUndefined();
+    // null: every level
+    expect(reasoning({ mandatory: true, supported_efforts: null }).reasoningEffort).toEqual(['max', 'xhigh', 'high', 'medium', 'low', 'minimal']);
+    expect(reasoning({ mandatory: false, supported_efforts: null }).reasoningEffort).toContain('none');
     expect(openrouterPreset.mapModel!({ id: 'c/d', supported_parameters: ['reasoning'] }, 'openrouter')!.capabilities.reasoningEffort).toEqual(['low', 'medium', 'high']);
   });
 

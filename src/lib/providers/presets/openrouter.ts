@@ -104,14 +104,17 @@ function markForCache(body: ChatBody): ChatBody {
   return { ...body, messages, cache_control: { type: 'ephemeral' } };
 }
 
+/** The levels of OpenRouter's reasoning.effort, which a model whose supported_efforts is null takes all of */
+const EVERY_EFFORT = ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'];
+
 /**
- * The levels a model takes, from its reasoning object: its supported_efforts (none: no level to choose), with 'none'
+ * The levels a model takes, from its reasoning object: its supported_efforts (left out: no level to choose), with 'none'
  * where reasoning is not mandatory and taken out where it is; a list without the object (older) gets the usual three
  */
 function reasoningLevels(r: unknown, params: string[]): string[] | undefined {
   if (!params.includes('reasoning')) return undefined;
   if (!isRecord(r)) return ['low', 'medium', 'high'];
-  const listed = listOf(r.supported_efforts)
+  const listed = (r.supported_efforts === null ? EVERY_EFFORT : listOf(r.supported_efforts))
     .map(String)
     .filter((e) => e !== 'none');
   const levels = r.mandatory === true ? listed : ['none', ...listed];

@@ -165,7 +165,8 @@ for o in (ob, other):
 image = D.images.new("I", 1, 1)
 mat = D.materials.new("Mat")
 world = D.worlds.new("W")
-texture = D.textures.new("T", "CLOUDS")
+# Named to be the first in the file: a new texture is a copy of it
+texture = D.textures.new("A", "CLOUDS")
 textures = {t: D.textures.new(t, t) for t in TEXTURES}
 # What all of them have
 ALL_TEXTURES = [p for p in TEXTURES["NOISE"] if all(p in own for own in TEXTURES.values())]
@@ -427,7 +428,7 @@ def probe(owner, prop, memories):
                     return [i, f]
         return None
     if kind == "POINTER":
-        target = {"Object": other, "Image": image, "Texture": texture, "Collection": collection, "NodeTree": tree, "Material": mat, "Action": action, "World": world}.get(rna.fixed_type.identifier)
+        target = {"Object": other, "Image": image, "Texture": texture, "Collection": collection, "NodeTree": tree, "Material": mat, "Action": action, "World": world, "VectorFont": text.font}.get(rna.fixed_type.identifier)
         for target in [curve_ob, rig, lattice_ob, other] if rna.fixed_type.identifier == "Object" else [target]:
             sa, sb = states([None, target])
             if target and sa and sb:
@@ -646,6 +647,9 @@ for idname, n in nodes.items():
     (at,) = struct.unpack_from("<Q", block[4], next(o for f, _, _, o, _ in flat("bNode") if f == "storage"))
     storage = file.by.get(at)
     memories = [Memory(n.as_pointer(), "bNode")]
+    # Blender numbers the newer types anew each time it starts, and finds them by their name
+    if entry.get("type", 0) >= 5000:
+        entry["type"] = 0
     row = {"node": entry}
     if storage and file.name(storage) != "raw_data":
         row["storage"] = [file.name(storage), holds(dna, file.name(storage), storage[4], 0, follow)]

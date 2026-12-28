@@ -98,6 +98,7 @@ function constraintProps(type: string): Props<Constraint> {
       }
     },
     type: { get: (o) => o.type },
+    id_data: { get: (o, p) => p.s.id(ownerOf(p, o)) },
     mute: flag('mute'),
     enabled: { get: (o) => !o.mute, set: (o, v, p) => (o.mute = !bool(v, p.what, p.float)) },
     influence: float('influence', 0, 1),

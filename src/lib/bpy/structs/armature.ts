@@ -7,7 +7,7 @@ import { Armature, BpyError, cut, numbered, type Obj, unsupported } from '../sce
 import { inChain, posedAt, posedFrom } from '../stands';
 import { ASSIGN, bool, mathValue, matrix, num, pyType, refOf, sequence, str, vec3 } from '../values';
 import { constraintList } from './constraint';
-import { choice, fixed, flag, float, matrixProp, objects, ofItem, onlyAs, placed, shown, movable, type List, type Place, type Prop, type Props, type Struct } from './struct';
+import { choice, fixed, flag, float, idData, matrixProp, objects, ofItem, onlyAs, placed, shown, movable, type List, type Place, type Prop, type Props, type Struct } from './struct';
 
 // A bone as its reference names it: by its id, in the armature or its edit mode, or posed by an object
 const boneAt = (o: Armature, p: Pick<Place, 'i' | 'ref'>): Bone => {
@@ -51,6 +51,7 @@ const boneProps = (t: 'Bone' | 'EditBone'): Props<Armature> => {
   const axis = (k: number): Prop<Armature> => (shown((o, p) => column(restMatrix(boneAt(o, p)), k)));
   return {
     name: { get: (o, p) => boneAt(o, p).name, set: (o, v, p) => renameBone(p.s.blend, o, boneAt(o, p), str(v, p.what)) },
+    id_data: idData,
     basename: { get: (o, p) => boneAt(o, p).name.split('.')[0] },
     children: refs(childrenOf),
     children_recursive: refs(below),
@@ -202,6 +203,7 @@ export const armatureStructs = {
   } satisfies Struct<Armature>,
 
   Pose: {
+    props: { id_data: idData },
     lists: { bones: (o, p) => objects(armatureOf(o).bones, (b) => p.s.ref(o, 'PoseBone', b.id), (b) => b.name, {}) }
   } satisfies Struct<Obj>,
 
@@ -209,6 +211,7 @@ export const armatureStructs = {
     props: {
       ...Object.fromEntries(Object.entries(placed).map(([k, prop]): [string, Prop<Obj>] => [k, ofItem(poseAtRef, prop)])),
       name: { get: (o, p) => posed(o, p).name, set: (o, v, p) => renameBone(p.s.blend, armatureOf(o), posed(o, p), str(v, p.what)) },
+      id_data: idData,
       bone: { get: (o, p) => p.s.ref(armatureOf(o), 'Bone', p.i) },
       parent: {
         get: (o, p) => {

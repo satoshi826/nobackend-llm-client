@@ -4,13 +4,14 @@
 //
 // - While loading: nothing for the first PLACEHOLDER_MS (cached chunks arrive sooner), then the screen's placeholder,
 //   shaped like the screen (docs/design-system.md "Feedback"). An overlay's placeholder brings its own backdrop.
-// - If loading fails (offline before the chunk was cached, or the app was updated and the old file is gone):
-//   a message with a reload button (browsers remember a failed import() of a URL, so only a reload helps).
+// - If loading fails twice (offline before the chunk was cached, or the app was updated and the old file is gone):
+//   a message with a reload button.
 // - preloadLazyComponents(): loads every registered chunk when the browser is idle after startup,
 //   so opening a screen later does not wait for the network.
 import { h, type ComponentType } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { Button, Icon, Later, cx } from './ui';
+import { loadTwice } from '../lib/load-twice';
 import { t } from './messages';
 
 type Loader<P> = () => Promise<ComponentType<P>>;
@@ -24,7 +25,7 @@ export function lazyComponent<P extends object>(load: Loader<P>, opts: { placeho
   let loaded: ComponentType<P> | null = null;
   let pending: Promise<ComponentType<P>> | null = null;
   const start = () =>
-    (pending ??= load().then(
+    (pending ??= loadTwice(load).then(
       (c) => (loaded = c),
       (e: unknown) => {
         pending = null;

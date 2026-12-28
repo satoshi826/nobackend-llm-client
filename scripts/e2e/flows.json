@@ -80,6 +80,7 @@
   "sidebar": {"seconds":{"chromium":37,"webkit":24},"loads":["src/lib/db","src/lib/providers","src/lib/vfs"]},
   "site-files": {"seconds":{"chromium":11,"webkit":18},"loads":["fetch","sandbox","src/features/files","src/lib/db","src/lib/markdown","src/lib/providers","src/lib/sandbox","src/lib/vfs"]},
   "skill-scripts": {"seconds":{"chromium":53,"webkit":25},"loads":["sandbox","src/components/code-editor","src/features/files","src/features/sandbox","src/lib","src/lib/db","src/lib/markdown","src/lib/providers","src/lib/sandbox","src/lib/shell","src/lib/vfs"]},
+  "start-cut": {"seconds":{"chromium":10},"loads":[]},
   "step-limit": {"seconds":{"chromium":22,"webkit":19},"loads":["src/features/files","src/lib/db","src/lib/providers","src/lib/vfs"]},
   "storage-lost": {"seconds":{"chromium":57},"loads":["src/lib/providers"]},
   "switching": {"seconds":{"chromium":17,"webkit":22},"loads":["src/lib/providers"]},

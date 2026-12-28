@@ -13,13 +13,16 @@ import { aspectAndTier, perImage, sizeGrid, type ImageModelInfo } from './common
 import { t } from '../messages';
 
 const ASPECTS = ['1:1', '3:2', '2:3', '4:3', '3:4', '4:5', '5:4', '16:9', '9:16', '21:9'];
-/** USD per image (Google's price list; 1K and 2K cost the same on Gemini 3 Pro Image) */
+/** USD per image (Google's price list, read 2026-12-28; 1K and 2K cost the same on Gemini 3 Pro Image, and Flash-Lite is priced at 1K only) */
 const PRICES: { match: RegExp; generation?: number; resolutions?: Record<string, number> }[] = [
   { match: /^gemini-2\.5-flash-image/, generation: 0.039 },
-  { match: /^gemini-3-pro-image/, resolutions: { '1K': 0.134, '2K': 0.134, '4K': 0.24 } }
+  { match: /^gemini-3-pro-image/, resolutions: { '1K': 0.134, '2K': 0.134, '4K': 0.24 } },
+  { match: /^gemini-3\.1-flash-image/, resolutions: { '1K': 0.067, '2K': 0.101, '4K': 0.151 } },
+  { match: /^gemini-3\.1-flash-lite-image/, resolutions: { '1K': 0.0336 } },
+  { match: /^gemini-nano-banana-(2\.1|3)(-|$)/, resolutions: { '1K': 0.0336, '2K': 0.0504, '4K': 0.113 } }
 ];
-/** Models with an image size setting (Gemini 3 and later) */
-const sized = (id: string) => /^gemini-([3-9]|\d{2})/.test(id);
+/** Models with an image size setting (Gemini 3 and later, and Nano Banana by that name) */
+const sized = (id: string) => /^gemini-([3-9]|\d{2}|nano-banana)/.test(id);
 export const isGeminiImageModel = (id: string) => /-image(-|$)|nano-banana/.test(id);
 
 export function mapGeminiImageModel(raw: unknown, providerId = 'gemini'): ImageModelInfo | null {

@@ -203,7 +203,7 @@ export function buildAnthropicBody(req: ChatRequest): AnthropicBody {
   if (off) body.thinking = { type: how.off };
   else if (how.byDefault || (p.reasoningEffort && how.adaptive))
     body.thinking = { type: 'adaptive', display: 'summarized', ...(how.byDefault ? { block_binding: { prefix_mismatch_behavior: 'drop_block' } } : {}) };
-  if (p.temperature !== undefined) body.temperature = Math.min(1, p.temperature);
+  if (p.temperature !== undefined && how.temperature && body.thinking?.type !== 'adaptive') body.temperature = Math.min(1, p.temperature);
   const tools: NonNullable<AnthropicBody['tools']> = (req.tools ?? []).map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
   if (req.webSearch) tools.push({ type: filters ? 'web_search_20260209' : 'web_search_20250305', name: 'web_search', max_uses: MAX_SEARCHES });
   // With no system prompt, the tools' breakpoint goes on the last of them

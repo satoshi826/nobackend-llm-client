@@ -73,6 +73,10 @@ describe('Gemini image provider', () => {
     const flash = mapGeminiImageModel({ name: 'models/gemini-2.5-flash-image', displayName: 'Flash Image', supportedGenerationMethods: ['generateContent'] })!;
     expect(flash.constraints.sizes.every((s) => !s.tier)).toBe(true);
     expect(flash.pricing.generation).toBe(0.039);
+    const nano = mapGeminiImageModel({ name: 'models/gemini-nano-banana-3', supportedGenerationMethods: ['generateContent'] })!;
+    expect(generationCost(params({ model: nano.id, size: '1:1 4K' }), nano)).toBeCloseTo(0.113);
+    const lite = mapGeminiImageModel({ name: 'models/gemini-3.1-flash-lite-image', supportedGenerationMethods: ['generateContent'] })!;
+    expect(generationCost(params({ model: lite.id, size: '1:1 1K' }), lite)).toBeCloseTo(0.0336);
     const pro = mapGeminiImageModel({ name: 'models/gemini-3-pro-image-preview', supportedGenerationMethods: ['generateContent'] })!;
     expect(pro.constraints.sizes.filter((s) => s.aspect === '1:1').map((s) => s.tier)).toEqual(['1K', '2K', '4K']);
     expect(generationCost(params({ model: pro.id, size: '16:9 4K', variants: 2 }), pro)).toBeCloseTo(0.48);
@@ -115,8 +119,10 @@ describe('OpenAI image provider', () => {
     expect(cost('gpt-image-2-2026-04-21', '2:3 medium')).toBeCloseTo(0.041);
     // The table prices the three standard sizes only
     expect(cost('gpt-image-2', '16:9 medium')).toBeUndefined();
-    // Priced only per token, or shut down: no price rather than another model's
-    for (const model of ['gpt-image-2.6-sunburst', 'gpt-image-2.5-flare', 'gpt-image-1', 'gpt-image-1.5', 'gpt-image-1-mini', 'gpt-image-9']) expect(cost(model, '1:1 medium')).toBeUndefined();
+    expect(cost('gpt-image-2.6-sunburst', '1:1 max')).toBeCloseTo(0.21072, 5);
+    expect(cost('gpt-image-2.5-flare', '3:2 low')).toBeCloseTo(0.00474, 5);
+    // Shut down, or not in the table: no price rather than another model's
+    for (const model of ['gpt-image-1', 'gpt-image-1.5', 'gpt-image-1-mini', 'gpt-image-9']) expect(cost(model, '1:1 medium')).toBeUndefined();
   });
   it('builds the body, with n for the images made in one request', async () => {
     expect(buildOpenAIImageBody(params({ model: 'gpt-image-2', resolution: 'low', format: 'webp' }), 2)).toEqual({ model: 'gpt-image-2', prompt: '猫', n: 2, size: '1024x1024', quality: 'low', output_format: 'webp' });

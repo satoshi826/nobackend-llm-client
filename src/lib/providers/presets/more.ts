@@ -69,7 +69,7 @@ const GEMINI_SKIP = /embedding|tts|imagen|veo|live|native-audio|aqa|learnlm|robo
 /** Models that output images (the models list has no field for it; their names end in -image) */
 const geminiImageOut = (id: string) => /-image(-|$)|nano-banana/.test(id);
 /** Google Search together with function calling: Gemini 3 and later (text models) */
-const geminiSearches = (id: string) => /^gemini-([3-9]|\d{2})/.test(id) && !geminiImageOut(id);
+const geminiSearches = (id: string) => /^gemini-([3-9]|\d{2}|helium)/.test(id) && !geminiImageOut(id);
 export const geminiPreset = definePreset(builtin('gemini'), {
   pdfInput: true,
   keyUrl: 'https://aistudio.google.com/apikey',
@@ -165,7 +165,7 @@ export const openaiPreset = definePreset(builtin('openai'), {
 export const deepseekPreset = definePreset(builtin('deepseek'), {
   keyUrl: 'https://platform.deepseek.com/api_keys',
   creditUrl: 'https://platform.deepseek.com/top_up',
-  defaultModels: ['deepseek-flash', 'deepseek-v4-flash', 'deepseek-chat'],
+  defaultModels: ['deepseek-flash', 'deepseek-v4-pro'],
   // Accounts topped up in CNY have no USD entry
   balanceApi: {
     path: 'user/balance',
@@ -188,7 +188,9 @@ export const deepseekPreset = definePreset(builtin('deepseek'), {
   params: {
     ...CHAT_COMPLETIONS_PARAMS,
     reasoning_effort: { offered: "the levels the model list gives (effort.supported_levels), after 'none', which turns thinking off (every model, as the docs say)" },
-    thinking: { out: "reasoning_effort 'none' turns thinking off as thinking.type disabled does" }
+    thinking: { out: "reasoning_effort 'none' turns thinking off as thinking.type disabled does" },
+    frequency_penalty: { out: 'no longer supported: it has no effect' },
+    presence_penalty: { out: 'no longer supported: it has no effect' }
   },
   mapModel(raw, providerId) {
     const m = fieldsOf(raw);
@@ -288,7 +290,7 @@ export const groqPreset = definePreset(builtin('groq'), {
   get freeTier() {
     return tp('groq.freeTier');
   },
-  defaultModels: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile'],
+  defaultModels: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
   reasoningResend: 'never',
   params: { ...CHAT_COMPLETIONS_PARAMS, reasoning_effort: { offered: "the levels of Groq's reasoning docs, by model (its model list gives none)" } },
   // Groq's browser search on the gpt-oss models

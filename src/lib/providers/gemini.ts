@@ -18,7 +18,7 @@ type ToolPart = Extract<Part, { type: 'tool' }>;
 type RawPart = Extract<Part, { type: 'provider-content' }>;
 
 /** Models that think and can return thought summaries */
-export const geminiThinks = (model: string) => /gemini-(2\.5|[3-9]|\d{2})/.test(model) && !/-image/.test(model);
+export const geminiThinks = (model: string) => /gemini-(2\.5|[3-9]|\d{2}|helium)/.test(model) && !/-image/.test(model);
 
 function toolResult(t: ToolPart): unknown {
   const failure = toolFailureText(t);

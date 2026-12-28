@@ -23,12 +23,22 @@ const qualitiesOf = (id: string) => (/^gpt-image-2(-\d{4}-\d{2}-\d{2})?$/.test(i
 const STANDARD = new Set(['1:1', '3:2', '2:3']);
 /**
  * USD per image by quality, for square / non-square sizes, from the per-image table of
- * https://developers.openai.com/api/docs/guides/image-generation (read 2026-12-09); a dated snapshot takes its
- * model's row. A model the table does not list (the gpt-image-2.5 / 2.6 variants, priced only per token there)
- * matches no row, so its price shows as unknown
+ * https://developers.openai.com/api/docs/guides/image-generation (read 2026-12-28); a dated snapshot and
+ * a variant (2.6 Sunburst and Flare) take their family's row. A model the table does not list matches no row, so its
+ * price shows as unknown
  */
 const PRICES: { match: RegExp; square: Record<string, number>; wide: Record<string, number> }[] = [
-  { match: /^gpt-image-2(-\d{4}-\d{2}-\d{2})?$/, square: { low: 0.006, medium: 0.053, high: 0.211 }, wide: { low: 0.005, medium: 0.041, high: 0.165 } }
+  { match: /^gpt-image-2(-\d{4}-\d{2}-\d{2})?$/, square: { low: 0.006, medium: 0.053, high: 0.211 }, wide: { low: 0.005, medium: 0.041, high: 0.165 } },
+  {
+    match: /^gpt-image-2\.6(-|$)/,
+    square: { low: 0.02472, medium: 0.04347, high: 0.05268, xhigh: 0.09366, max: 0.21072 },
+    wide: { low: 0.01992, medium: 0.03396, high: 0.04116, xhigh: 0.07377, max: 0.16464 }
+  },
+  {
+    match: /^gpt-image-2\.5(-|$)/,
+    square: { low: 0.00588, medium: 0.01317, high: 0.05268, xhigh: 0.09366, max: 0.21072 },
+    wide: { low: 0.00474, medium: 0.01029, high: 0.04116, xhigh: 0.07377, max: 0.16464 }
+  }
 ];
 /**
  * The settings GPT Image takes besides quality (the API lists none: by id): a background (gpt-image-2 draws no

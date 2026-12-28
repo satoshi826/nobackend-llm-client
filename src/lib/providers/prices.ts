@@ -7,8 +7,8 @@
 // Simplifications (the estimate is a guide, not a bill):
 // - Only the base tier: prompts above 200k / 272k tokens (Gemini Pro, OpenAI) and Claude Haiku 5.5 above 100k
 //   cost more than shown.
-// - DeepSeek: the peak price (off-peak is half), so the estimate errs high. Groq: its page gives no price for cached
-//   input, which is then counted in full.
+// - DeepSeek: the peak price (off-peak is half), so the estimate errs high. Groq: cached input is half the
+//   input's price on gpt-oss (its prompt-caching page), and counted in full on models with no cache.
 // - Cache writes: Anthropic's 5-minute writes and OpenAI's 30-minute writes (GPT-5.6 and later), 1.25x the input
 //   (writeFactor); the other providers here, and OpenAI's earlier models, charge none. OpenAI's cached input on GPT-6.1
 //   and later (0.05x) is in the table as listed.
@@ -119,9 +119,9 @@ const TABLE: Record<string, Row[]> = {
     ['deepseek-v4-pro', 1.32, 0.044, 3.96, { input: 0.66, cached: 0.022, output: 1.98 }]
   ],
   groq: [
-    ['openai/gpt-oss-120b', 0.33, null, 0.71],
-    ['openai/gpt-oss-20b', 0.17, null, 0.36],
-    ['openai/gpt-oss-safeguard-20b', 0.17, null, 0.36],
+    ['openai/gpt-oss-120b', 0.33, 0.165, 0.71],
+    ['openai/gpt-oss-20b', 0.17, 0.085, 0.36],
+    ['openai/gpt-oss-safeguard-20b', 0.17, 0.085, 0.36],
     ['qwen/qwen3.8-27b', 0.8, null, 4]
   ]
 };

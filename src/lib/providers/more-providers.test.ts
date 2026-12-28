@@ -83,6 +83,15 @@ describe('Anthropic adapter', () => {
     expect(b.tools?.[0]).toEqual({ name: 'echo', description: 'd', input_schema: { type: 'object' } });
   });
 
+  it('sends a temperature only where Claude takes one: 4.6 and earlier, while they do not think', () => {
+    const sent = (model: string, reasoningEffort?: string) =>
+      buildAnthropicBody({ model, messages: [msg('user', [{ type: 'text', text: 'hi' }])], params: { temperature: 0.5, reasoningEffort }, signal: new AbortController().signal }).temperature;
+    for (const model of ['claude-opus-5-6', 'claude-sonnet-5', 'claude-opus-4-8', 'claude-opus-4-7', 'claude-mythos-preview']) expect(sent(model, 'none'), model).toBeUndefined();
+    expect(sent('claude-sonnet-4-6')).toBe(0.5);
+    expect(sent('claude-sonnet-4-6', 'high')).toBeUndefined();
+    expect(sent('claude-haiku-4-5-20251001')).toBe(0.5);
+  });
+
   it("sends the chat's effort as output_config.effort, beside a JSON Schema", () => {
     const body = buildAnthropicBody({
       model: 'claude-x',

@@ -56,7 +56,9 @@ export class Mix {
       }
       for (let k = 0; k < w; k++) {
         let sum = 0;
-        for (let j = s; j < e; j++) sum += at(a.a, at(this.from, j) * w + k) * at(this.part, j);
+        // Colors kept as bytes are cut after this, so they take the rounding of Blender's 32 bits
+        if (a.t === 'RGBA') for (let j = s; j < e; j++) sum = f32(sum + f32(at(a.a, at(this.from, j) * w + k) * f32(at(this.part, j))));
+        else for (let j = s; j < e; j++) sum += at(a.a, at(this.from, j) * w + k) * at(this.part, j);
         out[i * w + k] = a.t === 'BOOLEAN' ? Number(f32(sum) >= 0.5) : a.t === 'INT' ? Math.sign(sum) * Math.round(Math.abs(f32(sum))) : sum;
       }
     }

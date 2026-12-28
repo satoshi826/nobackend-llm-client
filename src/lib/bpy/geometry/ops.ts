@@ -4,7 +4,10 @@ import { toLinear, toSrgb } from '../colors';
 import { edgeKey, MeshData } from '../mesh';
 import type { Collection, Material, Obj } from '../scene';
 import { hash2 } from './hash';
+import { matRotation, mixedMatrices, sheared } from './nodes/matrices';
 import { Cloud, Curves, Geo, GeoMesh, Instances, rowOf, WIDTH, type Attr, type Attrs, type Domain, type InstanceRef, type Kind, type Row } from './set';
+
+export { matRotation };
 
 const PLAIN = ['VALUE', 'INT', 'BOOLEAN', 'VECTOR', 'RGBA'];
 /** Whether a link between sockets of two types gives anything: without a way from one to the other it is as if it were not there */
@@ -57,8 +60,6 @@ export function blank(t: Kind, n: number): Row {
   if (t === 'ROTATION') for (let i = 0; i < n; i++) a[i * 4] = 1;
   return a;
 }
-/** A matrix's rotation, by way of Euler angles as Blender takes it: a mirroring matrix gives another than Matrix.decompose */
-export const matRotation = (m: Mat4): Quat => eulerToQuat(matToEuler(m));
 
 /** Blender's types of attributes from the least to the most: what parts have in different types is joined in the most */
 const TYPES = ['BOOLEAN', 'INT8', 'INT', 'VALUE', 'FLOAT2', 'VECTOR', 'BYTE_COLOR', 'ROTATION', 'RGBA', 'MATRIX'];
@@ -344,7 +345,8 @@ export function taken(attrs: Attrs, domain: Domain, which: ArrayLike<number>, to
   return out;
 }
 
-/** Rotations mixed as Blender mixes them: as vectors, each the rotation's axis, as long as its angle. The fourth number
+/** Rotations mixed as Blender mixes them: as vectors, each the rotation's axis, as long as its angle. A rotation and its
+ * negative are not the same there, and what comes out is the one that turns less than half around. The fourth number
  * tells what nothing went into, whose rotation is all zeros: a color there is opaque */
 export function asVectors(a: Attr, mix: (vectors: Attr) => Row): Row {
   const vectors = new Float32Array(a.a.length);
@@ -356,21 +358,36 @@ export function asVectors(a: Attr, mix: (vectors: Attr) => Row): Row {
   const out = rowOf('ROTATION', mean.length / 4);
   for (let i = 0; i < mean.length; i += 4) {
     const v: Vec3 = [at(mean, i), at(mean, i + 1), at(mean, i + 2)];
-    if (!at(mean, i + 3)) out.set(axisAngleToQuat(normalize(v), Math.hypot(...v)), i);
+    if (at(mean, i + 3)) continue;
+    const q = axisAngleToQuat(normalize(v), Math.hypot(...v));
+    out.set(q[0] < 0 ? q.map((x) => -x) : q, i);
   }
   return out;
 }
 
-/** Colors kept as bytes, mixed as those bytes and cut to whole ones */
+/** Colors kept as bytes, mixed as those bytes, which go in as plain numbers, and cut to whole ones */
 export function asBytes(a: Attr, mix: (bytes: Attr) => Row): Row {
-  const mean = mix({ ...a, a: Float32Array.from(a.a, (x, i) => Math.round((i % 4 === 3 ? x : toSrgb(x)) * 255)) });
+  const mean = mix({ ...a, as: undefined, a: Float32Array.from(a.a, (x, i) => Math.round((i % 4 === 3 ? x : toSrgb(x)) * 255)) });
   return Float32Array.from(mean, (x, i) => (i % 4 === 3 ? Math.floor(x) / 255 : toLinear(Math.floor(x) / 255)));
+}
+
+/** A sum over a number as Blender divides, in 32 bits by way of 1 over the number: a byte that is cut after it may come out one lower */
+const over = (sum: number, n: number): number => f32(sum * f32(1 / n));
+
+/** The mean of values of a type that is mixed as something else; between: each is of two, halfway. None for the
+ * other types. mix: gives a color of nothing the alpha */
+function asParts(a: Attr, mix: (part: Attr, alpha?: number) => Row, between = false): Row | undefined {
+  if (a.t === 'ROTATION') return asVectors(a, mix);
+  if (a.t === 'MATRIX') return mixedMatrices(a.a, (t, part) => mix({ ...a, t, a: part }), between ? sheared : undefined);
+  if (a.as === 'BYTE_COLOR') return asBytes(a, (bytes) => mix(bytes, 255).map((x) => (between ? Math.round(x) : x)));
+  return undefined;
 }
 
 /** An attribute's values on the points of curves from the curves, or a curve's as the mean of its points' */
 export function adaptedCurve({ offsets, curveCount, pointCount }: Pick<Curves, 'offsets' | 'curveCount' | 'pointCount'>, a: Attr, to: Domain): Row {
   if (a.domain === to) return a.a;
-  if (a.t === 'ROTATION') return asVectors(a, (v) => adaptedCurve({ offsets, curveCount, pointCount }, v, to));
+  const mean = to === 'CURVE' ? asParts(a, (part) => adaptedCurve({ offsets, curveCount, pointCount }, part, to)) : undefined;
+  if (mean) return mean;
   const w = WIDTH[a.t];
   const out = rowOf(a.t, to === 'POINT' ? pointCount : curveCount);
   for (let i = 0; i < curveCount; i++) {
@@ -381,7 +398,7 @@ export function adaptedCurve({ offsets, curveCount, pointCount }: Pick<Curves, '
         let sum = 0;
         for (let p = from; p < end; p++) sum += at(a.a, p * w + k);
         // A whole number is rounded, not cut off
-        out[i * w + k] = end > from ? (a.t === 'INT' ? rounded(sum / (end - from)) : sum / (end - from)) : 0;
+        out[i * w + k] = end > from ? (a.t === 'INT' ? rounded(sum / (end - from)) : over(sum, end - from)) : 0;
       }
   }
   return out;
@@ -413,7 +430,15 @@ export const rounded = (x: number): number => Math.sign(x) * Math.floor(Math.abs
 export function adapted(me: MeshData, a: Attr, to: Domain): Row {
   const from = a.domain;
   if (from === to) return a.a;
-  if (a.t === 'ROTATION') return from === 'POINT' && to === 'EDGE' ? halfway(me, a.a) : asVectors(a, (v) => adapted(me, v, to));
+  const between = from === 'POINT' && to === 'EDGE';
+  if (between && a.t === 'ROTATION') return halfway(me, a.a);
+  // A corner has its vertex's or its face's as it is
+  const mean = to !== 'CORNER' || from === 'EDGE' ? asParts(a, (part, alpha) => (alpha ? spreadOver(me, part, to, alpha) : adapted(me, part, to)), between) : undefined;
+  return mean ?? spreadOver(me, a, to, 1);
+}
+/** The same of plain numbers; alpha: that of a color where nothing meets the element */
+function spreadOver(me: MeshData, a: Attr, to: Domain, alpha: number): Row {
+  const from = a.domain;
   const w = WIDTH[a.t];
   const sizes = meshSize(me);
   const n = sizes(to);
@@ -479,7 +504,7 @@ export function adapted(me: MeshData, a: Attr, to: Domain): Row {
   for (let i = 0; i < n; i++) {
     const c = at(count, i);
     if (flags) out[i] = c ? at(sum, i) : 0;
-    else for (let k = 0; k < w; k++) out[i * w + k] = c ? (a.t === 'INT' ? rounded(at(sum, i * w + k) / c) : f32(at(sum, i * w + k) / c)) : a.t === 'RGBA' && k === 3 ? 1 : 0;
+    else for (let k = 0; k < w; k++) out[i * w + k] = c ? (a.t === 'INT' ? rounded(at(sum, i * w + k) / c) : over(at(sum, i * w + k), c)) : a.t === 'RGBA' && k === 3 ? alpha : 0;
   }
   return out;
 }

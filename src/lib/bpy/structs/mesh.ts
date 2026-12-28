@@ -10,7 +10,7 @@ import { giveNormals } from '../normals';
 import { missing } from '../rna';
 import { BpyError, copyInto, cut, Material, numbered, unsupported, type Lattice, type Mesh } from '../scene';
 import type { ShapeKey } from '../shapes';
-import { ASSIGN, bool, decimal, enumOf, floats, int, matrix, num, pyType, refOf, sequence, str, vec3 } from '../values';
+import { ASSIGN, bool, decimal, enumOf, floats, fromBase64, int, matrix, num, pyType, refOf, sequence, str, vec3 } from '../values';
 import { CREASE_EDGE, CREASE_VERT, removeAttribute } from '../attributes';
 import { attributeList, attributeName, colorAttributes, creases, notEdited, removeUv } from './attribute';
 import { materials } from './material';
@@ -229,28 +229,40 @@ export const meshColumn = (me: MeshData, kind: string, attr: string, s: Session)
 };
 const SETTABLE: Partial<Record<keyof typeof COLUMNS, string[]>> = { vertices: ['co'], edges: ['vertices', 'use_edge_sharp'], polygons: ['use_smooth', 'material_index'], loops: ['vertex_index'] };
 
-/** Mesh.from_pydata, as Blender's Python does it: vertices, edges, faces, then the edges the faces need */
-function fromPydata(me: MeshData, verts: unknown, edges: unknown, faces: unknown, shadeFlat: boolean): void {
-  const list = (v: unknown, what: string): unknown[] => {
-    if (v === undefined || v === null) return [];
-    if (!Array.isArray(v)) throw new BpyError('TypeError', `from_pydata(): ${what} must be a sequence`);
-    return v;
-  };
-  const [vs, es, fs] = [list(verts, 'vertices'), list(edges, 'edges'), list(faces, 'faces')];
-  for (const v of vs) me.addVert(...vec3(v, ASSIGN));
-  for (const e of es) {
-    if (!Array.isArray(e) || e.length !== 2) throw new BpyError('ValueError', 'from_pydata(): each edge must be two indices');
-    me.addEdge(int(e[0], 'edges'), int(e[1], 'edges'));
-  }
-  me.addFaces(
-    fs.map((f) => {
-      if (!Array.isArray(f)) throw new BpyError('TypeError', 'from_pydata(): each face must be a sequence of indices');
-      return f.map((x) => int(x, 'faces'));
-    })
-  );
-  if (shadeFlat) me.sharpFace.fill(1);
-  me.fitAttributes();
-  if (fs.length) me.calcEdges();
+/**
+ * Mesh.from_pydata: how many vertices, edges and faces are given, then in 32 bits the places of the vertices, the ends of
+ * the edges, how many corners each face has, and those. All of a kind are set at once, those the mesh had too, so it must
+ * have none of a kind that is given. Only the places may be too many numbers, and the last are left out
+ */
+function fromPydata({ data: me, edit }: Mesh, given: unknown[], flat: boolean): void {
+  const row = (i: number): ArrayBuffer => fromBase64(str(given[i], 'from_pydata()')).buffer;
+  const [points = 0, edges = 0, faces = 0] = new Int32Array(row(0));
+  const co = new Float32Array(row(1));
+  const [ends, sizes, corners] = [new Int32Array(row(2)), new Int32Array(row(3)), new Int32Array(row(4))];
+  if (edit) throw new BpyError('RuntimeError', 'Error: Cannot add vertices in edit mode');
+  const count = me.vertCount + points;
+  if ((points && co.length < count * 3) || (edges && ends.length !== me.edges.length + edges * 2) || (faces && me.faceCount)) throw new BpyError('RuntimeError', 'internal error setting the array');
+  const absent = (v: number): boolean => v < 0 || v >= count;
+  if (ends.some(absent) || corners.some(absent)) throw unsupported('Mesh.from_pydata() with the index of a vertex that is not there', `The mesh has ${count} vertices.`);
+  if (sizes.some((n) => n < 3)) throw unsupported('Mesh.from_pydata() with a face of fewer than 3 vertices', 'Give two vertices as an edge.');
+  if (points) me.co = co.slice(0, count * 3);
+  if (edges) me.edges = ends;
+  let start = 0;
+  me.addFaces(Array.from(sizes, (n) => corners.subarray(start, (start += n))));
+  if (faces) workOutEdges(me);
+  if (flat) me.sharpFace.fill(1);
+}
+
+/** Worked out in Python, since a script asks it of tens of thousands: here for the errors that say what a type has */
+const inPython: Prop<Mesh> = { get: nothing };
+
+/** Mesh.update(calc_edges=True). When that changes which edges there are, those that were there are no longer selected, and the new ones are */
+function workOutEdges(me: MeshData): void {
+  const had = me.edges.length / 2;
+  const added = me.calcEdges();
+  const own = me.edges.length / 2 - added;
+  if (own === had && !added) return;
+  if (own || me.select) me.select = { ...(me.select ?? me.flags(true)), edge: Array.from({ length: own + added }, (_, e) => e >= own) };
 }
 
 /** Mesh.normals_split_custom_set and the one that takes a normal for each vertex */
@@ -277,6 +289,7 @@ export const meshStructs = {
   Mesh: datablock<Mesh>((b, name) => b.newMesh(name), {
     props: {
       is_editmode: { get: (o) => o.edit !== null },
+      edge_keys: inPython,
       shape_keys: { get: (o, p) => (o.data.shapes.length ? p.s.ref(o, 'Key') : null) },
       has_custom_normals: { get: (o) => o.data.hasCustomNormals },
       normals_domain: { get: ({ data }) => (data.hasCustomNormals || new Set(data.sharpFace).size > 1 || (!data.sharpFace[0] && data.sharpEdge.some(Boolean)) ? 'CORNER' : data.sharpFace[0] ? 'FACE' : 'POINT') },
@@ -294,12 +307,9 @@ export const meshStructs = {
       vertex_creases_ensure: (o, _a, _kw, p) => creases(o, p, CREASE_VERT, true),
       edge_creases_remove: ({ data }) => removeAttribute(data, CREASE_EDGE),
       vertex_creases_remove: ({ data }) => removeAttribute(data, CREASE_VERT),
-      from_pydata: (o, a, kw) => {
-        const [verts = kw.vertices, edges = kw.edges, faces = kw.faces, shadeFlat = kw.shade_flat ?? true] = a;
-        fromPydata(o.data, verts, edges, faces, bool(shadeFlat, 'shade_flat'));
-      },
+      from_pydata: (o, [flat, ...given]) => fromPydata(o, given, flat === true),
       update: (o, a, kw) => {
-        if (bool(a[0] ?? kw.calc_edges ?? false, 'calc_edges')) o.data.calcEdges();
+        if (bool(a[0] ?? kw.calc_edges ?? false, 'calc_edges')) workOutEdges(o.data);
       },
       validate: (o) => validate(o.data),
       copy: (o, _a, _kw, p) => {
@@ -530,7 +540,7 @@ export const meshStructs = {
         get: (o, p) => p.bound('Array', edgeVerts(o, p)),
         set: (o, v, p) => sequence(v, 2, p.what).forEach((x, k) => (o.data.edges[p.i * 2 + k] = int(x, p.what)))
       },
-      key: { get: (o, p) => edgeVerts(o, p).sort((a, b) => a - b) },
+      key: inPython,
       use_edge_sharp: {
         get: (o, p) => !!o.data.sharpEdge[p.i],
         set: (o, v, p) => (o.data.sharpEdge[p.i] = Number(bool(v, p.what, p.float)))
@@ -558,7 +568,8 @@ export const meshStructs = {
       },
       loop_start: { get: (o, p) => at(o.data.loopStart, p.i) },
       loop_total: { get: (o, p) => at(o.data.loopTotal, p.i) },
-      loop_indices: { get: (o, p) => Array.from({ length: at(o.data.loopTotal, p.i) }, (_, k) => at(o.data.loopStart, p.i) + k) },
+      loop_indices: inPython,
+      edge_keys: inPython,
       use_smooth: {
         get: (o, p) => !o.data.sharpFace[p.i],
         set: (o, v, p) => (o.data.sharpFace[p.i] = Number(!bool(v, p.what, p.float)))
@@ -568,7 +579,6 @@ export const meshStructs = {
         set: (o, v, p) => (o.data.materialIndex[p.i] = Math.max(0, int(v, p.what, p.float)))
       },
       normal: faceNormal,
-      edge_keys: { get: (o, p) => o.data.faceVerts(p.i).map((v, i, vs) => [v, at(vs, (i + 1) % vs.length)].sort((a, b) => a - b)) },
       center: { get: (o, p) => p.bound('Vector', o.data.faceCenter(p.i).map(f32)) },
       area: { get: (o, p) => f32(polygonArea(o.data.facePoints(p.i))) },
       select: selected('face'),

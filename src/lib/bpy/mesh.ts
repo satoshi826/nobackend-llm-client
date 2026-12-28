@@ -299,7 +299,7 @@ export class MeshData {
   }
 
   /** Adds faces, each a list of vertex indices; their attributes start as Blender's (smooth, material 0) */
-  addFaces(faces: number[][]): void {
+  addFaces(faces: ArrayLike<number>[]): void {
     for (const f of faces) this.addFace(f);
     for (const l of this.uvLayers) l.column.fit(this.loopCount * 2);
     this.fitAttributes();
@@ -323,11 +323,30 @@ export class MeshData {
     return g;
   }
 
-  /** The edges the faces need that are not there yet, added after the existing ones (Mesh.update(calc_edges=True)) */
-  calcEdges(): void {
+  /** Leaves each edge there once, the first of those between the same two vertices */
+  private dropDoubleEdges(): void {
+    const { edges } = this;
+    const seen = new Edges(edges.length / 2);
+    const kept = Array.from({ length: edges.length / 2 }, (_, e) => e).filter((e) => {
+      const { count } = seen;
+      return seen.of(at(edges, e * 2), at(edges, e * 2 + 1)) === count;
+    });
+    const of = (row: ArrayLike<number>, size: number) => kept.flatMap((e) => Array.from({ length: size }, (_, k) => at(row, e * size + k)));
+    const [sharp, seam, crease] = [of(this.sharpEdge, 1), of(this.seam, 1), of(this.crease, 1)];
+    for (const a of this.attributes) if (isOwn(a) && a.domain === 'EDGE') a.v = of(a.v, SIZES[a.type]);
+    this.edges = of(edges, 2);
+    [this.sharpEdge, this.seam, this.crease] = [sharp, seam, crease];
+  }
+
+  /** The edges the faces need that are not there yet, added after the existing ones, and gives how many; of those there twice one stays (Mesh.update(calc_edges=True)) */
+  calcEdges(): number {
     const { edges, loopVert, loopStart, loopTotal } = this;
     const have = new Edges(edges.length / 2 + loopVert.length / 2);
     for (let e = 0; e < edges.length; e += 2) have.of(edges[e] ?? 0, edges[e + 1] ?? 0);
+    if (have.count < edges.length / 2) {
+      this.dropDoubleEdges();
+      return this.calcEdges();
+    }
     const added: number[] = [];
     for (let f = 0; f < loopStart.length; f++) {
       const s = loopStart[f] ?? 0;
@@ -342,6 +361,7 @@ export class MeshData {
     }
     this.columns.edges.add(added);
     this.fitEdges();
+    return added.length / 2;
   }
 
   /** Whether its edges have values in a script's attributes */

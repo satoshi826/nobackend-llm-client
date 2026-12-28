@@ -375,70 +375,49 @@ export function createIcosphere(bm: BMesh, m: Mat4, subdivisions: number, radius
   return vs;
 }
 
-/** A 32-bit angle within half a turn of zero, as mathutils takes one */
-function turned(a: number): number {
-  const [half, turn] = [f32(Math.PI), f32(2 * Math.PI)];
-  const x = f32(f32(a) + half);
-  return f32(x - turn * Math.floor(x / turn) - half);
+const PI32 = f32(Math.PI);
+/** Cosine and sine of an angle of 0 or more as mathutils' Matrix.Rotation has them: brought within half a turn in 32 bits first */
+function turn32(angle: number): [number, number] {
+  const a = f32((f32(f32(angle) + PI32) % (2 * PI32)) - PI32);
+  return [f32(Math.cos(a)), f32(Math.sin(a))];
 }
 
-/** The torus operator's mesh (Blender's add_mesh_torus.py), with its UVs */
-export function torusMesh(majorR: number, minorR: number, majorSeg: number, minorSeg: number): MeshData {
+/**
+ * Where the UVs of a torus's segments start: halfway across the map, or half a segment further when they are odd in
+ * number. Some even numbers (10, 20, 22) start a whole segment further too: a remainder of 64-bit numbers says which
+ */
+const firstOnMap = (segments: number): number => Math.round((0.5 + (0.5 % (1 / segments))) * segments);
+
+/** mesh.primitive_torus_add: rings about Z from +X, each of them from its outermost point up. A quad starts at its ring's corner */
+export function torusMesh(major: number, minor: number, majorSegments: number, minorSegments: number, uvs: boolean): MeshData {
   const me = new MeshData();
+  const ring = Array.from({ length: minorSegments }, (_, j): [number, number] => {
+    const a = (2 * Math.PI * j) / minorSegments;
+    return [f32(major + minor * Math.cos(a)), f32(minor * Math.sin(a))];
+  });
+  const co: number[] = [];
   const faces: number[][] = [];
-  const tot = majorSeg * minorSeg;
-  let i1 = 0;
-  for (let mi = 0; mi < majorSeg; mi++) {
-    const a = turned((mi / majorSeg) * 2 * Math.PI);
-    const c = f32(Math.cos(a)), s = f32(Math.sin(a));
-    for (let ni = 0; ni < minorSeg; ni++) {
-      const b = (2 * Math.PI * ni) / minorSeg;
-      const x = f32(f32(majorR) + Math.cos(b) * f32(minorR));
-      me.addVert(c * x, s * x, Math.sin(b) * f32(minorR));
-      let i2: number, i3: number, i4: number;
-      if (ni + 1 === minorSeg) {
-        i2 = mi * minorSeg;
-        i3 = i1 + minorSeg;
-        i4 = i2 + minorSeg;
-      } else {
-        i2 = i1 + 1;
-        i3 = i1 + minorSeg;
-        i4 = i3 + 1;
-      }
-      faces.push([i1, i3 % tot, i4 % tot, i2 % tot]);
-      i1++;
-    }
+  const uv: number[] = [];
+  const [u0, v0] = [firstOnMap(majorSegments), firstOnMap(minorSegments)];
+  for (let i = 0; i < majorSegments; i++) {
+    const [c, s] = turn32((2 * Math.PI * i) / majorSegments);
+    const [here, next] = [i * minorSegments, ((i + 1) % majorSegments) * minorSegments];
+    const column = (u0 + i) % majorSegments;
+    const [left, right] = [column / majorSegments, (column + 1) / majorSegments];
+    ring.forEach(([r, z], j) => {
+      co.push(c * r, s * r, z);
+      const up = (j + 1) % minorSegments;
+      faces.push([here + j, next + j, next + up, here + up]);
+      const row = (v0 + j) % minorSegments;
+      const [low, high] = [row / minorSegments, (row + 1) / minorSegments];
+      uv.push(left, low, right, low, right, high, left, high);
+    });
   }
+  me.co = co;
   me.addFaces(faces);
-  me.calcEdges();
-  const uv = new Float32Array(me.loopCount * 2);
-  const uStep = 1 / majorSeg, vStep = 1 / minorSeg;
-  const uInit = 0.5 + (0.5 % uStep), vInit = 0.5 + (0.5 % vStep);
-  const uWrap = 1 - uStep / 2, vWrap = 1 - vStep / 2;
-  let f = 0;
-  let uPrev = uInit, uNext = uPrev + uStep;
-  for (let mi = 0; mi < majorSeg; mi++) {
-    let vPrev = vInit, vNext = vPrev + vStep;
-    for (let ni = 0; ni < minorSeg; ni++) {
-      const l = f * 4;
-      const set = (k: number, u: number, v: number) => {
-        uv[(l + k) * 2] = u;
-        uv[(l + k) * 2 + 1] = v;
-      };
-      set(0, uPrev, vPrev);
-      set(1, uNext, vPrev);
-      set(3, uPrev, vNext);
-      set(2, uNext, vNext);
-      vPrev = vNext > vWrap ? vNext - 1 : vNext;
-      vNext = vPrev + vStep;
-      f++;
-    }
-    uPrev = uNext > uWrap ? uNext - 1 : uNext;
-    uNext = uPrev + uStep;
-  }
-  me.uvLayers = [new UvLayer('UVMap', uv)];
-  // The operator makes its faces flat
   me.sharpFace.fill(1);
+  me.calcEdges();
+  if (uvs) me.uvLayers.push(new UvLayer('UVMap', uv));
   return me;
 }
 

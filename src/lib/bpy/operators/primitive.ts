@@ -1,7 +1,7 @@
 // bpy.ops.mesh.primitive_*_add
 import type { Session } from '../api';
 import { BMesh } from '../bmesh';
-import { identity, invert, mul, scaling, type Mat4 } from '../math';
+import { f32, identity, invert, mul, scaling, type Mat4 } from '../math';
 import type { MeshData } from '../mesh';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, torusMesh, type Fill } from '../primitives';
 import { Mesh } from '../scene';
@@ -17,6 +17,7 @@ function addMesh(s: Session, a: OpArgs, data: MeshData, name: string): unknown {
     // Its UVs go in the layer that is in use
     const [first] = data.uvLayers;
     if (first && bm.uvLayers.length) first.name = bm.uvLayers[active.data.data.activeUv] ?? first.name;
+    else if (first) active.data.data.activeUv = 0;
     for (const x of [...bm.verts.all, ...bm.edges.all, ...bm.faces.all]) x.select = false;
     bm.fromMesh(data);
     a.bool('enter_editmode', false);
@@ -61,21 +62,14 @@ export const PRIMITIVE_OPS: Record<string, OpFn> = {
       return createIcosphere(bm, m, a.int('subdivisions', 2, 1, 10), a.num('radius', 1, 0), calcUvs);
     }),
   'mesh.primitive_torus_add': (s, a) => {
-    const majorSeg = a.int('major_segments', 48, 3);
-    const minorSeg = a.int('minor_segments', 12, 3);
-    const mode = a.enum('mode', ['MAJOR_MINOR', 'EXT_INT'], 'MAJOR_MINOR');
-    let major = a.num('major_radius', 1, 0);
-    let minor = a.num('minor_radius', 0.25, 0);
-    const absMajor = a.num('abso_major_radius', 1.25, 0);
-    const absMinor = a.num('abso_minor_radius', 0.75, 0);
-    if (mode === 'EXT_INT') {
-      minor = (absMajor - absMinor) * 0.5;
-      major = absMajor - minor;
-    }
-    const uvs = a.bool('generate_uvs', true);
-    const me = torusMesh(major, minor, majorSeg, minorSeg);
-    if (!uvs) me.uvLayers = [];
-    // Blender names the object after its mesh here, whose name may be a numbered one
-    return addMesh(s, a, me, s.blend.uniqueName('meshes', 'Torus'));
+    const segments = (name: string, d: number) => a.int(name, d, 3, 256);
+    const radius = (name: string, d: number) => f32(a.num(name, d, 0, 10000));
+    let [major, minor] = [radius('major_radius', 1), radius('minor_radius', 0.25)];
+    // The radii of the outer and the inner edge, in place of those of the ring and its section
+    const [outer, inner] = [radius('abso_major_rad', 1.25), radius('abso_minor_rad', 0.75)];
+    if (a.enum('mode', ['MAJOR_MINOR', 'EXT_INT'], 'MAJOR_MINOR') === 'EXT_INT') [major, minor] = [f32((outer + inner) / 2), f32(Math.max(0, outer - inner) / 2)];
+    const data = torusMesh(major, minor, segments('major_segments', 48), segments('minor_segments', 12), a.bool('generate_uvs', true));
+    // Unlike the other primitives, its object is called what its mesh is
+    return addMesh(s, a, data, s.blend.uniqueName('meshes', 'Torus'));
   }
 };

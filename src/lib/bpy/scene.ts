@@ -1458,6 +1458,7 @@ export class Blend {
     return this.sceneCollections().some((c) => c.objects.includes(o) && !this.viewLayer.excluded.has(c));
   }
 
+  /** The collections an object is in: those of bpy.data by their names, then the scene's own */
   usersCollection(o: Obj): Collection[] {
     return [...this.collections, this.scene.collection].filter((c) => c.objects.includes(o));
   }

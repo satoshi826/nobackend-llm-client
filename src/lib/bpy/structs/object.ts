@@ -197,7 +197,7 @@ export const objectStructs = {
           else setSlot(o, o.data, o.activeMaterialIndex, m);
         }
       },
-      children: { get: (o, p) => p.s.blend.objects.filter((c) => c.parent === o).map((c) => p.s.id(c)) },
+      children: { get: (o, p) => p.s.blend.objects.filter((x) => x.parent === o).map((x) => p.s.id(x)) },
       users_collection: { get: (o, p) => p.s.blend.usersCollection(o).map((c) => p.s.id(c)) },
       active_shape_key: {
         get: (o, p) => {

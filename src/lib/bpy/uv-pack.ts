@@ -26,15 +26,15 @@ export function uvLayerOf(me: MeshData): UvLayer | undefined {
   return me.uvLayers[me.activeUv] ?? me.uvLayers[0];
 }
 
-/** Puts islands in the unit square, at the scale they have to each other. margin: the space around each, as a share of the square */
-export function layOut(me: MeshData, flat: FlatIsland[], margin: number): void {
+/** Puts islands in the unit square, at the scale they have to each other. margin: the space around each, as a share of the square; quick: with more empty space, in a tenth of the time */
+export function layOut(me: MeshData, flat: FlatIsland[], margin: number, quick = false): void {
   const layer = uvLayerOf(me);
   if (!layer || !flat.length) return;
   const islands = flat.map((f) => turned(me, f));
   // The tighter of two layouts: shelves of bounding boxes (best for boxy islands) and islands placed by their shape
   // on a grid (best for curved bands and rings)
   const shelf = packShelves(islands, margin);
-  const shaped = packShapes(islands, margin);
+  const shaped = quick ? undefined : packShapes(islands, margin);
   const scale = place(islands, shaped && shaped.side < shelf.side ? shaped : shelf);
   for (const isl of islands) {
     let k = 0;

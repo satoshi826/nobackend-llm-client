@@ -320,6 +320,26 @@ it('asks about each call of a provider that gives them all one id', async () => 
   expect(['one.txt', 'two.txt'].map((f) => existsSync(join(work, f)))).toEqual([true, true]);
 });
 
+it('shows in full what a script imports, and does not run it when that changed before the answer', async () => {
+  const cwd = join(dir, 'imports');
+  mkdirSync(cwd);
+  writeFileSync(join(cwd, 'main.js'), "console.log('RAN', require('./part').part * 7);");
+  writeFileSync(join(cwd, 'part.js'), 'exports.part = 6;');
+  const s = nbl([], { cwd });
+  await s.sees('Message> ', `${bash('node main.js')}\r`);
+  await s.sees('File the code loads: part.js');
+  await s.sees('exports.part = 6;');
+  writeFileSync(join(cwd, 'part.js'), 'exports.part = 9;');
+  await s.sees(ASKED, 'y\r');
+  await s.sees('Not run, as these files are not what you were shown: part.js');
+  await s.sees('Message> ', `${bash('node main.js')}\r`);
+  await s.sees('exports.part = 9;');
+  await s.sees(ASKED, 'y\r');
+  await s.sees('RAN 63');
+  await s.sees('Message> ', '\x04');
+  await s.status;
+});
+
 it('lets go unasked what is always allowed in the folder, tells what that is, and asks again once it is taken back', async () => {
   const cwd = join(dir, 'aux');
   mkdirSync(cwd);

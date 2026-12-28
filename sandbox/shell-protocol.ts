@@ -40,8 +40,8 @@ export interface ShellJob {
    */
   code: 'dry' | 'run';
   /**
-   * In a 'run' job whose code is asked about, the code its 'dry' job found and the user was shown (codeKey): no other
-   * runs (none: any does)
+   * In a 'run' job whose code is asked about, the code its 'dry' job found and the user was shown (codeKey, fileKey): no
+   * other runs (none: any does)
    */
   shown?: string[];
   /** The languages whose commands there are (none: no command runs code) */
@@ -177,6 +177,17 @@ export interface RenderRequest {
   n: number;
   render: Shots;
 }
+/**
+ * Worker → app over the job's port, when render is given a .blend: the model made of it, with the pictures and fonts
+ * beside it that an earlier answer named (`beside`, those that were there; none: not asked for yet)
+ */
+export interface BlendRequest {
+  n: number;
+  blend: { file: Uint8Array; beside?: Record<string, Uint8Array> };
+}
+/** The model as a .glb and what it is without, as text; or the names of the files beside it to send first */
+export type BlendMade = { glb: Uint8Array; lost: string } | { beside: string[] };
+export type BlendAnswer = ({ n: number } & BlendMade) | { n: number; error: string };
 export interface Shots {
   path: string;
   files: Record<string, Uint8Array>;
@@ -271,11 +282,11 @@ export interface Printed {
 }
 
 /** What the worker sends the app over the job's port, as the app takes it: undefined when it is not one */
-export function parseFromWorker(v: unknown): ReadRequest | PyodideRequest | SqliteRequest | GltfRequest | RenderRequest | Printed | undefined {
+export function parseFromWorker(v: unknown): ReadRequest | PyodideRequest | SqliteRequest | GltfRequest | RenderRequest | BlendRequest | Printed | undefined {
   if (!isRecord(v)) return undefined;
   if (typeof v.printed === 'string') return { printed: v.printed.slice(-PRINTED_MAX) };
   if (typeof v.n !== 'number') return undefined;
-  const { n, id, pyodide, sqlite, gltf, render } = v;
+  const { n, id, pyodide, sqlite, gltf, render, blend } = v;
   if (pyodide === true) return { n, pyodide };
   if (sqlite === true) return { n, sqlite };
   if (gltf === true) return { n, gltf };
@@ -283,8 +294,11 @@ export function parseFromWorker(v: unknown): ReadRequest | PyodideRequest | Sqli
     const shots = parseShots(render);
     return shots && { n, render: shots };
   }
+  if (isRecord(blend)) return blend.file instanceof Uint8Array ? { n, blend: { file: blend.file, ...(isRecord(blend.beside) ? { beside: bytesOf(blend.beside) } : {}) } } : undefined;
   return typeof id === 'string' ? { n, id } : undefined;
 }
+
+const bytesOf = (files: Record<string, unknown>): Record<string, Uint8Array> => Object.fromEntries(Object.entries(files).flatMap(([k, b]): [string, Uint8Array][] => (b instanceof Uint8Array ? [[k, b]] : [])));
 
 function parseShots(v: Record<string, unknown>): Shots | undefined {
   const { path, files, shots, width, height } = v;
@@ -292,8 +306,7 @@ function parseShots(v: Record<string, unknown>): Shots | undefined {
   // The cameras' names, when it names any: all of them names
   const names = shots === undefined ? undefined : stringsOf(shots);
   if (names && (!names.length || names.length !== listOf(shots).length)) return undefined;
-  const bytes = Object.entries(files).flatMap(([k, b]): [string, Uint8Array][] => (b instanceof Uint8Array ? [[k, b]] : []));
-  return { path, files: Object.fromEntries(bytes), width, height, ...(names ? { shots: names } : {}) };
+  return { path, files: bytesOf(files), width, height, ...(names ? { shots: names } : {}) };
 }
 
 /** Pyodide's own files, as a Python worker is given them */
@@ -304,10 +317,12 @@ export function parsePyodideFiles(v: unknown): Omit<PyodideFiles, 'worker'> | un
 }
 
 /** The app's answer to what the worker asked, as the worker takes it: undefined when it is not one */
-export function parseHostAnswer(v: unknown): ReadAnswer | PyodideAnswer | SqliteAnswer | GltfAnswer | RenderAnswer | undefined {
+export function parseHostAnswer(v: unknown): ReadAnswer | PyodideAnswer | SqliteAnswer | GltfAnswer | RenderAnswer | BlendAnswer | undefined {
   if (!isRecord(v) || typeof v.n !== 'number') return undefined;
-  const { n, data, code, message, pyodide, sqlite, gltf, drawn, error } = v;
+  const { n, data, code, message, pyodide, sqlite, gltf, drawn, glb, lost, beside, error } = v;
   if (gltf instanceof Blob) return { n, gltf };
+  if (glb instanceof Uint8Array) return { n, glb, lost: typeof lost === 'string' ? lost : '' };
+  if (Array.isArray(beside)) return { n, beside: stringsOf(beside) };
   if (Array.isArray(drawn)) {
     const shots = drawn.flatMap((d: unknown) => (isRecord(d) && d.png instanceof Blob ? [parseDrawn(d.png, d)] : []));
     return shots.length === drawn.length ? { n, drawn: shots } : undefined;
@@ -327,12 +342,23 @@ export function parseHostAnswer(v: unknown): ReadAnswer | PyodideAnswer | Sqlite
  * What a python3 or node command, or bash with a script file ('shell'), was given to run (recorded in a 'dry' job for
  * the approval card): its arguments (argv[0] names the command), what runs (code given with -c or -e, a script read from
  * stdin, a file, or a Python module with -m), and the script's text, with its path (absolute) when it is a file (a module's, when it is one of the
- * folder it starts in). No text: a file that is not there (yet) or not text, or a module of Python's own
+ * folder it starts in). No text: a file that is not there (yet) or not text, or a module of Python's own.
+ * In a 'dry' job, imports: the files of code it brings in by importing them; importsMore: it may bring in others,
+ * named only as it runs. In a 'run' job, changed: the paths of those that are not as the user was shown them, for
+ * which it did not run
  */
 export interface CodeScript {
   argv: string[];
   kind: 'code' | 'stdin' | 'file' | 'module' | 'shell';
   path?: string;
+  text?: string;
+  imports?: CodeFile[];
+  importsMore?: true;
+  changed?: string[];
+}
+/** A file of code, by its path (absolute), with its text (none: it is not text) */
+export interface CodeFile {
+  path: string;
   text?: string;
 }
 /** What tells code that was shown from other code: its program and text, or, of a module of Python's own, how it was called; undefined where there was no text to show */
@@ -340,6 +366,8 @@ export const codeKey = (s: CodeScript): string | undefined => {
   const what = s.text ?? (s.kind === 'module' && s.path === undefined ? s.argv : undefined);
   return what === undefined ? undefined : JSON.stringify([s.argv[0], what]);
 };
+/** What tells a file code imports as it was shown from another content of it; undefined where there was no text to show */
+export const fileKey = (f: CodeFile): string | undefined => (f.text === undefined ? undefined : JSON.stringify([f.path, f.text]));
 
 /**
  * What a node job runs: a script by its path, code given inline (module: as an ES module or not, --input-type; by its

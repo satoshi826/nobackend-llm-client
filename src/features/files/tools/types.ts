@@ -6,6 +6,7 @@ import type { Origin } from '../../../lib/db/schema';
 import type { SkillFile } from '../../../lib/skills/files';
 import type { SkillDraft } from '../../../lib/skills/skill';
 import type { InspectView, PageInspection, SiteAnswer } from '../../../lib/sandbox/client';
+import type { Lost } from '../../../lib/sandbox/blend-view.on-use';
 import type { ModelViews } from '../../../lib/sandbox/view-3d.on-use';
 import type { Over, ViewsAsked } from '../../../lib/sandbox/view-3d-options';
 import type { StandInReply } from '../../../lib/chat/completions';
@@ -98,7 +99,7 @@ export interface FileToolDeps {
    * A 3D model as its views see it, or its lines over a picture, drawn in the sandbox, which reaches no address for it,
    * with gltf-transform inspect's report
    */
-  view3d(f: FileEntry, o: ViewsAsked & { over?: Over<FileEntry> }, signal: AbortSignal): Promise<ModelViews>;
+  view3d(f: FileEntry, o: ViewsAsked & { over?: Over<FileEntry> }, signal: AbortSignal): Promise<ModelViews & { lost: Lost[] }>;
   /**
    * Ask the user, on the call's card, about sites not allowed that a tried page asked for, and do as they answer (for
    * the next run, or added to the list): their answer, or null when stopped
@@ -266,11 +267,13 @@ export interface ShellDetails {
   stderr?: string;
   sites?: SitesAsked;
   files?: FileChange[];
+  /** Files its code imports that were not as the card showed them, for which that code did not run */
+  changed?: string[];
 }
 
 /** A bash card's details, as the message stored them */
 export function parseShellDetails(raw: unknown): ShellDetails | undefined {
   if (!isRecord(raw)) return undefined;
   const files = Array.isArray(raw.files) ? raw.files.flatMap((f) => parseFileChange(f) ?? []) : undefined;
-  return { code: finiteOf(raw.code), stdout: stringOf(raw.stdout), stderr: stringOf(raw.stderr), sites: parseSitesAsked(raw.sites), ...(files?.length ? { files } : {}) };
+  return { code: finiteOf(raw.code), stdout: stringOf(raw.stdout), stderr: stringOf(raw.stderr), sites: parseSitesAsked(raw.sites), ...(files?.length ? { files } : {}), ...(isStrings(raw.changed) ? { changed: raw.changed } : {}) };
 }

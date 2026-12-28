@@ -5,6 +5,7 @@ describe('reading a request body back', () => {
   it('finds the system prompt where each provider puts it', () => {
     expect(systemOf({ messages: [{ role: 'system', content: 'S' }, { role: 'user', content: 'u' }] })).toBe('S');
     expect(systemOf({ system: [{ type: 'text', text: 'A' }, { type: 'text', text: 'B' }] })).toBe('A\nB');
+    expect(systemOf({ instructions: 'I', input: [{ role: 'user', content: 'u' }] })).toBe('I');
     expect(systemOf({ systemInstruction: { parts: [{ text: 'G' }] } })).toBe('G');
     expect(systemOf({ messages: [{ role: 'user', content: 'u' }] })).toBeUndefined();
   });

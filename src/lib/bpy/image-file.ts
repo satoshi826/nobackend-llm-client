@@ -9,7 +9,7 @@ import { decodePng, pngParts, writeDeepPng } from './pictures/png';
 import { readTga } from './pictures/tga';
 import { readTiff } from './pictures/tiff';
 import { crc32, png } from './png';
-import { toByte, unsupported, type Image, type ImageFile } from './scene';
+import { Image, toByte, unsupported, type ImageFile } from './scene';
 
 const text = (b: Uint8Array, from: number, to: number): string => String.fromCharCode(...b.subarray(from, to));
 
@@ -76,7 +76,13 @@ const decoded = new WeakMap<Uint8Array, Uint8Array>();
 export function floatsOf(image: Image): Float32Array {
   const { pixels, file, float } = image;
   if (pixels instanceof Float32Array) return pixels.slice();
-  if (!float || !file) return Float32Array.from(pixelsOf(image), (x) => x / 255);
+  if (!float || !file) {
+    // Not Float32Array.from(): it lists all of them first, too many of a picture of 4096 pixels a side
+    const bytes = pixelsOf(image);
+    const out = new Float32Array(bytes.length);
+    for (let i = 0; i < bytes.length; i++) out[i] = (bytes[i] ?? 0) / 255;
+    return out;
+  }
   const { width, height, samples } = samplesOf(file);
   const out = new Float32Array(samples.length);
   for (let y = 0; y < height; y++) out.set(samples.subarray(y * width * 4, (y + 1) * width * 4), (height - 1 - y) * width * 4);
@@ -89,8 +95,11 @@ export function pixelsOf(image: Image): Uint8Array {
   return pixels instanceof Float32Array ? Uint8Array.from(pixels, toByte) : pixels;
 }
 function pixelsIn(file: ImageFile): Uint8Array {
-  const have = decoded.get(file.bytes);
-  if (have) return have;
+  const have = decoded.get(file.bytes) ?? bytesIn(file);
+  decoded.set(file.bytes, have);
+  return have;
+}
+function bytesIn(file: ImageFile): Uint8Array {
   const { width, height, samples } = samplesOf(file);
   const out = new Uint8Array(width * height * 4);
   const stride = width * 4;
@@ -100,8 +109,29 @@ function pixelsIn(file: ImageFile): Uint8Array {
     if (row instanceof Uint8Array) out.set(row, to);
     else for (let i = 0; i < stride; i++) out[to + i] = row instanceof Float32Array ? toByte(row[i] ?? 0) : Math.round((row[i] ?? 0) / 257);
   }
-  decoded.set(file.bytes, out);
   return out;
+}
+/** An image no side of which is longer than `most`, each pixel the mean of those it is in place of; the pixels of a larger one are not kept */
+export function atMost(image: Image, most: number): Image {
+  const { width: w, height: h, file, float } = image;
+  const by = Math.max(w, h) / most;
+  if (by <= 1) return image;
+  const [width, height] = [Math.max(1, Math.round(w / by)), Math.max(1, Math.round(h / by))];
+  const from = float ? floatsOf(image) : file && !image.pixels.length ? bytesIn(file) : pixelsOf(image);
+  const pixels = from instanceof Uint8Array ? new Uint8Array(width * height * 4) : new Float32Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const [y0, y1] = [Math.floor((y * h) / height), Math.max(Math.floor((y * h) / height) + 1, Math.floor(((y + 1) * h) / height))];
+    for (let x = 0; x < width; x++) {
+      const [x0, x1] = [Math.floor((x * w) / width), Math.max(Math.floor((x * w) / width) + 1, Math.floor(((x + 1) * w) / width))];
+      for (let k = 0; k < 4; k++) {
+        let sum = 0;
+        for (let j = y0; j < y1; j++) for (let i = x0; i < x1; i++) sum += from[(j * w + i) * 4 + k] ?? 0;
+        const mean = sum / ((y1 - y0) * (x1 - x0));
+        pixels[(y * width + x) * 4 + k] = float ? mean : Math.round(mean);
+      }
+    }
+  }
+  return Object.assign(new Image(), { name: image.name, width, height, float, alpha: image.alpha, alphaMode: image.alphaMode, colorspace: image.colorspace, pixels, dirty: true });
 }
 
 /**

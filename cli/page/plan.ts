@@ -1,5 +1,5 @@
 // What a tool call will do, as lines for the terminal: what the app's approval card shows (PlannedChange.tsx)
-import { scriptName, type BashPlan, type PlannedChange } from '../../src/features/files/logic';
+import { importsIn, scriptName, type BashPlan, type PlannedChange } from '../../src/features/files/logic';
 import { lineDiff } from '../../src/lib/diff';
 import { formatBytes, formatNumber } from '../../src/lib/i18n';
 import { isRecord } from '../../src/lib/parse';
@@ -59,6 +59,7 @@ async function changeLines(c: PlannedChange, folder: string): Promise<Line[]> {
 const block = (text: string): Line[] => text.split('\n').map((l) => ({ text: `    ${l}` }));
 
 async function bashLines(p: BashPlan, folder: string): Promise<Line[]> {
+  const imports = importsIn(p.scripts);
   return [
     ...(p.installsPython ? [{ text: t('installsPython', { size: formatBytes(PYTHON_SIZE) }) }] : []),
     ...(await Promise.all(p.changes.map((c) => changeLines(c, folder)))).flat(),
@@ -66,6 +67,9 @@ async function bashLines(p: BashPlan, folder: string): Promise<Line[]> {
       { text: `${t('runsCode')} ${scriptName(s.path ? { ...s, path: pathHere(s.path, folder) } : s)}`, as: 'dim' },
       ...(s.text ? block(s.text.replace(/\n$/, '')) : [])
     ]),
+    // A terminal opens nothing in place: each in full, as the scripts are
+    ...imports.files.flatMap((f): Line[] => [{ text: `${t('imports')} ${pathHere(f.path, folder)}`, as: 'dim' }, ...(f.text ? block(f.text.replace(/\n$/, '')) : [])]),
+    ...(imports.more ? [{ text: t('importsMore') }] : []),
     ...(p.unseen ? [{ text: t('unseen') }] : []),
     { text: t('command'), as: 'dim' as const },
     ...block(p.command)

@@ -1,5 +1,5 @@
 // Zip files. Writing stores the entries without compression (backups with images and videos, whose bytes are
-// compressed already): a zip is a Blob made of its headers and the entries' own Blobs. Reading hands out slices of the
+// compressed already), one after the other as they are added, to where the zip is to be kept (ZipOutput). Reading hands out slices of the
 // file for stored entries, and inflates deflated ones (zips made by other tools, such as a skill's) only when one is
 // opened. ZIP64 records are written only when a zip needs them (65,535 entries or more, or past 4 GiB)
 import { crc32 } from './crc32';
@@ -20,14 +20,24 @@ export class ZipError extends Error {}
 /** The zip holds more than its reader takes: too many entries, or more bytes than it may inflate */
 export class ZipTooLargeError extends ZipError {}
 
-export interface ZipEntry {
-  name: string;
-  data: Blob;
+type ZipPart = Blob | Uint8Array<ArrayBuffer>;
+
+/** Where a zip is written, part after part */
+export interface ZipOutput {
+  write(part: ZipPart): void | Promise<void>;
+  close(): Blob | Promise<Blob>;
 }
 
-async function crcOf(blob: Blob): Promise<number> {
+/** A zip as a Blob of its headers and the entries' own Blobs, whose bytes are read when the zip's are */
+export function blobOutput(): ZipOutput {
+  const parts: ZipPart[] = [];
+  return { write: (part) => void parts.push(part), close: () => new Blob(parts, { type: 'application/zip' }) };
+}
+
+async function crcOf(data: ZipPart): Promise<number> {
+  if (!(data instanceof Blob)) return crc32(data);
   let crc = 0;
-  for (let at = 0; at < blob.size; at += READ_SIZE) crc = crc32(new Uint8Array(await blob.slice(at, at + READ_SIZE).arrayBuffer()), crc);
+  for (let at = 0; at < data.size; at += READ_SIZE) crc = crc32(new Uint8Array(await data.slice(at, at + READ_SIZE).arrayBuffer()), crc);
   return crc;
 }
 
@@ -38,16 +48,23 @@ function dosTime(d: Date): [number, number] {
 
 const enc = new TextEncoder();
 
-/** A zip of the entries (each under 4 GiB), stored as they are */
-export async function zip(entries: ZipEntry[], date = new Date()): Promise<Blob> {
-  const [time, day] = dosTime(date);
-  const parts: BlobPart[] = [];
-  const central: Uint8Array<ArrayBuffer>[] = [];
-  let offset = 0;
-  for (const e of entries) {
-    if (e.data.size >= MAX32) throw new RangeError(`${e.name} is too large for a zip entry`);
-    const name = enc.encode(e.name);
-    const crc = await crcOf(e.data);
+/** A zip being written: its entries (each under 4 GiB) stored as they are, each in the output once add() has ended */
+export class ZipWriter {
+  private readonly out: ZipOutput;
+  private readonly date = dosTime(new Date());
+  private readonly central: Uint8Array<ArrayBuffer>[] = [];
+  private offset = 0;
+
+  constructor(out: ZipOutput) {
+    this.out = out;
+  }
+
+  async add(entry: string, data: ZipPart): Promise<void> {
+    const size = data instanceof Blob ? data.size : data.length;
+    if (size >= MAX32) throw new RangeError(`${entry} is too large for a zip entry`);
+    const [time, day] = this.date;
+    const name = enc.encode(entry);
+    const crc = await crcOf(data);
     const local = new DataView(new ArrayBuffer(30 + name.length));
     local.setUint32(0, LOCAL, true);
     local.setUint16(4, 20, true);
@@ -56,13 +73,14 @@ export async function zip(entries: ZipEntry[], date = new Date()): Promise<Blob>
     local.setUint16(10, time, true);
     local.setUint16(12, day, true);
     local.setUint32(14, crc, true);
-    local.setUint32(18, e.data.size, true);
-    local.setUint32(22, e.data.size, true);
+    local.setUint32(18, size, true);
+    local.setUint32(22, size, true);
     local.setUint16(26, name.length, true);
     new Uint8Array(local.buffer).set(name, 30);
-    parts.push(local.buffer, e.data);
+    await this.out.write(new Uint8Array(local.buffer));
+    await this.out.write(data);
     // An offset past 4 GiB goes in a ZIP64 extra field
-    const far = offset >= MAX32;
+    const far = this.offset >= MAX32;
     const c = new DataView(new ArrayBuffer(46 + name.length + (far ? 12 : 0)));
     c.setUint32(0, CENTRAL, true);
     c.setUint16(4, 45, true);
@@ -71,45 +89,59 @@ export async function zip(entries: ZipEntry[], date = new Date()): Promise<Blob>
     c.setUint16(12, time, true);
     c.setUint16(14, day, true);
     c.setUint32(16, crc, true);
-    c.setUint32(20, e.data.size, true);
-    c.setUint32(24, e.data.size, true);
+    c.setUint32(20, size, true);
+    c.setUint32(24, size, true);
     c.setUint16(28, name.length, true);
     c.setUint16(30, far ? 12 : 0, true);
-    c.setUint32(42, far ? MAX32 : offset, true);
+    c.setUint32(42, far ? MAX32 : this.offset, true);
     new Uint8Array(c.buffer).set(name, 46);
     if (far) {
       c.setUint16(46 + name.length, 1, true);
       c.setUint16(48 + name.length, 8, true);
-      c.setBigUint64(50 + name.length, BigInt(offset), true);
+      c.setBigUint64(50 + name.length, BigInt(this.offset), true);
     }
-    central.push(new Uint8Array(c.buffer));
-    offset += local.byteLength + e.data.size;
+    this.central.push(new Uint8Array(c.buffer));
+    this.offset += local.byteLength + size;
   }
-  const cdSize = central.reduce((n, c) => n + c.length, 0);
-  const tail: BlobPart[] = [...central];
-  if (entries.length >= MAX16 || offset >= MAX32 || cdSize >= MAX32) {
-    const z = new DataView(new ArrayBuffer(56 + 20));
-    z.setUint32(0, END64, true);
-    z.setBigUint64(4, 44n, true);
-    z.setUint16(12, 45, true);
-    z.setUint16(14, 45, true);
-    z.setBigUint64(24, BigInt(entries.length), true);
-    z.setBigUint64(32, BigInt(entries.length), true);
-    z.setBigUint64(40, BigInt(cdSize), true);
-    z.setBigUint64(48, BigInt(offset), true);
-    z.setUint32(56, LOCATOR64, true);
-    z.setBigUint64(64, BigInt(offset + cdSize), true);
-    z.setUint32(72, 1, true);
-    tail.push(z.buffer);
+
+  /** Writes what follows the entries, and gives the whole zip */
+  async close(): Promise<Blob> {
+    const { central, offset, out } = this;
+    const count = central.length;
+    const cdSize = central.reduce((n, c) => n + c.length, 0);
+    const tail = [...central];
+    if (count >= MAX16 || offset >= MAX32 || cdSize >= MAX32) {
+      const z = new DataView(new ArrayBuffer(56 + 20));
+      z.setUint32(0, END64, true);
+      z.setBigUint64(4, 44n, true);
+      z.setUint16(12, 45, true);
+      z.setUint16(14, 45, true);
+      z.setBigUint64(24, BigInt(count), true);
+      z.setBigUint64(32, BigInt(count), true);
+      z.setBigUint64(40, BigInt(cdSize), true);
+      z.setBigUint64(48, BigInt(offset), true);
+      z.setUint32(56, LOCATOR64, true);
+      z.setBigUint64(64, BigInt(offset + cdSize), true);
+      z.setUint32(72, 1, true);
+      tail.push(new Uint8Array(z.buffer));
+    }
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, END, true);
+    end.setUint16(8, Math.min(count, MAX16), true);
+    end.setUint16(10, Math.min(count, MAX16), true);
+    end.setUint32(12, Math.min(cdSize, MAX32), true);
+    end.setUint32(16, Math.min(offset, MAX32), true);
+    tail.push(new Uint8Array(end.buffer));
+    await out.write(new Blob(tail));
+    return out.close();
   }
-  const end = new DataView(new ArrayBuffer(22));
-  end.setUint32(0, END, true);
-  end.setUint16(8, Math.min(entries.length, MAX16), true);
-  end.setUint16(10, Math.min(entries.length, MAX16), true);
-  end.setUint32(12, Math.min(cdSize, MAX32), true);
-  end.setUint32(16, Math.min(offset, MAX32), true);
-  tail.push(end.buffer);
-  return new Blob([...parts, ...tail], { type: 'application/zip' });
+}
+
+/** A zip of the entries, their bytes read as the zip's are */
+export async function zip(entries: { name: string; data: Blob }[]): Promise<Blob> {
+  const writer = new ZipWriter(blobOutput());
+  for (const e of entries) await writer.add(e.name, e.data);
+  return writer.close();
 }
 
 /** Whether the file starts as a zip does */

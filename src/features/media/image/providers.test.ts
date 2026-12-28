@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { mapOpenRouterImageModel, openrouterImageProvider, pricingFromEndpoints } from './providers/openrouter';
 import { buildGenerateBody, buildMultiEditBody, mapImageModel } from './providers/venice';
-import { mapNanoImageModel, mapTogetherImageModel, nanogptImageProvider, togetherImageProvider } from './providers/hosts';
+import { mapNanoImageModel, nanogptImageProvider } from './providers/hosts';
 import lists from './fixtures/model-lists.json';
 import { buildGeminiImageBody, geminiImageProvider, mapGeminiImageModel } from './providers/gemini';
 import { buildOpenAIImageBody, mapOpenAIImageModel, openAISize, openaiImageProvider } from './providers/openai';
@@ -73,6 +73,10 @@ describe('Gemini image provider', () => {
     const flash = mapGeminiImageModel({ name: 'models/gemini-2.5-flash-image', displayName: 'Flash Image', supportedGenerationMethods: ['generateContent'] })!;
     expect(flash.constraints.sizes.every((s) => !s.tier)).toBe(true);
     expect(flash.pricing.generation).toBe(0.039);
+    const nano = mapGeminiImageModel({ name: 'models/gemini-nano-banana-3', supportedGenerationMethods: ['generateContent'] })!;
+    expect(generationCost(params({ model: nano.id, size: '1:1 4K' }), nano)).toBeCloseTo(0.113);
+    const lite = mapGeminiImageModel({ name: 'models/gemini-3.1-flash-lite-image', supportedGenerationMethods: ['generateContent'] })!;
+    expect(generationCost(params({ model: lite.id, size: '1:1 1K' }), lite)).toBeCloseTo(0.0336);
     const pro = mapGeminiImageModel({ name: 'models/gemini-3-pro-image-preview', supportedGenerationMethods: ['generateContent'] })!;
     expect(pro.constraints.sizes.filter((s) => s.aspect === '1:1').map((s) => s.tier)).toEqual(['1K', '2K', '4K']);
     expect(generationCost(params({ model: pro.id, size: '16:9 4K', variants: 2 }), pro)).toBeCloseTo(0.48);
@@ -80,7 +84,8 @@ describe('Gemini image provider', () => {
   it('asks for images only, with aspect ratio, size and seed', () => {
     expect(buildGeminiImageBody(params({ model: 'gemini-3-pro-image', aspectRatio: '16:9', resolution: '2K' }), 5)).toEqual({
       contents: [{ role: 'user', parts: [{ text: '猫' }] }],
-      generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '16:9', imageSize: '2K' }, seed: 5 }
+      generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '16:9', imageSize: '2K' }, seed: 5 },
+      store: false
     });
     expect(fieldsOf(buildGeminiImageBody(params({ model: 'gemini-2.5-flash-image', resolution: '2K' })).generationConfig).imageConfig).toBeUndefined();
   });
@@ -115,8 +120,10 @@ describe('OpenAI image provider', () => {
     expect(cost('gpt-image-2-2026-04-21', '2:3 medium')).toBeCloseTo(0.041);
     // The table prices the three standard sizes only
     expect(cost('gpt-image-2', '16:9 medium')).toBeUndefined();
-    // Priced only per token, or shut down: no price rather than another model's
-    for (const model of ['gpt-image-2.6-sunburst', 'gpt-image-2.5-flare', 'gpt-image-1', 'gpt-image-1.5', 'gpt-image-1-mini', 'gpt-image-9']) expect(cost(model, '1:1 medium')).toBeUndefined();
+    expect(cost('gpt-image-2.6-sunburst', '1:1 max')).toBeCloseTo(0.21072, 5);
+    expect(cost('gpt-image-2.5-flare', '3:2 low')).toBeCloseTo(0.00474, 5);
+    // Shut down, or not in the table: no price rather than another model's
+    for (const model of ['gpt-image-1', 'gpt-image-1.5', 'gpt-image-1-mini', 'gpt-image-9']) expect(cost(model, '1:1 medium')).toBeUndefined();
   });
   it('builds the body, with n for the images made in one request', async () => {
     expect(buildOpenAIImageBody(params({ model: 'gpt-image-2', resolution: 'low', format: 'webp' }), 2)).toEqual({ model: 'gpt-image-2', prompt: '猫', n: 2, size: '1024x1024', quality: 'low', output_format: 'webp' });
@@ -125,26 +132,6 @@ describe('OpenAI image provider', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe('https://oa/v1/images/generations');
     expect(r.images).toHaveLength(2);
-  });
-});
-
-describe('Together image provider', () => {
-  it("offers each FLUX model what the parameters guide's table says it takes, and sends only that", async () => {
-    const model = (id: string) => mapTogetherImageModel({ id, type: 'image' })!;
-    expect(model('black-forest-labs/FLUX.1-schnell')).toMatchObject({ options: ['seed', 'negativePrompt'], extras: [{ key: 'steps', max: 12, default: 4 }] });
-    expect(model('black-forest-labs/FLUX.2-flex')).toMatchObject({ options: ['seed'], extras: [{ key: 'steps', default: 20 }, { key: 'guidance', default: 3.5 }] });
-    expect(model('black-forest-labs/FLUX.2-pro').extras).toBeUndefined();
-    expect(model('ByteDance-Seed/Seedream-4.0').options).toBeUndefined();
-    const { t, calls } = recorder(() => ({ data: [{ b64_json: png }] }));
-    const send = (id: string, extra?: object) =>
-      togetherImageProvider.generate(params({ model: id, seed: 7, negativePrompt: 'dogs', extra }), model(id), { config: cfg('https://tg/v1'), settings: {}, auth: undefined, transport: t });
-    await send('black-forest-labs/FLUX.1-schnell', { steps: 6 });
-    expect(calls[0]!.body).toMatchObject({ seed: 7, negative_prompt: 'dogs', steps: 6 });
-    await send('black-forest-labs/FLUX.2-dev', { guidance: 5 });
-    expect(calls[1]!.body).toMatchObject({ seed: 7, guidance_scale: 5 });
-    expect(calls[1]!.body).not.toHaveProperty('negative_prompt');
-    await send('ByteDance-Seed/Seedream-4.0');
-    expect(calls[2]!.body).not.toHaveProperty('seed');
   });
 });
 
@@ -210,6 +197,13 @@ describe('requests made from reference images', () => {
     await openaiImageProvider.generate(params({ model: 'gpt-image-2', variants: 2, size: '3:2 high' }), m, { config: cfg('https://oa/v1'), settings: {}, auth: { keyId: 'openai' }, transport: t }, [ref(), ref('image/webp')]);
     expect(calls[0]!.url).toBe('https://oa/v1/images/edits');
     expect(calls[0]!.body).toMatchObject({ model: 'gpt-image-2', n: 2, size: '1536x1024', quality: 'high', images: [{ image_url: data }, { image_url: 'data:image/webp;base64,YWJj' }] });
+    expect(calls[0]!.body).not.toHaveProperty('store');
+  });
+  it('OpenAI: is told not to keep an edit, for the model whose edits it keeps', async () => {
+    const m = mapOpenAIImageModel({ id: 'gpt-image-2.6-sunburst' })!;
+    const { t, calls } = recorder(() => ({ data: [{ b64_json: png }] }));
+    await openaiImageProvider.generate(params({ model: m.id }), m, { config: cfg('https://oa/v1'), settings: {}, auth: { keyId: 'openai' }, transport: t }, [ref()]);
+    expect(calls[0]!.body).toMatchObject({ store: false });
   });
   it('Gemini: inline before the prompt, in order', () => {
     const body = buildGeminiImageBody(params({ model: 'gemini-3-pro-image' }), undefined, undefined, [{ mimeType: 'image/png', data: 'AA' }, { mimeType: 'image/jpeg', data: 'BB' }]);

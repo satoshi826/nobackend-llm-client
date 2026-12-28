@@ -4,7 +4,7 @@ import { sentences } from '../../lib/i18n';
 import { skillOfPath } from '../../lib/model-path';
 import { fieldsOf, stringOf } from '../../lib/parse';
 import { pendingApprovals } from '../../state/approvals';
-import type { CodeScript } from '../../lib/sandbox/shell';
+import type { CodeFile, CodeScript } from '../../lib/sandbox/shell';
 import { settings } from '../../state/settings';
 import { t } from './messages';
 import { BASH, DELETE_FILES, EDIT_FILE, PREVIEW_PAGE, RUN_CODE, WRITE_FILE } from './tools/names';
@@ -29,6 +29,12 @@ export function approvalNote(p: { name: string; toolCallId: string; input?: unkn
   const skill = CHANGES.has(p.name) ? skillOfPath(stringOf(fieldsOf(p.input).path) ?? '') : undefined;
   return skill ? t('plan.skillNote', { skill }) : '';
 }
+
+/** The files scripts bring in by importing them, but the scripts themselves, and whether there may be more known only as they run */
+export const importsIn = (scripts: CodeScript[]): { files: CodeFile[]; more: boolean } => ({
+  files: [...new Map(scripts.flatMap((s) => (s.imports ?? []).map((f) => [f.path, f]))).values()].filter((f) => !scripts.some((s) => s.path === f.path)),
+  more: scripts.some((s) => s.importsMore)
+});
 
 /**
  * What a python3, node or blender command runs, named: its file, the code given with -c or -e, the script on stdin, or

@@ -74,7 +74,7 @@ const EXPECTED: Record<string, Expected | ((id: string) => Expected)> = {
   openai: (id) => ({ reasoningEffort: true, off: id === 'gpt-6-sol', vision: true }),
   deepseek: { reasoningEffort: true, off: true, vision: true },
   // Its list says nothing of either: names tell the models that think, and the docs' table their levels
-  groq: (id) => ({ reasoning: id.includes('gpt-oss'), reasoningEffort: id.includes('gpt-oss'), off: false })
+  groq: { reasoning: true, reasoningEffort: true, off: false }
 };
 
 /** Models besides the defaults whose requests carry what the defaults' do not (Claude's cache marks, images in the answer) */
@@ -85,6 +85,7 @@ const MORE_MODELS: Record<string, string[]> = {
   // Thinking off on Claude 4.6, turned on at a level
   anthropic: ['claude-sonnet-4-6'],
   together: ['openai/gpt-oss-120b', 'zai-org/GLM-5.2'],
+  chutes: ['zai-org/GLM-5.3'],
   // One that does not reason, which takes temperature
   openai: ['gpt-4.1']
 };

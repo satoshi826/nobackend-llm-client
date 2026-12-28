@@ -1,5 +1,6 @@
 // Every provider's preset is made here: from its connection (endpoints.ts) and what the provider does differently
 import type { ProviderPreset } from '../types';
+import type { ChatBody } from '../openai-compatible';
 import { ENDPOINTS, type Endpoint } from '../endpoints';
 import { hasText, t as tp } from './messages';
 
@@ -50,16 +51,26 @@ export const openWeightReasoning = (modelId: string): 'helps' | undefined => (/d
 /** The setting of a connection that says whether its models also write reply suggestions; one without it says yes */
 export const SUGGESTIONS = 'suggestions';
 
+/** The answer's length for a chat API that documents it only as max_tokens, the older name */
+export const MAX_TOKENS_PARAMS: ProviderPreset['params'] = {
+  max_completion_tokens: { out: 'sent as max_tokens, the only name the docs give' },
+  max_tokens: { offered: "the chat's answer length, up to the model list's longest" }
+};
+export function asMaxTokens({ max_completion_tokens: length, ...rest }: ChatBody): ChatBody {
+  return length === undefined ? rest : { ...rest, max_tokens: length };
+}
+
 /** The parameter a connection with a flex tier (flexTier) sends */
-export const FLEX_PARAMS: ProviderPreset['params'] = { service_tier: { offered: "the connection's flex setting" } };
+export const FLEX_PARAMS: ProviderPreset['params'] = { service_tier: { offered: "the connection's flex setting, on the models that have the tier" } };
 
 /**
  * A provider's cheaper, lower-priority tier as a setting of the connection (off by default). A request it refuses is
- * sent again in the standard tier (the adapter's streamChat), and an answer it served is priced at `priceFactor` of the list price
+ * sent again in the standard tier (the adapter's streamChat), and an answer it served is priced at `priceFactor` of the list price.
+ * serves: the models it takes, where the provider says it does not take them all
  */
-export function flexTier(priceFactor: number): Pick<ProviderPreset, 'flex' | 'settings' | 'requestOptions'> {
+export function flexTier(priceFactor: number, serves?: (modelId: string) => boolean): Pick<ProviderPreset, 'flex' | 'settings' | 'requestOptions'> {
   return {
-    flex: { priceFactor },
+    flex: { priceFactor, serves },
     settings: [
       {
         key: 'flex',

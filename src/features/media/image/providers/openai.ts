@@ -23,12 +23,22 @@ const qualitiesOf = (id: string) => (/^gpt-image-2(-\d{4}-\d{2}-\d{2})?$/.test(i
 const STANDARD = new Set(['1:1', '3:2', '2:3']);
 /**
  * USD per image by quality, for square / non-square sizes, from the per-image table of
- * https://developers.openai.com/api/docs/guides/image-generation (read 2026-12-09); a dated snapshot takes its
- * model's row. A model the table does not list (the gpt-image-2.5 / 2.6 variants, priced only per token there)
- * matches no row, so its price shows as unknown
+ * https://developers.openai.com/api/docs/guides/image-generation (read 2026-12-28); a dated snapshot and
+ * a variant (2.6 Sunburst and Flare) take their family's row. A model the table does not list matches no row, so its
+ * price shows as unknown
  */
 const PRICES: { match: RegExp; square: Record<string, number>; wide: Record<string, number> }[] = [
-  { match: /^gpt-image-2(-\d{4}-\d{2}-\d{2})?$/, square: { low: 0.006, medium: 0.053, high: 0.211 }, wide: { low: 0.005, medium: 0.041, high: 0.165 } }
+  { match: /^gpt-image-2(-\d{4}-\d{2}-\d{2})?$/, square: { low: 0.006, medium: 0.053, high: 0.211 }, wide: { low: 0.005, medium: 0.041, high: 0.165 } },
+  {
+    match: /^gpt-image-2\.6(-|$)/,
+    square: { low: 0.02472, medium: 0.04347, high: 0.05268, xhigh: 0.09366, max: 0.21072 },
+    wide: { low: 0.01992, medium: 0.03396, high: 0.04116, xhigh: 0.07377, max: 0.16464 }
+  },
+  {
+    match: /^gpt-image-2\.5(-|$)/,
+    square: { low: 0.00588, medium: 0.01317, high: 0.05268, xhigh: 0.09366, max: 0.21072 },
+    wide: { low: 0.00474, medium: 0.01029, high: 0.04116, xhigh: 0.07377, max: 0.16464 }
+  }
 ];
 /**
  * The settings GPT Image takes besides quality (the API lists none: by id): a background (gpt-image-2 draws no
@@ -89,6 +99,9 @@ export function buildOpenAIImageBody(p: ImageParams, n: number, m?: ImageModelIn
   };
 }
 
+/** The model whose edits OpenAI keeps, to go on from, unless told not to: the docs give `store` for it alone */
+const KEEPS_EDITS = /^gpt-image-2\.6-sunburst/;
+
 export const openaiImageProvider: ImageProvider = {
   params: {
     model: { auto: 'the chosen model' },
@@ -101,8 +114,16 @@ export const openaiImageProvider: ImageProvider = {
     output_compression: { offered: 'for JPEG and WebP' },
     moderation: { offered: 'auto or low' },
     images: { offered: 'reference images (images/edits), up to 16' },
+    store: { auto: 'false, with images/edits on the model whose edits OpenAI keeps by default' },
     input_fidelity: { out: 'gpt-image-2 does not take it, and the models that did are retired' },
     complexity: { out: 'not yet offered: how much GPT Image 2.6 plans an image (high when left out)' },
+    mask: { out: 'not yet offered: the part of an image to change' },
+    markup: { out: 'not yet offered' },
+    previous_request_id: { out: 'it needs a stored edit: the image is sent again instead' },
+    encrypted_edit_state: { out: 'not used: each edit starts from the image alone' },
+    svg: { out: 'not yet offered' },
+    frame_count: { out: 'not yet offered: a moving image' },
+    partial_images: { out: 'not used: the whole image is awaited' },
     stream: { out: 'not used: the whole image is awaited' }
   },
   listModels: (c) => fetchModelList(c, joinUrl(c.config.baseUrl, 'models'), (r) => mapOpenAIImageModel(r, c.config.id)),
@@ -110,7 +131,7 @@ export const openaiImageProvider: ImageProvider = {
     const body = buildOpenAIImageBody(p, Math.min(4, Math.max(1, p.variants)), m);
     // Images to make it from go to /images/edits
     const res = refs.length
-      ? await send(c, joinUrl(c.config.baseUrl, 'images/edits'), jsonPost({ ...body, images: await Promise.all(refs.map(async (r) => ({ image_url: await blobToDataUrl(r.image) }))) }, c.signal))
+      ? await send(c, joinUrl(c.config.baseUrl, 'images/edits'), jsonPost({ ...body, ...(KEEPS_EDITS.test(p.model) ? { store: false } : {}), images: await Promise.all(refs.map(async (r) => ({ image_url: await blobToDataUrl(r.image) }))) }, c.signal))
       : await send(c, joinUrl(c.config.baseUrl, 'images/generations'), jsonPost(body, c.signal));
     const data: unknown = await res.json();
     const images = b64Images(data, () => `image/${p.format}`);

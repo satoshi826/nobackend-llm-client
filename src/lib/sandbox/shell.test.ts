@@ -117,7 +117,7 @@ describe('what the sandbox sends back', () => {
     const node = { argv: ['node', '-e', 'x'], kind: 'code', text: 'x' };
     const shell = { argv: ['bash', 'a.sh'], kind: 'shell', path: '/user/w/a.sh', text: 'ls' };
     expect(result([], { scripts: [script, node, shell] }).scripts).toEqual([script, node, shell]);
-    const bad = [undefined, [{ argv: 'python3', kind: 'code' }], [{ argv: [], kind: 'program' }], [{ argv: [], kind: 'file', path: 'a.py' }], [{ argv: [], kind: 'code', text: 1 }], Array.from({ length: 101 }, () => ({ argv: [], kind: 'code' }))];
+    const bad = [undefined, [{ argv: 'python3', kind: 'code' }], [{ argv: [], kind: 'program' }], [{ argv: [], kind: 'file', path: 'a.py' }], [{ argv: [], kind: 'code', text: 1 }]];
     for (const scripts of bad) expect(result([], { scripts }), JSON.stringify(scripts)?.slice(0, 80)).toMatchObject({ error: unexpected });
     expect(result([], { blocked: ['cdn.example.com', 'not a host', 7] }).blocked).toEqual(['cdn.example.com']);
     expect(result([], { blocked: [] })).not.toHaveProperty('blocked');

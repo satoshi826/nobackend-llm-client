@@ -12,7 +12,7 @@ import { sentPrompt } from './presets';
 import { referenceRole, referencesUnpriced, type ImageModelInfo } from './providers/common';
 import type { ImageToolInput, ImageToolRequest } from './tool';
 import { requestRows } from './tool-details';
-import { toolParams } from './tool-run';
+import { plannedSavePath, toolParams } from './tool-run';
 
 /** What a call asks for, as far as it can be read before it runs (it is checked when it runs) */
 export function plannedInput(raw: unknown): Partial<ImageToolInput> {
@@ -22,6 +22,7 @@ export function plannedInput(raw: unknown): Partial<ImageToolInput> {
     model: stringOf(raw.model),
     negative_prompt: stringOf(raw.negative_prompt),
     aspect_ratio: stringOf(raw.aspect_ratio),
+    path: stringOf(raw.path),
     reference_images: Array.isArray(raw.reference_images) ? stringsOf(raw.reference_images) : undefined
   };
 }
@@ -54,6 +55,13 @@ export function plannedRequest(m: ImageModelInfo | undefined, input: Partial<Ima
   };
 }
 
+/** Where a call will save, in words; undefined where it may not (the call fails on it when it runs) */
+export const plannedPlace = (conv: Conversation, asked: string | undefined): Promise<string | undefined> =>
+  plannedSavePath(conv, asked).then(
+    (path) => path ?? t('detail.filesTab'),
+    () => undefined
+  );
+
 /** The images a call names, one for each: enough to price it */
 const namedReferences = (m: ImageModelInfo | undefined, input: Partial<ImageToolInput>) => input.reference_images?.map((fileId): ImageReference => ({ fileId, role: referenceRole(m) ?? 'content' })) ?? [];
 
@@ -73,12 +81,13 @@ export function imageToolNote(conv: Conversation, raw: unknown): string {
   return sentences(cost !== undefined ? t('tool.noteCost', { ...params, cost: formatUsd(cost) }) : t('tool.noteCostUnknown', params), isUsersImageModel(conv, input.model) ? '' : tb('tool.noteOther'));
 }
 
-/** All a call will send, in words: its request row by row, the images as the model named them, and the note */
+/** All a call will send, in words: its request row by row, the images as the model named them, where it saves, and the note */
 export async function imageCallInWords(conv: Conversation, raw: unknown): Promise<{ rows: { label: string; value: string }[]; note: string }> {
   if (!imageModels.value.length) await loadImageModels();
   const input = plannedInput(raw);
   const m = plannedModel(conv, input.model);
   const refs = input.reference_images ?? [];
   const rows = requestRows(plannedRequest(m, input, namedReferences(m, input)));
-  return { rows: [...rows, ...(refs.length ? [{ label: t('detail.references'), value: refs.join('\n') }] : [])], note: imageToolNote(conv, raw) };
+  const place = await plannedPlace(conv, input.path);
+  return { rows: [...rows, ...(refs.length ? [{ label: t('detail.references'), value: refs.join('\n') }] : []), ...(place ? [{ label: t('detail.saveTo'), value: place }] : [])], note: imageToolNote(conv, raw) };
 }

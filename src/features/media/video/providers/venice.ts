@@ -74,6 +74,10 @@ export const veniceVideoProvider: VideoProvider = {
     end_image_url: { offered: 'a last frame, on the models whose names say they make the way to one (first-last-frame, transition): the list has no field for it' },
     negative_prompt: { out: 'neither the docs nor the model list say which models take it, and its changelog says it was disabled' },
     image_strength: { out: 'not yet offered' },
+    hdr: { out: 'not yet offered' },
+    draft: { out: 'not yet offered: a fast 480p draft (Seedance 2.5)' },
+    keyframes: { out: 'not yet offered' },
+    consents: { out: 'not yet offered: some Seedance models want three statements only the user can make' },
     reference_image_urls: { out: 'not yet offered' }
   },
   listModels: (c) => fetchModelList(c, joinUrl(c.config.baseUrl, 'models?type=video'), (r) => mapVeniceVideoModel(r, c.config.id)),

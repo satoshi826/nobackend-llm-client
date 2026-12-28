@@ -6,8 +6,9 @@
 import type { CommandContext, ShellStat } from '../src/lib/shell/types';
 import { readAll, TooBig } from '../src/lib/shell/io';
 import { errno, strerror } from '../src/lib/shell/args';
+import { importsOf } from './imports';
 import type { RunEdit } from './run-diff';
-import type { CodeScript } from './shell-protocol';
+import type { CodeFile, CodeScript } from './shell-protocol';
 
 /** Paths of what was left out that stderr names, at most */
 const NAMED = 10;
@@ -18,6 +19,8 @@ export interface CodeHost {
   record(s: CodeScript): void;
   /** Whether it may run: the user was shown it, or is not asked about code */
   mayRun(s: CodeScript): boolean;
+  /** Whether a file it imports is as the user was shown it, or the user is not asked about code */
+  mayLoad(f: CodeFile): boolean;
   /** Told each write a run makes, as it makes it */
   printed(data: Uint8Array | string): void;
   /** Folders whose files the run gets in full first (the working folder's, /tmp); the rest as they fit */
@@ -107,7 +110,11 @@ async function gather(ctx: CommandContext, first: string[], scripts: string[]): 
 export async function toRun(ctx: CommandContext, host: CodeHost, scripts: CodeScript[]): Promise<Given | number> {
   const bytes = (path: string) => ctx.fs.read(path).catch(() => undefined);
   if (host.mode === 'dry') {
-    for (const s of scripts) host.record(s.path === undefined ? s : { ...s, ...shownText(await bytes(s.path)) });
+    for (const s of scripts) {
+      const shown = s.path === undefined ? s : { ...s, ...shownText(await bytes(s.path)) };
+      const isFile = async (path: string) => (await ctx.fs.stat(path).catch(() => null))?.kind === 'file';
+      host.record({ ...shown, ...(await importsOf({ cwd: ctx.cwd, isFile, textAt: async (path) => shownText(await bytes(path)).text }, shown)) });
+    }
     return 0;
   }
   const given = await gather(ctx, host.first, scripts.flatMap((s) => s.path ?? []));
@@ -118,10 +125,14 @@ export async function toRun(ctx: CommandContext, host: CodeHost, scripts: CodeSc
     // Under the name it was called by, which may differ from the file's own in case
     if (path !== undefined && data) given.files[path] = data;
     const s = { ...script, ...shownText(data) };
-    host.record(s);
-    if ((path !== undefined && !data) || host.mayRun(s)) continue;
-    const why =
-      s.text === undefined && (path !== undefined || s.kind === 'stdin')
+    const { imports = [] } = await importsOf({ cwd: ctx.cwd, isFile: async (p) => p in given.files, textAt: async (p) => shownText(given.files[p]).text }, s);
+    const changed = imports.filter((f) => !host.mayLoad(f)).map((f) => f.path);
+    const mayRun = (path !== undefined && !data) || host.mayRun(s);
+    host.record({ ...s, ...(mayRun && changed.length ? { changed } : {}) });
+    if (mayRun && !changed.length) continue;
+    const why = mayRun
+      ? `the user is asked before code runs, and what it imports is not what they were shown (changed since, or made by a command before it): ${changed.join(', ')}. Run it again in a line of its own`
+      : s.text === undefined && (path !== undefined || s.kind === 'stdin')
         ? `${path ?? 'its input'} is not text, so it could not be shown to the user, who is asked before code runs`
         : 'the user is asked before code runs, and this code was not known when the line was checked, before its python3, node and curl ran. Save it in a file unless it is in one, and run it in a line of its own after this one';
     await ctx.stderr.write(`${ctx.argv[0]}: not run: ${why}\n`);

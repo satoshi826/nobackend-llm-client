@@ -104,14 +104,17 @@ function markForCache(body: ChatBody): ChatBody {
   return { ...body, messages, cache_control: { type: 'ephemeral' } };
 }
 
+/** The levels of OpenRouter's reasoning.effort, which a model whose supported_efforts is null takes all of */
+const EVERY_EFFORT = ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'];
+
 /**
- * The levels a model takes, from its reasoning object: its supported_efforts (none: no level to choose), with 'none'
+ * The levels a model takes, from its reasoning object: its supported_efforts (left out: no level to choose), with 'none'
  * where reasoning is not mandatory and taken out where it is; a list without the object (older) gets the usual three
  */
 function reasoningLevels(r: unknown, params: string[]): string[] | undefined {
   if (!params.includes('reasoning')) return undefined;
   if (!isRecord(r)) return ['low', 'medium', 'high'];
-  const listed = listOf(r.supported_efforts)
+  const listed = (r.supported_efforts === null ? EVERY_EFFORT : listOf(r.supported_efforts))
     .map(String)
     .filter((e) => e !== 'none');
   const levels = r.mandatory === true ? listed : ['none', ...listed];
@@ -164,10 +167,15 @@ export const openrouterPreset = definePreset(builtin('openrouter'), {
     'reasoning.enabled': { out: "effort 'none' turns reasoning off, as the docs say to" },
     'reasoning.max_tokens': { out: 'a budget instead of a level, on the few models the list says take one (supports_max_tokens): their levels are offered' },
     'reasoning.exclude': { out: 'the reasoning is shown' },
+    'reasoning.mode': { out: 'not yet offered: pro, on GPT-5.6 and newer' },
+    'reasoning.context': { out: 'its default (auto): what the model does by itself' },
     usage: { auto: 'include: the cost of each answer' },
     session_id: { auto: "the conversation's id: its requests reach the endpoint that holds its cache" },
     cache_control: { auto: 'Claude models: the prompt cache, marked as the Anthropic adapter marks it' },
+    prompt_cache_options: { out: 'the default (implicit caching) serves the start a request shares with the one before' },
     modalities: { auto: 'image and text for the models the list says make images' },
+    image_config: { out: 'not yet offered: the size of an image made in a chat' },
+    service_tier: { out: 'not yet offered: flex, whose price the model list does not give' },
     verbosity: { out: 'not yet offered' }
   },
 

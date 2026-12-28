@@ -3,7 +3,7 @@
 import type { ModelInfo, ProviderEvent, ProviderPreset } from '../types';
 import { ANTHROPIC_PARAMS, CHAT_COMPLETIONS_PARAMS, claudeThinking, GEMINI_PARAMS, geminiLevels, openaiEfforts, RESPONSES_PARAMS } from '../apis';
 import type { Endpoint } from '../endpoints';
-import { builtin, definePreset, FLEX_PARAMS, flexTier } from './define';
+import { asMaxTokens, builtin, definePreset, FLEX_PARAMS, flexTier, MAX_TOKENS_PARAMS } from './define';
 import { t as tp } from './messages';
 import { timeOf } from './hosts';
 import { fieldsOf, isRecord, listOf, numberOf, stringOf, stringsOf } from '../../parse';
@@ -65,11 +65,11 @@ export const anthropicPreset = definePreset(builtin('anthropic'), {
 });
 
 // ---- Google Gemini (native generateContent API; lib/providers/gemini.ts) ----
-const GEMINI_SKIP = /embedding|tts|imagen|veo|live|native-audio|aqa|learnlm|robotics|computer-use/;
+const GEMINI_SKIP = /embedding|tts|transcribe|imagen|veo|live|native-audio|aqa|learnlm|robotics|computer-use/;
 /** Models that output images (the models list has no field for it; their names end in -image) */
 const geminiImageOut = (id: string) => /-image(-|$)|nano-banana/.test(id);
 /** Google Search together with function calling: Gemini 3 and later (text models) */
-const geminiSearches = (id: string) => /^gemini-([3-9]|\d{2})/.test(id) && !geminiImageOut(id);
+const geminiSearches = (id: string) => /^gemini-([3-9]|\d{2}|helium)/.test(id) && !geminiImageOut(id);
 export const geminiPreset = definePreset(builtin('gemini'), {
   pdfInput: true,
   keyUrl: 'https://aistudio.google.com/apikey',
@@ -144,8 +144,8 @@ export const openaiPreset = definePreset(builtin('openai'), {
       return tp('openai.destinationNote');
     }
   },
-  // Flex is billed at Batch API rates, half the standard price
-  ...flexTier(0.5),
+  // Flex is billed at Batch API rates, half the standard price; no model from GPT-6.2 on has it
+  ...flexTier(0.5, (id) => !/^gpt-(6\.([2-9]|\d{2})|([7-9]|\d{2}))/.test(id)),
   params: { ...RESPONSES_PARAMS, ...FLEX_PARAMS },
   mapModel(raw, providerId) {
     const m = fieldsOf(raw);
@@ -165,7 +165,7 @@ export const openaiPreset = definePreset(builtin('openai'), {
 export const deepseekPreset = definePreset(builtin('deepseek'), {
   keyUrl: 'https://platform.deepseek.com/api_keys',
   creditUrl: 'https://platform.deepseek.com/top_up',
-  defaultModels: ['deepseek-flash', 'deepseek-v4-flash', 'deepseek-chat'],
+  defaultModels: ['deepseek-flash', 'deepseek-v4-pro'],
   // Accounts topped up in CNY have no USD entry
   balanceApi: {
     path: 'user/balance',
@@ -185,10 +185,15 @@ export const deepseekPreset = definePreset(builtin('deepseek'), {
       return tp('deepseek.destinationNote');
     }
   },
+  transformRequest: asMaxTokens,
   params: {
     ...CHAT_COMPLETIONS_PARAMS,
+    ...MAX_TOKENS_PARAMS,
     reasoning_effort: { offered: "the levels the model list gives (effort.supported_levels), after 'none', which turns thinking off (every model, as the docs say)" },
-    thinking: { out: "reasoning_effort 'none' turns thinking off as thinking.type disabled does" }
+    temperature: { offered: 'Settings → Chat; it has no effect while the model thinks, which it does unless told not to' },
+    thinking: { out: "reasoning_effort 'none' turns thinking off as thinking.type disabled does" },
+    frequency_penalty: { out: 'no longer supported: it has no effect' },
+    presence_penalty: { out: 'no longer supported: it has no effect' }
   },
   mapModel(raw, providerId) {
     const m = fieldsOf(raw);
@@ -288,7 +293,7 @@ export const groqPreset = definePreset(builtin('groq'), {
   get freeTier() {
     return tp('groq.freeTier');
   },
-  defaultModels: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile'],
+  defaultModels: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
   reasoningResend: 'never',
   params: { ...CHAT_COMPLETIONS_PARAMS, reasoning_effort: { offered: "the levels of Groq's reasoning docs, by model (its model list gives none)" } },
   // Groq's browser search on the gpt-oss models

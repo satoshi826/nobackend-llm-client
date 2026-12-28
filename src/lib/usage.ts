@@ -23,16 +23,22 @@ export interface UsageRecord {
 /**
  * Estimate from prices. inputTokens includes cached input and input written to the cache (every adapter reports it
  * that way); cached input is charged at the cache price when the model has one, otherwise at the full input price
- * (errs on the high side), and input written to the cache at the write price when the model has one
+ * (errs on the high side), and input written to the cache at the write price when the model has one, the part kept for
+ * an hour at that write's own
  */
 export function estimateCost(u: Usage, pricing: ModelInfo['pricing'] | undefined): number | undefined {
   if (!pricing || (pricing.inputPerMTok == null && pricing.outputPerMTok == null)) return undefined;
   const input = u.inputTokens ?? 0;
   const cached = pricing.cachedInputPerMTok != null ? Math.min(input, u.cachedInputTokens ?? 0) : 0;
   const written = pricing.cacheWritePerMTok != null ? Math.min(input - cached, u.cacheWriteTokens ?? 0) : 0;
+  const forAnHour = pricing.cacheWriteHourPerMTok != null ? Math.min(written, u.cacheWriteHourTokens ?? 0) : 0;
   const inPrice = pricing.inputPerMTok ?? 0;
   const full =
-    (input - cached - written) * inPrice + cached * (pricing.cachedInputPerMTok ?? inPrice) + written * (pricing.cacheWritePerMTok ?? inPrice) + (u.outputTokens ?? 0) * (pricing.outputPerMTok ?? 0);
+    (input - cached - written) * inPrice +
+    cached * (pricing.cachedInputPerMTok ?? inPrice) +
+    (written - forAnHour) * (pricing.cacheWritePerMTok ?? inPrice) +
+    forAnHour * (pricing.cacheWriteHourPerMTok ?? inPrice) +
+    (u.outputTokens ?? 0) * (pricing.outputPerMTok ?? 0);
   return (full * (u.priceFactor ?? 1)) / 1_000_000;
 }
 

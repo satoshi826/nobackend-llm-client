@@ -144,7 +144,7 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
     askUser: async (_id, questions) => questions.map(() => ({ choice: 0 })),
     picture: async () => {},
     // As the sandbox would draw a model: its report, and an image when views were asked for
-    view3d: async (_f, o) => ({ report: '# OVERVIEW\nmeshes 1', missing: [], ...(o.views.length ? { image: new Blob(['v'], { type: 'image/webp' }) } : {}) }),
+    view3d: async (_f, o) => ({ report: '# OVERVIEW\nmeshes 1', missing: [], lost: [], ...(o.views.length ? { image: new Blob(['v'], { type: 'image/webp' }) } : {}) }),
     // As the sandbox would report a page that throws while it starts
     // The text shows whether it started with the folder's localStorage or the one given
     inspect: async (_f, { script, layout, images, storage }) => ({
@@ -1083,7 +1083,7 @@ describe('preview_3d', () => {
     images.set('d1', { file: binary('d1', 'work/drawing.png', 'image/png', 'image'), inFolder: true });
     const asked: unknown[] = [];
     const tools = makeFileTools(
-      { ...deps, view3d: async (f, o) => (asked.push(o), { report: `# OVERVIEW\n${f.path}\n\nWARNINGS\n- too big`, missing: [], ...(o.over ? { widths: o.views.map((v) => (v === 'front' ? 0.974 : undefined)) } : {}), ...(o.views.length ? { image: new Blob(['v'], { type: 'image/webp' }) } : {}) }) },
+      { ...deps, view3d: async (f, o) => (asked.push(o), { report: `# OVERVIEW\n${f.path}\n\nWARNINGS\n- too big`, missing: [], lost: [], ...(o.over ? { widths: o.views.map((v) => (v === 'front' ? 0.974 : undefined)) } : {}), ...(o.views.length ? { image: new Blob(['v'], { type: 'image/webp' }) } : {}) }) },
       { sees }
     );
     const call = async (raw: unknown) => {

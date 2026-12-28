@@ -126,14 +126,25 @@ export function flowsFor(changed: readonly string[], { flows, covers, madeOf, ev
   return { names, why: [...why].map(([reason, files]) => `  ${files.length > 4 ? `${files.slice(0, 3).join(', ')} and ${files.length - 3} more` : files.join(', ')}: ${reason}`) };
 }
 
-/** The flows of the shard-th of `of` machines, each given the longest flow left as it has the least to do; the longest first */
-export function shardOf<F extends { name: string }>(flows: readonly F[], covers: Record<string, Cover>, engine: Engine, shard: number, of: number): F[] {
+/** How many flows CI's machines run at once (run.ts takes as many as there are cores, up to 4): the same here on every machine, for each works out its own share */
+const AT_ONCE: Record<Engine, number> = { chromium: 4, webkit: 3 };
+
+/**
+ * The flows of the shard-th of `of` machines, the longest first. A machine draws one 3D flow at a time beside its
+ * others, so it takes as long as its 3D flows one after another, or as all its flows shared among those it runs at
+ * once, if that is longer. Those flows go out first, then the others, the longest first, each to the machine that is
+ * done soonest with it
+ */
+export function shardOf<F extends { name: string; draws3d?: boolean }>(flows: readonly F[], covers: Record<string, Cover>, engine: Engine, shard: number, of: number): F[] {
   const seconds = (f: F) => covers[f.name]?.seconds[engine] ?? 30;
-  const machines: { total: number; flows: F[] }[] = Array.from({ length: of }, () => ({ total: 0, flows: [] }));
-  for (const f of [...flows].sort((a, b) => seconds(b) - seconds(a))) {
-    const least = machines.reduce((a, b) => (b.total < a.total ? b : a));
-    least.flows.push(f);
-    least.total += seconds(f);
+  const machines: { drawn: number; total: number; flows: F[] }[] = Array.from({ length: of }, () => ({ drawn: 0, total: 0, flows: [] }));
+  const longest = [...flows].sort((a, b) => seconds(b) - seconds(a));
+  for (const f of [...longest.filter((f) => f.draws3d), ...longest.filter((f) => !f.draws3d)]) {
+    const time = (m: { drawn: number; total: number }) => Math.max(m.drawn + (f.draws3d ? seconds(f) : 0), (m.total + seconds(f)) / AT_ONCE[engine]);
+    const soonest = machines.reduce((a, b) => (time(b) < time(a) || (time(b) === time(a) && b.total < a.total) ? b : a));
+    soonest.flows.push(f);
+    soonest.total += seconds(f);
+    if (f.draws3d) soonest.drawn += seconds(f);
   }
-  return machines[shard - 1]?.flows ?? [];
+  return (machines[shard - 1]?.flows ?? []).sort((a, b) => seconds(b) - seconds(a));
 }

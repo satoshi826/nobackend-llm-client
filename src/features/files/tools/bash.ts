@@ -10,7 +10,7 @@
 // fetch_file's), the sandbox's network asking about a site not allowed. It runs again for real, as code does.
 import type { Tool } from '../../../lib/tools/types';
 import { CODE_RUN_MS, LINE_MAX_MS, type CodeScript, type Gap } from '../../../lib/sandbox/shell';
-import { CODE_COMMANDS, codeKey, PYTHON_VERSION, type CodeLanguage } from '../../../../sandbox/shell-protocol';
+import { CODE_COMMANDS, codeKey, fileKey, PYTHON_VERSION, type CodeLanguage } from '../../../../sandbox/shell-protocol';
 import { blockedText, inWords, refetchNote, SANDBOX_WEB, type ToolContext } from './context';
 import { RUN_TIMEOUT_MS } from '../../../lib/sandbox/client';
 import { args, integer, optional, string } from '../../../lib/tools/args';
@@ -19,6 +19,8 @@ import { PREVIEW_PAGE, BASH, RUN_CODE, DELETE_FILES } from './names';
 import type { Verdict } from '../../../lib/file-access';
 import type { ShellCall, ShellDetails } from './types';
 import { messageOf } from '../../../lib/parse';
+import { formatNumber, TranslatedError } from '../../../lib/i18n';
+import { t } from '../messages';
 
 /** limitMs: the time limit asked for the line */
 type BashInput = { command: string; limitMs?: number };
@@ -117,6 +119,13 @@ const notInstalled = (node: boolean) =>
 const codeAsks = (languages: CodeLanguage[], curl: boolean) =>
   `a line that runs ${commandsOf(languages, curl)} cannot change anything under /skills, make or change an AGENTS.md, or delete files unless the user lets models delete files without asking: the user approves those change by change. Run it again without those changes, then make them (a deletion too) in a bash line of their own, without ${commandsOf(languages, curl)}; the user is asked about them there.`;
 
+/** Scripts an approval card shows, at most, and the characters of them and of what they import together */
+const SHOWN_SCRIPTS = 100;
+const SHOWN_CHARS = 10 * 1024 * 1024;
+/** Whether scripts are more than a card shows. A text many of them import counts once */
+const tooMuchToShow = (scripts: CodeScript[]) =>
+  scripts.length > SHOWN_SCRIPTS || [...new Set(scripts.flatMap((s) => [s.text ?? '', ...(s.imports ?? []).map((f) => f.text ?? '')]))].reduce((n, x) => n + x.length, 0) > SHOWN_CHARS;
+
 /** Files from outside the conversation a line read that its note names, at most (the last says how many more there are) */
 const OUTSIDE_NAMED = 4;
 
@@ -194,7 +203,11 @@ export const bashTool = (c: ToolContext, refetch: boolean, sees: boolean): Tool<
       }
       const perm = deps.codePermission();
       const install = code.some((s) => s.argv[0] !== CODE_COMMANDS.javascript) && !(await deps.python.installed());
-      runs.set(i, { installs: install, shown: code.flatMap((s) => codeKey(s) ?? []) });
+      if ((perm === 'ask' || install) && tooMuchToShow(r.scripts)) {
+        const max = { n: formatNumber(SHOWN_SCRIPTS), mb: formatNumber(SHOWN_CHARS / 1024 / 1024) };
+        throw new TranslatedError(() => t('tool.tooMuchCode', max));
+      }
+      runs.set(i, { installs: install, shown: [...new Set(code.flatMap((s) => [codeKey(s), ...(s.imports ?? []).map(fileKey)].flatMap((k) => k ?? [])))] });
       // Installing Python asks even where running code does not: "Always allow" then has nothing to allow
       return { ...line, asks: perm === 'ask' || install, ...(perm === 'ask' ? { allowsAs: RUN_CODE } : {}), ...(install ? { installsPython: true } : {}) };
     },
@@ -227,7 +240,8 @@ export const bashTool = (c: ToolContext, refetch: boolean, sees: boolean): Tool<
         TMP_MISSING.test(r.stderr) ? TMP_NOTE : '',
         sites ? `[${blockedText(sites.hosts, sites.answer, 'run the line again')}]` : ''
       ].filter(Boolean);
-      const details: ShellDetails = { code: r.code, stdout: r.stdout, stderr: r.stderr, ...(sites ? { sites } : {}) };
+      const changed = r.scripts.flatMap((s) => s.changed ?? []);
+      const details: ShellDetails = { code: r.code, stdout: r.stdout, stderr: r.stderr, ...(sites ? { sites } : {}), ...(changed.length ? { changed } : {}) };
       // Cut off, it says so in place of its exit code
       const longer = r.overMs !== undefined && r.overMs < LINE_MAX_MS ? ` If it needs longer, run it with a longer "timeout", up to ${LINE_MAX_MS / 1000}.` : '';
       const exit = r.stopped ? [`[${r.stopped}${longer}]`] : r.code ? [`[exit code ${r.code}]`] : [];

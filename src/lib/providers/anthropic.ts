@@ -203,7 +203,7 @@ export function buildAnthropicBody(req: ChatRequest): AnthropicBody {
   if (off) body.thinking = { type: how.off };
   else if (how.byDefault || (p.reasoningEffort && how.adaptive))
     body.thinking = { type: 'adaptive', display: 'summarized', ...(how.byDefault ? { block_binding: { prefix_mismatch_behavior: 'drop_block' } } : {}) };
-  if (p.temperature !== undefined) body.temperature = Math.min(1, p.temperature);
+  if (p.temperature !== undefined && how.temperature && body.thinking?.type !== 'adaptive') body.temperature = Math.min(1, p.temperature);
   const tools: NonNullable<AnthropicBody['tools']> = (req.tools ?? []).map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
   if (req.webSearch) tools.push({ type: filters ? 'web_search_20260209' : 'web_search_20250305', name: 'web_search', max_uses: MAX_SEARCHES });
   // With no system prompt, the tools' breakpoint goes on the last of them
@@ -216,7 +216,8 @@ export function buildAnthropicBody(req: ChatRequest): AnthropicBody {
 }
 
 function mapStop(r: string | undefined): 'stop' | 'length' | 'tool-calls' | 'content-filter' | 'pause' {
-  if (r === 'max_tokens') return 'length';
+  // Cut short: by the answer's length, by the model's context, or with JSON that did not come to fit its schema
+  if (r === 'max_tokens' || r === 'model_context_window_exceeded' || r === 'schema_enforcement_failed') return 'length';
   if (r === 'tool_use') return 'tool-calls';
   if (r === 'refusal') return 'content-filter';
   if (r === 'pause_turn') return 'pause';
@@ -250,7 +251,7 @@ type Delta =
 
 /** What the reader takes from a stream's event (index: Anthropic's block number) */
 type AnthropicEvent =
-  | { type: 'message_start'; usage: { input: number; cached: number; written: number; output: number }; container?: string }
+  | { type: 'message_start'; usage: { input: number; cached: number; written: number; writtenForAnHour: number; output: number }; container?: string }
   /** raw: the block as received, kept for provider-content */
   | { type: 'block_start'; index: number; block: StartBlock; raw: Record<string, unknown> }
   | { type: 'block_delta'; index: number; delta: Delta }
@@ -269,7 +270,13 @@ function parseEvent(raw: unknown): AnthropicEvent | undefined {
       const count = (x: unknown) => numberOf(x) ?? 0;
       return {
         type: 'message_start',
-        usage: { input: count(u.input_tokens), cached: count(u.cache_read_input_tokens), written: count(u.cache_creation_input_tokens), output: count(u.output_tokens) },
+        usage: {
+          input: count(u.input_tokens),
+          cached: count(u.cache_read_input_tokens),
+          written: count(u.cache_creation_input_tokens),
+          writtenForAnHour: count(fieldsOf(u.cache_creation).ephemeral_1h_input_tokens),
+          output: count(u.output_tokens)
+        },
         container: stringOf(fieldsOf(message.container).id)
       };
     }
@@ -448,7 +455,7 @@ export const anthropicAdapter: ProviderAdapter = {
       const content: Record<string, unknown>[] = [];
       let usedServerTools = false;
       let container: string | undefined;
-      let usage = { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, webSearches: 0 };
+      let usage = { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, cacheWriteHourTokens: 0, outputTokens: 0, webSearches: 0 };
       let stop: string | undefined;
       for await (const raw of data) {
         const e = parseEvent(raw);
@@ -456,7 +463,7 @@ export const anthropicAdapter: ProviderAdapter = {
         switch (e.type) {
           case 'message_start': {
             const u = e.usage;
-            usage = { ...usage, inputTokens: u.input + u.written + u.cached, cachedInputTokens: u.cached, cacheWriteTokens: u.written, outputTokens: u.output };
+            usage = { ...usage, inputTokens: u.input + u.written + u.cached, cachedInputTokens: u.cached, cacheWriteTokens: u.written, cacheWriteHourTokens: u.writtenForAnHour, outputTokens: u.output };
             container = e.container ?? container;
             break;
           }
@@ -563,6 +570,7 @@ export const anthropicAdapter: ProviderAdapter = {
           inputTokens: usage.inputTokens,
           cachedInputTokens: usage.cachedInputTokens || undefined,
           cacheWriteTokens: usage.cacheWriteTokens || undefined,
+          cacheWriteHourTokens: usage.cacheWriteHourTokens || undefined,
           outputTokens: usage.outputTokens,
           webSearches: usage.webSearches || undefined
         }

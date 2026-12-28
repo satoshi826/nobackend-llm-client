@@ -4,6 +4,7 @@
 import type { ComponentChildren } from 'preact';
 import { Diff, FieldChange } from '../../../components/Diff';
 import { FileRow } from '../../../components/FileRow';
+import { Disclosure } from '../../../components/ui';
 import { sentences } from '../../../components/messages';
 import { textBytes } from '../../../lib/db/schema';
 import { formatBytes, formatNumber } from '../../../lib/i18n';
@@ -16,7 +17,7 @@ import { PYODIDE_VERSION } from '../../../../sandbox/shell-protocol';
 import { Code } from '../../../components/Markdown';
 import { t } from '../messages';
 import { isRecord } from '../../../lib/parse';
-import { scriptName } from '../logic';
+import { importsIn, scriptName } from '../logic';
 
 const Files = ({ children }: { children: ComponentChildren }) => <ul class="divide-y divide-line rounded-xl border border-line bg-glass">{children}</ul>;
 
@@ -73,6 +74,45 @@ export function FileChange({ c }: { c: PlannedChange }) {
   );
 }
 
+/** Files the code loads named without a press, at most */
+const IMPORTS_SHOWN = 3;
+
+/** The files the scripts bring in by importing them, and whether there may be more */
+function Imports({ scripts }: { scripts: CodeScript[] }) {
+  const { files, more } = importsIn(scripts);
+  const label = t('shell.imports', { n: formatNumber(files.length) });
+  const list = (
+    <div class="mt-1">
+      <Files>
+        {files.map(({ path, text }) =>
+          text === undefined ? (
+            <li key={path} class="px-3 py-2 text-xs break-all">
+              {t('shell.noText', { path })}
+            </li>
+          ) : (
+            <FileRow key={path} path={path} bytes={textBytes(text)} text={async () => text} />
+          )
+        )}
+      </Files>
+    </div>
+  );
+  return (
+    <>
+      {files.length > IMPORTS_SHOWN ? (
+        <Disclosure summary={label}>{list}</Disclosure>
+      ) : (
+        files.length > 0 && (
+          <div>
+            <div class="text-muted">{label}</div>
+            {list}
+          </div>
+        )
+      )}
+      {more && <p class="text-muted">{t('shell.importsMore')}</p>}
+    </>
+  );
+}
+
 const isNode = (s: CodeScript) => s.argv[0] === 'node';
 
 /**
@@ -101,6 +141,7 @@ function ShellChanges({ plan: { command, changes, scripts, installsPython } }: {
               )}
             </div>
           ))}
+          <Imports scripts={scripts} />
         </div>
       )}
       <div class="text-xs">

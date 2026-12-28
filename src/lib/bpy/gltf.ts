@@ -1,6 +1,7 @@
 // glTF export as Blender 5.3's exporter (io_scene_gltf2) writes it with the options the survey's scripts use: the
 // same nodes, transforms (+Z up to +Y up), meshes split by material, corner normals, UV maps, materials from the
-// Principled BSDF, skins, cameras, KHR_lights_punctual lights and extras from custom properties
+// Principled BSDF, skins, cameras, KHR_lights_punctual lights and extras from custom properties. The add-on
+// (Apache-2.0) was read before this was written: NOTICE.txt
 import { animator, everyCurve } from './animation';
 import { partsOf } from './held';
 import { driversOf } from './drivers';
@@ -120,8 +121,15 @@ export interface ExportedFile {
   bytes: Uint8Array;
 }
 
+/** What puts other materials in place of those of a mesh, on a copy of it with what they need */
+export interface Dresser {
+  /** Whether each object that has a mesh with these materials looks its own way */
+  apart(slots: (Material | null)[]): boolean;
+  dress(o: Obj, me: MeshData, slots: (Material | null)[]): { me: MeshData; slots: (Material | null)[] };
+}
+
 /** Exports the scene; the main file's name is given for the separate buffer's URI, and what evaluates an object's modifiers */
-export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, evaluate = evaluatedSurface, drawn = new Map<Image, number>()): ExportedFile[] {
+export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, evaluate = evaluatedSurface, drawn = new Map<Image, number>(), dresser?: Dresser): ExportedFile[] {
   const w = new Writer();
   // A camera or light is left out when cameras or lights are not exported, as Blender's exporter does: its children
   // become roots
@@ -154,7 +162,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   const cameras: Json[] = [];
   const lights: Json[] = [];
   const used = new Set<string>();
-  const materialIndex = new Map<string, number>();
+  const materialIndex = new Map<Material, Map<string, number>>();
   const textures = new Textures((file) => w.bytes(file), used, drawn, opt.images.format === 'JPEG' ? opt.images : undefined);
   const meshCache = new Map<string, number>();
   /** What the geometry nodes of an object left beside its mesh */
@@ -186,8 +194,10 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   };
 
   const material = (m: Material, uvs: UvMaps): number => {
-    const key = `${blend.materials.indexOf(m)}|${uvs.shown}${namesUvs(flat(m)) ? uvs.names.join('\0') : ''}`;
-    const have = materialIndex.get(key);
+    const key = `${uvs.shown}${namesUvs(flat(m)) ? uvs.names.join('\0') : ''}`;
+    const made = materialIndex.get(m) ?? new Map<string, number>();
+    materialIndex.set(m, made);
+    const have = made.get(key);
     if (have !== undefined) return have;
     const plain = opt.images.format === 'NONE';
     const seen = flat(m);
@@ -195,21 +205,23 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     if (plain && seen.links.some((l) => l.from.idname === 'ShaderNodeTexImage' && l.toSocket === 'Alpha' && l.to === seen.surfaceBsdf())) json.alphaMode ??= 'BLEND';
     addExtras(json, m, opt);
     materials.push(json);
-    materialIndex.set(key, materials.length - 1);
+    made.set(key, materials.length - 1);
     return materials.length - 1;
   };
+
+  const dressed = (o: Obj, me: MeshData, slots: (Material | null)[]) => dresser?.dress(o, me, slots) ?? { me, slots };
 
   const mesh = (o: Obj, me: Mesh): number | undefined => {
     const own = materialSlots(o, me.data);
     const rig = skinned.get(o);
     const mods = opt.applyModifiers && o.modifiers.some((m) => m.showViewport && !(opt.skin.on && m.type === 'ARMATURE'));
-    const key = `${blend.meshes.indexOf(me)}|${own.map((s) => (s ? blend.materials.indexOf(s) : -1)).join(',')}|${mods || rig ? blend.objects.indexOf(o) : ''}`;
+    const key = `${blend.meshes.indexOf(me)}|${own.map((s) => (s ? blend.materials.indexOf(s) : -1)).join(',')}|${mods || rig || dresser?.apart(own) ? blend.objects.indexOf(o) : ''}`;
     const have = meshCache.get(key);
     if (have !== undefined) return have;
-    const data = mods || (opt.morph.whole && me.data.shapes.length) ? evaluate(o, me, !opt.skin.on) : me.data;
-    const beside = mods ? instancedBeside(data) : undefined;
+    const evaluated = mods || (opt.morph.whole && me.data.shapes.length) ? evaluate(o, me, !opt.skin.on) : me.data;
+    const beside = mods ? instancedBeside(evaluated) : undefined;
     if (beside && !rig) instanced.set(o, beside);
-    const slots = materialSlots(o, data);
+    const { me: data, slots } = dressed(o, evaluated, materialSlots(o, evaluated));
     /** The mesh at one of its shape keys. A skin moves its vertices from where they stand in the world */
     const placed = (key?: ShapeKey): MeshData => {
       const at = openedAt(data, key);
@@ -347,7 +359,8 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     if (!shown) return [];
     const made = shown.meshes.map(({ mesh: me, object }, k) => {
       if (object?.data instanceof Mesh && !skinned.has(object)) return mesh(object, object.data);
-      const prims = primitives(me, me.slots ?? [], opt, w, material);
+      const one = dressed(o, me, me.slots ?? []);
+      const prims = primitives(one.me, one.slots, opt, w, material);
       return prims.length ? meshes.push({ name: `${o.name} instance ${k}`, primitives: prims }) - 1 : undefined;
     });
     return shown.all.flatMap((x) => {
@@ -370,7 +383,8 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
         const made = data instanceof Curve ? (opt.applyModifiers ? evaluate(o, data) : curveToMesh(data)) : metaMesh(o, blend);
         const beside = instancedBeside(made);
         if (beside) instanced.set(o, beside);
-        const prims = primitives(made, materialSlots(o, made), opt, w, material);
+        const one = dressed(o, made, materialSlots(o, made));
+        const prims = primitives(one.me, one.slots, opt, w, material);
         return prims.length ? meshes.push({ name: data.name, primitives: prims }) - 1 : -1;
       });
       if (mi >= 0) node.mesh = mi;

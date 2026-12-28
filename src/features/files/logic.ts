@@ -13,11 +13,11 @@ import { PREVIEW_3D, PREVIEW_PAGE, READ_FILE } from './tools/names';
 import { attachmentsMedia, attachmentsTransform } from './transform';
 
 export { attachedPathOf, modelPathOf } from './state/attachments';
-export { approvalNote, scriptName } from './approval-note';
+export { approvalNote, importsIn, scriptName } from './approval-note';
 /** The questions of the feature's tools that wait for the user */
 export { siteQuestions } from './state/sites';
 export { claimWorkDir, conversationFile, conversationPath, giveWorkDir, provideSkillFolders } from './state/workdir';
-export type { PlannedChange, SkillFolders } from './tools';
+export { parseShellDetails, type PlannedChange, type SkillFolders } from './tools';
 export type { BashPlan } from './tools/bash';
 export { DELETE_FILES, RUN_CODE } from './tools/names';
 /** Text of a PDF (or other attachable file), for reading pages fetched from the web */

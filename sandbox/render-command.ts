@@ -1,4 +1,4 @@
-// render: a scene (.gltf or .glb) drawn through its cameras into PNGs, added to the shell's commands by its worker
+// render: a scene (.gltf, .glb or .blend) drawn through its cameras into PNGs, added to the shell's commands by its worker
 // (shell-host.ts) as gltf-transform is. It reads the scene and the files a .gltf names through the shell's
 // filesystem, and the app draws its shots with the 3D view (src/lib/sandbox/view-3d.on-use.ts, sandbox/view-3d.js),
 // lit and finished as the scene editor's preview has it: by the path tracer where the browser can run it, as far as
@@ -8,13 +8,13 @@
 import type { Command, CommandContext } from '../src/lib/shell/types';
 import { errno, resolvePath, strerror } from '../src/lib/shell/args';
 import { finiteOf, isOneOf, isRecord } from '../src/lib/parse';
-import { FPS_MAX, FRAMES_MAX, PICTURE_MAX, SAMPLES_MAX, VIDEO_SAMPLES, type Drawn, type DrawnBy, type Shots, type VideoJob } from './shell-protocol';
+import { FPS_MAX, FRAMES_MAX, PICTURE_MAX, SAMPLES_MAX, VIDEO_SAMPLES, type BlendMade, type BlendRequest, type Drawn, type DrawnBy, type Shots, type VideoJob } from './shell-protocol';
 
 /** A video's size and frames a second, where nothing else is asked */
 const VIDEO_SIZE = [1280, 720] as const;
 const VIDEO_FPS = 24;
 
-const USAGE = `render <scene.gltf|scene.glb> [--shot <camera>[,<camera>…]] [--size <width>x<height>] [-o <out.png>]
+const USAGE = `render <scene.gltf|scene.glb|scene.blend> [--shot <camera>[,<camera>…]] [--size <width>x<height>] [-o <out.png>]
        render <scene> --frames all|<first>-<last> [--fps <n>] [--clip <name>] [--samples <n>] [--shot <camera>] [--size <width>x<height>] -o <out.mp4> &`;
 const SUMMARY = "draw a scene through its cameras into PNGs, path traced where the browser can and rasterized elsewhere, lit as the scene editor's preview";
 const VIDEO_HELP = `With --frames and an & after it, it makes an H.264 video of the scene's animation instead, as a task that goes on after the line and after your answer: you are told when it ends (jobs lists the tasks, kill <n> stops one).
@@ -25,11 +25,17 @@ const VIDEO_HELP = `With --frames and an & after it, it makes an H.264 video of 
   --size     default: the scene's own, else ${VIDEO_SIZE.join('x')}; a frame of ${VIDEO_SIZE.join('x')} takes a second or two on a fast laptop, one of half its sides half of that
 What the scene editor animates is played: objects and cameras, morphs and skins, materials (KHR_animation_pointer), lights and the camera's lens.`;
 
+/** What the app does for it: draws the shots; makes the model a .blend is drawn as, or names the files beside it that it needs */
+export interface RenderApp {
+  draw(shots: Shots): Promise<Drawn[]>;
+  blend(b: BlendRequest['blend']): Promise<BlendMade>;
+}
+
 /**
  * sees: the one the output is for sees images, so it is told read_file shows the picture. start: takes a video to make
  * once the line has ended (none: this line can start no task)
  */
-export function renderCommand(draw: (shots: Shots) => Promise<Drawn[]>, sees: boolean, start?: (video: VideoJob) => void): Command {
+export function renderCommand(app: RenderApp, sees: boolean, start?: (video: VideoJob) => void): Command {
   const fails = (ctx: CommandContext) => async (why: string) => {
     await ctx.stderr.write(`render: ${why}\n`);
     return 1;
@@ -48,21 +54,22 @@ export function renderCommand(draw: (shots: Shots) => Promise<Drawn[]>, sees: bo
       const a = argsOf(ctx.argv.slice(1));
       if (typeof a === 'string') return fail(`${a}\nusage: ${USAGE}`);
       if (a.video) return fail(start ? 'a video takes longer than a line may run: put & after this command, and it goes on as a task' : 'a video can only be started by the model of a chat');
-      const scene = await sceneOf(ctx, a.scene);
+      const scene = await sceneOf(ctx, a.scene, app);
       if (typeof scene === 'string') return fail(scene);
-      const { name, files, json } = scene;
+      const { name, files, json, lost } = scene;
+      if (lost) await ctx.stderr.write(`render: ${lost}\n`);
       const [width, height] = a.size ?? (json && /\.gltf$/i.test(name) ? sizeOf(json) : undefined) ?? [1280, 960];
       // The shots are drawn together (the scene is read and made ready once), each into a picture of its own
       let drawn: Drawn[];
       try {
-        drawn = await draw({ path: name, files, width, height, ...(a.shots ? { shots: a.shots } : {}) });
+        drawn = await app.draw({ path: name, files, width, height, ...(a.shots ? { shots: a.shots } : {}) });
       } catch (e) {
         return fail(e instanceof Error ? e.message : String(e));
       }
       for (const [i, shot] of (a.shots ?? [undefined]).entries()) {
         const picture = drawn[i];
         if (!picture) return fail(`${shot ?? a.scene}: no picture came back`);
-        const out = resolvePath(ctx.cwd, a.out ?? `${a.scene.replace(/\.gl(tf|b)$/i, '')}${shot ? `-${shot}` : ''}.png`);
+        const out = resolvePath(ctx.cwd, a.out ?? `${a.scene.replace(/\.(gltf|glb|blend)$/i, '')}${shot ? `-${shot}` : ''}.png`);
         const said = `wrote ${out} (${width}×${height} px, ${howOf(picture)})${pastOf(picture.past)}${sees ? ': read_file shows it to you' : ''}`;
         const code = await write(ctx, out, new Uint8Array(await picture.png.arrayBuffer()), said);
         if (code) return code;
@@ -81,9 +88,10 @@ export function renderCommand(draw: (shots: Shots) => Promise<Drawn[]>, sees: bo
       if (await there(out)) return fail(`${out} is there already, and a task replaces no file: give another name, or remove it first`);
       const dir = out.slice(0, out.lastIndexOf('/')) || '/';
       if ((await there(dir)) !== 'dir') return fail(`${dir}: no such folder`);
-      const scene = await sceneOf(ctx, a.scene);
+      const scene = await sceneOf(ctx, a.scene, app);
       if (typeof scene === 'string') return fail(scene);
-      const { name, files, json } = scene;
+      const { name, files, json, lost } = scene;
+      if (lost) await ctx.stderr.write(`render: ${lost}\n`);
       if (!json) return fail(`${a.scene}: its JSON could not be read`);
       const shot = a.shots?.[0];
       const cameras = cameraNames(json);
@@ -99,10 +107,13 @@ export function renderCommand(draw: (shots: Shots) => Promise<Drawn[]>, sees: bo
   };
 }
 
-/** The scene's file, and those a .gltf names, by their paths beside it, with its JSON (none: a .glb whose JSON could not be read); or what is wrong */
-async function sceneOf(ctx: CommandContext, scene: string): Promise<{ name: string; files: Record<string, Uint8Array>; json?: Record<string, unknown> } | string> {
+/**
+ * The scene's file, and those a .gltf names, by their paths beside it, with its JSON (none: a .glb whose JSON could not
+ * be read); a .blend as the model made of it, and what that is without; or what is wrong
+ */
+async function sceneOf(ctx: CommandContext, scene: string, app: RenderApp): Promise<{ name: string; files: Record<string, Uint8Array>; json?: Record<string, unknown>; lost?: string } | string> {
   const path = resolvePath(ctx.cwd, scene);
-  const name = path.slice(path.lastIndexOf('/') + 1);
+  let name = path.slice(path.lastIndexOf('/') + 1);
   const dir = path.slice(0, path.lastIndexOf('/') + 1);
   const files: Record<string, Uint8Array> = {};
   try {
@@ -110,13 +121,35 @@ async function sceneOf(ctx: CommandContext, scene: string): Promise<{ name: stri
   } catch (e) {
     return `${scene}: ${errno(e) ?? String(e)}`;
   }
+  let lost: string | undefined;
+  if (/\.blend$/i.test(name)) {
+    const file = files[name] ?? new Uint8Array();
+    delete files[name];
+    try {
+      let made = await app.blend({ file });
+      if ('beside' in made) {
+        const beside: Record<string, Uint8Array> = {};
+        for (const at of made.beside) {
+          const there = await ctx.fs.read(resolvePath(dir, at)).catch(() => undefined);
+          if (there) beside[at] = there;
+        }
+        made = await app.blend({ file, beside });
+      }
+      if ('beside' in made) return `${scene}: the files it names could not be read`;
+      lost = made.lost;
+      name = 'model.glb';
+      files[name] = made.glb;
+    } catch (e) {
+      return `${scene}: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
   const gltf = /\.gltf$/i.test(name);
-  if (!gltf && !/\.glb$/i.test(name)) return `${scene}: not a .gltf or .glb`;
+  if (!gltf && !/\.glb$/i.test(name)) return `${scene}: not a .gltf, .glb or .blend`;
   const json = gltf ? jsonOf(files[name]) : glbJsonOf(files[name]);
   // A camera three cannot read fails deep in its loader: what is wrong is said here, by the camera's name
   const wrong = json && camerasWrong(json);
   if (wrong) return `${scene}: ${wrong}`;
-  if (!gltf) return { name, files, ...(json ? { json } : {}) };
+  if (!gltf) return { name, files, ...(json ? { json } : {}), ...(lost ? { lost } : {}) };
   if (!json) return `${scene}: not a .gltf (its JSON could not be read)`;
   for (const uri of urisOf(json)) {
     try {

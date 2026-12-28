@@ -30,7 +30,7 @@ export function independent(key: number, sample: number, dimension: number): num
 
 /**
  * Direction numbers of the first four dimensions of the Sobol sequence, 32 for each, from Joe and Kuo's parameters
- * (degree, coefficients, first values)
+ * (degree, coefficients, first values; their notice: NOTICE.txt)
  */
 export const SOBOL_DIRECTIONS = ((): Uint32Array => {
   const out = new Uint32Array(128);

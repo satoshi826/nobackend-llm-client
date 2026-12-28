@@ -2,7 +2,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { addReferences, modeReferences, modeReferencesFor, removeReferences } from './references';
-import { imageSavePath, toolReferenceIds } from './tool-run';
+import { imageSavePath, plannedSavePath, toolReferenceIds } from './tool-run';
 import { imageModelNote, makeImageTool } from './tool';
 import { makeFolder, storeBytes } from '../../../lib/db/files';
 import { conversations } from '../../../state/conversations';
@@ -92,6 +92,17 @@ describe('reference images a chat model names for generate_image', () => {
     await expect(at('game/', '../hero.png')).rejects.toThrow(TranslatedError);
     // Its card can't show the change a skill's file would go through: saved in the working folder, then copied there
     for (const dir of ['game/', '']) await expect(at(dir, '/skills/brand/hero.png')).rejects.toMatchObject({ english: containing('save it at another path in the working folder, then `cp` it there') });
+  });
+  it('are said to go, before they are made, where they will be saved', async () => {
+    const at = async (dir: string, asked?: string) => {
+      conversations.value = [await workingIn(dir)];
+      return plannedSavePath(chat, asked);
+    };
+    expect(await at('game/', 'assets/hero.png')).toBe('/user/game/assets/hero.png');
+    expect(await at('game/')).toBe('/user/game/');
+    expect(await at('', '/user/page/hero.png')).toBe('/user/page/hero.png');
+    expect(await at('')).toBeUndefined();
+    await expect(at('', 'assets/hero.png')).rejects.toThrow(/作業フォルダがありません/);
   });
   it('are refused for an image model that takes none or fewer, and cleaned', () => {
     const run = async () => ({ fileIds: [], sizes: {}, paths: [], inWorkDir: false, model: 'm', blurred: false });

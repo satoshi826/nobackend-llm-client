@@ -2,6 +2,7 @@
 // first imported) and writes a .glb with its GLTFExporter, gltf-transform inspects it, preview_3d shows it from its
 // sides, and the user turns it in the Files tab; all with the sandbox's network off
 import { readFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import type { Locator, Page } from 'playwright';
 import { fieldsOf, listOf } from '../../../src/lib/parse.ts';
 import { everything, NOTES } from '../everything.ts';
@@ -1330,14 +1331,109 @@ const MOVING = withMore(BLOCKS, (json) => {
   };
 });
 
+const tools = (on: Locator, tab: string) => on.getByRole('tab', { name: tab, exact: true }).click();
+const lights = (on: Locator) => on.getByRole('group', { name: 'Light', exact: true });
+const chosen = (on: Locator) => lights(on).locator('[aria-current]').textContent();
+const choose = (on: Locator, name: string) => lights(on).getByRole('button', { name, exact: true }).click();
+/** The text of the file a press downloads */
+const downloaded = async (page: Page, press: () => Promise<void>) => {
+  const download = page.waitForEvent('download');
+  await press();
+  return readFileSync(await (await download).path(), 'utf8');
+};
+
+/** A cube with rounded edges, whose wood is painted by a Wave Texture, which a glTF cannot hold, under a sky, which it cannot hold either; saved by the app's own bpy */
+const BLOCK = readFileSync(new URL('../block.blend', import.meta.url));
+
+export const blendViewer: Flow = {
+  name: 'blend-viewer',
+  draws3d: true,
+  label:
+    "a .blend in the Files tab opens in the 3D view as a .glb does, no Python installed and what reads it fetched only then; its wood is there as a picture, one line says what the view cannot show and opens to the list; its card gets the picture, and its menu saves it as a .glb; one of an older Blender and a broken one say so; attached to a message, preview_3d and render take it",
+  async run({ page, url, a11y, focus, shot }) {
+    const fetched: string[] = [];
+    page.on('request', (r) => fetched.push(new URL(r.url()).pathname));
+    const reader = () => fetched.filter((path) => /bpy|manifold|blend-view/.test(path));
+    await page.goto(url);
+    await addVenice(page);
+    await openFilesTab(page);
+    const main = page.getByRole('main');
+    await main.locator('input[type="file"]').setInputFiles([
+      { name: 'block.blend', mimeType: '', buffer: BLOCK },
+      { name: 'old.blend', mimeType: '', buffer: gzipSync(Buffer.from(`BLENDER-v293${'\0'.repeat(64)}`)) },
+      { name: 'broken.blend', mimeType: '', buffer: Buffer.concat([BLOCK.subarray(0, 4000), Buffer.from('not the rest')]) }
+    ]);
+    await entryName(page, 'broken.blend').waitFor();
+    if (reader().length) throw new Error(`Fetched before a .blend was shown: ${reader().join(', ')}`);
+
+    const layer = previewLayer(page);
+    const close = async () => {
+      await layer.getByRole('button', { name: 'Close', exact: true }).click();
+      await layer.waitFor({ state: 'detached' });
+    };
+    await entryName(page, 'block.blend').click();
+    await layer.frameLocator('iframe[src*="/sandbox/"]').getByRole('img', { name: /^3D model\./ }).waitFor({ timeout: 60_000 });
+    if (!reader().length) throw new Error('What reads a .blend was not fetched');
+    if (fetched.some((path) => path.includes('pyodide'))) throw new Error('Python was fetched to show a .blend');
+    if (await layer.getByRole('button', { name: 'Edit', exact: true }).count()) throw new Error('The scene editor is offered for a .blend');
+    const line = layer.getByRole('button', { name: 'Not shown here: 1' });
+    await line.click();
+    await layer.getByText('Morning').waitFor();
+    await a11y('a .blend, what is not shown');
+    await focus('a .blend, what is not shown');
+    await shot('blend view');
+    await line.click();
+    const card = page.locator('main [data-entry]', { hasText: 'block.blend' });
+    await until('the card to get a picture of the view', async () => (await card.locator('img').count()) > 0);
+    await close();
+
+    const before = reader().length;
+    await card.click({ button: 'right' });
+    const download = page.waitForEvent('download');
+    await page.getByRole('menuitem', { name: 'Export as GLB' }).click();
+    const saved = await download;
+    const glb = readFileSync(await saved.path());
+    if (saved.suggestedFilename() !== 'block.glb' || glb.toString('latin1', 0, 4) !== 'glTF') throw new Error(`The export is ${saved.suggestedFilename()}, ${glb.length} bytes`);
+    if (!glb.includes('"Wood color"')) throw new Error('The export has no picture of the wood');
+    if (reader().length !== before) throw new Error('What reads a .blend was fetched again');
+
+    for (const [name, said] of [
+      ['old.blend', "Files saved by Blender 2.93 can't be shown. Open it in Blender 5 and save it again."],
+      ['broken.blend', "This file couldn't be read. Check that Blender can open it."]
+    ] as const) {
+      await entryName(page, name).click();
+      await layer.getByRole('alert').getByText(said).waitFor({ timeout: 30_000 });
+      await close();
+    }
+
+    // A model that sees images gets the views, and is told what they are without
+    await page.getByRole('tab', { name: 'Chats' }).click();
+    await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+    await page.locator('input[type="file"]').first().setInputFiles({ name: 'part.blend', mimeType: '', buffer: BLOCK });
+    await pickModel(page, 'Mock Anonymized Frontier');
+    await send(page, 'A part');
+    await settled(page);
+    await send(page, bash('mkdir -p /user/made && cp /attachments/part.blend /user/made/'));
+    await settled(page);
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Not shown of the .blend'));
+    await send(page, `#call preview_3d ${JSON.stringify({ path: 'part.blend' })}`);
+    const report = String(sentMessages(await sent).filter((m) => m.role === 'tool').at(-1)?.content ?? '');
+    if (!report.includes("Not shown of the .blend, which Blender shows: the world's sky: Morning.")) throw new Error(`preview_3d did not say what is not shown: ${report.slice(0, 600)}`);
+    await settled(page);
+    await send(page, bash('render part.blend --size 320x240'));
+    await latest(page).getByText(/wrote \S*part\.png \(320×240 px/).first().waitFor({ timeout: 60_000 });
+    await settled(page);
+  }
+};
+
 export const modelViewer: Flow = {
   name: 'model-viewer',
   draws3d: true,
   // What is not a model, as Chromium and WebKit say it
   expected: ['is not valid JSON', 'JSON Parse error'],
   label:
-    "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and its scenery each change the picture; the cube turns to a side, then to the one behind it; a picture of it is saved beside it; its numbers are told; Esc closes the tools and gives the focus back → one with a light and a background of its own is seen in those → one with two clips that move different things plays both at once, pauses, is put at a time and shows one alone → none of it is written to a file → beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it → a part pressed in the view, or chosen from its list, is named to the model with the next message → while an answer that wrote it goes on, its view says so, and only editing and going back wait; then it goes back to what an answer had made → a file that is no model says so → on a phone, the half sheet's tools raise it over the chat's header and closing them lowers it, the handle does the same by the keyboard, and its name's menu folds it",
-  async run({ page, url, a11y, focus, shot, newContext }) {
+    "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and its scenery each change the picture; the cube turns to a side, then to the one behind it; a picture of it is saved beside it; its numbers are told; Esc closes the tools and gives the focus back → one with a light and a background of its own is seen in those → one with two clips that move different things plays both at once, pauses, is put at a time and shows one alone → none of it is written to a file → a file that is no model says so",
+  async run({ page, url, a11y, focus, shot }) {
     await page.goto(url);
     await addVenice(page);
     await openFilesTab(page);
@@ -1371,25 +1467,13 @@ export const modelViewer: Flow = {
       // Until its first picture the canvas is empty
       await until('the first picture', async () => ((await colours(page, await picture(), [[0.5, 0.05]]))[0] ?? []).some((c) => c > 0));
     };
-    const saved = async (on: Locator) => {
-      const download = page.waitForEvent('download');
-      // Beside the chat, in the menu of the file's name
-      const menu = on.getByRole('button', { name: 'blocks.gltf', exact: true, expanded: false });
-      if (on !== layer) await menu.click();
-      await (on === layer ? on.getByRole('button', { name: 'Download', exact: true }) : page.getByRole('menuitem', { name: 'Download' })).click();
-      return readFileSync(await (await download).path(), 'utf8');
-    };
-    const unchanged = async (on: Locator, name: string, text: string) => {
-      if ((await saved(on)) !== text) throw new Error(`${name} was written by looking at it`);
+    const unchanged = async (name: string, text: string) => {
+      if ((await downloaded(page, () => layer.getByRole('button', { name: 'Download', exact: true }).click())) !== text) throw new Error(`${name} was written by looking at it`);
     };
     const close = async () => {
       await layer.getByRole('button', { name: 'Close', exact: true }).click();
       await layer.waitFor({ state: 'detached' });
     };
-    const tools = (on: Locator, tab: string) => on.getByRole('tab', { name: tab, exact: true }).click();
-    const lights = (on: Locator) => on.getByRole('group', { name: 'Light', exact: true });
-    const chosen = (on: Locator) => lights(on).locator('[aria-current]').textContent();
-    const choose = (on: Locator, name: string) => lights(on).getByRole('button', { name, exact: true }).click();
     const direction = layer.getByRole('slider', { name: 'Light direction' });
     const views = layer.getByRole('group', { name: 'Views' });
 
@@ -1451,7 +1535,7 @@ export const modelViewer: Flow = {
     await until('the focus to go back to what opened the tools', () => opener.evaluate((el) => el === document.activeElement));
     await changes('the front', () => views.getByRole('button', { name: 'Front', exact: true }).click());
     await changes('the side behind it', () => views.getByRole('button', { name: 'Back', exact: true }).click());
-    await unchanged(layer, 'blocks.gltf', BLOCKS);
+    await unchanged('blocks.gltf', BLOCKS);
     await close();
     await entryName(page, 'blocks.png').click();
     const made = layer.getByRole('img', { name: 'Image' });
@@ -1469,7 +1553,7 @@ export const modelViewer: Flow = {
     if (b < r + 60) throw new Error(`The background is not the file's blue: ${behind.join(',')}`);
     await changes('the studio', () => choose(layer, 'Studio'));
     await changes("the file's light", () => choose(layer, 'File'));
-    await unchanged(layer, 'lit.gltf', LIT);
+    await unchanged('lit.gltf', LIT);
     await close();
 
     await open('moving.gltf');
@@ -1487,17 +1571,38 @@ export const modelViewer: Flow = {
     await a11y('viewer clips');
     await shot('viewer clips');
     await changes('one clip alone', () => menu.getByText('Rise').click());
-    await unchanged(layer, 'moving.gltf', MOVING);
+    await unchanged('moving.gltf', MOVING);
     await close();
 
-    // Beside the chat, on to the editor
-    await page.getByRole('tab', { name: 'Chats' }).click();
+    await openFilesTab(page);
+    await main.locator('input[type="file"]').setInputFiles([{ name: 'broken.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from('not a model') }]);
+    await entryName(page, 'broken.glb').click();
+    await layer.getByRole('alert').getByText("This model can't be shown.").waitFor({ timeout: 30_000 });
+    await close();
+  }
+};
+
+export const modelViewerChat: Flow = {
+  name: 'model-viewer-chat',
+  draws3d: true,
+  label:
+    "beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it → a part pressed in the view, or chosen from its list, is named to the model with the next message → while an answer that wrote it goes on, its view says so, and only editing and going back wait; then it goes back to what an answer had made → on a phone, the half sheet's tools raise it over the chat's header and closing them lowers it, the handle does the same by the keyboard, and its name's menu folds it",
+  async run({ page, url, a11y, shot, newContext }) {
+    await page.goto(url);
+    await addVenice(page);
     await send(page, `#call write_file ${JSON.stringify({ path: '/user/room/blocks.gltf', content: BLOCKS })}`);
     await settled(page);
     await latest(page).getByRole('button', { name: 'Files changed: 1' }).click();
     await latest(page).getByRole('button', { name: 'Open room/blocks.gltf' }).click();
     const pane = page.getByRole('complementary', { name: 'File' });
     const editor = pane.getByRole('region', { name: '3D scene editor' });
+    const main = page.getByRole('main');
+    /** The file as it is, from the menu of its name */
+    const saved = () =>
+      downloaded(page, async () => {
+        await pane.getByRole('button', { name: 'blocks.gltf', exact: true, expanded: false }).click();
+        await page.getByRole('menuitem', { name: 'Download' }).click();
+      });
     const seenIn = pane.getByRole('button', { name: 'Light', exact: true });
     /** The tools opened at the light, once its view shows */
     const openLight = async () => {
@@ -1526,7 +1631,7 @@ export const modelViewer: Flow = {
     // Longer than the editor waits before it writes
     await page.waitForTimeout(1500);
     await done();
-    await unchanged(pane, 'room/blocks.gltf', BLOCKS);
+    if ((await saved()) !== BLOCKS) throw new Error('room/blocks.gltf was written by looking at it');
     await openLight();
     await choose(pane, 'Evening');
     await edit();
@@ -1535,7 +1640,7 @@ export const modelViewer: Flow = {
     await done();
     await openLight();
     await until("the file's own light to be the one shown", async () => (await chosen(pane)) === 'File');
-    const text = await saved(pane);
+    const text = await saved();
     // The sun as it arrives, orange (its sky is a new scene's own, which goes without saying)
     const [sun] = listOf(fieldsOf(fieldsOf(fieldsOf(JSON.parse(text)).extensions).KHR_lights_punctual).lights).map(fieldsOf);
     const [red = 0, , blue = 0] = listOf(sun?.color).map(Number);
@@ -1593,14 +1698,8 @@ export const modelViewer: Flow = {
     await working.waitFor({ state: 'detached' });
     for (const button of waiting) await until('editing and going back to wait no more', () => button.isEnabled());
     await back.click();
-    await until('the version it made to be the current one', async () => (await saved(pane)) === BLOCKS);
+    await until('the version it made to be the current one', async () => (await saved()) === BLOCKS);
     await pane.getByRole('button', { name: 'Close', exact: true }).click();
-
-    await openFilesTab(page);
-    await main.locator('input[type="file"]').setInputFiles([{ name: 'broken.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from('not a model') }]);
-    await entryName(page, 'broken.glb').click();
-    await layer.getByRole('alert').getByText("This model can't be shown.").waitFor({ timeout: 30_000 });
-    await close();
 
     // In the sheet of a phone
     const phone = await (await newContext({ phone: true })).newPage();
@@ -1641,11 +1740,20 @@ export const modelRealistic: Flow = {
   name: 'model-realistic',
   draws3d: true,
   label:
-    "a model seen in the style Realistic: at rest the path tracer's picture is over the view → turned, it goes at once and three.js draws → at rest it comes back, of the other side → another style ends it; in a browser without WebGPU the style is not offered",
+    "a model seen in the style Realistic: at rest the path tracer's picture is over the view → turned, it goes at once and three.js draws → at rest it comes back, of the other side → another style ends it; a .blend whose pictures come while the path tracer shows it plain is drawn with them, and plain no more; in a browser without WebGPU the style is not offered",
   async run({ newContext, url }) {
     // (a phone's browser, on a wide screen: in Chromium the one of the two that has WebGPU)
     const page = await (await newContext({ phone: true })).newPage();
     await page.setViewportSize({ width: 1280, height: 860 });
+    // The pictures of a .blend are held back until the event 'let-go': else they may come before the path tracer draws
+    await page.addInitScript(() => {
+      const own = MessagePort.prototype.postMessage;
+      MessagePort.prototype.postMessage = function (this: MessagePort, message: { told?: { model?: unknown } }, more?: Transferable[] | StructuredSerializeOptions) {
+        const send = () => void Reflect.apply(own, this, [message, more]);
+        if (message?.told?.model) addEventListener('let-go', send, { once: true });
+        else send();
+      };
+    });
     await page.goto(url);
     await addVenice(page);
     await openFilesTab(page);
@@ -1670,12 +1778,14 @@ export const modelRealistic: Flow = {
     const over = () => traced.evaluate((c) => c.style.opacity === '1' && Number(c.dataset.samples) > 0);
     await until("the path tracer's picture to be over the view", async () => (await traced.count()) > 0 && (await over()), 60_000);
     // Every time it is taken away and shown again is kept: a turn may be over before it is looked for
-    await traced.evaluate((c) => {
-      const seen: string[] = [];
-      new MutationObserver(() => {
-        if (seen.at(-1) !== c.style.opacity) c.dataset.seen = (seen.push(c.style.opacity), seen.join(' '));
-      }).observe(c, { attributes: true, attributeFilter: ['style'] });
-    });
+    const watched = () =>
+      traced.evaluate((c) => {
+        const seen: string[] = [];
+        new MutationObserver(() => {
+          if (seen.at(-1) !== c.style.opacity) c.dataset.seen = (seen.push(c.style.opacity), seen.join(' '));
+        }).observe(c, { attributes: true, attributeFilter: ['style'] });
+      });
+    await watched();
     const picture = () => view.evaluate((c: HTMLCanvasElement) => c.toDataURL());
     const front = await picture();
     await layer.getByRole('tab', { name: 'Views', exact: true }).click();
@@ -1687,5 +1797,37 @@ export const modelRealistic: Flow = {
     await until("the path tracer's picture to go", async () => !(await over()));
     await page.waitForTimeout(1000);
     if (await over()) throw new Error('The path tracer draws in another style');
+
+    // The striped wood of a .blend: plain at first, its pictures while the path tracer's is seen
+    await layer.getByRole('button', { name: 'Close', exact: true }).click();
+    await layer.waitFor({ state: 'detached' });
+    await page.getByRole('main').locator('input[type="file"]').setInputFiles({ name: 'block.blend', mimeType: '', buffer: BLOCK });
+    await entryName(page, 'block.blend').click();
+    await view.waitFor();
+    await layer.getByRole('button', { name: 'Light', exact: true }).click();
+    await layer.getByRole('tab', { name: 'Style', exact: true }).click();
+    await realistic.click();
+    await until("the path tracer's picture of the .blend", async () => (await traced.count()) > 0 && (await over()), 60_000);
+    await page.waitForTimeout(300);
+    /**
+     * The most edges a line across the view meets on the screen: the box alone has its own few. Wherever it stands: with
+     * a phone's pixels emulated, Chromium draws a sandbox's frame smaller than its place
+     */
+    const edges = async () => {
+      const clip = await view.boundingBox();
+      if (!clip) throw new Error('The view has no place');
+      const across = 400;
+      const lines = Array.from({ length: 25 }, (_, y) => Array.from({ length: across }, (_, x): [number, number] => [x / across, (y + 1) / 50]));
+      const reds = (await colours(page, `data:image/png;base64,${(await page.screenshot({ clip })).toString('base64')}`, lines.flat())).map(([red = 0]) => red);
+      return Math.max(...lines.map((_, y) => reds.slice(y * across, (y + 1) * across).filter((red, x, line) => x > 0 && Math.abs(red - (line[x - 1] ?? red)) > 40).length));
+    };
+    const plain = await edges();
+    if (plain < 1 || plain > 6) throw new Error(`The .blend is not shown plain first: ${plain} edges`);
+    await watched();
+    await page.evaluate(() => void dispatchEvent(new Event('let-go')));
+    await until("the plain picture to go, and the path tracer's of the wood to come", async () => (await traced.getAttribute('data-seen')) === '0 1' && (await over()), 60_000);
+    await page.waitForTimeout(300);
+    const striped = await edges();
+    if (striped < plain + 6) throw new Error(`The path tracer does not show the pictures of the .blend: ${striped} edges, ${plain} before`);
   }
 };

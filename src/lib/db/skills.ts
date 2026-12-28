@@ -85,13 +85,13 @@ export interface ExportedSkillFile {
   data: Blob;
 }
 
-async function exportSkillFiles(): Promise<ExportedSkillFile[]> {
-  const out: ExportedSkillFile[] = [];
-  for (const r of await db().skillFiles.toArray()) {
+async function* exportSkillFiles(): AsyncGenerator<ExportedSkillFile> {
+  for (const id of await db().skillFiles.toCollection().primaryKeys()) {
+    const r = await db().skillFiles.get(id);
+    if (!r) continue;
     // A File, so the zip entry it becomes is named with its extension
-    out.push({ id: r.id, skillId: r.skillId, path: r.path, mime: r.mime, data: new File([r.data], baseName(r.path), { type: r.mime }) });
+    yield { id: r.id, skillId: r.skillId, path: r.path, mime: r.mime, data: new File([r.data], baseName(r.path), { type: r.mime }) };
   }
-  return out;
 }
 
 /** Add files whose skill is here and that it does not have yet (by id or by path), as long as the skill's limits allow */

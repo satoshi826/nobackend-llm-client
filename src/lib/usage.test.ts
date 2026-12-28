@@ -20,6 +20,10 @@ describe('usage', () => {
     const pricing = { inputPerMTok: 2, cachedInputPerMTok: 0.2, cacheWritePerMTok: 2.5, outputPerMTok: 10, currency: 'USD' as const };
     // 1M in all: 600k read, 300k written, 100k plain
     expect(estimateCost({ inputTokens: 1_000_000, cachedInputTokens: 600_000, cacheWriteTokens: 300_000 }, pricing)).toBeCloseTo(0.12 + 0.75 + 0.2);
+    // 200k of what was written is kept for an hour
+    const hour = { inputTokens: 1_000_000, cachedInputTokens: 600_000, cacheWriteTokens: 300_000, cacheWriteHourTokens: 200_000 };
+    expect(estimateCost(hour, { ...pricing, cacheWriteHourPerMTok: 4 })).toBeCloseTo(0.12 + 0.25 + 0.8 + 0.2);
+    expect(estimateCost(hour, pricing)).toBeCloseTo(0.12 + 0.75 + 0.2);
     // No write price: written input costs as input
     expect(estimateCost({ inputTokens: 1_000_000, cacheWriteTokens: 300_000 }, { ...pricing, cacheWritePerMTok: undefined })).toBeCloseTo(2);
   });

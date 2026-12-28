@@ -1,6 +1,6 @@
 // Backups: export and import. A backup is one JSON document, or, when it holds bytes (files other than text, skills'
-// files), a zip of that document (backup.json) and those bytes, each an entry of its own. Neither side builds the whole file as one
-// string: the JSON is written a row at a time into a Blob, and bytes stay Blobs throughout.
+// files), a zip of those bytes, each an entry of its own, and that document (backup.json) after them. Neither side builds the whole
+// file as one string: the JSON is written a row at a time into a Blob, and a row's bytes go to the zip before the next row is read.
 // API keys are never included.
 import { db, type Conversation, type MessageRecord, type Skill } from './schema';
 import { FRONTMATTER_MAX, validateSkill } from '../skills/skill';
@@ -9,7 +9,7 @@ import type { Attachment, Pointed, SavedChatOptions } from './schema';
 import type { Part } from '../providers/types';
 import { t } from './messages';
 import { cleanFolderName, extOf, pathFits } from '../paths';
-import { isZip, unzip, zip, ZipError, ZipTooLargeError, type ZipEntry } from '../zip';
+import { blobOutput, isZip, unzip, ZipError, ZipTooLargeError, ZipWriter, type ZipOutput } from '../zip';
 import { ensureCatalog, folderPath } from './catalog';
 import { importWorkDir } from './files';
 import { featureFields } from './message-cleaners';
@@ -72,40 +72,57 @@ class TextBlob {
 
 /**
  * A backup file of everything in this browser: JSON (application/json), or a zip (application/zip) when it holds
- * bytes. includeBinary: files other than text too (without them, they are left out whole)
+ * bytes. includeBinary: files other than text too (without them, they are left out whole). output: where the zip is
+ * written, each file's bytes copied there as it is read, for a file may change before the zip is saved (bytes.ts).
+ * Without one the zip takes the Blobs as they are stored: copies of them all would not fit in a phone's memory
  */
-export async function exportBackup(includeBinary = false): Promise<Blob> {
+export async function exportBackup(includeBinary = false, output?: () => Promise<ZipOutput>): Promise<Blob> {
   const d = db();
-  const media: ZipEntry[] = [];
+  let zip: ZipWriter | undefined;
+  let entries = 0;
+  /** The row's Blobs, not in the zip yet */
+  let media: { name: string; data: Blob }[] = [];
   // A Blob in a row (a file's or a skill file's bytes) becomes an entry of the zip, named in the row (a File's name
   // gives the entry its extension)
   const replacer = (_key: string, v: unknown) => {
     if (!(v instanceof Blob)) return v;
-    const file = `media/${media.length + 1}.${(v instanceof File && extOf(v.name)) || 'bin'}`;
+    const file = `media/${++entries}.${(v instanceof File && extOf(v.name)) || 'bin'}`;
     media.push({ name: file, data: v });
     return { file };
   };
   const json = new TextBlob();
   json.write(`{"format":${JSON.stringify(EXPORT_FORMAT)},"version":${EXPORT_VERSION},"exportedAt":${JSON.stringify(new Date().toISOString())}`);
-  const list = (key: string, rows: unknown[]) => {
+  const list = async (key: string, rows: unknown[] | AsyncIterable<unknown>) => {
     json.write(`,${JSON.stringify(key)}:[`);
-    rows.forEach((r, i) => json.write((i ? ',' : '') + JSON.stringify(r, replacer)));
+    let comma = '';
+    for await (const r of rows) {
+      json.write(comma + JSON.stringify(r, replacer));
+      comma = ',';
+      for (const { name, data } of media) {
+        const bytes = output ? new Uint8Array(await data.arrayBuffer()) : data;
+        zip ??= new ZipWriter(output ? await output() : blobOutput());
+        await zip.add(name, bytes);
+      }
+      media = [];
+    }
     json.write(']');
   };
   await ensureCatalog();
   const exported = ({ workDirId, waiting: _w, ...c }: Conversation): ExportedConversation => ({ ...c, ...(folderPath(workDirId) ? { workDir: folderPath(workDirId) } : {}) });
-  list('conversations', (await d.conversations.toArray()).map(exported));
-  list('messages', await d.messages.toArray());
-  list('skills', await d.skills.toArray());
+  await list('conversations', (await d.conversations.toArray()).map(exported));
+  await list('messages', await d.messages.toArray());
+  await list('skills', await d.skills.toArray());
   for (const table of DATA_TABLES) {
-    list(table.key, await table.exportRows({ includeBinary }));
+    await list(table.key, table.exportRows({ includeBinary }));
   }
   // Connection settings and keys are excluded (avoids attacks that swap baseUrl via import), and what holds for this
   // browser only (here:, a picked folder)
-  list('settings', (await d.settings.toArray()).filter((s) => !s.key.startsWith('here:')));
+  await list('settings', (await d.settings.toArray()).filter((s) => !s.key.startsWith('here:')));
   json.write('}');
   const doc = json.blob('application/json');
-  return media.length ? zip([{ name: BACKUP_ENTRY, data: doc }, ...media]) : doc;
+  if (!zip) return doc;
+  await zip.add(BACKUP_ENTRY, doc);
+  return zip.close();
 }
 
 /** Read a backup file (JSON or zip), validate it, and merge it in (see importAll) */

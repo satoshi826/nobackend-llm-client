@@ -7,11 +7,13 @@
 // Simplifications (the estimate is a guide, not a bill):
 // - Only the base tier: prompts above 200k / 272k tokens (Gemini Pro, OpenAI) and Claude Haiku 5.5 above 100k
 //   cost more than shown.
-// - DeepSeek: the peak price (off-peak is half), so the estimate errs high. Groq: its page gives no price for cached
-//   input, which is then counted in full.
+// - DeepSeek: the peak price (off-peak is half), so the estimate errs high. Groq: cached input is half the
+//   input's price on gpt-oss (its prompt-caching page), and counted in full on models with no cache.
 // - Cache writes: Anthropic's 5-minute writes and OpenAI's 30-minute writes (GPT-5.6 and later), 1.25x the input
-//   (writeFactor); the other providers here, and OpenAI's earlier models, charge none. OpenAI's cached input on GPT-6.1
-//   and later (0.05x) is in the table as listed.
+//   (writeFactor), and Anthropic's writes for an hour, 2x; the other providers here, and OpenAI's earlier models, charge
+//   none. OpenAI's cached input on GPT-6.1 and later (0.05x) is in the table as listed.
+// - Gemini 4 charges cache writes 1.25x the input from 2027-01-12, but its answers do not say how many tokens were
+//   written: the estimate counts them as input.
 // - A price that starts on a date (`other`, with `from`) switches on its date.
 //
 // Sources, fetched 2026-12-23 (OpenAI's prompt-caching guide 2026-12-09):
@@ -48,14 +50,10 @@ const TABLE: Record<string, Row[]> = {
     ['claude-opus-4-7', 5, 0.5, 25],
     ['claude-opus-4-6', 5, 0.5, 25],
     ['claude-opus-4-5', 5, 0.5, 25],
-    ['claude-opus-4-1', 15, 1.5, 75],
-    ['claude-opus-4', 15, 1.5, 75],
     ['claude-sonnet-5-6', 2, 0.1, 10],
     ['claude-sonnet-5-5', 2, 0.1, 10],
     ['claude-sonnet-5', 2, 0.2, 10],
     ['claude-sonnet-4-6', 3, 0.3, 15],
-    ['claude-sonnet-4-5', 3, 0.3, 15],
-    ['claude-sonnet-4', 3, 0.3, 15],
     ['claude-haiku-5-5', 0.1, 0.01, 0.5],
     ['claude-haiku-4-5', 1, 0.1, 5]
   ],
@@ -71,8 +69,6 @@ const TABLE: Record<string, Row[]> = {
     ['gemini-3.1-flash-lite', 0.25, 0.025, 1.5],
     ['gemini-3.1-pro-preview', 2, 0.2, 12],
     ['gemini-3-flash-preview', 0.5, 0.05, 3],
-    ['gemini-2.5-pro', 1.25, 0.125, 10],
-    ['gemini-2.5-flash', 0.3, 0.03, 2.5],
     ['gemini-2.5-flash-lite', 0.1, 0.01, 0.4],
     // Gemma: free tier only
     ['gemma-4-31b-it', 0, null, 0],
@@ -100,16 +96,10 @@ const TABLE: Record<string, Row[]> = {
     ['gpt-5.2-pro', 21, null, 168],
     ['gpt-5.2', 1.75, 0.175, 14],
     ['gpt-5.1', 1.25, 0.125, 10],
-    ['gpt-5-pro', 15, null, 120],
-    ['gpt-5-mini', 0.25, 0.025, 2],
-    ['gpt-5-nano', 0.05, 0.005, 0.4],
-    ['gpt-5', 1.25, 0.125, 10],
     ['gpt-4.1-mini', 0.4, 0.1, 1.6],
     ['gpt-4.1', 2, 0.5, 8],
     ['gpt-4o-mini', 0.15, 0.075, 0.6],
     ['gpt-4o', 2.5, 1.25, 10],
-    ['o3-pro', 20, null, 80],
-    ['o3', 2, 0.5, 8],
     ['chat-latest', 5, 0.5, 30]
   ],
   deepseek: [
@@ -119,9 +109,9 @@ const TABLE: Record<string, Row[]> = {
     ['deepseek-v4-pro', 1.32, 0.044, 3.96, { input: 0.66, cached: 0.022, output: 1.98 }]
   ],
   groq: [
-    ['openai/gpt-oss-120b', 0.33, null, 0.71],
-    ['openai/gpt-oss-20b', 0.17, null, 0.36],
-    ['openai/gpt-oss-safeguard-20b', 0.17, null, 0.36],
+    ['openai/gpt-oss-120b', 0.33, 0.165, 0.71],
+    ['openai/gpt-oss-20b', 0.17, 0.085, 0.36],
+    ['openai/gpt-oss-safeguard-20b', 0.17, 0.085, 0.36],
     ['qwen/qwen3.8-27b', 0.8, null, 4]
   ]
 };
@@ -129,6 +119,10 @@ const TABLE: Record<string, Row[]> = {
 /** What writing to the prompt cache costs, as a multiple of the input price, where it costs more than input */
 const writeFactor = (presetId: string, modelId: string): number | undefined =>
   presetId === 'anthropic' || (presetId === 'openai' && /^gpt-(5\.([6-9]|\d{2})|([6-9]|\d{2})(\.\d+)?)-/.test(modelId)) ? 1.25 : undefined;
+
+/** What a write kept for an hour costs, as a multiple of the input price (models.dev lists the 5-minute write only) */
+const HOUR_WRITE_FACTOR = 2;
+const hourWrite = (presetId: string, input: number) => (presetId === 'anthropic' ? { cacheWriteHourPerMTok: input * HOUR_WRITE_FACTOR } : {});
 
 /** A price read from models.dev, in USD per 1M tokens; cached, write: input read from and written to the prompt cache, where priced apart */
 export interface ReadPrice {
@@ -190,6 +184,7 @@ export function listPrice(presetId: string, modelId: string, read?: ReadPrices, 
           outputPerMTok: theirs.output,
           ...(theirs.cached !== undefined ? { cachedInputPerMTok: theirs.cached } : {}),
           ...(theirs.write !== undefined ? { cacheWritePerMTok: theirs.write } : {}),
+          ...hourWrite(presetId, theirs.input),
           currency: 'USD',
           listedAt: read.date,
           listedBy: 'models.dev'
@@ -208,6 +203,7 @@ export function listPrice(presetId: string, modelId: string, read?: ReadPrices, 
     outputPerMTok: p.output,
     ...(p.cached != null ? { cachedInputPerMTok: p.cached } : {}),
     ...(write ? { cacheWritePerMTok: p.input * write } : {}),
+    ...hourWrite(presetId, p.input),
     currency: 'USD',
     listedAt: PRICE_LIST_DATE
   };

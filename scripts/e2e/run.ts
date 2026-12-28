@@ -272,6 +272,7 @@ async function watch(context: BrowserContext, problems: Set<string>, allowed: Se
   };
   context.on('request', (r) => leaves(r.url(), by(r)));
   context.on('page', (p) => p.on('websocket', (w) => leaves(w.url(), p.url())));
+  if (o.browser === webkit) context.on('page', markScreenshots);
   context.on('console', (m) => {
     if (m.type() === 'error' && !(o.browser === webkit && webkitNoise(m)) && ![...EXPECTED, ...expected].some((x) => m.text().includes(x))) problems.add(`console error${m.location().url ? ` in ${m.location().url}` : ''}: ${m.text()}`);
   });
@@ -420,7 +421,6 @@ async function main() {
         return context;
       };
       const page = await (await open()).newPage();
-      if (o.browser === webkit) markScreenshots(page);
       const a11y = async (screen: string) => {
         if (o.browser !== chromium) return;
         const found = await check(page, screen);

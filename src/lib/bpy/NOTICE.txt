@@ -1,0 +1,17 @@
+How bpy, bmesh and mathutils (src/lib/bpy) were made, and what they hold that follows the code of others.
+
+They are written anew in TypeScript from Blender's manual and Python API reference, and from what Blender 5.3 itself
+gives when the same script runs in it (npm run bpy-diff compares the two). None of Blender's source code, which is
+under the GPL, is here.
+
+One part of what Blender ships is not under the GPL and was read: its glTF add-on, io_scene_gltf2 (glTF-Blender-IO,
+Apache-2.0). Of its exporter, how lights, cameras, nodes and the tree of objects are written, before the glTF writer
+here was (gltf.ts, gltf-node.ts, gltf-material.ts, gltf-animation.ts, gltf-skin.ts): the same nodes and turns for
++Y up, the same units of light, the same field of view. Its importer was read to compare what it reads with what
+the writer gives. No code of it is copied.
+
+Copyright 2018-2026 The glTF-Blender-IO authors
+Licensed under the Apache License, Version 2.0; its text is in sandbox/denoiser/LICENSE.txt of this repository and,
+in the app's list of licences, under Intel Open Image Denoise.
+
+The reader of OpenEXR pictures (pictures/) follows OpenEXR: pictures/LICENSE-OpenEXR.txt.

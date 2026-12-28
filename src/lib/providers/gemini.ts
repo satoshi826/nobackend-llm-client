@@ -18,7 +18,7 @@ type ToolPart = Extract<Part, { type: 'tool' }>;
 type RawPart = Extract<Part, { type: 'provider-content' }>;
 
 /** Models that think and can return thought summaries */
-export const geminiThinks = (model: string) => /gemini-(2\.5|[3-9]|\d{2})/.test(model) && !/-image/.test(model);
+export const geminiThinks = (model: string) => /gemini-(2\.5|[3-9]|\d{2}|helium)/.test(model) && !/-image/.test(model);
 
 function toolResult(t: ToolPart): unknown {
   const failure = toolFailureText(t);
@@ -45,6 +45,8 @@ export interface GeminiBody {
   };
   tools?: ({ google_search: Record<string, never> } | { functionDeclarations: { name: string; description: string; parametersJsonSchema: Record<string, unknown> }[] })[];
   toolConfig?: { functionCallingConfig: { mode: string; allowedFunctionNames?: string[] } };
+  /** false: the request is not logged, whatever the key's project says */
+  store: false;
 }
 
 /** Normalized messages → Gemini systemInstruction and contents (roles user / model, alternating) */
@@ -109,7 +111,8 @@ export function buildGeminiBody(req: ChatRequest): GeminiBody {
     ...(systemInstruction ? { systemInstruction } : {}),
     ...(Object.keys(generationConfig).length ? { generationConfig } : {}),
     ...(tools.length ? { tools } : {}),
-    ...(toolConfig ? { toolConfig } : {})
+    ...(toolConfig ? { toolConfig } : {}),
+    store: false
   };
 }
 

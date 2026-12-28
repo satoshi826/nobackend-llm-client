@@ -112,7 +112,7 @@ describe('the model a generate_image call names', () => {
     expect(note('both [venice]')).toMatch(/^The prompt is sent to Both .*\$0\.50*\. Asked because it is neither/);
     const said = await imageCallInWords(conv, { prompt: 'a cat', model: 'both [venice]' });
     expect(said.note).toBe(note('both [venice]'));
-    expect(said.rows.map((r) => `${r.label}: ${r.value}`)).toEqual(['Model: Both（Venice）', 'Prompt: a cat', 'Aspect ratio / resolution: 1:1']);
+    expect(said.rows.map((r) => `${r.label}: ${r.value}`)).toEqual(['Model: Both（Venice）', 'Prompt: a cat', 'Aspect ratio / resolution: 1:1', 'Saved to: Files tab']);
     expect(toolParams(namedImageModel(conv, 'wai'), { prompt: '1girl' })).toMatchObject({ providerId: 'venice', model: 'wai', prompt: '1girl' });
   });
 });

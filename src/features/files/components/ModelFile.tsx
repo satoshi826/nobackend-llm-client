@@ -1,4 +1,4 @@
-// A 3D model (.glb, .gltf) in the preview: shown in the sandbox to turn and zoom (state/models.on-use.ts), reaching no
+// A 3D model (.glb, .gltf, .blend) in the preview: shown in the sandbox to turn and zoom (state/models.on-use.ts), reaching no
 // address whatever Settings → Running code says. A drag in it turns the model: the frame takes it, so it never moves
 // the drawer around it; its keys and the buttons over it do the same without a gesture. The controls over it
 // (ModelControls.on-use.tsx) are the app's own, which tell the view what is chosen: how it looks here, never the file.
@@ -7,6 +7,7 @@ import { useSignal } from '@preact/signals';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import type { FileEntry } from '../../../lib/db/catalog';
 import type { SandboxPage } from '../../../lib/sandbox/client';
+import type { Lost } from '../../../lib/sandbox/blend-view.on-use';
 import type { ModelFacts, ViewSaid } from '../../../lib/sandbox/view-3d.on-use';
 import type { LightSettings } from '../../../lib/scene/gltf';
 import type { ModelPart } from '../../../lib/scene/named-parts';
@@ -17,6 +18,7 @@ import { writersOf } from '../../../state/runs';
 import { editInPane, moveSheet } from '../../../state/screen/pane';
 import { layoutWidth } from '../../../state/screen/ui';
 import { SandboxFrame } from '../../../components/SandboxFrame';
+import { TranslatedError } from '../../../lib/i18n';
 import { downloadFile } from '../state';
 import { viewedLight } from '../state/viewed-light';
 import { DeleteFileButton, FileName, FileNameMenu, FilePlace, UseInChat } from './common';
@@ -31,13 +33,15 @@ const loadCode = async () => {
   return { modelView, pictureShown, ModelControls, pressed, choseLight, sceneLit };
 };
 type Code = Awaited<ReturnType<typeof loadCode>>;
-type Loaded = { html: string; page: SandboxPage; own: LightSettings; clips: string[]; together: boolean; parts: ModelPart[]; traces: boolean; code: Code };
+type Loaded = { html: string; page: SandboxPage; own: LightSettings; clips: string[]; together: boolean; parts: ModelPart[]; traces: boolean; lost: Lost[]; whole?: Promise<Lost[]>; code: Code };
 
 /** The colours of the plain ground, as the view-ground class paints it */
 const groundColors = () => {
   const style = getComputedStyle(document.documentElement);
   return ['--ground-1', '--ground-2', '--ground-3'].map((name) => style.getPropertyValue(name).trim());
 };
+
+const CANNOT = { failed: () => t('model.failed') };
 
 const still = (clip: Play['clip']): Play => ({ clip, playing: false, time: 0, since: 0 });
 
@@ -47,7 +51,7 @@ export function ModelFile({ f }: { f: FileEntry }) {
   const viewing = useSignal<Viewing>({ play: still(0) });
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   // What the view says once its first frame is drawn, or that it cannot show the model
-  const [facts, setFacts] = useState<ModelFacts | 'failed' | null>(null);
+  const [facts, setFacts] = useState<ModelFacts | { failed: () => string } | null>(null);
   const change = (next: Partial<Viewing>) => (viewing.value = { ...viewing.peek(), ...next });
   const frame = useRef<HTMLDivElement>(null);
   // Who waits for a picture of the view
@@ -67,14 +71,16 @@ export function ModelFile({ f }: { f: FileEntry }) {
   useEffect(() => {
     const gone = new AbortController();
     let parts: ModelPart[] = [];
+    // Its card is given a picture of it once it has those of its materials
+    let waits = false;
     const heard = ({ pictureShown, pressed }: Code) => (said: ViewSaid) => {
       if (gone.signal.aborted) return;
       if (said.type === 'shown') {
         setFacts(said.facts);
         // One the user asked for meanwhile goes first: the card's is taken the next time
-        void pictureShown(f, async (size) => (taker.current ? null : picture(size)), gone.signal).catch(() => {});
+        if (!waits || said.better) void pictureShown(f, async (size) => (taker.current ? null : picture(size)), gone.signal).catch(() => {});
       } else if (said.type === 'picture') taken(said.picture);
-      else if (said.type === 'failed') setFacts('failed');
+      else if (said.type === 'failed') setFacts(CANNOT);
       else if (said.type === 'pointed') pressed(f, parts, said.node);
       else change({ side: undefined });
     };
@@ -84,11 +90,13 @@ export function ModelFile({ f }: { f: FileEntry }) {
         (x) => {
           if (gone.signal.aborted) return;
           parts = x.parts;
+          waits = !!x.whole;
+          void x.whole?.then((lost) => !gone.signal.aborted && setLoaded({ ...x, lost }), () => {});
           change({ play: still(x.together ? 'all' : 0), side: undefined, picture: undefined });
           setFacts(null);
           setLoaded(x);
         },
-        () => !gone.signal.aborted && setFacts('failed')
+        (e: unknown) => !gone.signal.aborted && setFacts(e instanceof TranslatedError ? { failed: () => e.message } : CANNOT)
       );
     return () => {
       gone.abort();
@@ -104,7 +112,8 @@ export function ModelFile({ f }: { f: FileEntry }) {
     editInPane(true);
   };
   const Controls = loaded?.code.ModelControls;
-  const failed = facts === 'failed';
+  const failed = facts && 'failed' in facts ? facts.failed() : undefined;
+  const shownFacts = facts && 'failed' in facts ? null : facts;
   return (
     <>
       {inPane ? (
@@ -138,7 +147,7 @@ export function ModelFile({ f }: { f: FileEntry }) {
       <div ref={frame} class={cx('view-ground group/view relative min-h-0 flex-1 overflow-hidden', !inPane && 'md:rounded-b-[21px]')}>
         {failed ? (
           <p role="alert" class="grid h-full place-items-center px-6 text-center text-sm text-ink">
-            {t('model.failed')}
+            {failed}
           </p>
         ) : (
           <>
@@ -152,7 +161,7 @@ export function ModelFile({ f }: { f: FileEntry }) {
             )}
             {/* The frame's own ground is clear only in the scheme its page has */}
             {loaded && <SandboxFrame html={loaded.html} page={loaded.page} reach="none" title={t('model.view')} class="absolute! inset-0 rounded-none! border-0! bg-transparent! [&_iframe]:[color-scheme:light]" />}
-            {loaded && Controls && <Controls f={f} viewing={viewing.value} onChange={change} own={loaded.own} traces={loaded.traces} clips={loaded.clips} together={loaded.together} facts={facts} picture={picture} working={working} parts={loaded.parts} />}
+            {loaded && Controls && <Controls f={f} viewing={viewing.value} onChange={change} own={loaded.own} traces={loaded.traces} clips={loaded.clips} together={loaded.together} facts={shownFacts} picture={picture} working={working} parts={loaded.parts} lost={loaded.lost} />}
           </>
         )}
       </div>

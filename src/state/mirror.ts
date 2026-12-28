@@ -9,6 +9,7 @@ import { signal } from '@preact/signals';
 import { onTableWrite } from '../lib/db/changes';
 import { clearMirror, countsOf, countsTotal, markerOf, MIRRORED_TABLES, mirrorSummary, mirrorSummaryOf, readStored, restoreMirror, restoreResultOf, storedCounts, writeMarker, writeMirror, writeStored, type Counts, type Marker, type MirrorPart, type MirrorSummary, type RestoreResult } from '../lib/db/mirror';
 import { clearConversationCopy, conversationOf, copiedConversations, restoreConversationCopy, writeConversationCopy } from '../lib/db/conversation-copy';
+import { removeLeftBackups } from '../lib/db/backup-disk';
 import { kindsOf, leaveMarks, removeMarks, surveyStorage, type StorageKind } from '../lib/db/storage-marks';
 import { partialTold, tidyDefault, type Placed } from '../lib/db/place';
 import { appendLog, dbEventOf, noteDbEvent, readLog, setLogBuild, type DbEvent } from '../lib/db/db-log';
@@ -355,6 +356,7 @@ registerDataLoader(
     // default storage still holds stays
     if (placed && !holding()) await tidyDefault(databaseName(), onlyTab).catch((e: unknown) => noteError({ source: 'storage', message: messageOf(e) }));
     await leaveMarks();
+    await removeLeftBackups();
   },
   { later: true }
 );

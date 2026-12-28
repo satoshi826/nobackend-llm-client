@@ -16,7 +16,7 @@ export const GLOW_PRESETS: Record<GlowPreset, { colors: [string, string, string]
   ember: { colors: ['#f97316', '#e11d48', '#f59e0b'], opacity: [0.2, 0.16, 0.08] },
   forest: { colors: ['#10b981', '#15803d', '#84cc16'], opacity: [0.22, 0.2, 0.08] },
   sakura: { colors: ['#f472b6', '#fb7185', '#e9d5ff'], opacity: [0.2, 0.16, 0.1] },
-  glacier: { colors: ['#67e8f9', '#a5b4fc', '#e0f2fe'], opacity: [0.18, 0.18, 0.08] },
+  glacier: { colors: ['#67e8f9', '#a5b4fc', '#e0f2fe'], opacity: [0.15, 0.16, 0.07] },
   aurum: { colors: ['#ca8a04', '#b45309', '#fde68a'], opacity: [0.2, 0.16, 0.08] },
   mono: { colors: ['#52525b', '#71717a', '#a1a1aa'], opacity: [0.3, 0.22, 0.1] }
 };

@@ -2,7 +2,10 @@
 // (convertToBlob), and node-canvas's toBuffer answers at once; and a large picture is then never in memory twice.
 // 8-bit RGBA, as node-canvas and librsvg write; each row filtered the way that leaves the smallest differences, as
 // libpng does; the deflate is fflate, which three.js carries.
-import { Zlib } from 'three/examples/jsm/libs/fflate.module.js';
+import { unzlibSync, Zlib, zlibSync } from 'three/examples/jsm/libs/fflate.module.js';
+
+export const deflate = (bytes: Uint8Array): Uint8Array => zlibSync(bytes);
+export const inflate = (bytes: Uint8Array): Uint8Array => unzlibSync(bytes);
 
 const CRC = Uint32Array.from({ length: 256 }, (_, n) => {
   let c = n;
@@ -16,10 +19,14 @@ function chunk(name: string, body: Uint8Array): Uint8Array {
   view.setUint32(0, body.length);
   for (let i = 0; i < 4; i++) out[4 + i] = name.charCodeAt(i);
   out.set(body, 8);
-  let c = 0xffffffff;
-  for (let i = 4; i < 8 + body.length; i++) c = (CRC[(c ^ (out[i] ?? 0)) & 255] ?? 0) ^ (c >>> 8);
-  view.setUint32(8 + body.length, ~c >>> 0);
+  view.setUint32(8 + body.length, crc32(out.subarray(4, 8 + body.length)));
   return out;
+}
+
+export function crc32(bytes: Uint8Array): number {
+  let c = 0xffffffff;
+  for (const b of bytes) c = (CRC[(c ^ b) & 255] ?? 0) ^ (c >>> 8);
+  return ~c >>> 0;
 }
 
 export interface PngWriter {

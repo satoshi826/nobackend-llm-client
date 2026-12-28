@@ -1,4 +1,4 @@
-// Image providers: one adapter per service (Venice, OpenRouter, Gemini, OpenAI, NanoGPT, DeepInfra, Together), listed
+// Image providers: one adapter per service (Venice, OpenRouter, Gemini, OpenAI, NanoGPT, DeepInfra), listed
 // by id in models.ts. The image state calls providers only through this interface.
 import type { ImageParams, ImageReference } from '../../records';
 import type { ParamList } from '../../../../lib/providers/types';

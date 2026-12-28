@@ -32,6 +32,9 @@ describe('model lists', () => {
     expect(reasoning({ mandatory: true, supported_efforts: ['high', 'medium', 'none'], default_effort: 'medium' })).toMatchObject({ reasoningEffort: ['high', 'medium'], defaultEffort: 'medium' });
     expect(reasoning({ mandatory: false, default_enabled: true, supports_max_tokens: true }).reasoningEffort).toEqual(['none']);
     expect(reasoning({ mandatory: true, default_enabled: true }).reasoningEffort).toBeUndefined();
+    // null: every level
+    expect(reasoning({ mandatory: true, supported_efforts: null }).reasoningEffort).toEqual(['max', 'xhigh', 'high', 'medium', 'low', 'minimal']);
+    expect(reasoning({ mandatory: false, supported_efforts: null }).reasoningEffort).toContain('none');
     expect(openrouterPreset.mapModel!({ id: 'c/d', supported_parameters: ['reasoning'] }, 'openrouter')!.capabilities.reasoningEffort).toEqual(['low', 'medium', 'high']);
   });
 
@@ -65,6 +68,7 @@ describe('model lists', () => {
     expect(m.capabilities).toEqual({ tools: true, vision: false, reasoning: true, reasoningEffort: ['none', 'low', 'medium', 'high', 'max'], defaultEffort: 'high', webSearch: true, jsonSchema: true });
     const thinking = (id: string, types: object) => anthropicPreset.mapModel!({ id, capabilities: { ...capabilities, thinking: { supported: true, types } } }, 'anthropic')!.capabilities;
     expect(thinking('claude-opus-5-5', { adaptive: yes, disabled: no, between_tools: no })).toMatchObject({ reasoningEffort: ['low', 'medium', 'high', 'max'], defaultEffort: 'medium' });
+    for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6']) expect(thinking(id, { adaptive: yes, disabled: no, between_tools: no }).defaultEffort).toBe('medium');
     expect(thinking('claude-sonnet-5-5', { adaptive: yes, disabled: no, between_tools: yes })).toMatchObject({ reasoningEffort: ['none', 'low', 'medium', 'high', 'max'] });
     expect(thinking('claude-sonnet-4-6', { adaptive: yes, disabled: yes })).toMatchObject({ reasoningEffort: ['none', 'low', 'medium', 'high', 'max'], defaultEffort: 'none' });
     // Claude 4.5 takes no adaptive thinking: its levels are its effort alone
@@ -95,7 +99,10 @@ describe('model lists', () => {
     // gpt-6.1-sol refuses 'none'
     expect(caps('gpt-6.1-sol')).toMatchObject({ reasoningEffort: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'medium' });
     expect(caps('gpt-7-nova').reasoningEffort).toContain('max');
-    expect(caps('gpt-5.4')).toMatchObject({ vision: true, reasoningEffort: ['low', 'medium', 'high'] });
+    expect(caps('gpt-5.6-sol')).toMatchObject({ reasoningEffort: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'medium' });
+    expect(caps('gpt-5.4-mini')).toMatchObject({ vision: true, reasoningEffort: ['none', 'low', 'medium', 'high', 'xhigh'], defaultEffort: 'none' });
+    expect(caps('gpt-5.5-pro')).toMatchObject({ reasoningEffort: ['medium', 'high', 'xhigh'], defaultEffort: 'high' });
+    expect(caps('gpt-5.2-pro').defaultEffort).toBeUndefined();
     expect(caps('gpt-4o')).toMatchObject({ vision: true, reasoning: false });
     expect(caps('gpt-3.5-turbo').vision).toBe(false);
   });

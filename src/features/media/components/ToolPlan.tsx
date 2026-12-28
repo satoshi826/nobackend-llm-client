@@ -3,7 +3,7 @@ import type { ToolPart } from '../../../components/extensions';
 import { currentConv, messages } from '../../../state/screen/open';
 import { useEffect, useState } from 'preact/hooks';
 import type { ImageReference } from '../records';
-import { plannedInput, plannedModel, plannedRequest } from '../image/planned';
+import { plannedInput, plannedModel, plannedPlace, plannedRequest } from '../image/planned';
 import { toolReferenceIds } from '../image/tool-run';
 import { referenceMax, referenceRole, type ImageModelInfo } from '../image/providers/common';
 import { RequestDetails } from './ToolDetail';
@@ -27,10 +27,25 @@ function usePlannedReferences(refs: string[] | undefined, m: ImageModelInfo | un
   return ids?.map((fileId) => ({ fileId, role }));
 }
 
+/** Where a call will save (plannedPlace); undefined while it is looked up too */
+function usePlannedPlace(path: string | undefined): string | undefined {
+  const [place, setPlace] = useState<string>();
+  useEffect(() => {
+    setPlace(undefined);
+    let alive = true;
+    void plannedPlace(currentConv.value, path).then((p) => alive && setPlace(p));
+    return () => {
+      alive = false;
+    };
+  }, [path]);
+  return place;
+}
+
 /** What a generate_image call will send, before it runs */
 export function PlannedRequest({ p }: { p: ToolPart }) {
   const input = plannedInput(p.input);
   const m = plannedModel(currentConv.value, input.model);
   const references = usePlannedReferences(input.reference_images, m);
-  return <RequestDetails req={plannedRequest(m, input, references)} planned open={p.state === 'approval-requested'} maxReferences={referenceMax(m) || undefined} />;
+  const saveTo = usePlannedPlace(input.path);
+  return <RequestDetails req={plannedRequest(m, input, references)} planned saveTo={saveTo} open={p.state === 'approval-requested'} maxReferences={referenceMax(m) || undefined} />;
 }

@@ -85,7 +85,7 @@ const BUILTIN: Record<string, Builtin> = {
   cerebras: { label: 'Cerebras', url: 'https://api.cerebras.ai/v1', env: 'VITE_CEREBRAS_BASE_URL', publicModels: true, keyCheck: 'models' },
   novita: { label: 'Novita', url: 'https://api.novita.ai/openai/v1', env: 'VITE_NOVITA_BASE_URL', publicModels: true },
   chutes: { label: 'Chutes', url: 'https://llm.chutes.ai/v1', env: 'VITE_CHUTES_BASE_URL', publicModels: true },
-  together: { label: 'Together', url: 'https://api.together.ai/v1', env: 'VITE_TOGETHER_BASE_URL', keyCheck: 'models', paths: ['images/generations'] },
+  together: { label: 'Together', url: 'https://api.together.ai/v1', env: 'VITE_TOGETHER_BASE_URL', keyCheck: 'models' },
   anthropic: {
     label: 'Anthropic',
     kind: 'anthropic',

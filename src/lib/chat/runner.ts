@@ -152,6 +152,7 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
     reasoningTokens: had?.reasoningTokens ?? 0,
     cachedInputTokens: had?.cachedInputTokens ?? 0,
     cacheWriteTokens: had?.cacheWriteTokens ?? 0,
+    cacheWriteHourTokens: had?.cacheWriteHourTokens ?? 0,
     webSearches: had?.webSearches ?? 0,
     outputMs: had?.outputMs ?? 0,
     cost: msg.meta.costUsd ?? 0,
@@ -211,6 +212,7 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
           total.reasoningTokens += ev.usage.reasoningTokens ?? 0;
           total.cachedInputTokens += ev.usage.cachedInputTokens ?? 0;
           total.cacheWriteTokens += ev.usage.cacheWriteTokens ?? 0;
+          total.cacheWriteHourTokens += ev.usage.cacheWriteHourTokens ?? 0;
           total.webSearches += ev.usage.webSearches ?? 0;
           if (output) total.outputMs += Math.round(output.to - output.from);
           if (ev.costUsd !== undefined) {
@@ -225,6 +227,7 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
               reasoningTokens: total.reasoningTokens || undefined,
               cachedInputTokens: total.cachedInputTokens || undefined,
               cacheWriteTokens: total.cacheWriteTokens || undefined,
+              cacheWriteHourTokens: total.cacheWriteHourTokens || undefined,
               webSearches: total.webSearches || undefined,
               outputMs: total.outputMs || undefined
             },

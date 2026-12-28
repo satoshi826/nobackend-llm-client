@@ -13,7 +13,7 @@ import { veniceImageProvider } from './image/providers/venice';
 import { openrouterImageProvider } from './image/providers/openrouter';
 import { geminiImageProvider } from './image/providers/gemini';
 import { openaiImageProvider } from './image/providers/openai';
-import { deepinfraImageProvider, nanogptImageProvider, togetherImageProvider } from './image/providers/hosts';
+import { deepinfraImageProvider, nanogptImageProvider } from './image/providers/hosts';
 import type { VideoModelInfo, VideoProvider } from './video/providers/types';
 import { veniceVideoProvider } from './video/providers/venice';
 import { openrouterVideoProvider } from './video/providers/openrouter';
@@ -88,10 +88,9 @@ const IMAGE_PROVIDERS: [string, ImageProvider, ImageModelInfo[]][] = [
   ['venice', veniceImageProvider, [imageModel('venice', 'flux'), imageModel('venice', 'sdxl', { constraints: { sizes: [{ id: '16:9', aspect: '16:9' }], widthHeightDivisor: 8 } })]],
   ['openrouter', openrouterImageProvider, [imageModel('openrouter', 'a/b')]],
   ['gemini', geminiImageProvider, [imageModel('gemini', 'gemini-3-pro-image')]],
-  ['openai', openaiImageProvider, [imageModel('openai', 'gpt-image-2')]],
+  ['openai', openaiImageProvider, [imageModel('openai', 'gpt-image-2'), imageModel('openai', 'gpt-image-2.6-sunburst')]],
   ['nanogpt', nanogptImageProvider, [imageModel('nanogpt', 'n')]],
-  ['deepinfra', deepinfraImageProvider, [imageModel('deepinfra', 'd')]],
-  ['together', togetherImageProvider, [imageModel('together', 't')]]
+  ['deepinfra', deepinfraImageProvider, [imageModel('deepinfra', 'd')]]
 ];
 
 describe("each image provider's parameter list", () => {

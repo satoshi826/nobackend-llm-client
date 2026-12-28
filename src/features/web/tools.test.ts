@@ -2,11 +2,14 @@ import { assert, describe, expect, it } from 'vitest';
 import { inEnglish, TranslatedError } from '../../lib/i18n';
 import { t as tp } from '../../lib/providers/messages';
 import type { Transport } from '../../lib/providers/types';
-import { makeFetchUrlTool, webSearchTool } from './tools';
+import { makeFetchUrlTool, resultsAsked, webSearchTool } from './tools';
 
 const ctx = (fetch: Transport['fetch']) => ({ signal: new AbortController().signal, toolCallId: 'c', transport: { fetch }, authFor: () => undefined });
 
 describe('web_search', () => {
+  it('is said to ask for as many results as it will', () => {
+    for (const asked of [{}, { max_results: 1 }, { max_results: 8 }, { max_results: 99 }, { max_results: 0 }]) expect(resultsAsked({ query: 'q', ...asked })).toBe(webSearchTool.prepare({ query: 'q', ...asked }).max_results);
+  });
   it("gives the search service's errors to the model in English, and to the card in the UI language", async () => {
     const answer = () => new Response(JSON.stringify({ detail: { error: 'Invalid API key' } }), { status: 401 });
     const err = await webSearchTool.execute({ query: 'q', max_results: 5 }, ctx(async () => answer())).catch((e: unknown) => e);

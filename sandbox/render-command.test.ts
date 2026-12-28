@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { COMMANDS, makeShell, MemoryFs } from '../src/lib/shell';
-import { renderCommand } from './render-command';
-import type { Drawn, DrawnBy, Shots, VideoJob } from './shell-protocol';
+import { renderCommand, type RenderApp } from './render-command';
+import type { BlendRequest, Drawn, DrawnBy, Shots, VideoJob } from './shell-protocol';
 
 const GLTF = JSON.stringify({ asset: { version: '2.0' }, scene: 0, scenes: [{ extras: { render: { width: 4000, height: 3000 } } }], buffers: [{ uri: 'scene%20data.bin', byteLength: 4 }] });
 
 const TRACED = { samples: 256, of: 256 };
 
 /** Runs `line` on `files`; every shot comes back drawn as o.by says (all its samples by the path tracer without it) */
-async function render(line: string, files: Record<string, string>, o: { past?: Drawn['past']; sees?: boolean; by?: DrawnBy; noTasks?: true } = {}) {
+async function render(line: string, files: Record<string, string>, o: { past?: Drawn['past']; sees?: boolean; by?: DrawnBy; noTasks?: true; blend?: RenderApp['blend'] } = {}) {
   const started: VideoJob[] = [];
   const asked: Shots[] = [];
   const png = new Blob(['PNG'], { type: 'image/png' });
   const one: Drawn = { png, ...(o.by ?? TRACED), ...(o.past ? { past: o.past } : {}) };
   const draw = (s: Shots) => (asked.push(s), Promise.resolve((s.shots ?? ['']).map(() => one)));
-  const shell = makeShell({ commands: [...COMMANDS, renderCommand(draw, o.sees ?? false, o.noTasks ? undefined : (v) => started.push(v))], missing: () => undefined, limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 } });
+  const shell = makeShell({ commands: [...COMMANDS, renderCommand({ draw, blend: o.blend ?? (() => Promise.reject(new Error('none'))) }, o.sees ?? false, o.noTasks ? undefined : (v) => started.push(v))], missing: () => undefined, limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 } });
   const fs = new MemoryFs(Object.fromEntries(Object.entries(files).map(([k, v]) => [`/w/${k}`, v])));
   const r = await shell.run(line, { fs, cwd: '/w', env: {}, signal: new AbortController().signal });
   const dec = new TextDecoder();
@@ -52,6 +52,17 @@ describe('render', () => {
     );
     expect(await said({ rasterized: 'this browser has no WebGPU' })).toBe('wrote /w/scene.png (64×48 px, rasterized, without shadows or refraction: this browser has no WebGPU)\n');
     expect(await said({ rasterized: '' })).toBe('wrote /w/scene.png (64×48 px, rasterized, without shadows or refraction)\n');
+  });
+
+  it('takes a .blend as the model the app makes of it, with the pictures beside it the app names, and says what is not shown', async () => {
+    const given: BlendRequest['blend'][] = [];
+    const blend: RenderApp['blend'] = (b) => (given.push(b), Promise.resolve(b.beside ? { glb: new TextEncoder().encode('glTF'), lost: 'Not shown: a' } : { beside: ['../tex/wood.png', 'gone.png'] }));
+    const r = await render('render in/scene.blend --size 64x48', { 'in/scene.blend': 'BLENDER', 'tex/wood.png': 'PNG' }, { blend });
+    expect(r.err).toBe('render: Not shown: a\n');
+    expect(r.out).toBe('wrote /w/in/scene.png (64×48 px, path traced with 256 samples)\n');
+    expect(given.map((b) => b.beside && Object.keys(b.beside))).toEqual([undefined, ['../tex/wood.png']]);
+    expect(r.asked.map((s) => [s.path, Object.keys(s.files)])).toEqual([['model.glb', ['model.glb']]]);
+    expect((await render('render scene.blend', { 'scene.blend': '' }, { blend: () => Promise.reject(new Error('this .blend could not be read')) })).err).toBe('render: scene.blend: this .blend could not be read\n');
   });
 
   it('draws several shots at once, one picture each', async () => {

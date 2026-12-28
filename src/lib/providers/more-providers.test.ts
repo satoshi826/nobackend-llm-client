@@ -83,6 +83,15 @@ describe('Anthropic adapter', () => {
     expect(b.tools?.[0]).toEqual({ name: 'echo', description: 'd', input_schema: { type: 'object' } });
   });
 
+  it('sends a temperature only where Claude takes one: 4.6 and earlier, while they do not think', () => {
+    const sent = (model: string, reasoningEffort?: string) =>
+      buildAnthropicBody({ model, messages: [msg('user', [{ type: 'text', text: 'hi' }])], params: { temperature: 0.5, reasoningEffort }, signal: new AbortController().signal }).temperature;
+    for (const model of ['claude-opus-5-6', 'claude-sonnet-5', 'claude-opus-4-8', 'claude-opus-4-7', 'claude-mythos-preview']) expect(sent(model, 'none'), model).toBeUndefined();
+    expect(sent('claude-sonnet-4-6')).toBe(0.5);
+    expect(sent('claude-sonnet-4-6', 'high')).toBeUndefined();
+    expect(sent('claude-haiku-4-5-20251001')).toBe(0.5);
+  });
+
   it("sends the chat's effort as output_config.effort, beside a JSON Schema", () => {
     const body = buildAnthropicBody({
       model: 'claude-x',
@@ -212,13 +221,25 @@ describe('Anthropic adapter', () => {
     expect(evs.find((e) => e.type === 'reasoning-end')).toEqual({ type: 'reasoning-end', index: 0 });
   });
 
+  it('ends an answer cut by its length, by the context or by its schema as cut short', async () => {
+    const reasonOf = async (stop_reason: string) => {
+      const req = { model: 'claude-opus-5-5', messages: [msg('user', [{ type: 'text', text: 'x' }])], signal: new AbortController().signal };
+      const events: ProviderEvent[] = [];
+      const transport: Transport = { fetch: async () => sse([{ data: { type: 'message_delta', delta: { stop_reason }, usage: { output_tokens: 1 } } }, { data: { type: 'message_stop' } }]) };
+      for await (const ev of anthropicAdapter.chat(providerConfigOf('anthropic')!, anthropicPreset, undefined, req, transport)) events.push(ev);
+      return events.flatMap((e) => (e.type === 'done' ? [e.reason] : []));
+    };
+    for (const stop of ['max_tokens', 'model_context_window_exceeded', 'schema_enforcement_failed']) expect(await reasonOf(stop), stop).toEqual(['length']);
+    expect(await reasonOf('end_turn')).toEqual(['stop']);
+  });
+
   it('streams text, tool calls and usage', async () => {
     let sent: { url: string; init: RequestInit; auth?: unknown } | null = null;
     const t: Transport = {
       async fetch(url, init, auth) {
         sent = { url, init, auth };
         return sse([
-          { data: { type: 'message_start', message: { usage: { input_tokens: 10, cache_read_input_tokens: 80, cache_creation_input_tokens: 10, output_tokens: 1 } } } },
+          { data: { type: 'message_start', message: { usage: { input_tokens: 10, cache_read_input_tokens: 80, cache_creation_input_tokens: 10, cache_creation: { ephemeral_5m_input_tokens: 4, ephemeral_1h_input_tokens: 6 }, output_tokens: 1 } } } },
           { data: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } },
           { data: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hel' } } },
           { data: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'lo' } } },
@@ -240,7 +261,7 @@ describe('Anthropic adapter', () => {
     expect(sent!.auth).toEqual({ keyId: 'anthropic' });
     expect(evs.flatMap((e) => (e.type === 'text-delta' ? [e.delta] : [])).join('')).toBe('Hello');
     expect(evs.find((e) => e.type === 'tool-call-end')).toMatchObject({ input: { q: 'a' } });
-    expect(evs.find((e) => e.type === 'usage')).toMatchObject({ usage: { inputTokens: 100, cachedInputTokens: 80, cacheWriteTokens: 10, outputTokens: 20 } });
+    expect(evs.find((e) => e.type === 'usage')).toMatchObject({ usage: { inputTokens: 100, cachedInputTokens: 80, cacheWriteTokens: 10, cacheWriteHourTokens: 6, outputTokens: 20 } });
     expect(evs[evs.length - 1]).toEqual({ type: 'done', reason: 'tool-calls' });
   });
 
@@ -298,7 +319,7 @@ describe('OpenAI-compatible presets', () => {
   });
   it('map only chat models', () => {
     expect(geminiPreset.mapModel!({ id: 'models/gemini-2.5-flash' }, 'gemini')?.id).toBe('gemini-2.5-flash');
-    expect(geminiPreset.mapModel!({ id: 'models/text-embedding-004' }, 'gemini')).toBeNull();
+    for (const id of ['text-embedding-004', 'gemini-transcribe-1', 'gemini-3.5-transcribe']) expect(geminiPreset.mapModel!({ id: `models/${id}` }, 'gemini'), id).toBeNull();
     expect(groqPreset.mapModel!({ id: 'whisper-large-v3' }, 'groq')).toBeNull();
     expect(groqPreset.mapModel!({ id: 'llama-3.3-70b-versatile', context_window: 131072 }, 'groq')?.contextLength).toBe(131072);
   });

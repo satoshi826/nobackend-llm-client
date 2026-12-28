@@ -214,7 +214,7 @@ function attempted(data: MeshData, mod: Modifier, o: Obj, ctx: EvalContext): Mes
   try {
     return applyModifier(data, mod, o, ctx);
   } catch (e) {
-    if (!mod.fromFile || !(e instanceof BpyError) || e.pyType !== 'NotImplementedError') throw e;
+    if (!mod.fromFile || !(e instanceof BpyError)) throw e;
     evalNotes.add(`Warning: the modifier "${mod.name}" of "${o.name}" is not worked out here: it is kept in the .blend file, and shows in Blender. ${e.message}`);
     return data;
   }

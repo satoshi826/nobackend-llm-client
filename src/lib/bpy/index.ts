@@ -6,7 +6,8 @@ import type { MakeArray, SharedArray } from './columns';
 import { setTell, setWhere } from './doing';
 import type { Forget } from './loans';
 import { isManifoldLib, setManifold, type ManifoldLib } from './mod-boolean';
-import { setZlib, type ZlibHost } from './png';
+import { setPacking, type Packing } from './png';
+import { pythonPacking, type ZlibHost } from './python-packing';
 import { setFont } from './text';
 import { setJpeg, type EncodeJpeg } from './image-file';
 import rt from './python/_bpy_rt.py?raw';
@@ -39,6 +40,7 @@ import bmeshTypes from './python/bmesh/types.py?raw';
 import bmeshUtils from './python/bmesh/utils.py?raw';
 
 export { Session };
+export { shown, type NotShown, type Shown } from './shown';
 
 /** What installBpy needs of a Pyodide */
 export interface PyodideLike extends ZlibHost {
@@ -100,13 +102,18 @@ export interface BpyParts {
   writeMax?: number;
 }
 
-/** Installs the modules and a fresh session (Blender's startup scene); returns the session */
-export function installBpy(py: PyodideLike, { manifold, font, jpeg, doing, blend, writeMax }: BpyParts): Session {
+/** Gives the core what it runs on */
+export function givenParts({ manifold, font, jpeg }: Pick<BpyParts, 'manifold' | 'font' | 'jpeg'>, packing: Packing): void {
   if (manifold) setManifold(manifold);
   setFont(font);
   setJpeg(jpeg);
+  setPacking(packing);
+}
+
+/** Installs the modules and a fresh session (Blender's startup scene); returns the session */
+export function installBpy(py: PyodideLike, { doing, blend, writeMax, ...parts }: BpyParts): Session {
+  givenParts(parts, pythonPacking(py));
   setTell(doing);
-  setZlib(py);
   const session = new Session(writeMax, blend);
   py.registerJsModule('_bpy_core', {
     call: (name: string, payload: string) => session.call(name, payload),

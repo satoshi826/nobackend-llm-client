@@ -41,7 +41,7 @@ export interface ModelFacts {
 }
 
 /** What the user's view tells (sandbox/view-3d.js orbit()) */
-export type ViewSaid = { type: 'shown'; facts: ModelFacts } | { type: 'failed' | 'turned' } | { type: 'picture'; picture: Blob | null } | { type: 'pointed'; node: number | null };
+export type ViewSaid = { type: 'shown'; facts: ModelFacts; better: boolean } | { type: 'failed' | 'turned' } | { type: 'picture'; picture: Blob | null } | { type: 'pointed'; node: number | null };
 
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
@@ -54,7 +54,7 @@ export function parseViewSaid(raw: unknown): ViewSaid | undefined {
   if (type !== 'shown' || !isCount(triangles) || !isCount(vertices) || !isCount(materials)) return undefined;
   const [x, y, z] = listOf(raw.size).filter(isCount);
   if (x === undefined || y === undefined || z === undefined) return undefined;
-  return { type, facts: { size: [x, y, z], triangles, vertices, materials, lengths: listOf(raw.lengths).filter(isCount) } };
+  return { type, better: raw.better === true, facts: { size: [x, y, z], triangles, vertices, materials, lengths: listOf(raw.lengths).filter(isCount) } };
 }
 
 const VIEW_FILE = 'view-3d.js';

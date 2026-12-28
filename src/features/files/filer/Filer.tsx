@@ -50,7 +50,7 @@ import {
   type FilerSort,
   type FilerView
 } from '../state';
-import { ActionMenu, Crumb, SubBar, type MenuAction } from '../components/common';
+import { ActionMenu, Crumb, exportActions, SubBar, type MenuAction } from '../components/common';
 import { formatList, formatNumber } from '../../../lib/i18n';
 import { convTitle, KIND_ICONS, useFilerItems, viewLabel, VIEW_ICONS } from './use-items';
 import { AddButton, Card, folderKey, FolderTile, ListView, type EntryApi } from './entries';
@@ -227,6 +227,7 @@ function Files() {
         { icon: 'edit', label: t('filer.rename'), run: () => setDialog({ kind: 'renameItem', item: it }) },
         { icon: 'folder', label: t('filer.moveEllipsis'), run: () => setDialog({ kind: 'move', keys: [key] }) },
         { icon: 'download', label: t('download'), run: () => void downloadFile(it.file) },
+        ...exportActions(it.file),
         ...finderAction(it.file.path),
         { icon: 'trash', label: t('delete'), run: () => void remove([key]), danger: true }
       ];

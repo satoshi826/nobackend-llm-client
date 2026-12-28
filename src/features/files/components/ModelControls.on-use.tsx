@@ -4,10 +4,12 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { InPane } from '../../../components/preview/Preview';
 import { Collapse, cx, Icon, IconButton, IconPath, LineTabs, Mark } from '../../../components/ui';
+import type { Lost } from '../../../lib/sandbox/blend-view.on-use';
 import type { ModelPart } from '../../../lib/scene/named-parts';
 import { toolsOpen } from '../../../state/screen/pane';
 import { layoutWidth, sheetStop } from '../../../state/screen/ui';
 import { t } from './model-view-messages';
+import { LostLine } from './LostLine';
 import { TABS, type ModelTools, type TabId } from './ModelTabs';
 import { ModelTimeline } from './ModelTimeline';
 import { PIN, PointBar, usePointing } from './PointBar';
@@ -21,8 +23,8 @@ const BAR = 60;
 const MARGIN = 10;
 const ROW_BUTTON = 'flex h-11 items-center gap-2 rounded-full px-3 @min-[24rem]:px-4 text-sm font-medium whitespace-nowrap transition duration-200 hover:bg-glass-strong active:scale-[.97]';
 
-/** clips: their names; together: whether they can play as one; parts: what a press can point at */
-export function ModelControls({ clips, together, parts, working, ...tools }: ModelTools & { clips: readonly string[]; together: boolean; parts: readonly ModelPart[]; working: boolean }) {
+/** clips: their names; together: whether they can play as one; parts: what a press can point at; lost: what the view is without */
+export function ModelControls({ clips, together, parts, lost, working, ...tools }: ModelTools & { clips: readonly string[]; together: boolean; parts: readonly ModelPart[]; lost: readonly Lost[]; working: boolean }) {
   const { f, viewing, onChange, facts } = tools;
   const inPane = useContext(InPane);
   const pointing = usePointing(f, parts, onChange);
@@ -103,6 +105,7 @@ export function ModelControls({ clips, together, parts, working, ...tools }: Mod
     <div ref={root} class="pointer-events-none absolute inset-0 text-ink [container-type:size]">
       <SideCube side={viewing.side?.name} onTurn={(name) => onChange({ side: { name } })} class={cx('right-3 [@container_(max-height:20rem)]:hidden', inPane ? 'top-17' : 'top-3', open && 'invisible')} />
       <div ref={foot} class="absolute inset-x-2 bottom-2 md:inset-x-3 md:bottom-3">
+        {lost.length > 0 && <LostLine lost={lost} />}
         <div role="status">
           <Collapse open={working}>
             <p class="view-tool mb-2 flex min-h-9 w-fit items-center gap-2.5 rounded-[18px] px-4 py-1.5 text-[13px] font-medium text-ink-strong">

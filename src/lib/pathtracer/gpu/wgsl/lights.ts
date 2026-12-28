@@ -137,7 +137,7 @@ fn lampSeen(picked: PunctualPick, u1: f32, u2: f32) -> vec4f {
 }
 
 // A direction to a sun with a size, every one in its disc alike: 'towards' its middle, w 1 − the cosine of its half
-// angle. Its density over solid angle is 1 / (2π w).
+// angle. Its density over solid angle is 1 / (2π w). (Written after Cycles' sun had been read: NOTICE.txt.)
 fn sunPoint(towards: vec3f, w: f32, u1: f32, u2: f32) -> vec3f {
   let t = u1 * w;
   let sine = sqrt(t * (2.0 - t));

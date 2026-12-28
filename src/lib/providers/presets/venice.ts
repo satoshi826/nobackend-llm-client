@@ -78,7 +78,14 @@ export const venicePreset = definePreset(builtin('venice'), {
     'venice_parameters.include_search_results_in_stream': { auto: 'with web search: its sources' },
     'venice_parameters.strip_thinking_response': { auto: 'side jobs read only the answer' },
     'venice_parameters.disable_thinking': { out: "reasoning_effort 'none' turns thinking off where the list offers it; which other models take this, neither the list nor the docs say" },
-    'reasoning.enabled': { out: "reasoning_effort 'none' does the same" }
+    'reasoning.enabled': { out: "false turns thinking off as reasoning_effort 'none' does where the list offers it; the list does not say which other models take it" },
+    'venice_parameters.web_search_provider': { out: 'not yet offered: the default (exa) or brave' },
+    'venice_parameters.enable_web_scraping': { out: "pages are read with the app's fetch_url" },
+    'venice_parameters.enable_x_search': { out: 'not yet offered: the search of xAI, on the models the list says have it' },
+    'venice_parameters.character_slug': { out: 'not yet offered' },
+    'venice_parameters.enable_e2ee': { out: 'not yet offered: the request would have to be encrypted first' },
+    prompt_cache_retention: { out: 'not yet offered: 24 hours instead of the default' },
+    verbosity: { out: 'not yet offered' }
   },
   get corsHint() {
     return tp('cors.venice');

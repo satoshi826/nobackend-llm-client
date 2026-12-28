@@ -5,7 +5,7 @@ import * as fdb from '../../../lib/db/files';
 import { allFolders, atPath, catalogFile, ensureCatalog, filesIn, folderAt, folderPath, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
 import { changedOutside } from '../../../lib/db/file-store';
 import { attachmentsOf, fileUses, modelPathOf } from './attachments';
-import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, pathFree, pathKey, textMimeFromName, type PathSpace } from '../../../lib/paths';
+import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, fitPath, folderOf, freeFolder, freePath, isInside, isTextMime, pathFree, pathKey, textMimeFromName, type PathSpace } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord, Origin } from '../../../lib/db/schema';
 import { conversations, newChat, pathTo, updateConversation } from '../../../state/conversations';
@@ -415,7 +415,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
         const unused = standIn?.unused();
         return standIn ? { ...r, nblCalls: standIn.calls, ...(unused ? { nblUnused: unused } : {}) } : r;
       },
-      view3d: (f, o, signal) => import('./models.on-use').then((m) => m.modelViews(f, o, signal)),
+      view3d: (f, o, signal) => import('./models.on-use').then((m) => m.modelViews(f, o, signal, dir() && isInside(f.path, dir()) ? dir() : folderOf(f.path))),
       askSites: (id, hosts, signal) => askSites(conv.id, id, hosts, signal),
       askUser: (id, questions, signal) => askUser(conv.id, id, questions, signal),
       picture: (id) => import('./models.on-use').then((m) => m.keepPicture(id)),

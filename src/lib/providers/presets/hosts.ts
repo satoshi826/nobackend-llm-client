@@ -5,7 +5,7 @@
 import type { ModelInfo, ProviderPreset } from '../types';
 import { CHAT_COMPLETIONS_PARAMS } from '../apis';
 import { fieldsOf, isRecord, listOf, numberOf, stringsOf } from '../../parse';
-import { builtin, definePreset, FLEX_PARAMS, flexTier, ownText } from './define';
+import { asMaxTokens, builtin, definePreset, FLEX_PARAMS, flexTier, MAX_TOKENS_PARAMS, ownText } from './define';
 
 const str = (x: unknown): string | undefined => (typeof x === 'string' && x ? x : undefined);
 
@@ -69,7 +69,13 @@ export const nanogptPreset = host('nanogpt', {
   defaultModels: ['deepseek/deepseek-v4.1-flash-1017', 'deepseek/deepseek-v4.1-flash', 'openai/gpt-oss-120b'],
   modelsPath: 'models?detailed=true',
   hasPrivateModels: true,
-  params: { reasoning_effort: { offered: 'the levels the model list gives (reasoning_efforts)' } },
+  params: {
+    reasoning_effort: { offered: 'the levels the model list gives (reasoning_efforts)' },
+    'provider.zdr': { out: 'not yet offered: only routes that keep no data' },
+    prompt_caching: { out: "not yet offered: Claude's cache marks, which a subscription does not cover" },
+    web_search: { out: 'not yet offered' },
+    service_tier: { out: 'not yet offered' }
+  },
   balanceApi: { path: '../check-balance', method: 'POST', read: (j) => numberOf(fieldsOf(j).usd_balance) },
   mapModel(raw, providerId) {
     const m = fieldsOf(raw);
@@ -103,11 +109,14 @@ export const deepinfraPreset = host('deepinfra', {
   defaultModels: ['deepseek-ai/DeepSeek-V4.1-Flash-1017', 'deepseek-ai/DeepSeek-V4.1-Flash', 'openai/gpt-oss-120b'],
   // Flex is billed at 0.8 of the standard price, on the models that offer it
   flexPriceFactor: 0.8,
+  transformRequest: asMaxTokens,
   params: {
+    ...MAX_TOKENS_PARAMS,
     reasoning_effort: {
       offered: "the models the list tags reasoning_effort (a tag the docs do not explain), with the reasoning guide's levels and default (high); 'none' turns thinking off, but on gpt-oss, which always thinks"
     },
     'reasoning.enabled': { out: "reasoning_effort 'none' does the same" },
+    prompt_cache_key: { out: 'not yet offered' },
     chat_template_kwargs: { out: "a model's own template options; reasoning_effort turns thinking off" }
   },
   mapModel(raw, providerId) {
@@ -133,14 +142,15 @@ export const deepinfraPreset = host('deepinfra', {
 });
 
 // ---- Cerebras: very fast inference; its public model list sits outside /v1 ----
-/** Levels and defaults of the chat API's reasoning_effort table (read 2026-12-09); the list says only that a model reasons */
+/** Levels and defaults of the chat API's reasoning_effort table (read 2026-12-28); the list says only that a model reasons */
 const CEREBRAS_EFFORTS: [RegExp, string[], string][] = [
   [/^gpt-oss-120b$/, ['low', 'medium', 'high'], 'medium'],
   [/^qwen-3\.8-27b$/, ['none', 'low', 'medium', 'high'], 'high'],
   [/^gemma-4-31b$/, ['none', 'low', 'medium', 'high'], 'none'],
   [/^kimi-k3$/, ['low', 'high', 'max'], 'max'],
   [/^kimi-k3\.1-pro$/, ['low', 'medium', 'high', 'max'], 'max'],
-  [/^zai-glm-5\.3-flash$/, ['low', 'high', 'max'], 'max']
+  [/^zai-glm-5\.3-flash$/, ['low', 'high', 'max'], 'max'],
+  [/^inkling-2-small$/, ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], 'high']
 ];
 export const cerebrasPreset = host('cerebras', {
   // The console; keys are under API Keys in its menu
@@ -181,9 +191,12 @@ export const novitaPreset = host('novita', {
   keyUrl: 'https://novita.ai/settings/key-management',
   creditUrl: 'https://novita.ai/billing',
   defaultModels: ['deepseek/deepseek-v4.1-flash-1017', 'deepseek/deepseek-v4.1-flash'],
+  transformRequest: asMaxTokens,
   params: {
+    ...MAX_TOKENS_PARAMS,
     reasoning_effort: { out: "Novita's chat API does not take it" },
-    enable_thinking: { out: "not offered: the model list cannot tell the models that turn thinking off (its 'reasoning' feature is on always-on models too)" }
+    enable_thinking: { out: "not offered: the model list cannot tell the models that turn thinking off (its 'reasoning' feature is on always-on models too)" },
+    separate_reasoning: { out: 'not used: reasoning inside the answer (<think>) is told apart by the app' }
   },
   mapModel(raw, providerId) {
     const m = fieldsOf(raw);
@@ -204,13 +217,17 @@ export const novitaPreset = host('novita', {
 });
 
 // ---- Chutes: decentralized inference; some models run in confidential computing (TEE) ----
+/** Levels from its guide to GLM-5.3 (read 2026-12-28), which always thinks; no other model's are documented */
+const CHUTES_EFFORTS: [RegExp, string[]][] = [[/^zai-org\/GLM-5\.3$/, ['low', 'high', 'max']]];
 export const chutesPreset = host('chutes', {
   keyUrl: 'https://chutes.ai/account/access/',
   defaultModels: ['deepseek-ai/DeepSeek-V4.1-Flash-1017'],
   hasPrivateModels: true,
+  transformRequest: asMaxTokens,
   params: {
-    reasoning_effort: { out: "not in Chutes' docs, nor in its models' request fields" },
-    chat_template_kwargs: { out: 'thinking turned off is documented for one model only (Kimi K2.6)' }
+    ...MAX_TOKENS_PARAMS,
+    reasoning_effort: { offered: "the levels of its guide to GLM-5.3 (the docs name no other model's, and the model list gives none)" },
+    chat_template_kwargs: { out: "turns thinking off on 'compatible models', which neither the docs nor the model list name" }
   },
   mapModel(raw, providerId) {
     const m = fieldsOf(raw);
@@ -231,7 +248,7 @@ export const chutesPreset = host('chutes', {
       releasedAt: timeOf(m.created),
       contextLength: numberOf(m.context_length) ?? numberOf(m.max_model_len),
       maxOutputTokens: numberOf(m.max_output_length),
-      capabilities: { tools: features.includes('tools'), vision: stringsOf(m.input_modalities).includes('image'), reasoning: features.includes('reasoning') },
+      capabilities: { tools: features.includes('tools'), vision: stringsOf(m.input_modalities).includes('image'), reasoning: features.includes('reasoning'), ...effortsOf(CHUTES_EFFORTS, id) },
       pricing: p,
       privacy: m.confidential_compute === true ? 'private' : 'unknown'
     });
@@ -240,13 +257,12 @@ export const chutesPreset = host('chutes', {
 
 // ---- Together: open models; zero data retention by default; the model list needs a key ----
 /**
- * Levels from the reasoning guide (read 2026-12-09; the model list says nothing of reasoning): gpt-oss's three, and
- * thinking turned off ('none', sent as reasoning.enabled false) on the hybrid models it names, DeepSeek V4 Pro with its
- * two levels
+ * Levels from the reasoning guide (read 2026-12-28; the model list says nothing of reasoning): gpt-oss's three, GLM-5.3's
+ * four, and thinking turned off ('none', sent as reasoning.enabled false) on the hybrid models it names
  */
 const TOGETHER_EFFORTS: [RegExp, string[], string?][] = [
   [/^openai\/gpt-oss-/, ['low', 'medium', 'high'], 'medium'],
-  [/^deepseek-ai\/DeepSeek-V4-Pro-0813$/, ['none', 'high', 'max']],
+  [/^zai-org\/GLM-5\.3$/, ['low', 'medium', 'high', 'max']],
   [/^(MiniMaxAI\/MiniMax-M3\.1-Flash|zai-org\/GLM-5\.2|moonshotai\/Kimi-K3|Qwen\/Qwen3\.6-Plus|Qwen\/Qwen3\.5-9B)$/, ['none']]
 ];
 // Its list is a plain array (not { data }); `type` tells chat models apart and prices are per 1M tokens
@@ -255,11 +271,14 @@ export const togetherPreset = host('together', {
   creditUrl: 'https://api.together.ai/settings/organization/~current/billing',
   defaultModels: ['deepseek-ai/DeepSeek-V4.1-Flash-1017', 'deepseek-ai/DeepSeek-V4.1-Flash'],
   params: {
+    ...MAX_TOKENS_PARAMS,
     reasoning_effort: { offered: "the levels of the reasoning guide, by model (the model list gives none); 'none' goes as reasoning.enabled" },
     'reasoning.enabled': { offered: "false for 'none': thinking off, on the hybrid models the reasoning guide names" },
-    chat_template_kwargs: { out: 'reasoning.enabled turns thinking off' }
+    chat_template_kwargs: { out: 'reasoning.enabled turns thinking off' },
+    prompt_cache_key: { out: 'not yet offered' }
   },
-  transformRequest(body) {
+  transformRequest(chat) {
+    const body = asMaxTokens(chat);
     if (body.reasoning_effort !== 'none') return body;
     const { reasoning_effort: _none, ...rest } = body;
     return { ...rest, reasoning: { enabled: false } };

@@ -2,7 +2,7 @@
 // Node, which pulls it (`next`) and answers what is asked (`answer`): Node calls window.nbl through the browser's
 // debugging pipe, and nothing here can call Node but for the folder's files (file-store.desktop.ts)
 import { effect } from '@preact/signals';
-import { approvalNote, DELETE_FILES, giveWorkDir, RUN_CODE, siteQuestions } from '../../src/features/files/logic';
+import { approvalNote, DELETE_FILES, giveWorkDir, parseShellDetails, RUN_CODE, siteQuestions } from '../../src/features/files/logic';
 import { GENERATE_IMAGE, imageCallInWords } from '../../src/features/media/logic';
 import { searchNote } from '../../src/features/web/logic';
 import '../../src/features/skills/logic';
@@ -101,6 +101,8 @@ function follow(m: MessageRecord) {
       if (shown.get(key) === p.state) return;
       shown.set(key, p.state);
       if (p.state === 'output-denied') note({ text: `  ${p.approval?.reason ?? t('denied')}`, as: 'dim' });
+      const changed = p.name === 'bash' ? parseShellDetails(p.uiDetails)?.changed : undefined;
+      if (changed) note({ text: `  ${t('changed', { paths: changed.map((x) => pathHere(x, folder)).join(', ') })}`, as: 'error' });
       if (p.state === 'output-error') note({ text: `  ${t('failed', { message: p.error ?? '' })}`, as: 'error' });
     } else if ((p.type === 'file' || p.type === 'source') && !shown.has(key)) {
       shown.set(key, p.type);
@@ -119,7 +121,7 @@ async function approvalLines(id: string, plan: unknown): Promise<Line[]> {
     const { rows, note: said } = await imageCallInWords(chatNow(), input);
     return [...rows.map((r) => ({ text: `${r.label}: ${r.value}` })), { text: said }];
   }
-  const said = name === 'web_search' ? searchNote() : approvalNote({ name, toolCallId: id, input });
+  const said = name === 'web_search' ? searchNote({ input }) : approvalNote({ name, toolCallId: id, input });
   return [...(await planLines(plan, input, folder)), ...(said ? [{ text: said }] : [])];
 }
 

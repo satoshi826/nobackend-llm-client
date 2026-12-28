@@ -2,6 +2,14 @@
 
 /** What is wrong with a file, in words for the person whose it is */
 export class BrokenFile extends Error {}
+/** One of a Blender too old for this reader */
+export class OldFile extends BrokenFile {
+  readonly version: string;
+  constructor(version: string, message: string) {
+    super(message);
+    this.version = version;
+  }
+}
 
 export class Reader {
   at = 0;

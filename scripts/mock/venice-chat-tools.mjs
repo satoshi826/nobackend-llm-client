@@ -333,19 +333,19 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
     const ans = `結果:\n\n\`\`\`\n${String(lastMsg.content ?? '')}\n\`\`\``;
     return finishText(ans, { prompt_tokens: 300, completion_tokens: ans.length }, COST);
   }
-  // "ゲームを作って": write_file makes a page that counts its animation frames for a second, preview_page tries it,
-  // and the answer gives the count the page showed
+  // "ゲームを作って": write_file makes a page that takes the time between its first animation frames, preview_page
+  // tries it until it has them, and the answer gives the time the page showed
   if (offered('write_file') && lastMsg?.role === 'user' && userText.includes('ゲームを作って')) {
     await send({ content: 'ゲームを作って試します。' });
     return finishTools('write_file', {
       path: at('raf-game', 'game.html'),
       content:
-        "<!doctype html>\n<html><body>\n<h1>Game</h1>\n<p id=\"n\">counting</p>\n<script>\nconst t0 = performance.now();\nlet frames = 0;\nfunction loop() {\n  if (performance.now() - t0 < 1000) {\n    frames++;\n    requestAnimationFrame(loop);\n  } else document.getElementById('n').textContent = 'frames: ' + frames;\n}\nrequestAnimationFrame(loop);\n</script>\n</body></html>\n"
+        "<!doctype html>\n<html><body>\n<h1>Game</h1>\n<p id=\"n\">counting</p>\n<script>\nconst times = [];\nconst drawn = new Promise((resolve) => {\n  requestAnimationFrame(function loop() {\n    times.push(performance.now());\n    if (times.length < 6) return requestAnimationFrame(loop);\n    const between = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);\n    document.getElementById('n').textContent = 'ms between frames: ' + Math.round(between[2]);\n    resolve();\n  });\n});\n</script>\n</body></html>\n"
     });
   }
-  if (lastMsg?.role === 'tool' && lastCallName === 'write_file' && userText.includes('ゲームを作って')) return finishTools('preview_page', { path: 'game.html', wait_ms: 1500 });
+  if (lastMsg?.role === 'tool' && lastCallName === 'write_file' && userText.includes('ゲームを作って')) return finishTools('preview_page', { path: 'game.html', script: 'await drawn' });
   if (lastMsg?.role === 'tool' && lastCallName === 'preview_page') {
-    const ans = `ページを試しました。${/frames: \d+/.exec(String(lastMsg.content ?? ''))?.[0] ?? '描画されませんでした。'}`;
+    const ans = `ページを試しました。${/ms between frames: \d+/.exec(String(lastMsg.content ?? ''))?.[0] ?? '描画されませんでした。'}`;
     return finishText(ans, { prompt_tokens: 300, completion_tokens: ans.length }, COST);
   }
   if (lastMsg?.role === 'tool' && (['write_file', 'edit_file', 'read_file'].includes(lastCallName) || (lastCallName === 'bash' && userText.includes('追記して'))) && !userText.includes('スクリプトを実行して')) {

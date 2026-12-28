@@ -150,9 +150,10 @@ textarea,
   backdrop-filter: blur(12px) saturate(140%);
 }
 
-/* The input box: floating glass tinted toward the page colour, so a bright image scrolling behind it does not wash it out */
+/* The input box and the bar at the top: floating glass tinted toward the page colour, so a bright
+   image scrolling behind them does not wash them out */
 @utility glass-deep {
-  background-color: color-mix(in srgb, var(--bg) 55%, transparent);
+  background-color: color-mix(in srgb, var(--bg) 76%, transparent);
   border: 1px solid var(--line);
   -webkit-backdrop-filter: blur(40px) saturate(115%);
   backdrop-filter: blur(40px) saturate(115%);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mapDeepInfraImageModel, mapNanoImageModel, mapTogetherImageModel, nanogptImageProvider, sizeFor } from './providers/hosts';
+import { mapDeepInfraImageModel, mapNanoImageModel, nanogptImageProvider, sizeFor } from './providers/hosts';
 import { sniffMime } from '../api';
 import { generationCost } from './providers/common';
 import type { ImageParams } from '../records';
@@ -47,10 +47,6 @@ describe('open-model hosts: images', () => {
     expect(generationCost(params({ variants: 3 }), m)).toBeCloseTo(0.015);
     expect(mapDeepInfraImageModel({ id: 'Bria/fibo_edit', metadata: { tags: ['image-gen'] } })).toBeNull();
     expect(mapDeepInfraImageModel({ id: 'chat', metadata: { tags: ['chat'] } })).toBeNull();
-  });
-  it('read Together image models', () => {
-    expect(mapTogetherImageModel({ id: 'black-forest-labs/FLUX.1-schnell', type: 'image', display_name: 'FLUX.1 Schnell' })?.name).toBe('FLUX.1 Schnell');
-    expect(mapTogetherImageModel({ id: 'x', type: 'chat' })).toBeNull();
   });
   it('size the shared aspect ratios in multiples of 64, and read the image type from its bytes', () => {
     for (const a of ['1:1', '4:3', '3:4', '16:9', '9:16']) for (const n of sizeFor(a)) expect(n % 64).toBe(0);

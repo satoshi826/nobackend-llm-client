@@ -75,7 +75,7 @@ export const newFile = (o: Omit<NewRecord, 'mime'> & { text: string; mime?: stri
 
 /**
  * A content read to be used: its bytes in memory (bytes.ts), so they stay as they were whatever is written to the file
- * after. A backup, which holds every file's bytes at once, takes them as they are stored
+ * after. A backup copies them itself (export.ts)
  */
 async function used<C extends Content>(reading: Promise<C | undefined>): Promise<C | Blob | undefined> {
   const c = await reading;
@@ -554,11 +554,11 @@ export interface ExportedFolder {
 const byPath = (a: ExportedFolder, b: ExportedFolder) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 
 /** Every stored folder */
-async function exportFolders(): Promise<ExportedFolder[]> {
+async function* exportFolders(): AsyncGenerator<ExportedFolder> {
   await ensureCatalog();
   const out: ExportedFolder[] = [];
   for (const n of tree.all()) if (n.kind === 'dir' && !isTemporary(n.id)) out.push({ path: tree.pathOf(n.id), createdAt: n.createdAt, updatedAt: n.updatedAt });
-  return out.sort(byPath);
+  yield* out.sort(byPath);
 }
 
 /** Keep only well-formed folders: a path that fits, cleaned as a working folder's is */
@@ -629,11 +629,11 @@ const backedUp = (f: FileEntry, binary: boolean) => !isTemporary(f.id) && (binar
 /** The paths of the files a backup leaves out, too large to open */
 export const leftOutOfBackup = async (binary: boolean): Promise<string[]> => (await listFiles()).filter((f) => backedUp(f, binary) && tooLargeToOpen(f)).map((f) => f.path);
 
-/** Every stored file a backup holds, with its contents */
-async function exportFiles(binary: boolean): Promise<ExportedFile[]> {
-  const out: ExportedFile[] = [];
-  for (const f of await listFiles()) {
-    if (!backedUp(f, binary) || tooLargeToOpen(f)) continue;
+/** Every stored file a backup holds, with its contents: as it is when its turn comes, for files change meanwhile */
+async function* exportFiles(binary: boolean): AsyncGenerator<ExportedFile> {
+  for (const { id } of await listFiles()) {
+    const f = await getFile(id);
+    if (!f || !backedUp(f, binary) || tooLargeToOpen(f)) continue;
     const version = async (at: number): Promise<{ text: string } | { data: Blob } | undefined> => {
       const c = await userFs.readVersion(f.id, at);
       if (c === undefined) return undefined;
@@ -643,7 +643,7 @@ async function exportFiles(binary: boolean): Promise<ExportedFile[]> {
     };
     const now = (await version(f.current.at)) ?? (f.kind === 'text' ? { text: '' } : { data: new File([], baseName(f.path), { type: f.mime }) });
     const before = f.previous && (await version(f.previous.at));
-    out.push({
+    yield {
       id: f.id,
       path: f.path,
       mime: f.mime,
@@ -654,9 +654,8 @@ async function exportFiles(binary: boolean): Promise<ExportedFile[]> {
       updatedAt: f.updatedAt,
       current: { at: f.current.at, by: f.current.by, ...now },
       ...(f.previous && before ? { previous: { at: f.previous.at, by: f.previous.by, ...before } } : {})
-    });
+    };
   }
-  return out;
 }
 
 const MIME = /^[\w.+-]{1,60}\/[\w.+-]{1,60}$/;

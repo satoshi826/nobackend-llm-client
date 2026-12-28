@@ -113,7 +113,7 @@ The mocks refuse (400) what the real API would refuse, such as a reasoning effor
 - **Anthropic**: Claude Mock 5 thinks by default, Claude Mock 4.6 only when asked, and Claude Mock never. Each answer says which thinking type and effort the request asked for, and how many thinking blocks came back.
 - **OpenAI**: chat uses the Responses API. Each answer says which effort and summary the request asked for, and how many reasoning items came back.
 - **OpenRouter**: the usage says what the prompt cache read and wrote. Mock Claude caches only what the request marks.
-- **Images**: Venice, OpenAI, Gemini, OpenRouter and Together return a generated PNG.
+- **Images**: Venice, OpenAI, Gemini and OpenRouter return a generated PNG.
 - **Videos**: Venice, OpenRouter and Gemini return a short clip after a few polls.
 
 ### Keywords

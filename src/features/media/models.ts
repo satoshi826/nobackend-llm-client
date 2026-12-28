@@ -22,7 +22,7 @@ import { veniceImageProvider } from './image/providers/venice';
 import { openrouterImageProvider } from './image/providers/openrouter';
 import { geminiImageProvider } from './image/providers/gemini';
 import { openaiImageProvider } from './image/providers/openai';
-import { deepinfraImageProvider, nanogptImageProvider, togetherImageProvider } from './image/providers/hosts';
+import { deepinfraImageProvider, nanogptImageProvider } from './image/providers/hosts';
 import { veniceVideoProvider } from './video/providers/venice';
 import { openrouterVideoProvider } from './video/providers/openrouter';
 import { geminiVideoProvider } from './video/providers/gemini';
@@ -36,8 +36,7 @@ export const PROVIDERS: { image: Record<ImageProviderId, ImageProvider>; video: 
     gemini: geminiImageProvider,
     openai: openaiImageProvider,
     nanogpt: nanogptImageProvider,
-    deepinfra: deepinfraImageProvider,
-    together: togetherImageProvider
+    deepinfra: deepinfraImageProvider
   },
   video: { venice: veniceVideoProvider, openrouter: openrouterVideoProvider, gemini: geminiVideoProvider }
 };

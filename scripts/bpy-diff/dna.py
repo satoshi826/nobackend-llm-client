@@ -563,6 +563,31 @@ rna = {
     "Panel": mapped("Panel", face_panel, ["default_closed"], Memory(face_panel.as_pointer(), "bNodeTreeInterfacePanel")),
     "Image": mapped("Image", image, "alpha_mode filepath_raw".split(), Memory(image.as_pointer(), "Image")),
 }
+def default_inputs():
+    """The numbers of what a group's input reads when nothing is given. Each kind of socket takes only some of the
+    choices, so each choice is set on a socket of a kind that takes it, in a group of its own"""
+    names = [e.identifier for e in face.bl_rna.properties["default_input"].enum_items]
+    offset = next(o for f, _, _, o, _ in flat("bNodeTreeInterfaceSocket") if f == "default_input")
+    g = D.node_groups.new("Default inputs", "GeometryNodeTree")
+    found = {}
+    for kind in ("Float", "Int", "Vector", "Matrix", "Object", "Rotation", "Color", "Bool"):
+        g.interface.new_socket(kind, in_out="INPUT", socket_type=f"NodeSocket{kind}")
+        for name in names:
+            # Fetched anew each time: a reference is not kept across a change
+            item = g.interface.items_tree[kind]
+            try:
+                item.default_input = name
+            except (TypeError, ValueError):
+                continue
+            if item.default_input == name:
+                found.setdefault(name, ctypes.c_int16.from_address(item.as_pointer() + offset).value)
+    D.node_groups.remove(g)
+    if set(found) != set(names):
+        failed.append("Interface.default_input: " + ", ".join(sorted(set(names) - set(found))))
+    return found
+
+
+rna["Interface"]["default_input"] = ["default_input", "enum", default_inputs()]
 rna["FModifier"]["type"] = ["type", "enum", {m.type: Memory(m.as_pointer(), "FModifier").now()["type"][0] for m in (cycles, *curve_modifiers.values())}]
 
 # The flags of an object hold others besides how it shows copies

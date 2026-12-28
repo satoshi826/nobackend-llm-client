@@ -274,7 +274,7 @@ const resampled = (c: NodeCall): Geo =>
   remade(c.geo('Curve'), (curves) => {
     const take = taking(c, curves);
     const d = new Drawn(curves);
-    return lines(d, spreads(c, d, c.text('Mode').toUpperCase(), c.on('keep_last_segment')).map((ps, i) => (take.has(i) ? ps : undefined)));
+    return lines(d, spreads(c, d, c.text('Mode').toUpperCase() || 'EVALUATED', c.on('keep_last_segment')).map((ps, i) => (take.has(i) ? ps : undefined)));
   });
 
 /**
@@ -311,9 +311,12 @@ function recut(c: Curves, stops: (i: number, s: Spline) => { at: number[]; close
 
 /** The corners of curves rounded: each point becomes an arc from the line before it to the line after it */
 function filleted(c: NodeCall): Geo {
-  const smooth = c.text('Mode') === 'Bézier';
+  const mode = c.text('Mode');
+  const smooth = mode === 'Bézier';
   const limited = c.bool('Limit Radius');
   return remade(c.geo('Curve'), (curves) => {
+    // As in Blender, with nothing chosen no curve is left
+    if (!mode) return rebuilt(curves, () => undefined);
     const ctx = ctxOf(compOf(curves), 'POINT');
     const [radius, count] = [c.field('Radius').at(ctx), c.field('Count').at(ctx)];
     // The points of the arcs: on a Bézier curve they have straight handles, but for those into a smooth arc
@@ -970,7 +973,7 @@ function filled(c: NodeCall): Geo {
     const first = co.length / 3;
     const { points, tris } = fill(loops);
     co.push(...points.flatMap(([x, y]) => [x, y, 0]));
-    if (c.text('Mode') === 'Triangles') {
+    if (c.text('Mode') !== 'N-gons') {
       // Where outlines overlap an even number of times is a hole, but for the rule that says otherwise
       const mean = (t: number[], k: number): number => t.reduce((sum, p) => sum + at(points[p] ?? [], k), 0) / 3;
       const kept = c.text('Fill Rule') === 'Non-Zero' ? tris : tris.filter((t) => loops.filter((l) => inside([mean(t, 0), mean(t, 1)], l)).length % 2);

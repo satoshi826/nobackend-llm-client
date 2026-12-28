@@ -72,11 +72,8 @@ export const NodeItemStruct = {
       get: (o, p) => held(o, p).item.name,
       set: (o, v, p) => {
         const { item, kind, list } = held(o, p);
-        const was = item.name;
         const name = itemName(kind, list, str(v, p.what), item);
         change(p, o, () => (item.name = name));
-        // The menu goes on choosing it
-        if (o.idname === 'GeometryNodeMenuSwitch' && o.inputs.get('Menu') === was) o.inputs.set('Menu', name);
       }
     }),
     identifier: only((k) => k.apart === undefined, { get: (o, p) => held(o, p).item.id })
@@ -133,18 +130,14 @@ export const itemLists: NonNullable<Struct<ShaderNode>['lists']> = Object.fromEn
       remove: (_a, raw) => {
         const i = itemOf(raw[0], 'NodeItem');
         const mine = p.s.arg(raw[0]) === o && refOf(raw[0])?.j === j;
-        const item = mine ? list.all[i] : undefined;
-        if (!item) throw new BpyError('RuntimeError', 'Error: Unable to locate item in node');
+        if (!mine || !list.all[i]) throw new BpyError('RuntimeError', 'Error: Unable to locate item in node');
         change(p, o, () => void list.all.splice(i, 1));
         const now = kind.active ? o.props.get(kind.active) : undefined;
         if (typeof now === 'number') activate(o, kind, Math.max(0, Math.min(now, list.all.length - 1)));
-        // A menu whose choice is gone has none
-        if (o.idname === 'GeometryNodeMenuSwitch' && o.inputs.get('Menu') === item.name) o.inputs.set('Menu', '');
       },
       clear: () => {
         change(p, o, () => (list.all = []));
         activate(o, kind, 0);
-        if (o.idname === 'GeometryNodeMenuSwitch') o.inputs.set('Menu', '');
       },
       move: (a) => {
         const [from, to] = [int(a[0], `${fn('move')}: from_index`), int(a[1], `${fn('move')}: to_index`)];

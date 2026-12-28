@@ -87,7 +87,7 @@ export const LIST_NODES: Record<string, NodeFn> = {
         if (where.single) return items[where.value[0] ?? 0] ?? noItem(t);
         const kind = kindOf(t);
         if (!kind) {
-          if (t === 'STRING' || t === 'MENU') throw unsupported(`The geometry node "${c.node.name}" (Get List Item) with another text at each element`, 'Give it one index.');
+          if (t === 'STRING') throw unsupported(`The geometry node "${c.node.name}" (Get List Item) with another text at each element`, 'Give it one index.');
           return noItem(t);
         }
         const start = blank(kind, 1);

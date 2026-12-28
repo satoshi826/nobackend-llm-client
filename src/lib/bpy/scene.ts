@@ -10,7 +10,7 @@ import type { Constraint } from './constraints';
 import { f32, f32v, identity, invert, mul, type Mat4, type Quat, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import { placeAt, placeOf, withDelta, withoutDelta, type Placed } from './placed';
-import { endOf, holderOf, startItems, withItems, type NodeItems } from './node-items';
+import { endOf, holderOf, NODE_MENUS, startItems, withItems, type NodeItems } from './node-items';
 import GEOMETRY from './geometry-nodes.json';
 import NODES from './shader-nodes.json';
 import { parentMatrix, parentPlace, worldOf } from './stands';
@@ -396,7 +396,8 @@ export class Image extends ID {
   }
 }
 
-/** An object, material or other ID, or none, where the socket is of one */
+/** An object, material or other ID, or none, where the socket is of one. Of a menu, the number of the choice, whatever that
+ * is called now (menus.ts): -1 where a group has none */
 export type SocketValue = number | boolean | number[] | string | ID | null;
 
 /** A socket of a node type: its name, identifier, Blender's socket type, its default and whether it is off */
@@ -434,7 +435,7 @@ export interface ShaderNodeType extends Sockets {
 }
 /** Where a new link makes a group a new socket in Blender's window */
 const EXTEND: SocketType = { n: '', id: '__extend__', t: 'CUSTOM' };
-const passing = (t: string, d?: SocketValue, c?: string): Sockets => ({ inputs: [{ n: 'Input', id: 'Input', t, d, c }], outputs: [{ n: 'Output', id: 'Output', t, c }] });
+const passing = (t: string, d?: SocketValue, c?: string): Sockets => ({ inputs: [{ n: 'Input', id: 'Input', t, d, c }], outputs: [{ n: 'Output', id: 'Output', t, c, ...(t === 'MENU' && { d }) }] });
 /** Those that the trees of every kind have. The sockets of a Group Input and a Group Output are those of the group they are in */
 const COMMON_NODES: Record<string, ShaderNodeType> = {
   NodeGroupInput: { type: 'GROUP_INPUT', name: 'Group Input', world: false, inputs: [], outputs: [EXTEND], props: {} },
@@ -442,8 +443,18 @@ const COMMON_NODES: Record<string, ShaderNodeType> = {
   NodeReroute: { type: 'REROUTE', name: 'Reroute', world: false, ...passing('RGBA', [0, 0, 0, 1]), props: {} },
   NodeFrame: { type: 'FRAME', name: 'Frame', world: false, inputs: [], outputs: [], props: { shrink: { t: 'boolean', d: true }, label_size: { t: 'int', d: 20, min: 1, max: 32767 } } }
 };
+/** The table has the names of what menus start with, or none where they lead to no choices yet */
+const byNumber = (idname: string, { inputs, outputs }: Sockets): Sockets => {
+  const start = (s: SocketType): SocketType => (s.t === 'MENU' ? { ...s, d: NODE_MENUS[idname]?.[s.id]?.[typeof s.d === 'string' ? s.d : ''] ?? 0 } : s);
+  return { inputs: inputs.map(start), outputs: outputs.map(start) };
+};
 /** Those of geometry node trees (geometry-nodes.json, read from Blender) */
-const GEOMETRY_NODES: Record<string, ShaderNodeType> = Object.fromEntries(Object.entries(GEOMETRY).map(([k, v]) => [k, { ...v, world: false }]));
+const GEOMETRY_NODES: Record<string, ShaderNodeType> = Object.fromEntries(Object.entries<Omit<ShaderNodeType, 'world'>>(GEOMETRY).map(([k, v]) => [k, {
+  ...v, ...byNumber(k, v), world: false,
+  ...(v.forms && { forms: Object.fromEntries(Object.entries(v.forms).map(([set, form]) => [set, typeof form === 'object' ? byNumber(k, form) : form])) }),
+  // Its value is a menu's
+  ...(k === 'FunctionNodeInputMenu' && { props: { value: { t: 'menu', d: 0 } } })
+}]));
 export const NODE_TYPES: Record<string, ShaderNodeType | undefined> = {
   ...GEOMETRY_NODES,
   // Of one that both have, theirs says the classes of its sockets, and the rotations a Mix takes there
@@ -463,7 +474,7 @@ export interface RampStop {
 export class ShaderNode {
   inputs = new Map<string, SocketValue>();
   props = new Map<string, unknown>();
-  /** The outputs given a value: an RGB or Value node's */
+  /** The outputs given a value: an RGB or Value node's, and what a group's said when they were made */
   outputs = new Map<string, SocketValue>();
   /** A Color Ramp node's stops, with its interpolation */
   ramp: { stops: RampStop[]; interpolation: string; colorMode: string } | undefined;
@@ -544,14 +555,20 @@ export class ShaderNode {
     const now = i < 0 ? undefined : on?.when[this.setTo(this.form)];
     return now ? now[i] === '1' : !socket.off;
   }
-  /** Gives the inputs that have no value yet the one they start with */
+  /** Gives the sockets that have no value yet the one they start with. What a group gives keeps it, whatever the group says later */
   fillInputs(): void {
-    for (const s of this.kind.inputs) if (s.d !== undefined && !this.inputs.has(s.id)) this.inputs.set(s.id, typeof s.d === 'number' ? f32(s.d) : Array.isArray(s.d) ? f32v(s.d) : s.d);
+    const { inputs, outputs } = this.kind;
+    const ofGroup = this.idname === 'NodeGroupInput' || showsGroup(this.idname);
+    for (const [sockets, values] of [[inputs, this.inputs], [ofGroup ? outputs.filter((s) => !(s.d instanceof ID)) : [], this.outputs]] as const) {
+      for (const s of sockets) if (s.d !== undefined && !values.has(s.id)) values.set(s.id, typeof s.d === 'number' ? f32(s.d) : Array.isArray(s.d) ? f32v(s.d) : s.d);
+    }
   }
-  /** Lets go of the values of inputs it has no more */
+  /** Lets go of the values of sockets it has no more */
   fit(): void {
-    const has = new Set(this.kind.inputs.map((s) => s.id));
-    for (const id of this.inputs.keys()) if (!has.has(id)) this.inputs.delete(id);
+    const { inputs, outputs } = this.kind;
+    for (const [sockets, values] of [[inputs, this.inputs], [outputs, this.outputs]] as const) {
+      for (const id of values.keys()) if (!sockets.some((s) => s.id === id)) values.delete(id);
+    }
     this.fillInputs();
   }
   /** The type of the node that ends the zone this one begins */
@@ -560,7 +577,8 @@ export class ShaderNode {
   }
   /** Makes a reroute one of what comes into it */
   carry({ t, d, c }: SocketType): void {
-    this.sockets = passing(t, d, c);
+    // A menu's is chosen elsewhere
+    this.sockets = passing(t, t === 'MENU' ? -1 : d, c);
     this.inputs.clear();
     this.fillInputs();
   }
@@ -1557,7 +1575,7 @@ export class Blend {
     if (id instanceof Image) return this.shaderNodes().filter((n) => n.props.get('image') === id).length + this.given(id) + (id.useFakeUser ? 1 : 0);
     if (id instanceof NodeGroup) return this.shaderNodes().filter((n) => n.props.get('node_tree') === id).length + this.objects.flatMap((o) => o.modifiers).filter((m) => m.settings.get('node_group') === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof Action) return this.animated.flatMap(({ animation }) => (animation ? [animation, ...stripsOf(animation)] : [])).filter((x) => x.action === id).length + (id.useFakeUser ? 1 : 0);
-    if (id instanceof VectorFont) return this.curves.flatMap((c) => (c instanceof TextCurve ? FONTS_OF_TEXT.filter((k) => c[k] === id) : [])).length + this.given(id) + (id.useFakeUser ? 1 : 0);
+    if (id instanceof VectorFont) return this.curves.flatMap((c) => (c instanceof TextCurve ? FONTS_OF_TEXT.filter((k) => c[k] === id) : [])).length + this.shaderNodes().filter((n) => n.props.get('font') === id).length + this.given(id) + (id.useFakeUser ? 1 : 0);
     if (id instanceof World) return this.scene.world === id ? 1 : 0;
     if (id instanceof Texture) return this.objects.flatMap((o) => o.modifiers).filter((m) => m.settings.get('texture') === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof Collection) return this.everyCollection().filter((c) => c.children.includes(id)).length + this.objects.filter((o) => o.instanceCollection === id).length + this.given(id);

@@ -123,7 +123,7 @@ function fromFirst(points: Vec3[], normal: Vec3, method: QuadMethod): boolean {
 function triangulated(c: NodeCall, mesh: GeoMesh): GeoMesh {
   const { me } = mesh;
   const sel = c.field('Selection').at(ctxOf({ k: 'MESH', mesh }, 'FACE'));
-  const quad = QUADS[c.text('Quad Method')] ?? 'SHORT_EDGE';
+  const quad = QUADS[c.text('Quad Method')] ?? 'FIXED';
   const ngon = NGONS[c.text('N-gon Method')] ?? 'BEAUTY';
   const sides = (f: number) => at(me.loopTotal, f);
   const all = Array.from({ length: me.faceCount }, (_, f) => f);

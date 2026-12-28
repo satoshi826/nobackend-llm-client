@@ -2,13 +2,23 @@
 import { at } from '../../math';
 import { MeshData } from '../../mesh';
 import { Mix, type Share } from '../curve-eval';
-import { asVectors } from '../ops';
-import { GeoMesh, type Attr, type Attrs, type Row } from '../set';
+import { asBytes, asVectors } from '../ops';
+import { GeoMesh, WIDTH, type Attr, type Attrs, type Row } from '../set';
+import { mixedMatrices } from './matrices';
 
 const shares = (from: number | Share[] | undefined): Share[] => (from === undefined ? [] : typeof from === 'number' ? [[from, 1]] : from);
 
 /** A switch on where any of what an element is made of has it on */
 export const anyOf = (mix: Mix, a: Attr): Row => Uint8Array.from(mix.of({ ...a, t: 'VALUE', a: Float32Array.from(a.a) }).a, (x) => Number(x > 0));
+/** Matrices mixed part by part; one like a single old one is as that was, one of none is all zeros */
+function matricesOf(mix: Mix, a: Attr, parts: (part: Attr) => Row): Row {
+  const row = mixedMatrices(a.a, (t, part) => parts({ ...a, t, a: part }));
+  for (let i = 0; i < mix.n; i++) {
+    const [one, more] = mix.sources(i);
+    if (more === undefined) row.set(one === undefined ? new Float32Array(16) : a.a.subarray(one * 16, one * 16 + 16), i * 16);
+  }
+  return row;
+}
 
 export class Remade {
   private readonly from: GeoMesh;
@@ -17,6 +27,8 @@ export class Remade {
   private readonly turned = new Set<number>();
   private readonly made = { POINT: new Mix(), EDGE: new Mix(), FACE: new Mix(), CORNER: new Mix() };
   private readonly hollow = { FACE: new Array<number>(), CORNER: new Array<number>() };
+  /** The faces that are like none */
+  private readonly unlike: number[] = [];
   private readonly ends: number[] = [];
   private readonly starts: number[] = [];
   private readonly loops: number[] = [];
@@ -44,13 +56,14 @@ export class Remade {
     this.mixed ||= from.length > 1;
     return this.made.EDGE.n - 1;
   }
-  /** A face like an old one, or a mix (one of nothing has an opaque color), and the old corner, or the mix of some, that each of its corners is like */
+  /** A face like an old one, or a mix (one of nothing has an opaque color), or like none, with zeros, and the old corner, or the mix of some, that each of its corners is like */
   face(verts: ArrayLike<number>, corners: (number | Share[] | undefined)[], from?: number | Share[]): number {
     this.starts.push(this.loops.length);
     for (let i = 0; i < verts.length; i++) {
       this.loops.push(verts[i] ?? 0);
       this.add('CORNER', corners[i]);
     }
+    if (from === undefined) this.unlike.push(this.made.FACE.n);
     this.add('FACE', from);
     return this.made.FACE.n - 1;
   }
@@ -69,11 +82,19 @@ export class Remade {
   }
   /** The values of an attribute on the new elements of its domain */
   private of(a: Attr): Row {
+    const row = this.mixes(a);
+    // What all faces have the same Blender keeps as one value for the whole mesh: a face like none has it too
+    const w = WIDTH[a.t];
+    if (a.domain === 'FACE' && this.unlike.length && a.a.every((x, i) => x === a.a[i % w])) for (const f of this.unlike) row.set(a.a.subarray(0, w), f * w);
+    return row;
+  }
+  private mixes(a: Attr): Row {
     const mix = a.domain === 'CURVE' || a.domain === 'INSTANCE' ? undefined : this.made[a.domain];
     if (!mix) return a.a;
     if (a.t === 'BOOLEAN' && this.any) return anyOf(mix, a);
+    if (this.mixed && a.t === 'MATRIX') return matricesOf(mix, a, (part) => this.mixes(part));
     if (a.t !== 'ROTATION' || !this.mixed) {
-      const row = mix.of(a).a;
+      const row = this.mixed && a.as === 'BYTE_COLOR' ? asBytes(a, (bytes) => mix.of(bytes).a) : mix.of(a).a;
       if (a.t === 'RGBA' && (a.domain === 'FACE' || a.domain === 'CORNER')) for (const i of this.hollow[a.domain]) row[i * 4 + 3] = 1;
       return row;
     }

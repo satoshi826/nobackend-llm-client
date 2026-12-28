@@ -1,8 +1,8 @@
 // Modifiers: the switches all have, and the settings of each type (modifier-rna.json)
 import { f32 } from '../math';
 import { hookMatrix, hookVertices, resetHook } from '../mod-hook';
-import { attributesOf, inputsOf, type SocketAttribute } from '../mod-nodes';
-import { firstOr, menuOf } from '../menus';
+import { attributesOf, fillInputs, inputsOf, type SocketAttribute } from '../mod-nodes';
+import { menuOf } from '../menus';
 import { isSmoothByAngle, MODIFIER_RNA, MODIFIERS, NODES } from '../modifiers';
 import { missing, titled } from '../rna';
 import { BpyError, Collection, Curve, ID, Mesh, NodeGroup, numbered, Obj, Texture, unsupported, type GroupSocket, type Modifier } from '../scene';
@@ -148,6 +148,7 @@ const nodesProps: Props<Modifier> = {
       // Smooth by Angle given a group is that modifier no more
       o.settings.delete('angle');
       o.settings.set('node_group', v);
+      fillInputs(o.settings);
     }
   },
   properties: {
@@ -208,8 +209,7 @@ export const nodesModifierStructs: Record<string, Struct<Modifier>> = {
           const s = socketAt(o, p.i);
           const v = inputsOf(o.settings).get(s.id) ?? s.d;
           if (v === undefined) throw missing(s.id, 'value');
-          const menu = menuAt(o, s);
-          return shownValue(s, s.t === 'MENU' ? firstOr(menu, v) : v, p, menu);
+          return shownValue(s, v, p, menuAt(o, s));
         },
         set: (o, v, p) => {
           const s = socketAt(o, p.i);

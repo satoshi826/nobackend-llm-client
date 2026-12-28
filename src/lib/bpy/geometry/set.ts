@@ -5,12 +5,13 @@ import { MeshData } from '../mesh';
 import type { Collection, Material, Obj } from '../scene';
 
 export type Domain = 'POINT' | 'EDGE' | 'FACE' | 'CORNER' | 'CURVE' | 'INSTANCE';
-/** The kinds of values a field or an attribute has, by Blender's names for sockets */
-export type Kind = 'VALUE' | 'INT' | 'BOOLEAN' | 'VECTOR' | 'RGBA' | 'ROTATION' | 'MATRIX';
+/** The kinds of values a field or an attribute has, by Blender's names for sockets. A menu is the number of a choice, which no
+ * attribute holds and nothing else turns into */
+export type Kind = 'VALUE' | 'INT' | 'BOOLEAN' | 'VECTOR' | 'RGBA' | 'ROTATION' | 'MATRIX' | 'MENU';
 /** How many numbers one value takes: a rotation is a quaternion (w, x, y, z), a matrix its rows */
-export const WIDTH: Record<Kind, number> = { VALUE: 1, INT: 1, BOOLEAN: 1, VECTOR: 3, RGBA: 4, ROTATION: 4, MATRIX: 16 };
+export const WIDTH: Record<Kind, number> = { VALUE: 1, INT: 1, BOOLEAN: 1, VECTOR: 3, RGBA: 4, ROTATION: 4, MATRIX: 16, MENU: 1 };
 export type Row = Float32Array | Int32Array | Uint8Array;
-export const rowOf = (t: Kind, n: number): Row => (t === 'INT' ? new Int32Array(n * WIDTH[t]) : t === 'BOOLEAN' ? new Uint8Array(n) : new Float32Array(n * WIDTH[t]));
+export const rowOf = (t: Kind, n: number): Row => (t === 'INT' || t === 'MENU' ? new Int32Array(n * WIDTH[t]) : t === 'BOOLEAN' ? new Uint8Array(n) : new Float32Array(n * WIDTH[t]));
 
 /** The values of an attribute on the elements of a domain */
 export interface Attr {

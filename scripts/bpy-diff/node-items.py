@@ -27,7 +27,8 @@ def sides(n):
 
 
 def told(s):
-    return {"n": s.name, "id": s.identifier, "t": s.type, **({"c": "NodeSocketVirtual"} if s.type == "CUSTOM" else {}), **({"d": plain(s.default_value)} if hasattr(s, "default_value") else {}), **({} if s.enabled else {"off": True})}
+    """A menu that nobody set holds number 0, as files show: Python has no name for it before it leads to choices"""
+    return {"n": s.name, "id": s.identifier, "t": s.type, **({"c": "NodeSocketVirtual"} if s.type == "CUSTOM" else {}), **({"d": 0 if s.type == "MENU" else plain(s.default_value)} if hasattr(s, "default_value") else {}), **({} if s.enabled else {"off": True})}
 
 
 def added(items, *args):

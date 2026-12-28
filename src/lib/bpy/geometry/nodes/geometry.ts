@@ -3,8 +3,8 @@ import { at, eulerToMat, f32, mul, quatToMat, scaling, translation, type Mat4, t
 import { MeshData } from '../../mesh';
 import { Material, unsupported, type SocketType } from '../../scene';
 import { autoHandles } from '../curve-eval';
-import { attributeField, constant, ctxOf, each, full, INDEX, pick, POSITION, selected } from '../field';
-import type { NodeCall, NodeFn, Out } from '../node';
+import { attributeField, constant, ctxOf, each, full, INDEX, number, pick, POSITION, selected } from '../field';
+import { List, type NodeCall, type NodeFn, type Out } from '../node';
 import { adapted, joinGeos, movedGeo, realized } from '../ops';
 import { Cloud, Curves, domainsOf, Geo, GeoMesh, Instances, readAttr, sizeOf, writeAttr, type Comp, type Domain } from '../set';
 import { instancesOf } from '../shown';
@@ -212,9 +212,11 @@ export const GEOMETRY_NODES: Record<string, NodeFn> = {
       const domain = domainOf(c);
       const type = c.prop('data_type');
       if (!name) return c.geo('Geometry');
-      return onDomain(c, domain, (comp) => {
-        store(comp, name, dataKind(type), domain, c.field('Value', dataKind(type)), c.field('Selection'), type === 'FLOAT2' ? 'FLOAT2' : type === 'INT8' ? 'INT8' : type === 'BYTE_COLOR' ? 'BYTE_COLOR' : undefined);
-      });
+      const as = type === 'FLOAT2' || type === 'INT8' || type === 'BYTE_COLOR' ? type : undefined;
+      // Of a list Blender 5.3 stores zeros: as floats, but for the types that no socket has
+      const list = c.raw('Value') instanceof List;
+      const kind = list && !as ? 'VALUE' : dataKind(type);
+      return onDomain(c, domain, (comp) => store(comp, name, kind, domain, list ? number(0) : c.field('Value', kind), c.field('Selection'), as));
     }
   }),
   GeometryNodeCaptureAttribute: (c) => {

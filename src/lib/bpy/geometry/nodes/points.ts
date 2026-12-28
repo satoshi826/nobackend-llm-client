@@ -1,12 +1,11 @@
 // Points and instances: scattering points on faces, putting an instance on each point, and moving instances
 import { at, axisAngleToQuat, decompose, det3, eulerToMat, f32, invert, matToEuler, mul, mulQuat, normalize, quatToMat, scale, scaling, transformPoint, translation, type Mat4, type Quat, type Vec3 } from '../../math';
-import { toLinear, toSrgb } from '../../colors';
 import { MeshData } from '../../mesh';
 import { triangulate } from '../../polyfill';
 import { attributeField, attrOn, ctxOf, full, ID, pick, POSITION, selected, type Field } from '../field';
 import { bitsOf, draws, hash2, hash3, unit } from '../hash';
 import type { NodeCall, NodeFn } from '../node';
-import { adapted, asVectors, joinInstances, rounded } from '../ops';
+import { adapted, asBytes, asVectors, joinInstances, rounded } from '../ops';
 import { attrsOf, Cloud, Geo, GeoMesh, Instances, rowOf, WIDTH, type Attr, type Attrs, type Comp, type Domain, type InstanceRef, type Row } from '../set';
 import { composed } from './geometry';
 import { normals } from './input';
@@ -26,11 +25,6 @@ function trackZ(v: Vec3): Quat {
   return mulQuat([Math.cos(a), v[0] * k, v[1] * k, v[2] * k], q);
 }
 
-/** Colors kept as bytes, mixed as those bytes and cut to whole ones */
-function asBytes(a: Attr, mix: (bytes: Attr) => Row): Row {
-  const mean = mix({ ...a, a: Float32Array.from(a.a, (x, i) => Math.round((i % 4 === 3 ? x : toSrgb(x)) * 255)) });
-  return Float32Array.from(mean, (x, i) => (i % 4 === 3 ? Math.floor(x) / 255 : toLinear(Math.floor(x) / 255)));
-}
 /** A mesh's attributes at points inside its triangles: each point has three corners and their shares. Those of edges stay behind */
 function mixed({ me, attrs }: GeoMesh, corners: Int32Array, shares: Float32Array): Attrs {
   const n = corners.length / 3;

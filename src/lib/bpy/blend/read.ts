@@ -10,8 +10,7 @@ import { readPicture } from './image';
 import { readKeys, readMesh } from './mesh';
 import { readLattice } from './lattice';
 import { readMetaBall } from './metaball';
-import { nameChoices } from './nodes-modifier';
-import { nameMenus, readGroup, readTree, type Reading } from './nodes';
+import { readGroup, readTree, type Reading } from './nodes';
 import { materialOf, readObject } from './object';
 import { readProps } from './props';
 import { Records, type Rec } from './rec';
@@ -149,12 +148,10 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
     const r = of.get(g);
     if (r) Object.assign(g, readTree(r, reading, g));
   }
-  b.trees().forEach(nameMenus);
   for (const g of b.node_groups) {
     const beyond = new Set(g.idname === 'GeometryNodeTree' ? g.nodes.map((n) => n.idname).filter((t) => !isWorkedOut(t)) : []);
     if (beyond.size) left.add(`the geometry node${beyond.size > 1 ? 's' : ''} ${[...beyond].join(', ')} of ${g.name}`);
   }
-  for (const o of b.objects) o.modifiers.forEach(nameChoices);
   if (round(b.node_groups, (g) => g.nodes.flatMap((n) => { const shown = n.props.get('node_tree'); return shown instanceof NodeGroup ? [shown] : []; }))) throw new BrokenFile('its groups of nodes hang on one another in a circle');
   if (round(b.objects, (o) => (o.parent ? [o.parent] : [])) || round<Collection | Obj>(b.collections, (x) => (x instanceof Collection ? [...x.children, ...x.objects] : x.instanceCollection ? [x.instanceCollection] : []))) throw new BrokenFile('its objects or collections hang on one another in a circle');
   for (const s of b.scenes) {

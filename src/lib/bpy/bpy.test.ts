@@ -889,6 +889,55 @@ result = [paired, said, made, menus, known, again]`);
     ]);
   });
 
+  test('a menu keeps its choice by number: renamed, moved, removed, or led to two switches', () => {
+    const r = run(`import bpy
+g = bpy.data.node_groups.new("G", "GeometryNodeTree")
+g.interface.new_socket("Menu", in_out="INPUT", socket_type="NodeSocketMenu")
+for kind, name in (("NodeGroupInput", "Given"), ("FunctionNodeInputMenu", "Chosen"), ("GeometryNodeMenuSwitch", "One"), ("GeometryNodeMenuSwitch", "Two")):
+    g.nodes.new(kind).name = name
+items = lambda: g.nodes["One"].enum_items
+face = lambda: g.interface.items_tree["Menu"]
+def link(a, b):
+    g.links.new(g.nodes[a].outputs[0], g.nodes[b].inputs["Menu"])
+def modifier(name):
+    o = bpy.data.objects.new(name, bpy.data.meshes.new(name))
+    o.modifiers.new("GN", "NODES").node_group = g
+def names(*objects):
+    return [face().default_value] + [bpy.data.objects[o].modifiers[0].properties.inputs.Socket_0.value for o in objects]
+def error(f):
+    try:
+        return f()
+    except Exception as e:
+        return f"{type(e).__name__}: {e}"
+unled = [face().default_value, g.nodes["Chosen"].value]
+link("Given", "One")
+face().default_value = "B"
+modifier("First")
+seen = [names("First")]
+items()["B"].name = "Second"
+items().move(1, 0)
+face().default_value = "A"
+seen.append(names("First"))
+items().remove(items()["Second"])
+items().new("Second")
+seen.append(names("First"))
+items().remove(items()["A"])
+modifier("New")
+seen.append(names("First", "New"))
+link("Chosen", "One")
+g.nodes["Chosen"].value = "Second"
+link("Chosen", "Two")
+both = [g.nodes["Chosen"].value, error(lambda: setattr(g.nodes["Chosen"], "value", "B"))]
+g.links.remove(next(l for l in g.links if l.to_node.name == "Two"))
+result = [unled, seen, both, g.nodes["Chosen"].value]`);
+    expect(r).toEqual([
+      ['', ''],
+      [['B', 'B'], ['A', 'Second'], ['A', ''], ['', '', 'Second']],
+      ['', 'TypeError: bpy_struct: item.attr = val: enum "B" not found in ()'],
+      'Second'
+    ]);
+  });
+
   test('holes_fill closes each hole of up to so many sides, as the faces beside it run and look', () => {
     const r = run(`import bpy, bmesh
 bm = bmesh.new()
@@ -1321,6 +1370,10 @@ def box(ob):
     return [round(c, 3) + 0.0 for corner in (ob.bound_box[0], ob.bound_box[6]) for c in corner[:2]]
 again = bpy.data.fonts.load(inter.filepath, check_existing=True)
 result = [again == inter, inter.name, bpy.data.curves.new("T", "FONT").font.filepath]
+node = bpy.data.node_groups.new("G", "GeometryNodeTree").nodes.new("GeometryNodeInputFont")
+result += [node.font.filepath, inter.users]
+node.font = inter
+result.append(inter.users)
 wrapped = text("one two three")
 wrapped.data.text_boxes[0].width = 2.5
 marked = text("ab")
@@ -1348,7 +1401,7 @@ bpy.ops.object.convert(target="CURVE")
 result.append([marked.type, len(marked.data.splines), marked.data.splines[0].bezier_points[0].handle_left_type])
 bpy.ops.wm.read_factory_settings()`);
     expect(r).toEqual([
-      true, 'Inter outlines Regular', '<builtin>', [0.009, -2.011, 2.261, 0.518], [0, -0.1, 1.053, 0.682], [true, false], [false, false, false],
+      true, 'Inter outlines Regular', '<builtin>', '<builtin>', 0, 1, [0.009, -2.011, 2.261, 0.518], [0, -0.1, 1.053, 0.682], [true, false], [false, false, false],
       [-0.518, 0.072, 0.191, 1.081], [0.005, -0.601, 1.436, 0.357], ['CURVE', 5, 'FREE']
     ]);
   });

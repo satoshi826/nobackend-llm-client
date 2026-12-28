@@ -59,6 +59,10 @@ function textOf(c: NodeCall): ReturnType<typeof placed> | undefined {
 }
 
 export const TEXT_NODES: Record<string, NodeFn> = {
+  GeometryNodeInputFont: (c) => {
+    const font = c.node.props.get('font');
+    return { Font: new Thing(font instanceof VectorFont ? font : null) };
+  },
   GeometryNodeStringToCurves: (c) => {
     const [line, word, pivot] = [c.anonymous(), c.anonymous(), c.anonymous()];
     return {

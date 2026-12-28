@@ -1,9 +1,14 @@
 // Joining, moving and realizing geometry, and an attribute's values from one domain of a mesh on another
 import { at, axisAngleToQuat, eulerToQuat, f32, matToEuler, mul, normalize, quatToMat, scale, slerp, type Mat4, type Quat, type Vec3 } from '../math';
+import { toLinear, toSrgb } from '../colors';
 import { edgeKey, MeshData } from '../mesh';
 import type { Collection, Material, Obj } from '../scene';
 import { hash2 } from './hash';
 import { Cloud, Curves, Geo, GeoMesh, Instances, rowOf, WIDTH, type Attr, type Attrs, type Domain, type InstanceRef, type Kind, type Row } from './set';
+
+const PLAIN = ['VALUE', 'INT', 'BOOLEAN', 'VECTOR', 'RGBA'];
+/** Whether a link between sockets of two types gives anything: without a way from one to the other it is as if it were not there */
+export const joinable = (from: string, to: string): boolean => from === to || (PLAIN.includes(from) && PLAIN.includes(to)) || ['VALUE ROTATION', 'VECTOR ROTATION', 'ROTATION VECTOR', 'ROTATION MATRIX', 'MATRIX ROTATION'].includes(`${from} ${to}`);
 
 /** What an element has of an attribute its part lacks, where that is not zero */
 const STARTS: Record<string, number[] | undefined> = { resolution: [12], radius: [1], nurbs_order: [4], nurbs_weight: [1], custom_normal: [0, 0, 1], curve_type: [1] };
@@ -17,6 +22,7 @@ export function converted(a: Row, from: Kind, to: Kind, as?: Attr['as']): Row {
   const [w, wide] = [WIDTH[from], WIDTH[to]];
   const n = a.length / w;
   const out = blank(to, n);
+  if (from === 'MENU' || to === 'MENU') return out;
   for (let i = 0; i < n; i++) {
     const get = (k: number): number => at(a, i * w + k);
     const x = get(0);
@@ -353,6 +359,12 @@ export function asVectors(a: Attr, mix: (vectors: Attr) => Row): Row {
     if (!at(mean, i + 3)) out.set(axisAngleToQuat(normalize(v), Math.hypot(...v)), i);
   }
   return out;
+}
+
+/** Colors kept as bytes, mixed as those bytes and cut to whole ones */
+export function asBytes(a: Attr, mix: (bytes: Attr) => Row): Row {
+  const mean = mix({ ...a, a: Float32Array.from(a.a, (x, i) => Math.round((i % 4 === 3 ? x : toSrgb(x)) * 255)) });
+  return Float32Array.from(mean, (x, i) => (i % 4 === 3 ? Math.floor(x) / 255 : toLinear(Math.floor(x) / 255)));
 }
 
 /** An attribute's values on the points of curves from the curves, or a curve's as the mean of its points' */

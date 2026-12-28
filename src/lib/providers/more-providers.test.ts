@@ -221,6 +221,18 @@ describe('Anthropic adapter', () => {
     expect(evs.find((e) => e.type === 'reasoning-end')).toEqual({ type: 'reasoning-end', index: 0 });
   });
 
+  it('ends an answer cut by its length, by the context or by its schema as cut short', async () => {
+    const reasonOf = async (stop_reason: string) => {
+      const req = { model: 'claude-opus-5-5', messages: [msg('user', [{ type: 'text', text: 'x' }])], signal: new AbortController().signal };
+      const events: ProviderEvent[] = [];
+      const transport: Transport = { fetch: async () => sse([{ data: { type: 'message_delta', delta: { stop_reason }, usage: { output_tokens: 1 } } }, { data: { type: 'message_stop' } }]) };
+      for await (const ev of anthropicAdapter.chat(providerConfigOf('anthropic')!, anthropicPreset, undefined, req, transport)) events.push(ev);
+      return events.flatMap((e) => (e.type === 'done' ? [e.reason] : []));
+    };
+    for (const stop of ['max_tokens', 'model_context_window_exceeded', 'schema_enforcement_failed']) expect(await reasonOf(stop), stop).toEqual(['length']);
+    expect(await reasonOf('end_turn')).toEqual(['stop']);
+  });
+
   it('streams text, tool calls and usage', async () => {
     let sent: { url: string; init: RequestInit; auth?: unknown } | null = null;
     const t: Transport = {

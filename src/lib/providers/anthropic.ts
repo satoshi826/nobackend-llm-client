@@ -216,7 +216,8 @@ export function buildAnthropicBody(req: ChatRequest): AnthropicBody {
 }
 
 function mapStop(r: string | undefined): 'stop' | 'length' | 'tool-calls' | 'content-filter' | 'pause' {
-  if (r === 'max_tokens') return 'length';
+  // Cut short: by the answer's length, by the model's context, or with JSON that did not come to fit its schema
+  if (r === 'max_tokens' || r === 'model_context_window_exceeded' || r === 'schema_enforcement_failed') return 'length';
   if (r === 'tool_use') return 'tool-calls';
   if (r === 'refusal') return 'content-filter';
   if (r === 'pause_turn') return 'pause';

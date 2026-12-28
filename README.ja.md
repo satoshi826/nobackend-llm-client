@@ -106,6 +106,6 @@ iPhone と iPad の Safari は、7 日間開かなかったサイトのデータ
 
 [MIT ライセンス](LICENSE)です。同梱するソフトウェアのライセンスは、ビルドで `dist/` に作られる `licenses` で始まるファイルにあります。
 
-Blender 用のスクリプトを動かす `bpy` は、このプロジェクトのために書いたもので、Blender のソースコードを含みません。同じスクリプトを Blender 5.3 でも実行し、結果を比べて作っています。詳しくは [How it is made](docs/bpy.md#how-it-is-made)（英語）にあります。このプロジェクトは Blender Foundation と提携していません。
+Blender 用のスクリプトを動かす `bpy` は、このプロジェクトのために書いたもので、Blender の GPL のソースコードを含みません。同じスクリプトを Blender 5.3 でも実行し、結果を比べて作っています。コードは Blender のソースとも照合し、必要なく似ていた部分は書き直しました。詳しくは [How it is made](docs/bpy.md#how-it-is-made)（英語）にあります。このプロジェクトは Blender Foundation と提携していません。[Blender](https://www.blender.org/) を作っている皆さんに感謝します。
 
 このソフトウェアは現状のまま提供され、保証はありません。API の料金と接続先に送る内容は、利用者の責任で管理してください。このプロジェクトは、対応している接続先と提携していません。

@@ -4,12 +4,14 @@ Rules for bpy, bmesh and mathutils in the sandbox's Python (`python3` and `blend
 
 ## How it is made
 
-- bpy, bmesh and mathutils are written for this project, in TypeScript and Python. None of Blender's source code is in them.
+- bpy, bmesh and mathutils are written for this project, in TypeScript and Python. None of Blender's GPL-licensed source code is in them.
 - **What Blender does is measured from outside.** A script runs in an installed Blender 5.3 and in bpy, and the results are compared (see Checks). What bpy does is written to match the results.
 - **Names, arguments and defaults** come from what Blender's Python interface says of itself when a script asks it.
 - **The layout of `.blend` files** comes from files that Blender saves: each one describes its own.
-- **No file of Blender's that is under the GPL is opened for this work**: not its source, and not the Python scripts that come with it. *Why:* this project is under the MIT License.
-- The glTF writer follows Blender's glTF add-on in part, which is under the Apache License 2.0. `src/lib/bpy/NOTICE.txt` says in what.
+- **The code is compared with Blender's source.** It is written with AI models, which may have seen that source in training, so likeness is checked and not taken on trust. The comparison covered all of `src/lib/bpy` against Blender 5.3.0. What was alike without the results asking for it was written anew, from measurements.
+- **Who writes code here does not open Blender's source, nor the Python scripts that come with it, and does not write from memory of them.** The comparison is done by others than the writers, who are told what a part is for and what to measure again, not how Blender does it. *Why:* this project is under the MIT License, and Blender is under the GPL.
+- Likeness that stays is what the result asks for: published formulas, measured numbers, and the order in which vertices and faces are made.
+- Some parts follow code under other licences: Blender's glTF add-on, its Cycles renderer, OpenVDB and a k-d tree in Blender's library. `src/lib/bpy/NOTICE.txt` says which.
 - Blender is not part of the app, and this project is not affiliated with the Blender Foundation.
 
 ## Compatibility

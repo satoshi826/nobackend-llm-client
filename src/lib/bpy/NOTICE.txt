@@ -2,16 +2,66 @@ How bpy, bmesh and mathutils (src/lib/bpy) were made, and what they hold that fo
 
 They are written for this project in TypeScript and Python, from what Blender 5.3 does: the same script runs in both and
 the results are compared (npm run bpy-diff). How that goes is in docs/bpy.md, "How it is made". None of Blender's
-source code, which is under the GPL, is here.
+source code under the GPL is here.
 
 One part of what Blender ships is not under the GPL and was read: its glTF add-on, io_scene_gltf2 (glTF-Blender-IO,
-Apache-2.0). Of its exporter, how lights, cameras, nodes and the tree of objects are written, before the glTF writer
-here was (gltf.ts, gltf-node.ts, gltf-material.ts, gltf-animation.ts, gltf-skin.ts): the same nodes and turns for
-+Y up, the same units of light, the same field of view. Its importer was read to compare what it reads with what
-the writer gives. No code of it is copied.
+Apache-2.0). From its exporter: how lights, cameras, nodes and the tree of objects are written, a camera's field of view
+and size, the units of light, the rounding of numbers near 0 and 1 (gltf.ts, gltf-node.ts, gltf-skin.ts); which nodes
+mean alpha clipping, a Mapping node as KHR_texture_transform, the coat's default roughness (gltf-material.ts); from what
+spread on a channel counts as moving (gltf-animation.ts). From its importer: how long an imported bone is
+(import-skin.ts). No text of it is copied.
 
 Copyright 2018-2026 The glTF-Blender-IO authors
 Licensed under the Apache License, Version 2.0; its text is in sandbox/denoiser/LICENSE.txt of this repository and,
 in the app's list of licences, under Intel Open Image Denoise.
 
+The numbers and rules of some shader nodes follow Cycles, Blender's renderer, which is under the Apache License 2.0, not
+the GPL: the steps of the Magic texture, the profiles and factors of Wave, Gradient, Brick and Checker, the smoothing of
+Voronoi, Fresnel and Layer Weight, the least angle of a mirrored ray, HSL, and which arguments of Math give 0
+(shader/pattern.ts, shader/noise.ts, shader/bsdf.ts, shader/input.ts, shader/color.ts, shader/math.ts, texture.ts). They
+are written in another form for this project, so all of these files are changed from what they follow.
+
+Copyright 2011-2022 Blender Foundation
+Licensed under the Apache License, Version 2.0 (text: as above).
+
+Of these, shader/bsdf.ts and shader/input.ts follow parts that Cycles has from Open Shading Language, and the angle
+between edges in math.ts uses the numbers of OpenImageIO's fast_acos:
+
+Copyright 2009-2014 Sony Pictures Imageworks Inc., et al.
+Copyright 2008-2014 Larry Gritz and the other authors and contributors
+Copyright 2004 NVIDIA Corporation
+All Rights Reserved.
+Licensed under the BSD 3-Clause License (below).
+
+remesh.ts follows the method, order and numbering of OpenVDB's volumeToMesh, as measured with the openvdb module.
+Copyright Contributors to the OpenVDB Project
+Licensed under the Apache License, Version 2.0 (text: as above).
+
+geometry/nodes/index-of-nearest.ts follows the k-d tree in Blender's library, which is under the BSD 2-Clause License
+(below), not the GPL:
+
+Copyright 2008-2009 Marius Muja, David G. Lowe.
+Copyright 2011-2026 Jose Luis Blanco-Claraco.
+Copyright 2026 Blender Authors.
+
 The reader of OpenEXR pictures (pictures/) follows OpenEXR: pictures/LICENSE-OpenEXR.txt.
+
+BSD 2-Clause and 3-Clause License
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following
+   disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following
+   disclaimer in the documentation and/or other materials provided with the distribution.
+3. (3-Clause only) Neither the name of the copyright holder nor the names of its contributors may be used to endorse or
+   promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

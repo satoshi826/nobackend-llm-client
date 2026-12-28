@@ -1,4 +1,4 @@
-// 3D models (.glb, .gltf): the files one needs to be shown, and the picture of it its file's card keeps; the 3D view of
+// 3D models (.glb, .gltf, .blend): the files one needs to be shown, and the picture of it its file's card keeps; the 3D view of
 // one for the user, and its views for a model (lib/sandbox/view-3d.on-use.ts). Loaded when a model is first shown or
 // checked
 import { effect, type ReadonlySignal } from '@preact/signals';
@@ -9,8 +9,10 @@ import { baseName, folderOf, isInside } from '../../../lib/paths';
 import { isRecord } from '../../../lib/parse';
 import { settledIn } from '../../../lib/sandbox/client';
 import { canTrace, heardLost, lookAt, orbitPage, parseViewSaid, teller, tracerTold, viewModel, type ModelFiles, type ModelViews, type OrbitLook, type ViewSaid } from '../../../lib/sandbox/view-3d.on-use';
+import { shownBlend } from './blend.on-use';
+import type { Lost } from '../../../lib/sandbox/blend-view.on-use';
 import type { Viewing } from '../../../lib/scene/view-light';
-import { isModel, type Over, type ViewsAsked } from '../../../lib/sandbox/view-3d-options';
+import { isBlend, isModel, type Over, type ViewsAsked } from '../../../lib/sandbox/view-3d-options';
 
 /** How long the light stays where it is before it is taken to rest, in ms */
 const RESTS_MS = 150;
@@ -20,7 +22,7 @@ const RESTS_MS = 150;
  * reads of its file
  */
 export async function modelView(f: FileEntry, look: OrbitLook, viewing: ReadonlySignal<Viewing>, heard: (said: ViewSaid) => void) {
-  const files = await modelFilesOf(f);
+  const { lost, ...files } = await modelFilesOf(f);
   const seen = await lookAt(files);
   const { own } = seen;
   const shown = await orbitPage(files, look, !!own.sun?.on, {
@@ -61,7 +63,7 @@ export async function modelView(f: FileEntry, look: OrbitLook, viewing: Readonly
       if (said) heard(said);
     }
   });
-  return { ...shown, ...seen, traces: await canTrace() };
+  return { ...shown, ...seen, lost, traces: await canTrace() };
 }
 
 /** A picture the user made of a model's view, saved beside it under its name */
@@ -70,19 +72,26 @@ export function savePicture(f: FileEntry, picture: Blob): Promise<FileEntry> {
   return fdb.storeBytes({ id: newId(), mime: 'image/png', origin: { kind: 'made' }, folder: folderOf(f.path), name, ...(f.conversationId ? { conversationId: f.conversationId } : {}) }, picture, isTemporary(f.id));
 }
 
-/** A model as its views see it, or its lines over a picture (none of either: only its numbers), for preview_3d */
-export async function modelViews(f: FileEntry, { over, ...asked }: ViewsAsked & { over?: Over<FileEntry> }, signal: AbortSignal): Promise<ModelViews> {
+export { shownBlend };
+
+/** within: the folder outside which no file a .blend names is read. A model as its views see it, or its lines over a picture (none of either: only its numbers), for preview_3d */
+export async function modelViews(f: FileEntry, { over, ...asked }: ViewsAsked & { over?: Over<FileEntry> }, signal: AbortSignal, within?: string): Promise<ModelViews & { lost: Lost[] }> {
   const picture = over && (await fdb.readBytes(over.picture.id));
-  if (picture === null) return { report: '', missing: [], error: 'the picture is not stored in this browser' };
-  return viewModel(await modelFilesOf(f), { ...asked, ...(over && picture ? { over: { ...over, picture } } : {}) }, signal);
+  if (picture === null) return { report: '', missing: [], lost: [], error: 'the picture is not stored in this browser' };
+  const { lost, ...files } = await modelFilesOf(f, within);
+  return { ...(await viewModel(files, { ...asked, ...(over && picture ? { over: { ...over, picture } } : {}) }, signal)), lost };
 }
 
 /**
  * A model and the files it names (a .gltf's buffers and images, by their paths from it), keyed by their paths from the
  * model's folder: nothing else of the folder, and nothing outside `within` when given. A resource not there is left
- * out, and the 3D view says so
+ * out, and the 3D view says so. A .blend is the model made of it, and lost: what that is without
  */
-export async function modelFilesOf(f: FileEntry, within?: string): Promise<ModelFiles> {
+export async function modelFilesOf(f: FileEntry, within?: string): Promise<ModelFiles & { lost: Lost[] }> {
+  if (isBlend(f.path)) {
+    const { glb, lost } = await shownBlend(f, within);
+    return { path: 'model.glb', files: { 'model.glb': glb }, lost };
+  }
   await ensureCatalog();
   const dir = folderOf(f.path);
   // JSON takes no byte order mark
@@ -102,7 +111,7 @@ export async function modelFilesOf(f: FileEntry, within?: string): Promise<Model
       if (data !== null) files[uri] = data;
     }
   }
-  return { path: name, files };
+  return { path: name, files, lost: [] };
 }
 
 /**

@@ -2,7 +2,9 @@
 // choice (the preview_3d tool, made with the first request) does not load the view
 
 /** Whether a file is a 3D model the 3D view shows */
-export const isModel = (path: string) => /\.(glb|gltf)$/i.test(path);
+export const isModel = (path: string) => /\.(glb|gltf|blend)$/i.test(path);
+/** Whether it is a Blender file, which the view shows as the glTF model made of it */
+export const isBlend = (path: string) => /\.blend$/i.test(path);
 
 /** The ways a model is drawn */
 export const STYLES = ['shaded', 'wireframe', 'points'] as const;

@@ -177,6 +177,17 @@ export interface RenderRequest {
   n: number;
   render: Shots;
 }
+/**
+ * Worker → app over the job's port, when render is given a .blend: the model made of it, with the pictures and fonts
+ * beside it that an earlier answer named (`beside`, those that were there; none: not asked for yet)
+ */
+export interface BlendRequest {
+  n: number;
+  blend: { file: Uint8Array; beside?: Record<string, Uint8Array> };
+}
+/** The model as a .glb and what it is without, as text; or the names of the files beside it to send first */
+export type BlendMade = { glb: Uint8Array; lost: string } | { beside: string[] };
+export type BlendAnswer = ({ n: number } & BlendMade) | { n: number; error: string };
 export interface Shots {
   path: string;
   files: Record<string, Uint8Array>;
@@ -271,11 +282,11 @@ export interface Printed {
 }
 
 /** What the worker sends the app over the job's port, as the app takes it: undefined when it is not one */
-export function parseFromWorker(v: unknown): ReadRequest | PyodideRequest | SqliteRequest | GltfRequest | RenderRequest | Printed | undefined {
+export function parseFromWorker(v: unknown): ReadRequest | PyodideRequest | SqliteRequest | GltfRequest | RenderRequest | BlendRequest | Printed | undefined {
   if (!isRecord(v)) return undefined;
   if (typeof v.printed === 'string') return { printed: v.printed.slice(-PRINTED_MAX) };
   if (typeof v.n !== 'number') return undefined;
-  const { n, id, pyodide, sqlite, gltf, render } = v;
+  const { n, id, pyodide, sqlite, gltf, render, blend } = v;
   if (pyodide === true) return { n, pyodide };
   if (sqlite === true) return { n, sqlite };
   if (gltf === true) return { n, gltf };
@@ -283,8 +294,11 @@ export function parseFromWorker(v: unknown): ReadRequest | PyodideRequest | Sqli
     const shots = parseShots(render);
     return shots && { n, render: shots };
   }
+  if (isRecord(blend)) return blend.file instanceof Uint8Array ? { n, blend: { file: blend.file, ...(isRecord(blend.beside) ? { beside: bytesOf(blend.beside) } : {}) } } : undefined;
   return typeof id === 'string' ? { n, id } : undefined;
 }
+
+const bytesOf = (files: Record<string, unknown>): Record<string, Uint8Array> => Object.fromEntries(Object.entries(files).flatMap(([k, b]): [string, Uint8Array][] => (b instanceof Uint8Array ? [[k, b]] : [])));
 
 function parseShots(v: Record<string, unknown>): Shots | undefined {
   const { path, files, shots, width, height } = v;
@@ -292,8 +306,7 @@ function parseShots(v: Record<string, unknown>): Shots | undefined {
   // The cameras' names, when it names any: all of them names
   const names = shots === undefined ? undefined : stringsOf(shots);
   if (names && (!names.length || names.length !== listOf(shots).length)) return undefined;
-  const bytes = Object.entries(files).flatMap(([k, b]): [string, Uint8Array][] => (b instanceof Uint8Array ? [[k, b]] : []));
-  return { path, files: Object.fromEntries(bytes), width, height, ...(names ? { shots: names } : {}) };
+  return { path, files: bytesOf(files), width, height, ...(names ? { shots: names } : {}) };
 }
 
 /** Pyodide's own files, as a Python worker is given them */
@@ -304,10 +317,12 @@ export function parsePyodideFiles(v: unknown): Omit<PyodideFiles, 'worker'> | un
 }
 
 /** The app's answer to what the worker asked, as the worker takes it: undefined when it is not one */
-export function parseHostAnswer(v: unknown): ReadAnswer | PyodideAnswer | SqliteAnswer | GltfAnswer | RenderAnswer | undefined {
+export function parseHostAnswer(v: unknown): ReadAnswer | PyodideAnswer | SqliteAnswer | GltfAnswer | RenderAnswer | BlendAnswer | undefined {
   if (!isRecord(v) || typeof v.n !== 'number') return undefined;
-  const { n, data, code, message, pyodide, sqlite, gltf, drawn, error } = v;
+  const { n, data, code, message, pyodide, sqlite, gltf, drawn, glb, lost, beside, error } = v;
   if (gltf instanceof Blob) return { n, gltf };
+  if (glb instanceof Uint8Array) return { n, glb, lost: typeof lost === 'string' ? lost : '' };
+  if (Array.isArray(beside)) return { n, beside: stringsOf(beside) };
   if (Array.isArray(drawn)) {
     const shots = drawn.flatMap((d: unknown) => (isRecord(d) && d.png instanceof Blob ? [parseDrawn(d.png, d)] : []));
     return shots.length === drawn.length ? { n, drawn: shots } : undefined;

@@ -25,7 +25,7 @@ import {
   parseHostAnswer,
   type CodeLanguage,
   type CodeScript,
-  type Drawn,
+  type BlendMade, type BlendRequest, type Drawn,
   type NodeJob,
   type NodeResult,
   type PageNews,
@@ -58,7 +58,7 @@ export interface PageLink {
 /** signal: the line is stopped, and ends with what it printed until then (exit status 143) */
 export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, signal = new AbortController().signal): Promise<WireResult> {
   /** What was asked, by number: each answer goes to the asking of its kind */
-  type Waiting = { data?(d: Uint8Array): void; pyodide?(f: PyodideFiles): void; sqlite?(f: SqliteFiles): void; gltf?(f: Blob): void; drawn?(d: Drawn[]): void; reject(e: Error): void };
+  type Waiting = { data?(d: Uint8Array): void; pyodide?(f: PyodideFiles): void; sqlite?(f: SqliteFiles): void; gltf?(f: Blob): void; drawn?(d: Drawn[]): void; blend?(d: BlendMade): void; reject(e: Error): void };
   const waiting = new Map<number, Waiting>();
   let last = 0;
   port.onmessage = (e: MessageEvent) => {
@@ -71,10 +71,11 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
     else if ('sqlite' in d) w.sqlite?.(d.sqlite);
     else if ('gltf' in d) w.gltf?.(d.gltf);
     else if ('drawn' in d) w.drawn?.(d.drawn);
+    else if ('glb' in d || 'beside' in d) w.blend?.(d);
     else if ('error' in d) w.reject(new Error(d.error));
     else w.reject(new FsError(d.code, d.message));
   };
-  const ask = (m: Omit<ReadRequest, 'n'> | { pyodide: true } | { sqlite: true } | { gltf: true } | Omit<RenderRequest, 'n'>, w: Waiting) => {
+  const ask = (m: Omit<ReadRequest, 'n'> | { pyodide: true } | { sqlite: true } | { gltf: true } | Omit<RenderRequest, 'n'> | Omit<BlendRequest, 'n'>, w: Waiting) => {
     waiting.set(++last, w);
     port.postMessage({ n: last, ...m });
   };
@@ -83,14 +84,16 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
   const sqliteFiles = () => new Promise<SqliteFiles>((sqlite, reject) => ask({ sqlite: true }, { sqlite, reject }));
   const gltfFile = () => new Promise<Blob>((gltf, reject) => ask({ gltf: true }, { gltf, reject }));
   // The line's time stops while the app draws: a slow device takes longer for a picture than a line has
-  const draw = async (shots: Shots) => {
+  const held = async <T>(run: Promise<T>): Promise<T> => {
     page?.post({ hold: true });
     try {
-      return await new Promise<Drawn[]>((drawn, reject) => ask({ render: shots }, { drawn, reject }));
+      return await run;
     } finally {
       page?.post({ hold: false });
     }
   };
+  const draw = (shots: Shots) => held(new Promise<Drawn[]>((drawn, reject) => ask({ render: shots }, { drawn, reject })));
+  const blend = (b: BlendRequest['blend']) => held(new Promise<BlendMade>((blend, reject) => ask({ blend: b }, { blend, reject })));
   const shown = progress((printed) => {
     port.postMessage({ printed } satisfies Printed);
   });
@@ -113,7 +116,7 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
     const starts: VideoJob[] = [];
     const stops: number[] = [];
     const tasks = job.tasks ? taskCommands(job.tasks, starts, (n) => stops.push(n)) : [];
-    const shell = makeShell({ commands: [...COMMANDS, sleep, sqlite, gltf, renderCommand(draw, job.sees, job.tasks && ((v) => starts.push(v))), ...tasks, rsvgCommand(page && ((p) => page.post({ svg: true }, [p])), job.sees), ...code, ...curl], missing: (name) => missing.get(name), limits: job.limits });
+    const shell = makeShell({ commands: [...COMMANDS, sleep, sqlite, gltf, renderCommand({ draw, blend }, job.sees, job.tasks && ((v) => starts.push(v))), ...tasks, rsvgCommand(page && ((p) => page.post({ svg: true }, [p])), job.sees), ...code, ...curl], missing: (name) => missing.get(name), limits: job.limits });
     /** A script file runs as its lines typed here would, and is shown with what they ask for */
     const onScript = (argv: string[], path: string, text: string) => {
       if (!scripts.some((s) => s.kind === 'shell' && s.path === path && s.text === text)) scripts.push({ argv, kind: 'shell', path, text });

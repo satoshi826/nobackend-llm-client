@@ -13,9 +13,9 @@ vi.mock('../../../lib/sandbox/view-3d.on-use', async (original) => ({
 }));
 
 describe('3D models', () => {
-  it('are .glb and .gltf files', () => {
-    expect(['a.glb', 'b/C.GLTF'].every(isModel)).toBe(true);
-    expect(['a.obj', 'glb', 'a.glb.txt'].some(isModel)).toBe(false);
+  it('are .glb, .gltf and .blend files', () => {
+    expect(['a.glb', 'b/C.GLTF', 'c.blend'].every(isModel)).toBe(true);
+    expect(['a.obj', 'glb', 'a.glb.txt', 'a.blend1'].some(isModel)).toBe(false);
   });
 
   it("take from a .gltf only the relative paths of its buffers and images, beside it or under it", () => {

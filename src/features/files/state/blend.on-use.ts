@@ -1,0 +1,72 @@
+// A .blend file as the model its views and its export have (lib/sandbox/blend-view.on-use.ts), kept while the app is
+// open for the next view of the same version. What reads one is loaded when one is first shown
+import { atPath, ensureCatalog, type FileEntry } from '../../../lib/db/catalog';
+import * as fdb from '../../../lib/db/files';
+import { TranslatedError } from '../../../lib/i18n';
+import { folderOf, isInside } from '../../../lib/paths';
+import type { BlendModel, Lost, NoModel } from '../../../lib/sandbox/blend-view.on-use';
+import { t } from '../components/model-view-messages';
+
+/** The most bytes of models kept */
+const KEEP = 128 * 1024 * 1024;
+
+interface Kept {
+  model: Promise<BlendModel>;
+  /** The files beside it that it was made with, each by its path and its version then */
+  beside: Map<string, string | undefined>;
+  bytes: number;
+}
+const kept = new Map<string, Kept>();
+
+const stamp = (path: string): string | undefined => {
+  const f = atPath(path);
+  return f && `${f.id} ${f.current.at}`;
+};
+
+/** within: the folder outside which nothing beside it is read */
+export async function shownBlend(f: FileEntry, within?: string): Promise<{ glb: Blob; lost: Lost[] }> {
+  await ensureCatalog();
+  const key = `${f.path} ${f.id} ${f.current.at} ${within ?? ''}`;
+  let made = kept.get(key);
+  if (!made || [...made.beside].some(([path, was]) => stamp(path) !== was)) made = make(f, within);
+  // The latest used stands last
+  kept.delete(key);
+  kept.set(key, made);
+  const model = await made.model.catch((e: unknown) => {
+    kept.delete(key);
+    throw e;
+  });
+  if (!('glb' in model)) throw await notShown(model);
+  made.bytes = model.glb.size;
+  let sum = 0;
+  for (const [k, m] of [...kept].reverse()) if ((sum += m.bytes) > KEEP && k !== key) kept.delete(k);
+  return model;
+}
+
+function make(f: FileEntry, within: string | undefined): Kept {
+  const beside: Kept['beside'] = new Map();
+  const read = async (from: string) => {
+    const path = placed(folderOf(f.path), from);
+    if (path === undefined || (within !== undefined && !isInside(path, within))) return undefined;
+    beside.set(path, stamp(path));
+    const at = atPath(path);
+    return (at && (await fdb.readBytes(at.id).catch(() => null))) ?? undefined;
+  };
+  const model = Promise.all([fdb.readBytes(f.id), reader()]).then(([file, { blendModel }]): BlendModel | Promise<BlendModel> => (file ? blendModel(file, read) : { why: 'broken', detail: 'it is not stored in this browser' }));
+  return { model, beside, bytes: 0 };
+}
+
+/** Where a path from a folder leads; none above the top */
+export function placed(folder: string, from: string): string | undefined {
+  const out = folder.split('/').slice(0, -1);
+  for (const part of from.split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part !== '..') out.push(part);
+    else if (out.pop() === undefined) return undefined;
+  }
+  return out.join('/');
+}
+
+const reader = () => import('../../../lib/sandbox/blend-view.on-use');
+const notShown = async (no: NoModel): Promise<TranslatedError> =>
+  new TranslatedError(() => (no.why === 'old' ? t('blend.old', { version: no.version }) : no.why === 'heavy' ? t('blend.heavy') : t('blend.broken')), (await reader()).noModelSaid(no));

@@ -2,7 +2,7 @@
 // (sandbox/shell-host.ts), gives it a file's content when a command reads it, and gives back what the line printed and
 // what it changed, checked: every change names a node of the tree or one made before it, and its paths are worked out
 // here from the tree, not taken from the sandbox. Nothing is changed here: the caller checks and makes the changes.
-import { isErrno, MAX_READ_BYTES, MAX_READ_FILES, parseFromWorker, parseVideoJob, parseWireChange, WRITE_MAX, type Gap, type PyodideAnswer, type CodeFile, type CodeScript, type GltfAnswer, type ReadAnswer, type RenderAnswer, type Shots, type Drawn, type SqliteAnswer, type ShellEntry, type ShellJob, type VideoJob, type WireChange } from '../../../sandbox/shell-protocol';
+import { isErrno, MAX_READ_BYTES, MAX_READ_FILES, parseFromWorker, parseVideoJob, parseWireChange, WRITE_MAX, type Gap, type PyodideAnswer, type CodeFile, type CodeScript, type GltfAnswer, type ReadAnswer, type RenderAnswer, type Shots, type Drawn, type SqliteAnswer, type ShellEntry, type ShellJob, type VideoJob, type WireChange, type BlendAnswer, type BlendMade, type BlendRequest } from '../../../sandbox/shell-protocol';
 import { cleanHosts, dropSpares, RUN_TIMEOUT_MS, sandboxJob, stoppedOf, type SandboxReach, type Stopped } from './client';
 import { pyodideFiles } from './python';
 import { sqliteFiles } from './sqlite';
@@ -90,7 +90,7 @@ export async function runShell(
   // What render draws has the line's time, and stops with the line
   let ends = Date.now() + limitMs;
   const over = new AbortController();
-  const served = serveReads(ch.port1, tree, read, { pyodide: job.code === 'run' ? pyodideFiles : undefined, sqlite: sqliteFiles, gltf: gltfEngine, render: (shots) => drawShots(shots, () => ends - Date.now(), over.signal), printed });
+  const served = serveReads(ch.port1, tree, read, { pyodide: job.code === 'run' ? pyodideFiles : undefined, sqlite: sqliteFiles, gltf: gltfEngine, render: (shots) => drawShots(shots, () => ends - Date.now(), over.signal), blend: blendGlb, printed });
   if (job.code === 'run') dropSpares(reach ?? 'none');
   try {
     const r = await sandboxJob({ type: 'shell', source: await workerSource(), job: { ...job, limitMs } }, { signal, transfer: [ch.port2], timeoutMs: limitMs, later: (ms) => (ends += ms), reach: job.code === 'run' ? reach : 'none', conversationId }, (d) => cleanResult(d, tree));
@@ -106,6 +106,19 @@ const gltfEngine = () => import('./carried').then((c) => c.gltfEngineFile());
 /** A scene's shots drawn for the shell's render, by the 3D view, loaded only then; left(): the ms its line still has; over: the line has ended */
 const drawShots = (shots: Shots, left: () => number, over: AbortSignal) => import('./view-3d.on-use').then((v) => v.shotPictures(shots, left, over));
 
+/** The model made of a .blend for the shell's render, by its reader, loaded only then; or the files beside it to send first */
+async function blendGlb({ file, beside }: BlendRequest['blend']): Promise<BlendMade> {
+  const { blendModel, lostSaid, noModelSaid } = await import('./blend-view.on-use');
+  const named: string[] = [];
+  const made = await blendModel(new Blob([file.slice()]), async (path) => {
+    named.push(path);
+    const there = beside?.[path];
+    return there && new Blob([there.slice()]);
+  });
+  if (!('glb' in made)) throw new Error(noModelSaid(made));
+  return named.length && !beside ? { beside: named } : { glb: new Uint8Array(await made.glb.arrayBuffer()), lost: lostSaid(made.lost) };
+}
+
 /**
  * Answer the worker's reads of the tree's files, within MAX_READ_FILES and MAX_READ_BYTES, and its asking for
  * Pyodide's files, SQLite's and gltf-transform's module with `files`' (none: they are not for this line), and pass on
@@ -115,7 +128,7 @@ export function serveReads(
   port: MessagePort,
   tree: Tree,
   read: (entry: ShellEntry) => Promise<Uint8Array>,
-  files: { pyodide?: typeof pyodideFiles; sqlite?: typeof sqliteFiles; gltf?: typeof gltfEngine; render?: (shots: Shots) => Promise<Drawn[]>; printed?: (last: string) => void } = {}
+  files: { pyodide?: typeof pyodideFiles; sqlite?: typeof sqliteFiles; gltf?: typeof gltfEngine; render?: (shots: Shots) => Promise<Drawn[]>; blend?: typeof blendGlb; printed?: (last: string) => void } = {}
 ): Set<string> {
   const served = new Set<string>();
   let bytes = 0;
@@ -143,6 +156,11 @@ export function serveReads(
     }
     if ('render' in d) {
       const a: RenderAnswer = files.render ? await files.render(d.render).then((drawn) => ({ n, drawn }), failed) : { n, error: 'render does not draw here' };
+      port.postMessage(a);
+      return;
+    }
+    if ('blend' in d) {
+      const a: BlendAnswer = files.blend ? await files.blend(d.blend).then((made) => ({ n, ...made }), failed) : { n, error: 'a .blend is not read here' };
       port.postMessage(a);
       return;
     }

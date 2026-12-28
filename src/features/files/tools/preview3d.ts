@@ -95,6 +95,7 @@ export function preview3dTool(c: ToolContext, sees: boolean): Tool<Call> {
       else if (r.error) out.push(`It could not be loaded to be drawn: ${r.error}.`);
       const at = r.report.lastIndexOf('\n\nWARNINGS\n');
       if (at >= 0) out.push(r.report.slice(at + 2));
+      if (r.lost.length) out.push((await import('../../../lib/sandbox/blend-view.on-use')).lostSaid(r.lost));
       if (r.missing.length) out.push(`Files it names that are not here (left out of the views): ${r.missing.join(', ')}`);
       out.push((at >= 0 ? r.report.slice(0, at) : r.report) || 'Its numbers could not be read.');
       return {

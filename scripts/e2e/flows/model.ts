@@ -2,6 +2,7 @@
 // first imported) and writes a .glb with its GLTFExporter, gltf-transform inspects it, preview_3d shows it from its
 // sides, and the user turns it in the Files tab; all with the sandbox's network off
 import { readFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import type { Locator, Page } from 'playwright';
 import { fieldsOf, listOf } from '../../../src/lib/parse.ts';
 import { everything, NOTES } from '../everything.ts';
@@ -1339,6 +1340,89 @@ const downloaded = async (page: Page, press: () => Promise<void>) => {
   const download = page.waitForEvent('download');
   await press();
   return readFileSync(await (await download).path(), 'utf8');
+};
+
+/** A cube with rounded edges, whose wood is painted by a Wave Texture, which a glTF cannot hold; saved by the app's own bpy */
+const BLOCK = readFileSync(new URL('../block.blend', import.meta.url));
+
+export const blendViewer: Flow = {
+  name: 'blend-viewer',
+  draws3d: true,
+  label:
+    "a .blend in the Files tab opens in the 3D view as a .glb does, no Python installed and what reads it fetched only then; one line says what the view cannot show and opens to the list; its card gets the picture, and its menu saves it as a .glb; one of an older Blender and a broken one say so; attached to a message, preview_3d and render take it",
+  async run({ page, url, a11y, focus, shot }) {
+    const fetched: string[] = [];
+    page.on('request', (r) => fetched.push(new URL(r.url()).pathname));
+    const reader = () => fetched.filter((path) => /bpy|manifold|blend-view/.test(path));
+    await page.goto(url);
+    await addVenice(page);
+    await openFilesTab(page);
+    const main = page.getByRole('main');
+    await main.locator('input[type="file"]').setInputFiles([
+      { name: 'block.blend', mimeType: '', buffer: BLOCK },
+      { name: 'old.blend', mimeType: '', buffer: gzipSync(Buffer.from(`BLENDER-v293${'\0'.repeat(64)}`)) },
+      { name: 'broken.blend', mimeType: '', buffer: Buffer.concat([BLOCK.subarray(0, 4000), Buffer.from('not the rest')]) }
+    ]);
+    await entryName(page, 'broken.blend').waitFor();
+    if (reader().length) throw new Error(`Fetched before a .blend was shown: ${reader().join(', ')}`);
+
+    const layer = previewLayer(page);
+    const close = async () => {
+      await layer.getByRole('button', { name: 'Close', exact: true }).click();
+      await layer.waitFor({ state: 'detached' });
+    };
+    await entryName(page, 'block.blend').click();
+    await layer.frameLocator('iframe[src*="/sandbox/"]').getByRole('img', { name: /^3D model\./ }).waitFor({ timeout: 60_000 });
+    if (!reader().length) throw new Error('What reads a .blend was not fetched');
+    if (fetched.some((path) => path.includes('pyodide'))) throw new Error('Python was fetched to show a .blend');
+    if (await layer.getByRole('button', { name: 'Edit', exact: true }).count()) throw new Error('The scene editor is offered for a .blend');
+    const line = layer.getByRole('button', { name: 'Not shown here: 1' });
+    await line.click();
+    await layer.getByText('Wood (Wave Texture)').waitFor();
+    await a11y('a .blend, what is not shown');
+    await focus('a .blend, what is not shown');
+    await shot('blend view');
+    await line.click();
+    const card = page.locator('main [data-entry]', { hasText: 'block.blend' });
+    await until('the card to get a picture of the view', async () => (await card.locator('img').count()) > 0);
+    await close();
+
+    const before = reader().length;
+    await card.click({ button: 'right' });
+    const download = page.waitForEvent('download');
+    await page.getByRole('menuitem', { name: 'Export as GLB' }).click();
+    const saved = await download;
+    const glb = readFileSync(await saved.path());
+    if (saved.suggestedFilename() !== 'block.glb' || glb.toString('latin1', 0, 4) !== 'glTF') throw new Error(`The export is ${saved.suggestedFilename()}, ${glb.length} bytes`);
+    if (reader().length !== before) throw new Error('What reads a .blend was fetched again');
+
+    for (const [name, said] of [
+      ['old.blend', "Files saved by Blender 2.93 can't be shown. Open it in Blender 5 and save it again."],
+      ['broken.blend', "This file couldn't be read. Check that Blender can open it."]
+    ] as const) {
+      await entryName(page, name).click();
+      await layer.getByRole('alert').getByText(said).waitFor({ timeout: 30_000 });
+      await close();
+    }
+
+    // A model that sees images gets the views, and is told what they are without
+    await page.getByRole('tab', { name: 'Chats' }).click();
+    await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+    await page.locator('input[type="file"]').first().setInputFiles({ name: 'part.blend', mimeType: '', buffer: BLOCK });
+    await pickModel(page, 'Mock Anonymized Frontier');
+    await send(page, 'A part');
+    await settled(page);
+    await send(page, bash('mkdir -p /user/made && cp /attachments/part.blend /user/made/'));
+    await settled(page);
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Not shown of the .blend'));
+    await send(page, `#call preview_3d ${JSON.stringify({ path: 'part.blend' })}`);
+    const report = String(sentMessages(await sent).filter((m) => m.role === 'tool').at(-1)?.content ?? '');
+    if (!report.includes("Not shown of the .blend, which Blender shows: materials' nodes: Wood (Wave Texture).")) throw new Error(`preview_3d did not say what is not shown: ${report.slice(0, 600)}`);
+    await settled(page);
+    await send(page, bash('render part.blend --size 320x240'));
+    await latest(page).getByText(/wrote \S*part\.png \(320×240 px/).first().waitFor({ timeout: 60_000 });
+    await settled(page);
+  }
 };
 
 export const modelViewer: Flow = {

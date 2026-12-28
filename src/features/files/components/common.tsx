@@ -3,12 +3,13 @@ import type { ButtonHTMLAttributes, ComponentChildren, Ref } from 'preact';
 import type { FileRecord } from '../../../lib/db/schema';
 import type { FileEntry } from '../../../lib/db/catalog';
 import { baseName, extOf, folderOf } from '../../../lib/paths';
+import { isBlend } from '../../../lib/sandbox/view-3d-options';
 import { formatDate as fmtDate, formatTime } from '../../../lib/i18n';
 import { useRef, useState } from 'preact/hooks';
 import { Badge, Button, Chevron, Icon, IconButton, TextField, WebLink, cx, useInPlace, type IconName } from '../../../components/ui';
 import { MenuItem, MenuSeparator, Popover, type Placement } from '../../../components/menu';
 import { askConfirm } from '../../../components/ConfirmDialog';
-import { attachExisting, attachTo, deletedHow, deleteFiles, downloadFile, openChat, openFolder, renameFile } from '../state';
+import { attachExisting, attachTo, deletedHow, deleteFiles, downloadFile, exportGlb, openChat, openFolder, renameFile } from '../state';
 import { conversationTitles } from '../../../state/conversations';
 import { currentConv, openConversation } from '../../../state/screen/open';
 import { mainView } from '../../../state/screen/ui';
@@ -239,6 +240,9 @@ function RenameField({ f, onClose }: { f: FileEntry; onClose(focusBack?: boolean
   );
 }
 
+/** What a file can be written as besides itself: a .blend as the model its view shows */
+export const exportActions = (f: FileEntry): MenuAction[] => (isBlend(f.path) ? [{ icon: 'share', label: t('model.exportGlb'), run: () => void exportGlb(f) }] : []);
+
 /**
  * A file's name in the pane, over a view that fills it: pressed, it opens what can be done with the file (more: what its
  * view adds, before deleting), so that nothing but the name takes room over the view
@@ -256,6 +260,7 @@ export function FileNameMenu({ f, more }: { f: FileEntry; more?: MenuAction[] })
     { icon: 'edit', label: t('file.rename'), run: rename.show },
     { icon: 'paperclip', label: t('useInMessage'), run: () => void attachExisting([f], currentConv.peek()) },
     { icon: 'download', label: t('download'), run: () => void downloadFile(f) },
+    ...exportActions(f),
     { icon: 'folder', label: t('file.openFolder'), run: () => openFolder(folderOf(f.path) || null) },
     ...(more ?? []),
     { icon: 'trash', label: t('delete'), run: () => void askDelete(f), danger: true }

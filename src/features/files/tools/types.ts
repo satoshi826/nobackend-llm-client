@@ -6,6 +6,7 @@ import type { Origin } from '../../../lib/db/schema';
 import type { SkillFile } from '../../../lib/skills/files';
 import type { SkillDraft } from '../../../lib/skills/skill';
 import type { InspectView, PageInspection, SiteAnswer } from '../../../lib/sandbox/client';
+import type { Lost } from '../../../lib/sandbox/blend-view.on-use';
 import type { ModelViews } from '../../../lib/sandbox/view-3d.on-use';
 import type { Over, ViewsAsked } from '../../../lib/sandbox/view-3d-options';
 import type { StandInReply } from '../../../lib/chat/completions';
@@ -98,7 +99,7 @@ export interface FileToolDeps {
    * A 3D model as its views see it, or its lines over a picture, drawn in the sandbox, which reaches no address for it,
    * with gltf-transform inspect's report
    */
-  view3d(f: FileEntry, o: ViewsAsked & { over?: Over<FileEntry> }, signal: AbortSignal): Promise<ModelViews>;
+  view3d(f: FileEntry, o: ViewsAsked & { over?: Over<FileEntry> }, signal: AbortSignal): Promise<ModelViews & { lost: Lost[] }>;
   /**
    * Ask the user, on the call's card, about sites not allowed that a tried page asked for, and do as they answer (for
    * the next run, or added to the list): their answer, or null when stopped

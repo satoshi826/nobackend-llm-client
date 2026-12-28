@@ -193,7 +193,7 @@ export const FolderTile = memo(function FolderTile({ f, picked, api }: { f: Fold
 });
 
 /** The files a card shows a picture of their view of, once one is taken: pages, and 3D models */
-const PICTURED = new Set(['html', 'htm', 'glb', 'gltf']);
+const PICTURED = new Set(['html', 'htm', 'glb', 'gltf', 'blend']);
 
 /** An entry as a card; drawn again only when it or its check changes */
 export const Card = memo(function Card({ it, picked, api }: { it: FilerItem; picked: boolean; api: EntryApi }) {

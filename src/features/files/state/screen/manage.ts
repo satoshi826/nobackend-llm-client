@@ -227,6 +227,16 @@ export async function downloadFile(f: FileEntry, text?: string) {
   download(new Blob([text ?? (await fdb.readText(f.id))], { type: `${f.mime};charset=utf-8` }), f.path);
 }
 
+/** The model a .blend's view shows, as a .glb of its name */
+export async function exportGlb(f: FileEntry): Promise<void> {
+  try {
+    const { shownBlend } = await import('../models.on-use');
+    download((await shownBlend(f)).glb, f.path.replace(/\.[^.]*$/, '.glb'));
+  } catch (e) {
+    showToast(messageOf(e), 'error');
+  }
+}
+
 /** Where the files are, when they are a folder the user opens outside the app (the desktop app's Files folder) */
 export const filesFolder = fdb.filesFolder;
 

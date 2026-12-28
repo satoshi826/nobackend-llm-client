@@ -45,6 +45,8 @@ export interface GeminiBody {
   };
   tools?: ({ google_search: Record<string, never> } | { functionDeclarations: { name: string; description: string; parametersJsonSchema: Record<string, unknown> }[] })[];
   toolConfig?: { functionCallingConfig: { mode: string; allowedFunctionNames?: string[] } };
+  /** false: the request is not logged, whatever the key's project says */
+  store: false;
 }
 
 /** Normalized messages → Gemini systemInstruction and contents (roles user / model, alternating) */
@@ -109,7 +111,8 @@ export function buildGeminiBody(req: ChatRequest): GeminiBody {
     ...(systemInstruction ? { systemInstruction } : {}),
     ...(Object.keys(generationConfig).length ? { generationConfig } : {}),
     ...(tools.length ? { tools } : {}),
-    ...(toolConfig ? { toolConfig } : {})
+    ...(toolConfig ? { toolConfig } : {}),
+    store: false
   };
 }
 

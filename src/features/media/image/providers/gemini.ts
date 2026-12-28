@@ -59,7 +59,9 @@ export function buildGeminiImageBody(p: ImageParams, seed?: number, m?: ImageMod
   if (tier && sized(p.model)) imageConfig.imageSize = tier;
   return {
     contents: [{ role: 'user', parts: [...images.map((inlineData) => ({ inlineData })), { text: p.prompt }] }],
-    generationConfig: { responseModalities: ['IMAGE'], ...(Object.keys(imageConfig).length ? { imageConfig } : {}), ...(seed !== undefined ? { seed } : {}) }
+    generationConfig: { responseModalities: ['IMAGE'], ...(Object.keys(imageConfig).length ? { imageConfig } : {}), ...(seed !== undefined ? { seed } : {}) },
+    // Not logged, whatever the key's project says
+    store: false
   };
 }
 
@@ -83,6 +85,7 @@ export const geminiImageProvider: ImageProvider = {
     'generationConfig.imageConfig.aspectRatio': { offered: "the aspect ratios of Google's image models (the model list gives none)" },
     'generationConfig.imageConfig.imageSize': { offered: '1K, 2K, 4K on Gemini 3 and later, by name' },
     'generationConfig.seed': { offered: 'every image model' },
+    store: { auto: "false: the request is not logged, whatever the project's logging setting says" },
     safetySettings: { out: 'not yet offered' }
   },
   listModels: (c) => fetchModelList(c, joinUrl(c.config.baseUrl, 'models?pageSize=200'), (r) => mapGeminiImageModel(r, c.config.id), (data) => fieldsOf(data).models),

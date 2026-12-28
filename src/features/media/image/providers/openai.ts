@@ -99,6 +99,9 @@ export function buildOpenAIImageBody(p: ImageParams, n: number, m?: ImageModelIn
   };
 }
 
+/** The model whose edits OpenAI keeps, to go on from, unless told not to: the docs give `store` for it alone */
+const KEEPS_EDITS = /^gpt-image-2\.6-sunburst/;
+
 export const openaiImageProvider: ImageProvider = {
   params: {
     model: { auto: 'the chosen model' },
@@ -111,6 +114,7 @@ export const openaiImageProvider: ImageProvider = {
     output_compression: { offered: 'for JPEG and WebP' },
     moderation: { offered: 'auto or low' },
     images: { offered: 'reference images (images/edits), up to 16' },
+    store: { auto: 'false, with images/edits on the model whose edits OpenAI keeps by default' },
     input_fidelity: { out: 'gpt-image-2 does not take it, and the models that did are retired' },
     complexity: { out: 'not yet offered: how much GPT Image 2.6 plans an image (high when left out)' },
     stream: { out: 'not used: the whole image is awaited' }
@@ -120,7 +124,7 @@ export const openaiImageProvider: ImageProvider = {
     const body = buildOpenAIImageBody(p, Math.min(4, Math.max(1, p.variants)), m);
     // Images to make it from go to /images/edits
     const res = refs.length
-      ? await send(c, joinUrl(c.config.baseUrl, 'images/edits'), jsonPost({ ...body, images: await Promise.all(refs.map(async (r) => ({ image_url: await blobToDataUrl(r.image) }))) }, c.signal))
+      ? await send(c, joinUrl(c.config.baseUrl, 'images/edits'), jsonPost({ ...body, ...(KEEPS_EDITS.test(p.model) ? { store: false } : {}), images: await Promise.all(refs.map(async (r) => ({ image_url: await blobToDataUrl(r.image) }))) }, c.signal))
       : await send(c, joinUrl(c.config.baseUrl, 'images/generations'), jsonPost(body, c.signal));
     const data: unknown = await res.json();
     const images = b64Images(data, () => `image/${p.format}`);

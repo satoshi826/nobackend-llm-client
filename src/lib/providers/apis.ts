@@ -174,6 +174,7 @@ export const GEMINI_PARAMS: ParamList = {
   'generationConfig.seed': { out: 'not yet offered' },
   tools: { auto: "the app's tools the chat has on, and Google Search when web search is on" },
   toolConfig: { auto: 'what a side job or a page asks for' },
+  store: { auto: "false: the request is not logged, whatever the project's logging setting says" },
   safetySettings: { out: 'not yet offered' }
 };
 

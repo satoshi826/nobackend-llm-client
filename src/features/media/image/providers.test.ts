@@ -84,7 +84,8 @@ describe('Gemini image provider', () => {
   it('asks for images only, with aspect ratio, size and seed', () => {
     expect(buildGeminiImageBody(params({ model: 'gemini-3-pro-image', aspectRatio: '16:9', resolution: '2K' }), 5)).toEqual({
       contents: [{ role: 'user', parts: [{ text: '猫' }] }],
-      generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '16:9', imageSize: '2K' }, seed: 5 }
+      generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '16:9', imageSize: '2K' }, seed: 5 },
+      store: false
     });
     expect(fieldsOf(buildGeminiImageBody(params({ model: 'gemini-2.5-flash-image', resolution: '2K' })).generationConfig).imageConfig).toBeUndefined();
   });
@@ -216,6 +217,13 @@ describe('requests made from reference images', () => {
     await openaiImageProvider.generate(params({ model: 'gpt-image-2', variants: 2, size: '3:2 high' }), m, { config: cfg('https://oa/v1'), settings: {}, auth: { keyId: 'openai' }, transport: t }, [ref(), ref('image/webp')]);
     expect(calls[0]!.url).toBe('https://oa/v1/images/edits');
     expect(calls[0]!.body).toMatchObject({ model: 'gpt-image-2', n: 2, size: '1536x1024', quality: 'high', images: [{ image_url: data }, { image_url: 'data:image/webp;base64,YWJj' }] });
+    expect(calls[0]!.body).not.toHaveProperty('store');
+  });
+  it('OpenAI: is told not to keep an edit, for the model whose edits it keeps', async () => {
+    const m = mapOpenAIImageModel({ id: 'gpt-image-2.6-sunburst' })!;
+    const { t, calls } = recorder(() => ({ data: [{ b64_json: png }] }));
+    await openaiImageProvider.generate(params({ model: m.id }), m, { config: cfg('https://oa/v1'), settings: {}, auth: { keyId: 'openai' }, transport: t }, [ref()]);
+    expect(calls[0]!.body).toMatchObject({ store: false });
   });
   it('Gemini: inline before the prompt, in order', () => {
     const body = buildGeminiImageBody(params({ model: 'gemini-3-pro-image' }), undefined, undefined, [{ mimeType: 'image/png', data: 'AA' }, { mimeType: 'image/jpeg', data: 'BB' }]);

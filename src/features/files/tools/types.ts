@@ -266,11 +266,13 @@ export interface ShellDetails {
   stderr?: string;
   sites?: SitesAsked;
   files?: FileChange[];
+  /** Files its code imports that were not as the card showed them, for which that code did not run */
+  changed?: string[];
 }
 
 /** A bash card's details, as the message stored them */
 export function parseShellDetails(raw: unknown): ShellDetails | undefined {
   if (!isRecord(raw)) return undefined;
   const files = Array.isArray(raw.files) ? raw.files.flatMap((f) => parseFileChange(f) ?? []) : undefined;
-  return { code: finiteOf(raw.code), stdout: stringOf(raw.stdout), stderr: stringOf(raw.stderr), sites: parseSitesAsked(raw.sites), ...(files?.length ? { files } : {}) };
+  return { code: finiteOf(raw.code), stdout: stringOf(raw.stdout), stderr: stringOf(raw.stderr), sites: parseSitesAsked(raw.sites), ...(files?.length ? { files } : {}), ...(isStrings(raw.changed) ? { changed: raw.changed } : {}) };
 }

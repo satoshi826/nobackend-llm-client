@@ -21,7 +21,7 @@ import type { UntilNear } from './python-run';
 import { blenderCommand } from './blender-command';
 import { loadSqlite } from './sqlite-engine';
 import {
-  codeKey,
+  codeKey, fileKey,
   parseHostAnswer,
   type CodeLanguage,
   type CodeScript,
@@ -102,7 +102,7 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
     const sqlite = sqliteCommand(() => (sql ??= sqliteFiles().then(loadSqlite)));
     let gltfEngine: Promise<GltfEngine> | undefined;
     const gltf = gltfCommand(() => (gltfEngine ??= gltfFile().then(loadGltfEngine)));
-    const code = job.languages.length ? codeCommands(job.languages, { mode: job.code, record: (s) => scripts.push(s), mayRun: (s) => !job.shown || job.shown.some((k) => k === codeKey(s)), printed: shown.code, first: ['/user', ...job.scratch] }, page, pyodide) : [];
+    const code = job.languages.length ? codeCommands(job.languages, { mode: job.code, record: (s) => scripts.push(s), mayRun: (s) => !job.shown || job.shown.some((k) => k === codeKey(s)), mayLoad: (f) => !job.shown || job.shown.some((k) => k === fileKey(f)), printed: shown.code, first: ['/user', ...job.scratch] }, page, pyodide) : [];
     let reachesWeb = false;
     /** What curl's answers gave, by the address each came from: a file with that content is marked as the web's */
     const brought: { url: string; data: Uint8Array }[] = [];

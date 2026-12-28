@@ -40,8 +40,8 @@ export interface ShellJob {
    */
   code: 'dry' | 'run';
   /**
-   * In a 'run' job whose code is asked about, the code its 'dry' job found and the user was shown (codeKey): no other
-   * runs (none: any does)
+   * In a 'run' job whose code is asked about, the code its 'dry' job found and the user was shown (codeKey, fileKey): no
+   * other runs (none: any does)
    */
   shown?: string[];
   /** The languages whose commands there are (none: no command runs code) */
@@ -327,12 +327,23 @@ export function parseHostAnswer(v: unknown): ReadAnswer | PyodideAnswer | Sqlite
  * What a python3 or node command, or bash with a script file ('shell'), was given to run (recorded in a 'dry' job for
  * the approval card): its arguments (argv[0] names the command), what runs (code given with -c or -e, a script read from
  * stdin, a file, or a Python module with -m), and the script's text, with its path (absolute) when it is a file (a module's, when it is one of the
- * folder it starts in). No text: a file that is not there (yet) or not text, or a module of Python's own
+ * folder it starts in). No text: a file that is not there (yet) or not text, or a module of Python's own.
+ * In a 'dry' job, imports: the files of code it brings in by importing them; importsMore: it may bring in others,
+ * named only as it runs. In a 'run' job, changed: the paths of those that are not as the user was shown them, for
+ * which it did not run
  */
 export interface CodeScript {
   argv: string[];
   kind: 'code' | 'stdin' | 'file' | 'module' | 'shell';
   path?: string;
+  text?: string;
+  imports?: CodeFile[];
+  importsMore?: true;
+  changed?: string[];
+}
+/** A file of code, by its path (absolute), with its text (none: it is not text) */
+export interface CodeFile {
+  path: string;
   text?: string;
 }
 /** What tells code that was shown from other code: its program and text, or, of a module of Python's own, how it was called; undefined where there was no text to show */
@@ -340,6 +351,8 @@ export const codeKey = (s: CodeScript): string | undefined => {
   const what = s.text ?? (s.kind === 'module' && s.path === undefined ? s.argv : undefined);
   return what === undefined ? undefined : JSON.stringify([s.argv[0], what]);
 };
+/** What tells a file code imports as it was shown from another content of it; undefined where there was no text to show */
+export const fileKey = (f: CodeFile): string | undefined => (f.text === undefined ? undefined : JSON.stringify([f.path, f.text]));
 
 /**
  * What a node job runs: a script by its path, code given inline (module: as an ES module or not, --input-type; by its

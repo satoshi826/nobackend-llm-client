@@ -503,6 +503,39 @@ describe('bash about to do what its plan did not see', () => {
     expect(content.replace(/^.*not run:.*$/gm, '')).not.toMatch(/^RAN/m);
   });
 
+  it('does not run a script that imports what is not as the card showed it, and names that file', async () => {
+    const files = { 'main.js': 'console.log("RAN", require("./lib/a").a);', 'lib/a.js': 'exports.a = require("./b").b;', 'lib/b.js': 'exports.b = 1;', 'main.py': 'import tools\nprint("RAN", tools.x)', 'tools.py': 'x = 1' };
+    const c = await working('c', files);
+    const r = await bash(c, 'node main.js');
+    expect(r.plan.scripts).toMatchObject([{ path: '/user/trip/main.js', imports: [{ path: '/user/trip/lib/a.js', text: files['lib/a.js'] }, { path: '/user/trip/lib/b.js', text: files['lib/b.js'] }] }]);
+    expect((await r.run()).content).toBe('RAN 1');
+
+    const later = await bash(c, 'node main.js');
+    await setText(atPath('trip/lib/b.js')!.id, 'exports.b = 2;', 'user');
+    const held = await later.run();
+    expect(held.content).toMatch(/node: not run: .*is not what they were shown .*: \/user\/trip\/lib\/b\.js\. Run it again/);
+    expect(held.content).not.toMatch(/^RAN/m);
+    expect(parseShellDetails(held.details)?.changed).toEqual(['/user/trip/lib/b.js']);
+    // Shown as it is now, it runs
+    expect((await (await bash(c, 'node main.js')).run()).content).toBe('RAN 2');
+
+    // Written by a command of the line itself: known only once that has run
+    const made = await bash(c, `${writes('tools.py', 'x = 3')}; python3 main.py`);
+    expect((await made.run()).content).toMatch(/python3: not run: .*\/user\/trip\/tools\.py/);
+    // Not asked about code, no card showed them
+    runningCode('allow');
+    expect((await (await bash(c, `${writes('lib/b.js', 'exports.b = 4;')}; node main.js`)).run()).content).toMatch(/^RAN 4$/m);
+  });
+
+  it('says that code is too much to show where the user is asked, and runs it where they are not', async () => {
+    const c = await working('c', { 'use.js': 'console.log("RAN", require("./big").x);', 'big.js': `exports.x = 1; //${'x'.repeat(11 * 1024 * 1024)}` });
+    const loop = 'for i in $(seq 101); do node -e "console.log($i)"; done';
+    for (const line of ['node use.js', loop]) await expect(bash(c, line)).rejects.toThrow(/100 .*10 MB/);
+    runningCode('allow');
+    expect((await (await bash(c, 'node use.js')).run()).content).toBe('RAN 1');
+    expect((await (await bash(c, loop)).run()).content).toMatch(/^101$/m);
+  });
+
   it('runs what was held back in the next line, where it is on the card', async () => {
     const c = await working('c', {});
     expect(await out(c, 'curl -fsS -o s.sh https://data.example/setup.sh && bash s.sh')).toContain('[saved: 2 files made]');

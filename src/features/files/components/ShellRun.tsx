@@ -25,6 +25,7 @@ export function ShellRun({ p, live }: { p: ToolPart; live: boolean }) {
           <pre class="mt-1 max-h-60 overflow-hidden rounded-lg bg-sunken p-2 font-mono text-ellipsis text-ink">{printed}</pre>
         </div>
       )}
+      {!!d?.changed && <p class="border-t border-line px-3 py-2 text-xs break-all text-danger">{t('shell.changed', { paths: d.changed.join(', ') })}</p>}
       {(d?.stdout || d?.stderr) && (
         <Disclosure class="border-t border-line px-3 py-2 text-xs" summary={t('shell.output')} defaultOpen>
           {/* Each scrolls within its own height, reached by the keyboard too */}

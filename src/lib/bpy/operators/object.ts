@@ -100,18 +100,20 @@ function toCurves(s: Session): string[] {
     o.data = curve;
     o.modifiers = [];
   }
-  for (const text of new Set(data)) {
-    if (!(text instanceof TextCurve)) continue;
-    const curve = new Curve();
-    for (const k of Object.keys(curve)) if (k !== 'name') Reflect.set(curve, k, Reflect.get(text, k));
-    curve.splines = letters(text, s.blend.selectedObjects().find((o) => o.data === text)).flat();
-    const { name } = text;
-    s.blend.add(curve, name);
-    s.blend.remap(text, curve);
-    s.blend.remove(text);
-    s.blend.rename(curve, name);
-  }
+  for (const text of new Set(data)) if (text instanceof TextCurve) outline(s, text, s.blend.selectedObjects().find((o) => o.data === text));
   return FINISHED;
+}
+
+/** Makes a text a curve of its letters' outlines, which has no font */
+function outline(s: Session, text: TextCurve, o?: Obj): void {
+  const curve = new Curve();
+  for (const k of Object.keys(curve)) if (k !== 'name') Reflect.set(curve, k, Reflect.get(text, k));
+  curve.splines = letters(text, o).flat();
+  const { name } = text;
+  s.blend.add(curve, name);
+  s.blend.remap(text, curve);
+  s.blend.remove(text);
+  s.blend.rename(curve, name);
 }
 
 /** What a modifier does nothing without */
@@ -397,6 +399,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
         me.data = data;
         me.materials = [...curve.materials];
         for (const user of s.blend.objects) if (user.data === curve) user.data = me;
+        if (curve instanceof TextCurve) outline(s, curve, o);
       }
       o.modifiers = [];
     }

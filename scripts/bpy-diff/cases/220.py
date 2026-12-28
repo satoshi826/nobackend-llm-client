@@ -36,6 +36,8 @@ convert(*curve('Line'))
 convert(*curve('One'), *curve('Two'))
 convert(*curve('Tube', bevel=.1))
 convert(*curve('Nothing', text=True))
+# The text is left a curve of its outlines, without a font
+out.append([(type(c).__name__, c.users) for c in [bpy.data.curves['Nothing']]] + [f.users for f in bpy.data.fonts])
 o, = curve('Repeated')
 o.modifiers.new('Array', 'ARRAY')
 convert(o)

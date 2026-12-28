@@ -1184,11 +1184,9 @@ def shape(ratio):
     return [sum(len(f.verts) - 2 for f in bm.faces), all(e.is_manifold for e in bm.edges), round(bm.calc_volume(), 1)]
 result = [shape(1), shape(0.5), shape(0.1)]
 m.decimate_type = "UNSUBDIV"
-try:
-    shape(0.1)
-except NotImplementedError as e:
-    result.append(str(e))`);
-    expect(r).toEqual([[960, true, 4.1], [480, true, 4.1], [96, true, 3.9], expect.stringMatching(/decimate_type.*COLLAPSE with ratio/)]);
+m.iterations = 2
+result.append(shape(1))`);
+    expect(r).toEqual([[960, true, 4.1], [480, true, 4.1], [96, true, 3.9], [256, true, 3.9]]);
   });
 
   test('a crease holds an edge or a vertex as it is under Subdivision Surface, goes with copies of the edge, and is kept in the main file', () => {
@@ -2023,6 +2021,54 @@ bpy.ops.wm.read_factory_settings()`);
     expect(r).toEqual([20, 14, [0, 6, 7, 8, 9, 10, 11, 12, 13], 16, expect.stringMatching(/smoothness=1/), expect.stringMatching(/STRAIGHT_CUT/)]);
   });
 
+  test('a bmesh operator refuses an element that is twice in a list, or of another kind', () => {
+    const r = run(`import bmesh
+bm = bmesh.new()
+a, b, c = [bm.verts.new(p) for p in ((0, 0, 0), (1, 0, 0), (0, 1, 0))]
+f = bm.faces.new((a, b, c))
+def refused(op, **kw):
+    try:
+        op(bm, **kw)
+    except (TypeError, ValueError) as e:
+        return type(e).__name__ + ' ' + str(e)
+result = [refused(bmesh.ops.translate, verts=[a, b, a], vec=(1, 0, 0)), refused(bmesh.ops.delete, geom=[a, f, f], context='VERTS'), refused(bmesh.ops.triangulate, faces=[f, a])]`);
+    expect(r).toEqual(['ValueError verts: found the same (BMVert) used multiple times', 'ValueError geom: found the same (BMVert/BMEdge/BMFace) used multiple times', "TypeError faces: expected (BMFace), not 'BMVert'"]);
+  });
+  test('bmesh operators that merge and part vertices give what Blender does, and select as it does', () => {
+    const r = run(`import bmesh
+def row(n=6):
+    bm = bmesh.new()
+    vs = [bm.verts.new((x, y, 0)) for y in (0, 1) for x in range(n)]
+    fs = [bm.faces.new((vs[i], vs[i + 1], vs[i + n + 1], vs[i + n])) for i in range(n - 1)]
+    bm.verts.index_update()
+    bm.edges.index_update()
+    return bm, vs, fs
+def found(**kw):
+    bm, vs, fs = row()
+    kw = {k: [vs[i] for i in x] if k == 'keep_verts' else x for k, x in kw.items()}
+    return sorted([a.index, b.index] for a, b in bmesh.ops.find_doubles(bm, verts=vs[:6], **kw)['targetmap'].items())
+def places(op, **kw):
+    bm, vs, fs = row(3)
+    vs[0].select = True
+    op(bm, **{k: x(vs, fs) if callable(x) else x for k, x in kw.items()})
+    return [[list(v.co) for v in bm.verts], len(bm.faces), [i for i, v in enumerate(bm.verts) if v.select]]
+bm, vs, fs = row(3)
+for v in vs[:3]:
+    v.select = True
+moved = bmesh.ops.translate(bm, verts=vs, vec=(1, 0, 0)), sum(e.select for e in bm.edges)
+parted = bmesh.ops.split(bm, geom=[fs[0]])
+result = [
+    [found(dist=1.5, use_connected=True), found(dist=1.5, use_connected=True, keep_verts=[3]), found(dist=1.5, keep_verts=[1, 4])],
+    places(bmesh.ops.pointmerge, verts=lambda vs, fs: [vs[1], vs[0]], merge_co=(5, 5, 5)),
+    places(bmesh.ops.collapse, edges=lambda vs, fs: [e for e in fs[0].edges if e in fs[1].edges]),
+    [moved[1], sum(e.select for e in bm.edges), len(bm.verts), len(parted['geom'])]]`);
+    expect(r).toEqual([
+      [[[1, 0], [3, 2], [5, 4]], [[1, 0], [2, 3], [4, 3]], [[0, 1], [2, 1], [3, 4], [5, 4]]],
+      [[[5, 5, 5], [2, 0, 0], [0, 1, 0], [1, 1, 0], [2, 1, 0]], 2, [0]],
+      [[[0, 0, 0], [1, 0.5, 0], [2, 0, 0], [0, 1, 0], [2, 1, 0]], 2, [0]],
+      [0, 1, 8, 9]
+    ]);
+  });
   test('two vertices are joined straight across the faces between them, and by the operators of edit mode too', () => {
     const r = run(`import bpy, bmesh, math
 def grid(n):
@@ -2426,6 +2472,129 @@ result = [
     ]);
   });
 
+  test('bmesh operators that turn, flatten and fill give what Blender does', () => {
+    expect(run(`import bpy, bmesh
+def net(n):
+    bm = bmesh.new()
+    bmesh.ops.create_grid(bm, x_segments=n, y_segments=n, size=1)
+    return bm
+result = []
+# The middle edge of two quads turned one way and the other
+for ccw in (False, True):
+    bm = net(2)
+    e = [e for e in bm.edges if len(e.link_faces) == 2][:1]
+    r = bmesh.ops.rotate_edges(bm, edges=e, use_ccw=ccw)
+    result.append([[v.index for v in e.verts] for e in r['edges']])
+# Two faces with two edges in common are left
+bm = net(1)
+bmesh.ops.subdivide_edges(bm, edges=bm.edges[:1], cuts=1)
+bm.faces.ensure_lookup_table()
+vs = bm.faces[0].verts[:]
+bm.faces.new(vs[:3] + [bm.verts.new((3, 3, 1))])
+r = bmesh.ops.rotate_edges(bm, edges=[e for e in bm.edges if len(e.link_faces) == 2][:1])
+result.append(len(r['edges']))
+# The normals the faces hold give the planes
+bm = net(1)
+bm.verts.ensure_lookup_table()
+bm.verts[0].co.z = 1
+bmesh.ops.planar_faces(bm, faces=bm.faces[:], iterations=1, factor=1)
+result.append([round(v.co.z, 4) for v in bm.verts])
+# A net in one plane has a face over its outside too, a closed one looks outwards
+bm = net(3)
+for f in bm.faces[:]:
+    bm.faces.remove(f)
+result.append(len(bmesh.ops.edgenet_fill(bm, edges=bm.edges[:])['faces']))
+bm = bmesh.new()
+bmesh.ops.create_cube(bm, size=2)
+for f in bm.faces[:]:
+    bm.faces.remove(f)
+bmesh.ops.edgenet_fill(bm, edges=bm.edges[:], mat_nr=2, use_smooth=True)
+result.append([bm.calc_volume(signed=True), {f.material_index for f in bm.faces} == {2}, all(f.smooth for f in bm.faces)])
+# A square in a square is a hole, and as few faces as go round it are two
+for whole in (False, True):
+    bm = bmesh.new()
+    for r in (2, 1):
+        vs = [bm.verts.new((x * r, y * r, 0)) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        for i in range(4):
+            bm.edges.new((vs[i - 1], vs[i]))
+    bmesh.ops.triangle_fill(bm, edges=bm.edges[:], use_beauty=True, use_dissolve=whole, normal=(0, 0, -1))
+    result.append([len(bm.faces), round(sum(f.calc_area() for f in bm.faces), 4), {round(f.normal.z) for f in bm.faces} == {-1}])
+# Beams along one face of a cube, which stays or goes with what only it is on
+for replace in (False, True):
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=2)
+    r = bmesh.ops.wireframe(bm, faces=bm.faces[:], thickness=0.2, use_replace=replace, use_crease=True, crease_weight=0.5)
+    crease = bm.edges.layers.float.get('crease_edge')
+    result.append([len(bm.verts), len(bm.faces), len(r['faces']), sum(e[crease] == 0.5 for e in bm.edges) if crease else 0])
+# Which side of an outline is up, when nothing says it: its largest corner decides
+sides = ''
+for outline in ([(0, 0), (1, 0), (1, 2)], [(0, 0), (1, 0), (0.25, 0.5)], [(0, 0), (2, 0), (2, 1), (0, 1)], [(0, 0), (1, 0), (1, 3), (0, 3)]):
+    for start in (0, 1):
+        bm = bmesh.new()
+        vs = [bm.verts.new((x, y, 0)) for x, y in outline]
+        es = [bm.edges.new((v, vs[(k + 1) % len(vs)])) for k, v in enumerate(vs)]
+        bmesh.ops.triangle_fill(bm, edges=es[start:] + es[:start])
+        bm.normal_update()
+        sides += ''.join({'+' if f.normal.z > 0 else '-' for f in bm.faces})
+result.append(sides)
+# With an open rim a vertex where two faces only touch has one point outside, by its first two open edges
+bm = net(3)
+bm.faces.ensure_lookup_table()
+middle = bm.verts[:][5].co.copy()
+bmesh.ops.wireframe(bm, faces=[bm.faces[1], bm.faces[3]], thickness=0.2, use_boundary=True, use_even_offset=True, use_replace=False)
+result.append([len(bm.verts), len(bm.faces), [[round(c, 3) for c in v.co[:2]] for v in bm.verts[:][16:] if abs(v.co.z) < 1e-6 and (v.co - middle).length < 0.3]])`)).toEqual([[[5, 0]], [[3, 2]], 0, [0.2639, 0.2639, 0.2639, 0.2639], 10, [expect.closeTo(8), true, true], [8, 12, true], [2, 12, true], [48, 54, 48, 48], [40, 48, 48, 48], '+--+-++-', [45, 41, [[-0.433, -0.433], [-0.233, -0.433], [-0.433, -0.233]]]]);
+  });
+
+  test('triangle_fill refuses edges that cross, also an inner one', () => {
+    expect(() => run(`import bmesh
+bm = bmesh.new()
+vs = [bm.verts.new((x, y, 0)) for x, y in ((3.125, 1.5625), (2.625, 1.9375), (1.6875, 3.1875), (0.8125, 2.625), (0.5625, 3.125), (-1.6875, -3.125), (0.4375, -3.3125), (2.8125, -0.25))]
+es = [bm.edges.new((vs[a], vs[b])) for a, b in ((3, 4), (2, 1), (4, 5), (3, 2), (7, 6), (5, 6), (0, 4), (1, 0), (7, 0))]
+bmesh.ops.triangle_fill(bm, edges=es, normal=(0, 0, 1))`)).toThrow('edges that cross');
+  });
+
+  test('bmesh operators that put rings of edges in, take vertices out and lay strips beside edges give what Blender does', () => {
+    expect(run(`import bpy, bmesh
+def net(n):
+    bm = bmesh.new()
+    bmesh.ops.create_grid(bm, x_segments=n, y_segments=n, size=1)
+    return bm
+def counts(bm):
+    return [len(bm.verts), len(bm.edges), len(bm.faces)]
+result = []
+# Every edge between two sides cut twice; the faces that come of it are given
+bm = bmesh.new()
+bmesh.ops.create_cube(bm, size=2)
+up = [e for e in bm.edges if e.verts[0].co.z != e.verts[1].co.z]
+r = bmesh.ops.subdivide_edgering(bm, edges=up, cuts=2)
+result.append([len(r['faces']), counts(bm), sorted({round(v.co.z, 3) for v in bm.verts})])
+# No step is as one, and a sphere of triangles stays
+for steps in (0, 1, 2):
+    bm = net(4)
+    bmesh.ops.unsubdivide(bm, verts=bm.verts[:], iterations=steps)
+    result.append(counts(bm))
+result.append([sorted(round(c, 2) for c in v.co[:2]) for v in bm.verts][:3])
+bm = bmesh.new()
+bmesh.ops.create_icosphere(bm, subdivisions=2, radius=1)
+bmesh.ops.unsubdivide(bm, verts=bm.verts[:], iterations=2)
+result.append(counts(bm))
+# A seam at a vertex that goes is a seam of the edges cut beside it
+bm = net(2)
+bm.verts.ensure_lookup_table()
+bm.edges.get((bm.verts[4], bm.verts[1])).seam = True
+bmesh.ops.unsubdivide(bm, verts=[bm.verts[4], bm.verts[1]], iterations=1)
+result.append(sorted(sorted(v.index for v in e.verts) for e in bm.edges if e.seam))
+# A strip on each side of a line, around its ends too if asked; faces with all edges given stay whole
+for caps in (False, True):
+    bm = net(4)
+    line = [e for e in bm.edges if all(abs(v.co.x) < .01 and abs(v.co.y) < .6 for v in e.verts)]
+    r = bmesh.ops.offset_edgeloops(bm, edges=line, use_cap_endpoint=caps)
+    result.append([len(line), len(r['edges']), counts(bm), sorted(len(f.verts) for f in bm.faces)])
+bm = net(2)
+r = bmesh.ops.offset_edgeloops(bm, edges=bm.edges[:])
+result.append([len(r['edges']), counts(bm)])`)).toEqual([[12, [16, 28, 14], [-1.0, -0.333, 0.333, 1.0]], [16, 28, 13], [16, 28, 13], [14, 25, 12], [[-1.0, -1.0], [-1.0, -0.5], [-1.0, 0.5]], [42, 120, 80], [[1, 3], [1, 4]], [2, 4, [31, 50, 20], [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5]], [2, 8, [33, 56, 24], [3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5]], [0, [9, 12, 4]]]);
+  });
+
   test('a name of Blender\'s that is missing here says so and what to use, any other fails as in Blender', () => {
     const r = run(`import bpy, bmesh
 def error(f):
@@ -2440,7 +2609,7 @@ result = [
     error(lambda: bpy.data.speakers),
     error(lambda: bpy.ops.object.origin_clear()),
     error(lambda: bpy.ops.object.origin_wipe()),
-    error(lambda: bmesh.ops.wireframe(bmesh.new())),
+    error(lambda: bmesh.ops.create_monkey(bmesh.new())),
     error(lambda: bmesh.ops.wires(bmesh.new())),
     error(lambda: cube.modifiers.new("a", "CLOTH")),
     error(lambda: cube.modifiers.new("a", "CLOTHES")),

@@ -21,6 +21,7 @@ import { PRIMITIVE_OPS } from './primitive';
 import { SELECT_OPS } from './select';
 import { FILL_OPS } from './fill';
 import { JOIN_OPS } from './join';
+import { flushMode } from '../select';
 import { separateOp } from './separate';
 import { SHARE_OPS } from './share';
 import { BIND_OPS } from './bind';
@@ -81,9 +82,42 @@ export function runOperator(s: Session, op: string, kw: Record<string, unknown>)
   return result;
 }
 
+/** What comes nearest to the bmesh operators that are missing here */
+const NEAREST: Record<string, string> = {
+  average_vert_facedata: 'Set the UVs and colors of the corners yourself: for l in v.link_loops: l[layer].uv = ….',
+  bisect_edges: 'Use bmesh.utils.edge_split(edge, vert, factor) for each cut, or bmesh.ops.subdivide_edges(bm, edges=…, cuts=…) for even ones.',
+  bmesh_to_mesh: 'Use bm.to_mesh(mesh).',
+  circularize: 'Set v.co on a circle around the middle of the vertices.',
+  collapse_uvs: 'Set the same UV on the corners yourself: loop[layer].uv = ….',
+  connect_verts_concave: 'Use bmesh.ops.triangulate(bm, faces=…) and then bmesh.ops.join_triangles(bm, faces=…).',
+  connect_verts_nonplanar: 'Use bmesh.ops.triangulate(bm, faces=…), or bmesh.ops.planar_faces(bm, faces=…, iterations=…, factor=…) to flatten them.',
+  create_monkey: "Its shape is Blender's own data, which is not part of this bpy. Build a head from create_uvsphere, or import a model.",
+  create_quadsphere: 'Subdivide a cube and set v.co = v.co.normalized() * radius on its vertices.',
+  curve_edge_loops_between_selected: 'Set v.co along the curve you want.',
+  edgenet_prepare: 'Join the parts of the outline with bm.edges.new, then use bmesh.ops.edgenet_fill or triangle_fill.',
+  face_attribute_fill: 'Use bmesh.ops.recalc_face_normals(bm, faces=…), and set f.material_index and f.smooth yourself.',
+  fit_edge_loops_to_annotation: 'Set v.co along the line you want.',
+  flatten: 'Move the vertices onto a plane yourself: v.co -= normal * (v.co - middle).dot(normal), or use bmesh.ops.planar_faces.',
+  flip_quad_tessellation: 'Use bmesh.ops.triangulate(bm, faces=…, quad_method=…) to choose the diagonal.',
+  mesh_to_bmesh: 'Use bm.from_mesh(mesh).',
+  object_load_bmesh: 'Use bm.to_mesh(obj.data).',
+  pointmerge_facedata: 'Set the UVs and colors of the corners yourself: loop[layer].uv = ….',
+  region_extend: 'Walk along v.link_edges and f.edges to the elements beside.',
+  relax_edge_loops: 'Use bmesh.ops.smooth_vert(bm, verts=…, factor=…).',
+  reverse_colors: 'Set the colors of the corners yourself: loop[layer] = ….',
+  reverse_uvs: 'Set the UVs of the corners yourself: loop[layer].uv = ….',
+  rotate_colors: 'Set the colors of the corners yourself: loop[layer] = ….',
+  rotate_uvs: 'Set the UVs of the corners yourself: loop[layer].uv = ….',
+  smooth_laplacian_vert: 'Use bmesh.ops.smooth_vert(bm, verts=…, factor=…) or the Laplacian Smooth modifier.',
+  space_edge_loops_evenly: 'Set v.co at even steps along the loop.'
+};
+
+/** The bmesh operators after which an edge whose ends are selected is not selected too, as it is after all others */
+const LEAVES_SELECTION = new Set(['translate', 'rotate', 'scale', 'transform', 'smooth_vert', 'create_vert', 'reverse_faces', 'recalc_face_normals', 'find_doubles', 'extrude_face_region', 'extrude_discrete_faces', 'extrude_edge_only', 'inset_individual']);
+
 export function runBmeshOp(s: Session, op: string, kw: Record<string, unknown>): unknown {
   const fn = BMESH_OPS[op];
-  if (!fn) throw isBlenderBmeshOp(op) ? unsupported(`bmesh.ops.${op}`, `The supported bmesh.ops are ${Object.keys(BMESH_OPS).join(', ')}.`) : new BpyError('AttributeError', `BMeshOpsModule: operator "${op}" doesn't exist`);
+  if (!fn) throw isBlenderBmeshOp(op) ? unsupported(`bmesh.ops.${op}`, NEAREST[op] ?? `The supported bmesh.ops are ${Object.keys(BMESH_OPS).join(', ')}.`) : new BpyError('AttributeError', `BMeshOpsModule: operator "${op}" doesn't exist`);
   const bm = s.arg(kw.bm);
   if (!(bm instanceof BMesh)) throw new BpyError('TypeError', `bmesh.ops.${op}: keyword "bm" expected a BMesh`);
   bm.check();
@@ -91,6 +125,7 @@ export function runBmeshOp(s: Session, op: string, kw: Record<string, unknown>):
   const args = new OpArgs(`bmesh.ops.${op}`, kw, s);
   const out = fn(s, bm, args);
   args.done();
+  if (!LEAVES_SELECTION.has(op)) flushMode(bm);
   bm.index();
   bm.normalUpdate();
   return out;

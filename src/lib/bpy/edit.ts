@@ -97,7 +97,7 @@ export function fillLoops(bm: BMesh, loops: BMVert[][], mat: number, smooth: boo
   const faces: BMFace[] = [];
   for (const vs of loops) {
     if (bm.faceWithVerts(vs)) continue;
-    const run = votes(vs) > 0 ? [...vs].reverse() : vs;
+    const run = runWith(vs) > 0 ? [...vs].reverse() : vs;
     const last = run[run.length - 1];
     if (!last) continue;
     const f = bm.newFace([last, ...run.slice(0, -1)], false, true);
@@ -109,7 +109,7 @@ export function fillLoops(bm: BMesh, loops: BMVert[][], mat: number, smooth: boo
 }
 
 /** How many more of the faces along a loop run its way than against it */
-function votes(loop: BMVert[]): number {
+export function runWith(loop: BMVert[]): number {
   let n = 0;
   loop.forEach((x, i) => {
     const y = loop[(i + 1) % loop.length];
@@ -126,10 +126,11 @@ function votes(loop: BMVert[]): number {
 export function joinFaces(bm: BMesh, faces: BMFace[]): BMFace | undefined {
   const [first] = faces;
   if (!first || faces.length < 2) return undefined;
-  const own = new Set(faces);
-  const inner = new Set(faces.flatMap((f) => bm.faceEdges(f)).filter((e) => bm.facesOfEdge(e).filter((f) => own.has(f)).length > 1));
-  const outline = new Set(faces.flatMap((f) => bm.faceEdges(f)).filter((e) => !inner.has(e)));
-  const at = (f: BMFace, i: number) => ({ f, i, v: f.verts[i % f.verts.length], e: bm.faceEdges(f)[i % f.verts.length] });
+  const own = new Map(faces.map((f) => [f, bm.faceEdges(f)]));
+  const edges = [...own.values()].flat();
+  const inner = new Set(edges.filter((e) => bm.facesOfEdge(e).filter((f) => own.has(f)).length > 1));
+  const outline = new Set(edges.filter((e) => !inner.has(e)));
+  const at = (f: BMFace, i: number) => ({ f, i, v: f.verts[i], e: own.get(f)?.[i] });
   let corner = faces.flatMap((f) => f.verts.map((_, i) => at(f, i))).find(({ e }) => e && outline.has(e));
   const loop: { f: BMFace; i: number; v: BMVert }[] = [];
   while (corner?.v && corner.e && outline.delete(corner.e)) {
@@ -168,7 +169,7 @@ export function fillVerts(bm: BMesh, verts: BMVert[]): BMFace | undefined {
     return a < 0 ? a + 2 * Math.PI : a;
   };
   const loop = [...verts].sort((a, b) => angle(a) - angle(b));
-  const run = votes(loop) > 0 ? loop.reverse() : loop;
+  const run = runWith(loop) > 0 ? loop.reverse() : loop;
   return bm.newFace([...run.slice(-1), ...run.slice(0, -1)], false);
 }
 
@@ -195,7 +196,7 @@ export function contextualCreate(bm: BMesh, of: { verts: BMVert[]; edges: BMEdge
     for (const loop of loops) {
       if (bm.faceWithVerts(loop)) continue;
       const [first, run] = againstEdges(open, loop);
-      const f = bm.newFace(votes(run) > 0 ? [...run.slice(0, 1), ...run.slice(1).reverse()] : run, false, true);
+      const f = bm.newFace(runWith(run) > 0 ? [...run.slice(0, 1), ...run.slice(1).reverse()] : run, false, true);
       // It looks as the face across its first edge, or as the last of those beside it
       const next = [...bm.faceEdges(f), first].flatMap((e) => bm.facesOfEdge(e).filter((g) => g !== f)).at(-1);
       [f.materialIndex, f.smooth] = [mat, smooth];

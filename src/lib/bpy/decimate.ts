@@ -10,7 +10,8 @@ import { MeshData, UNMARKED, type EdgeMark } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { triangulate } from './polyfill';
 import { EdgeMap } from './rows';
-import { unsupported, type Obj } from './scene';
+import type { Obj } from './scene';
+import { unsubdivide } from './unsubdivide';
 
 interface Triangle {
   verts: [number, number, number];
@@ -37,21 +38,33 @@ interface Wanted {
   factor: number;
 }
 
+/** UNSUBDIV: every other vertex taken out, as bmesh.ops.unsubdivide does */
+function coarser(me: MeshData, s: Settings): MeshData {
+  const steps = s.num('iterations');
+  if (steps < 1) return me;
+  const bm = new BMesh();
+  bm.fromMesh(me);
+  unsubdivide(bm, [...bm.verts.all], steps);
+  return result(bm, me);
+}
+
 /** DISSOLVE: the faces and edges of nearly flat places joined, as bmesh.ops.dissolve_limit does */
 function planar(me: MeshData, s: Settings): MeshData {
   const bm = new BMesh();
   bm.fromMesh(me);
   const delimit = s.get('delimit');
   dissolveLimited(bm, [...bm.verts.all], [...bm.edges.all], s.num('angle_limit'), s.bool('use_dissolve_boundaries'), new Set(['NORMAL', 'MATERIAL', 'SEAM', 'SHARP', 'UV'].filter((x): x is Delimit => Array.isArray(delimit) && delimit.includes(x))));
-  return Object.assign(bm.toMesh(), { activeUv: me.activeUv, renderUv: Math.max(0, me.renderUv), select: undefined });
+  return result(bm, me);
 }
+
+const result = (bm: BMesh, me: MeshData): MeshData => Object.assign(bm.toMesh(), { activeUv: me.activeUv, renderUv: Math.max(0, me.renderUv), select: undefined });
 
 export function decimate(me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, { groups }: MeshData): MeshData {
   const type = s.str('decimate_type');
-  if (type === 'UNSUBDIV') throw unsupported("DecimateModifier.decimate_type 'UNSUBDIV'", 'Use COLLAPSE with ratio, or DISSOLVE.');
   // Blender leaves so few faces alone
   if (me.faceCount <= 3) return me;
   if (type === 'DISSOLVE') return planar(me, s);
+  if (type === 'UNSUBDIV') return coarser(me, s);
   const triangles: Triangle[] = [];
   for (let f = 0; f < me.faceCount; f++) {
     const corners = triangulate(me, f);

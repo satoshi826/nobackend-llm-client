@@ -1,6 +1,6 @@
 // bmesh.utils: single cuts of a face or an edge
 import { meanValue } from './bevel-uv';
-import { BMEdge, BMFace, BMVert } from './bmesh';
+import { BMEdge, BMFace, BMVert, KINDS } from './bmesh';
 import { add, at, dot, f32, scale, sub, type Vec3 } from './math';
 import { BpyError, unsupported } from './scene';
 import { bool, num, vec3 } from './values';
@@ -77,6 +77,8 @@ export function faceSplit(face: BMFace, a: BMVert, b: BMVert, points: Vec3[], us
     for (const [layer, uv] of uvs) f.uv.set(layer, corners.flatMap(({ i, point }) => [0, 1].map((k) => (point < 0 ? at(uv, i * 2 + k) : f32((weights[point] ?? new Float64Array()).reduce((sum, w, c) => sum + w * at(uv, c * 2 + k), 0))))));
   };
   const other = bm.newFace(vertsOf(cut), false);
+  // Along the edges it takes over it stands where the face did
+  other.age = face.age;
   other.smooth = face.smooth;
   other.materialIndex = face.materialIndex;
   other.normal = [...face.normal];
@@ -89,7 +91,7 @@ export function faceSplit(face: BMFace, a: BMVert, b: BMVert, points: Vec3[], us
 
 const element = <T>(v: unknown, cls: new (...a: never[]) => T, what: string): T => {
   if (v instanceof cls) return v;
-  throw new BpyError('TypeError', `${what}: expected a ${cls.name}, not ${v === null || v === undefined ? 'NoneType' : typeof v}`);
+  throw new BpyError('TypeError', `${what}: expected a ${KINDS.find((k) => k.cls === cls)?.name}, not ${v === null || v === undefined ? 'NoneType' : typeof v}`);
 };
 
 /** A call of bmesh.utils: what it gives, a corner as its face and number */

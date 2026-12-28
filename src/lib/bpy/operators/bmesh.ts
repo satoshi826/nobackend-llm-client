@@ -12,24 +12,33 @@ import { dissolveDegenerate } from '../degenerate';
 import { dissolveLimited, type Delimit } from '../dissolve-limit';
 import { dissolveEdges, dissolveFaces, dissolveVerts, splitEdges } from '../dissolve';
 import { closedLoops, contextualCreate, fillLoops } from '../edit';
-import { duplicate, extrudeDiscrete, extrudeEdges, extrudeFaceRegion, mirrorGeom, solidify } from '../extrude';
+import { copiesOf, duplicate, extrudeDiscrete, extrudeEdges, extrudeFaceRegion, mirrorGeom, solidify, split } from '../extrude';
 import { gridFill } from '../grid-fill';
+import { subdivideRings } from '../edge-ring';
+import { wireframeFaces } from '../edit-wireframe';
 import { fillHoles } from '../holes';
 import { convexHull } from '../hull';
 import { CENTERS, insetIndividual, insetRegion, poke, type Inset } from '../inset';
 import { joinTriangles } from '../join-triangles';
-import { invert, mul, normalize, scaling, translation, type Mat4 } from '../math';
+import { f32v, invert, mul, normalize, scaling, translation, type Mat4 } from '../math';
+import { collapseEdges, findDoubles, pointMerge } from '../merge';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, type Fill } from '../primitives';
 import { BpyError, unsupported } from '../scene';
-import { smoothVerts } from '../smooth';
+import { rotateEdges } from '../rotate-edges';
+import { flattenFaces, smoothVerts } from '../smooth';
 import { spin } from '../spin';
 import { subdivideEdges } from '../subdivide';
 import { symmetrize } from '../symmetrize';
+import { triangleFill } from '../triangle-fill';
 import { triangulateFaces, type NgonMethod, type QuadMethod } from '../triangulate';
+import { offsetEdges } from '../offset-edges';
+import { unsubdivide } from '../unsubdivide';
 import { OpArgs } from './args';
 
 type BmOpFn = (s: Session, bm: BMesh, a: OpArgs) => unknown;
 const out = (s: Session, es: BMElem[]) => es.map((e) => s.elem(e));
+/** A dictionary of elements by element */
+const pairsOut = (s: Session, pairs: (readonly [BMElem, BMElem])[]) => ({ $d: pairs.map((p) => out(s, [...p])) });
 const vertsOut = (s: Session, vs: BMVert[]) => ({ verts: out(s, vs) });
 /** What an operator gives comes in the order of the mesh */
 const inOrder = (a: { slot: number }, b: { slot: number }) => a.slot - b.slot;
@@ -43,6 +52,11 @@ const caps = (a: OpArgs): Fill => {
 const keysAlone = (bm: BMesh, a: OpArgs): void => {
   if (a.bool('use_shapekey', false) && bm.carried.shapes.length) throw unsupported(`${a.op}(use_shapekey=True) on a mesh with shape keys`, 'Move their places yourself: v[bm.verts.layers.shape[name]] = ….');
 };
+/** What copies stays in its own bmesh */
+const notInto = (bm: BMesh, a: OpArgs): void => {
+  const dest = a.take('dest');
+  if (dest !== undefined && dest !== null && dest !== bm) throw unsupported(`${a.op}(dest=…) into another bmesh`, 'Put the bmesh in a mesh (bm.to_mesh) and add that to the other one (from_mesh).');
+};
 /** Moves vertices by a transform done in a space: space⁻¹ · m · space */
 const moved =
   (transform: (a: OpArgs) => Mat4): BmOpFn =>
@@ -54,6 +68,7 @@ const moved =
   };
 
 export const BMESH_OPS: Record<string, BmOpFn> = {
+  create_vert: (s, bm, a) => ({ vert: out(s, [bm.newVert(f32v(a.vec('co', [0, 0, 0])))]) }),
   // A size of 0 stands for 1
   create_cube: (s, bm, a) => vertsOut(s, createCube(bm, a.matrix('matrix'), a.num('size', 0) || 1, a.bool('calc_uvs', false))),
   create_grid: (s, bm, a) => vertsOut(s, createGrid(bm, a.matrix('matrix'), a.int('x_segments', 0), a.int('y_segments', 0), a.num('size', 0), a.bool('calc_uvs', false))),
@@ -72,6 +87,16 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
   },
   remove_doubles: (_s, bm, a) => {
     removeDoubles(bm, a.elems('verts', BMVert), a.num('dist', 0));
+    return {};
+  },
+  find_doubles: (s, _bm, a) => ({ targetmap: pairsOut(s, findDoubles(a.elems('verts', BMVert), a.num('dist', 0), new Set(a.elems('keep_verts', BMVert)), a.bool('use_connected', false))) }),
+  pointmerge: (_s, bm, a) => {
+    const target = a.take('vert_target');
+    pointMerge(bm, a.elems('verts', BMVert), a.vec('merge_co', [0, 0, 0]), target instanceof BMVert ? target : undefined);
+    return {};
+  },
+  collapse: (_s, bm, a) => {
+    collapseEdges(bm, a.elems('edges', BMEdge), a.bool('uvs', false));
     return {};
   },
   weld_verts: (_s, bm, a) => {
@@ -110,6 +135,18 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     a.onlyDefault('use_normal_flip', false, 'Turn the new faces with bmesh.ops.reverse_faces.');
     a.bool('use_select_history', false);
     return { faces: out(s, extrudeDiscrete(bm, a.elems('faces', BMFace))) };
+  },
+  extrude_vert_indiv: (s, bm, a) => {
+    a.bool('use_select_history', false);
+    const { verts } = duplicate(bm, a.elems('verts', BMVert), true);
+    return { edges: out(s, [...verts].map(([v, copy]) => bm.newEdge(v, copy))), verts: out(s, [...verts.values()]) };
+  },
+  split: (s, bm, a) => {
+    notInto(bm, a);
+    const r = split(bm, a.geom('geom'), a.bool('use_only_faces', false));
+    // Only what is still there can be told apart
+    const kept = <T extends BMElem>(pairs: [T, T][]) => pairsOut(s, pairs.filter(([x]) => x.alive).sort(([x], [y]) => x.slot - y.slot));
+    return { geom: out(s, copiesOf(r)), boundary_map: kept(r.boundary), isovert_map: kept(r.isolated) };
   },
   inset_individual: (s, bm, a) => ({ faces: out(s, insetIndividual(bm, a.elems('faces', BMFace), insetArgs(a)).sort(inOrder)) }),
   inset_region: (s, bm, a) => {
@@ -197,6 +234,29 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     if (!loops) throw new BpyError('RuntimeError', 'Select two or more edge loops');
     return { faces: out(s, fillLoops(bm, loops, a.int('mat_nr', 0), a.bool('use_smooth', false))) };
   },
+  subdivide_edgering: (s, bm, a) => {
+    const [edges, cuts] = [a.elems('edges', BMEdge), a.int('cuts', 0)];
+    const straight = 'Leave it out, and move the new vertices afterwards.';
+    a.onlyDefault('interp_mode', 'LINEAR', straight);
+    a.onlyDefault('profile_shape_factor', 0, straight);
+    // Of no effect on straight cuts
+    a.any('smooth');
+    a.any('profile_shape');
+    return { faces: out(s, [...subdivideRings(bm, edges, cuts)].filter((f) => f.alive).sort(inOrder)) };
+  },
+  triangle_fill: (s, bm, a) => {
+    // The triangles are as even as they get without it too
+    a.bool('use_beauty', false);
+    const normal = a.vec('normal', [0, 0, 0]);
+    const made = triangleFill(bm, a.elems('edges', BMEdge), normal.some(Boolean) ? normalize(normal) : undefined, a.bool('use_dissolve', false));
+    return { geom: out(s, [...made.edges.sort(inOrder), ...made.faces.sort(inOrder)]) };
+  },
+  edgenet_fill: (s, bm, a) => {
+    // Taken, but of no effect in Blender either
+    a.int('sides', 0);
+    const made = fillHoles(bm, a.elems('edges', BMEdge), 0, { material: a.int('mat_nr', 0), smooth: a.bool('use_smooth', false) });
+    return { faces: out(s, made) };
+  },
   holes_fill: (s, bm, a) => {
     const faces = fillHoles(bm, a.elems('edges', BMEdge), a.int('sides', 0, 0));
     return { faces: out(s, faces) };
@@ -210,6 +270,7 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     const input = a.geom('input');
     a.onlyDefault('use_existing_faces', false, 'Leave it out; bmesh.ops.delete removes the old faces.');
     const r = convexHull(bm, input);
+    for (const x of r.geom) x.select = true;
     return { geom: out(s, r.geom), geom_interior: out(s, r.interior), geom_unused: out(s, r.unused), geom_holes: [] };
   },
   subdivide_edges: (s, bm, a) => {
@@ -229,6 +290,7 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     return { faces: out(s, r.faces), edges: out(s, r.edges) };
   },
   grid_fill: (s, bm, a) => ({ faces: out(s, gridFill(bm, a.elems('edges', BMEdge), { material: a.int('mat_nr', 0), smooth: a.bool('use_smooth', false), simple: a.bool('use_interp_simple', false) })) }),
+  rotate_edges: (s, bm, a) => ({ edges: out(s, rotateEdges(bm, a.elems('edges', BMEdge), a.bool('use_ccw', false)).sort(inOrder)) }),
   connect_vert_pair: (s, bm, a) => {
     const [v, w, ...more] = a.elems('verts', BMVert);
     const [notVerts, notFaces] = [new Set(a.elems('verts_exclude', BMVert)), new Set(a.elems('faces_exclude', BMFace))];
@@ -246,6 +308,23 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     smoothVerts(a.elems('verts', BMVert), a.num('factor', 0), axes, a.num('clip_dist', 0));
     return {};
   },
+  wireframe: (s, bm, a) => {
+    const faces = a.elems('faces', BMFace);
+    // Taken, but of no effect in Blender either
+    a.int('material_offset', 0);
+    const on = (['use_boundary', 'use_even_offset', 'use_crease', 'use_relative_offset'] as const).map((k): [string, unknown] => [k, a.bool(k, false)]);
+    const sizes = (['thickness', 'offset', 'crease_weight'] as const).map((k): [string, unknown] => [k, a.num(k, 0)]);
+    return { faces: out(s, wireframeFaces(bm, faces, Object.fromEntries([...on, ...sizes]), a.bool('use_replace', false))) };
+  },
+  offset_edgeloops: (s, bm, a) => ({ edges: out(s, offsetEdges(bm, a.elems('edges', BMEdge), a.bool('use_cap_endpoint', false)).sort(inOrder)) }),
+  unsubdivide: (_s, bm, a) => {
+    unsubdivide(bm, a.elems('verts', BMVert), a.int('iterations', 0));
+    return {};
+  },
+  planar_faces: (_s, _bm, a) => {
+    flattenFaces(a.elems('faces', BMFace), a.int('iterations', 0), a.num('factor', 0));
+    return { geom: [] };
+  },
   contextual_create: (s, bm, a) => {
     const geom = a.geom('geom');
     const of = <T extends BMElem>(kind: new (...x: never[]) => T) => geom.filter((x): x is T => x instanceof kind).sort(inOrder);
@@ -257,8 +336,7 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     return { geom: out(s, symmetrize(bm, a.geom('input'), a.enum('direction', ['-X', '-Y', '-Z', 'X', 'Y', 'Z'], '-X'), a.num('dist', 0))) };
   },
   duplicate: (s, bm, a) => {
-    const dest = a.take('dest');
-    if (dest !== undefined && dest !== null && dest !== bm) throw unsupported('bmesh.ops.duplicate(dest=…) into another bmesh', 'Put the bmesh in a mesh (bm.to_mesh) and add that to the other one (from_mesh).');
+    notInto(bm, a);
     const d = duplicate(bm, a.geom('geom'));
     a.bool('use_select_history', false);
     a.bool('use_edge_flip_from_face', true);

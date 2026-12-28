@@ -3,7 +3,6 @@ import { bisectPlane, inOrder } from './bisect';
 import { BMEdge, weld, type BMElem, type BMesh, type BMVert } from './bmesh';
 import { duplicate } from './extrude';
 import type { Vec3 } from './math';
-import { flushMode } from './select';
 
 /** The direction names the side that stays. Gives what stays, and its copies but for the edges and faces that reach the plane */
 export function symmetrize(bm: BMesh, input: BMElem[], direction: '-X' | '-Y' | '-Z' | 'X' | 'Y' | 'Z', dist: number): BMElem[] {
@@ -28,6 +27,5 @@ export function symmetrize(bm: BMesh, input: BMElem[], direction: '-X' | '-Y' | 
     const n = bm.edgeBetween(a, b);
     if (n) bm.copyTo(n, e);
   }
-  flushMode(bm);
   return inOrder(bm, [...geom, ...copies.verts.values(), ...apart]);
 }

@@ -68,6 +68,8 @@ export class BMFace {
   index = -1;
   alive = true;
   slot = -1;
+  /** How many faces were made before it */
+  age = 0;
   /** The number of its first corner in the mesh it was last read from or written to; -1 for none */
   loopStart = -1;
   /** Per UV layer, two numbers per corner */
@@ -82,6 +84,8 @@ export class BMFace {
   }
 }
 export type BMElem = BMVert | BMEdge | BMFace;
+/** The kinds of elements by the names scripts know, which a build takes from the classes */
+export const KINDS = [{ name: 'BMVert', cls: BMVert }, { name: 'BMEdge', cls: BMEdge }, { name: 'BMFace', cls: BMFace }];
 export const SELECT_MODES = ['VERT', 'EDGE', 'FACE'] as const;
 export type SelectMode = (typeof SELECT_MODES)[number];
 /** A corner of a face, and the edge from it to the next */
@@ -172,6 +176,7 @@ export class BMesh {
   readonly verts = new Pool<BMVert>();
   readonly edges = new Pool<BMEdge>();
   readonly faces = new Pool<BMFace>();
+  private facesMade = 0;
   uvLayers: string[] = [];
   /** The color attributes, vertex groups, shape keys and a script's attributes; their values go with the corners, beside the UVs */
   carried: Carried = { colors: [], groups: [], shapes: [], attributes: [] };
@@ -294,6 +299,7 @@ export class BMesh {
       if (a && b) this.newEdge(a, b, false);
     }
     const f = this.faces.add(new BMFace(this, [...verts]));
+    f.age = this.facesMade++;
     for (const l of this.uvLayers) f.uv.set(l, zeros(verts.length * 2));
     for (const l of layersOf(this.carried)) f.uv.set(l.name, verts.flatMap((v) => (l.domain === 'POINT' ? this.ofVert(v, l) : l.start(v.co))));
     for (const v of verts) v.faces.push(f);
@@ -338,14 +344,14 @@ export class BMesh {
     v.normal = n.some(Boolean) ? [f32(n[0]), f32(n[1]), f32(n[2])] : normalize(v.co);
   }
 
-  /** The faces that run between the edge's vertices */
+  /** The faces that run between the edge's vertices, the oldest first */
   facesOfEdge(e: BMEdge): BMFace[] {
     return e.v1.faces
       .filter(({ verts }) => {
         const i = verts.indexOf(e.v1);
         return verts[(i + 1) % verts.length] === e.v2 || verts[(i + verts.length - 1) % verts.length] === e.v2;
       })
-      .sort(bySlot);
+      .sort((a, b) => a.age - b.age);
   }
   facesOfVert(v: BMVert): BMFace[] {
     return [...v.faces].sort(bySlot);
@@ -697,7 +703,9 @@ export function weld(bm: BMesh, target: Map<BMVert, BMVert>): void {
     // Of corners that become one, the last around the face gives its UVs
     const uvKeep = f.verts.flatMap((v, i) => (map(v) === map(f.verts[(i + 1) % f.verts.length] ?? v) ? [] : [i]));
     const vs = uvKeep.flatMap((i) => f.verts[i] ?? []).map(map);
-    if (vs.length < 3 || new Set(vs).size !== vs.length || bm.faceWithVerts(vs)) {
+    const same = vs.length > 2 ? bm.faceWithVerts(vs) : undefined;
+    if (same) same.smooth ||= f.smooth;
+    if (same || vs.length < 3 || new Set(vs).size !== vs.length) {
       bm.killFace(f);
       continue;
     }
@@ -706,6 +714,7 @@ export function weld(bm: BMesh, target: Map<BMVert, BMVert>): void {
     f.custom = custom && uvKeep.flatMap((i) => custom.slice(i, i + 1));
     for (const [k, uv] of f.uv) f.uv.set(k, uvKeep.flatMap((i) => [at(uv, i * 2), at(uv, i * 2 + 1)]));
   }
+  for (const [v, into] of target) into.select ||= v.select;
   for (const v of [...target.keys()].sort(bySlot)) bm.killVert(v);
   if (kept) for (const [v, values] of kept) points.forEach((l, i) => bm.setOfVert(v, l.name, values[i] ?? [0, 0]));
 }

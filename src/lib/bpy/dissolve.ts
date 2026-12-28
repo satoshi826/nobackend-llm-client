@@ -5,7 +5,7 @@ import { joinFaces } from './edit';
 import { BpyError } from './scene';
 
 /** One face for the two at an edge; the one made last comes first */
-function joinAcross(bm: BMesh, e: BMEdge, last: BMFace | undefined): BMFace | undefined {
+export function joinAcross(bm: BMesh, e: BMEdge, last: BMFace | undefined): BMFace | undefined {
   const faces = bm.loopsOfEdge(e).map((l) => l.face);
   if (faces.length !== 2) return undefined;
   return joinFaces(bm, last && faces.includes(last) ? [last, ...faces.filter((f) => f !== last)] : faces);

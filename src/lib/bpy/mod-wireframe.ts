@@ -9,7 +9,7 @@ import type { EvalContext, Settings } from './modifiers';
 import { Edges } from './rows';
 import { Sides } from './sides';
 
-/** How much each vertex's thickness is scaled: by its group and, with use_relative_offset, the mean length of its edges */
+/** How much each vertex's thickness is scaled: by its group and, with use_relative_offset, the mean length of its edges, of which one to a vertex on no face counts as 0 long */
 function factors(me: MeshData, s: Settings): number[] {
   const group = me.uvLayers.find((l) => l.name === groupLayer({ id: 0, name: s.str('vertex_group') }));
   const out = Array.from({ length: me.vertCount }, () => 1);
@@ -22,9 +22,10 @@ function factors(me: MeshData, s: Settings): number[] {
   if (s.bool('use_relative_offset')) {
     const sum = Array.from({ length: me.vertCount }, () => 0);
     const count = Array.from({ length: me.vertCount }, () => 0);
+    const onFace = new Set(me.loopVert);
     for (let e = 0; e < me.edges.length; e += 2) {
       const ends = [at(me.edges, e), at(me.edges, e + 1)];
-      const long = Math.hypot(...sub(me.vert(at(ends, 0)), me.vert(at(ends, 1))));
+      const long = ends.every((v) => onFace.has(v)) ? Math.hypot(...sub(me.vert(at(ends, 0)), me.vert(at(ends, 1)))) : 0;
       for (const v of ends) {
         sum[v] = at(sum, v) + long;
         count[v] = at(count, v) + 1;
@@ -35,9 +36,10 @@ function factors(me: MeshData, s: Settings): number[] {
   return out;
 }
 
-/** An open edge as a vertex sees it: its way, and its face's normal */
+/** An open edge as one of its vertices sees it: the way to the other, the way out of its face, and that face's normal */
 interface OpenEdge {
-  way: Vec3;
+  away: Vec3;
+  out: Vec3;
   normal: Vec3;
 }
 /** The least a sine or a cosine counts as, so that no point goes endlessly far */
@@ -52,16 +54,18 @@ export function wireframe(me: MeshData, s: Settings, ctx: EvalContext): MeshData
   const onFace = new Set(me.loopVert);
   const sides = new Sides(me);
   const boundary = (a: number, b: number) => s.bool('use_boundary') && sides.usesOf(a, b) === 1;
-  // The ways into and out of each vertex along the open edges, by the faces' winding
-  const into = new Map<number, OpenEdge>();
-  const onward = new Map<number, OpenEdge>();
-  for (const [f, vs] of faces.entries()) vs.forEach((a, i) => {
-    const b = at(vs, (i + 1) % vs.length);
-    if (!boundary(a, b)) return;
-    const edge = { way: normalize(sub(me.vert(b), me.vert(a))), normal: me.faceNormal(f) };
-    if (!onward.has(a)) onward.set(a, edge);
-    if (!into.has(b)) into.set(b, edge);
-  });
+  // The open edges at each vertex, in the mesh's order. Where faces only touch at a vertex it has more than two
+  const open = new Map<number, OpenEdge[]>();
+  for (let e = 0; e < me.edges.length; e += 2) {
+    const [p, q] = [at(me.edges, e), at(me.edges, e + 1)];
+    if (!boundary(p, q)) continue;
+    const corner = at(sides.first, sides.edges.at(p, q));
+    const [a, b] = at(me.loopVert, corner) === p ? [p, q] : [q, p];
+    const [way, normal] = [normalize(sub(me.vert(b), me.vert(a))), me.faceNormal(at(sides.faceOf, corner))];
+    const out = normalize(cross(way, normal));
+    open.set(a, [...(open.get(a) ?? []), { away: way, out, normal }]);
+    open.set(b, [...(open.get(b) ?? []), { away: scale(way, -1), out, normal }]);
+  }
 
   // Without use_replace the beams join the mesh as it is
   const out = s.bool('use_replace') ? Object.assign(new MeshData(), { uvLayers: me.uvLayers.map((l) => new UvLayer(l.name)), activeUv: me.activeUv, renderUv: me.renderUv }) : Object.assign(me.copy(), { select: undefined, customNormals: [] });
@@ -74,18 +78,22 @@ export function wireframe(me: MeshData, s: Settings, ctx: EvalContext): MeshData
   const rails = new Map<number, [number, number]>();
   for (let v = 0; v < me.vertCount; v++) if (onFace.has(v)) rails.set(v, [point(v, [0, 0, 0], offset - 1), point(v, [0, 0, 0], offset + 1)]);
 
-  /** The point outside an open edge's vertex: across the two open edges there, in the mean of their faces' planes, or across the only one */
+  /** The point outside an open edge's vertex: across its first two open edges, in the mean of their faces' planes, or across the only one */
   const outer = new Map<number, number>();
   const outside = (v: number): number => {
     const found = outer.get(v);
     if (found !== undefined) return found;
-    const [before, after] = [into.get(v) ?? onward.get(v), onward.get(v) ?? into.get(v)];
-    if (!before || !after) return at(rails.get(v) ?? [], 0);
-    const normal = normalize(add(before.normal, after.normal));
-    const across = normalize(cross(normalize(add(before.way, after.way)), normal));
+    const [one, two] = open.get(v) ?? [];
+    if (!one) return at(rails.get(v) ?? [], 0);
+    // In along the first and on along the second
+    const came = scale(one.away, -1);
+    const on = two?.away ?? came;
+    const normal = normalize(add(one.normal, two?.normal ?? [0, 0, 0]));
+    let across = normalize(cross(normalize(add(came, on)), normal));
+    if (dot(across, add(one.out, two?.out ?? [0, 0, 0])) < 0) across = scale(across, -1);
     // How far the two turn from each other in that plane says how much longer it has to be
     const flat = (way: Vec3): Vec3 => sub(way, scale(normal, dot(way, normal)));
-    const by = even ? 1 / Math.max(LEAST, Math.cos(angle(flat(before.way), flat(after.way)) / 2)) : 1;
+    const by = even ? 1 / Math.max(LEAST, Math.cos(angle(flat(came), flat(on)) / 2)) : 1;
     const made = point(v, scale(across, by), offset);
     outer.set(v, made);
     return made;

@@ -1,7 +1,7 @@
 // bmesh.ops.duplicate, mirror, extrude_face_region, extrude_discrete_faces, extrude_edge_only and solidify, in Blender's
 // order of making elements. Where Blender's own order hangs on memory addresses (the side faces of an extrusion come
 // out in a different order from run to run), the order of the input is kept
-import { BMEdge, BMFace, BMVert, cornerTurn, shellFactor, weld, type BMElem, type BMesh } from './bmesh';
+import { BMEdge, BMFace, BMVert, cornerTurn, deleteGeom, shellFactor, weld, type BMElem, type BMesh } from './bmesh';
 import { add, angle, invert, length, mul, normalize, scale, scaling, sub, type Mat4, type Vec3 } from './math';
 
 export interface Dupe {
@@ -58,6 +58,20 @@ export function duplicate(bm: BMesh, geom: BMElem[], asGiven = false): Dupe {
 
 /** All copies, the vertices first and then the edges */
 export const copiesOf = ({ verts, edges, faces }: Dupe): BMElem[] => [...verts.values(), ...edges.values(), ...faces.values()];
+
+/**
+ * bmesh.ops.split: copies in place of the elements, which go with the edges and vertices no face is left on; onlyFaces: those
+ * given that were on none stay
+ */
+export function split(bm: BMesh, geom: BMElem[], onlyFaces: boolean): Dupe {
+  const given = new Set(geom);
+  const loose = onlyFaces ? [] : geom.filter((x) => (x instanceof BMVert ? !x.edges.length : x instanceof BMEdge && !bm.facesOfEdge(x).length));
+  const dupe = duplicate(bm, geom);
+  deleteGeom(bm, [...given].filter((x) => x instanceof BMFace), 'FACES');
+  deleteGeom(bm, loose.filter((x) => x instanceof BMEdge), 'EDGES');
+  deleteGeom(bm, loose.filter((x) => x instanceof BMVert), 'VERTS');
+  return dupe;
+}
 
 export interface Extruded {
   dupe: Dupe;

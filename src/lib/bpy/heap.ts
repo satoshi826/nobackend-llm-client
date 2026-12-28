@@ -40,6 +40,9 @@ export class Heap<T> {
   get first(): Node<T> | undefined {
     return this.tree[0];
   }
+  has(of: T): boolean {
+    return this.nodes.has(of);
+  }
   /** Whether the element waits; its cost is asked for only then */
   update(of: T, cost: () => number): boolean {
     const n = this.nodes.get(of);

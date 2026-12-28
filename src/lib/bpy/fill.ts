@@ -36,7 +36,8 @@ export function fill(loops: Vec2[][], turned: boolean[] = [], evenOdd = false): 
   const pieces = split(points, edges, size * 1e-7);
 
   const mesh = new Delaunay(points, size);
-  for (let i = 0; i < points.length; i++) if (i >= own || same[i] === i) mesh.insert(i);
+  // Few and far between first: one after another along an outline each would turn the edges to all the ones before it
+  for (const i of coarseFirst(points.length)) if (i >= own || same[i] === i) mesh.insert(i);
   /** How many more times the outlines run along an edge one way than the other */
   const net = new Map<number, number>();
   for (const [a, b] of pieces) {
@@ -46,6 +47,13 @@ export function fill(loops: Vec2[][], turned: boolean[] = [], evenOdd = false): 
   }
   mesh.relax();
   return { points, tris: mesh.inside(net, evenOdd ? (wind) => wind % 2 !== 0 : (wind) => wind !== 0) };
+}
+
+/** The numbers below n: every so many of them, then those halfway between, and so on */
+function coarseFirst(n: number): number[] {
+  const order = [0];
+  for (let step = 2 ** Math.ceil(Math.log2(n)); step > 1; step /= 2) for (let i = step / 2; i < n; i += step) order.push(i);
+  return order;
 }
 
 const cross = (a: Vec2, b: Vec2, c: Vec2) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
@@ -85,9 +93,12 @@ function split(points: Vec2[], edges: [number, number][], near: number): [number
       const [u, v, w, x] = [cross(p, q, r), cross(p, q, s), cross(r, s, p), cross(r, s, q)];
       if (u * v >= 0 || w * x >= 0) continue;
       const t = w / (w - x);
-      points.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
-      cuts[e]?.push({ t, i: points.length - 1 });
-      cuts[f]?.push({ t: u / (u - v), i: points.length - 1 });
+      const place: Vec2 = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+      // Where a third edge has crossed one of them already that point serves: two but for rounding at one place cannot be told apart
+      const there = [...(cuts[e] ?? []), ...(cuts[f] ?? [])].find((c) => Math.hypot(at2(points, c.i)[0] - place[0], at2(points, c.i)[1] - place[1]) <= near);
+      const i = there?.i ?? points.push(place) - 1;
+      if (!cuts[e]?.some((c) => c.i === i)) cuts[e]?.push({ t, i });
+      if (!cuts[f]?.some((c) => c.i === i)) cuts[f]?.push({ t: u / (u - v), i });
     }
   });
   return edges.flatMap(([a, b], e) => {

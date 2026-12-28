@@ -67,6 +67,8 @@ def _object(v):
     if "$f" in v:
         f = v["$f"]
         return list(map(float, f)) if type(f) is list else float(f)
+    if "$d" in v:
+        return dict(v["$d"])
     return v
 
 

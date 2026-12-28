@@ -105,7 +105,8 @@ export function cutEdge(bm: BMesh, e: BMEdge, cuts: number, a = e.v1): { verts: 
   for (const v of verts) v.select = e.select;
   const last = verts[cuts - 1];
   if (!last) return { verts, parts: [e] };
-  bm.setEdgeVerts(e, last, b);
+  if (a === e.v1) bm.setEdgeVerts(e, last, b);
+  else bm.setEdgeVerts(e, b, last);
   const parts = verts.map((v, i) => {
     const part = bm.newEdge(verts[i - 1] ?? a, v);
     bm.copyTo(part, e);

@@ -2,7 +2,6 @@
 import type { BMEdge, BMesh, BMFace, BMVert } from './bmesh';
 import { faceSplit } from './bmesh-utils';
 import { angle, cross, dot, length, polygonNormal, sub, type Vec3 } from './math';
-import { flushMode } from './select';
 
 type Pair = readonly [BMVert, BMVert];
 
@@ -35,7 +34,6 @@ export function connectVerts(bm: BMesh, verts: BMVert[], exclude: Set<BMFace>, o
       if (part) parts.push(faceSplit(part, a, b, [], true, undefined).face);
     }
   }
-  flushMode(bm);
   return bm.edges.all.filter((e) => given.has(e.v1) && given.has(e.v2) && bm.facesOfEdge(e).length);
 }
 

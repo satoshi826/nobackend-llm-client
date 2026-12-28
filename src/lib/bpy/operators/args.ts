@@ -1,6 +1,6 @@
 // The arguments of an operator call
 import type { Session } from '../api';
-import { BMEdge, BMFace, BMVert, type BMElem } from '../bmesh';
+import { BMVert, KINDS, type BMElem } from '../bmesh';
 import { at, identity, type Mat4, type Vec3 } from '../math';
 import { BpyError, unsupported } from '../scene';
 import OP_ARGS from '../op-args.json';
@@ -98,11 +98,25 @@ export class OpArgs {
     const v = this.take(name);
     if (v !== undefined && JSON.stringify(v) !== JSON.stringify(d)) throw unsupported(`${this.op}(${name}=${JSON.stringify(v)})`, hint);
   }
-  elems<T>(name: string, cls: new (...a: never[]) => T): T[] {
+  elems<T extends BMElem>(name: string, cls: new (...a: never[]) => T): T[] {
+    return this.listed(name, (x): x is T => x instanceof cls, KINDS.filter((k) => k.cls === cls));
+  }
+  geom(name: string): BMElem[] {
+    return this.listed(name, (x): x is BMElem => KINDS.some((k) => x instanceof k.cls), KINDS);
+  }
+  /** A list of elements of some kinds, each of them once */
+  private listed<T extends BMElem>(name: string, fits: (x: unknown) => x is T, kinds: typeof KINDS): T[] {
     const v = this.take(name);
     if (v === undefined || v === null) return [];
     if (!Array.isArray(v)) throw new BpyError('TypeError', `${this.op}: keyword "${name}" expected a list of elements`);
-    return v.filter((x): x is T => x instanceof cls);
+    const names = kinds.map((k) => k.name).join('/');
+    const seen = new Set<T>();
+    for (const x of v) {
+      if (!fits(x)) throw new BpyError('TypeError', `${name}: expected (${names}), not '${KINDS.find((k) => x instanceof k.cls)?.name ?? pyType(x)}'`);
+      if (seen.has(x)) throw new BpyError('ValueError', `${name}: found the same (${names}) used multiple times`);
+      seen.add(x);
+    }
+    return [...seen];
   }
   /** A dictionary of vertices by vertex, which comes as its pairs */
   verts(name: string): [BMVert, BMVert][] {
@@ -111,11 +125,6 @@ export class OpArgs {
     const pairs = Array.isArray(v) ? v.filter((x): x is [BMVert, BMVert] => Array.isArray(x) && x.length === 2 && x.every((y) => y instanceof BMVert)) : [];
     if (!Array.isArray(v) || pairs.length < v.length) throw new BpyError('TypeError', `${this.op}: keyword "${name}" expected a dictionary of BMVert by BMVert`);
     return pairs;
-  }
-  geom(name: string): BMElem[] {
-    const v = this.take(name);
-    if (!Array.isArray(v)) return [];
-    return v.filter((x): x is BMElem => x instanceof BMVert || x instanceof BMEdge || x instanceof BMFace);
   }
   /** The arguments of an operator this one is made of, given to it as a dictionary: TRANSFORM_OT_translate={'value': …} */
   part(op: string): OpArgs {

@@ -1,15 +1,16 @@
 // What a provider request body holds, read back for the developer view: each provider puts the system prompt and
-// the tools in its own place (OpenAI-style messages / tools, Anthropic system / tools, Gemini systemInstruction /
-// functionDeclarations)
+// the tools in its own place (OpenAI-style messages / tools, OpenAI Responses instructions / tools, Anthropic system /
+// tools, Gemini systemInstruction / functionDeclarations)
 import { fieldsOf, listOf, stringOf } from '../parse';
 
 /** A system prompt's text: a string, or its parts' texts */
 const textOf = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? listOf(c).map((p) => stringOf(fieldsOf(p).text) ?? '').join('\n') : '');
 
-/** The system prompt of an OpenAI-style, Anthropic or Gemini body (as sent) */
+/** The system prompt of an OpenAI-style, OpenAI Responses, Anthropic or Gemini body (as sent) */
 export function systemOf(raw: unknown): string | undefined {
   const body = fieldsOf(raw);
   if (body.system !== undefined) return textOf(body.system);
+  if (body.instructions !== undefined) return textOf(body.instructions);
   const m = listOf(body.messages)
     .map(fieldsOf)
     .find((x) => x.role === 'system' || x.role === 'developer');

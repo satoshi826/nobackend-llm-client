@@ -47,6 +47,17 @@ export async function imageSavePath(conv: Conversation, seen: readonly MessageRe
 }
 
 /**
+ * Where a call saves, before it runs: the path it asks for, else the working folder; undefined when that is the Files
+ * tab. Throws as imageSavePath does
+ */
+export async function plannedSavePath(conv: Conversation, asked: string | undefined): Promise<string | undefined> {
+  const now = convNow(conv);
+  const save = asked ? await imageSavePath(now, [], asked) : undefined;
+  const dir = folderPath(now.workDirId) || save?.makes;
+  return dir ? userPath(dir + (save?.path ?? '')) : undefined;
+}
+
+/**
  * The images a chat model named as references (paths as file tools read them: in the working folder or
  * /attachments/; seen: the conversation's messages, this answer's too), by file id. Refused (by the path given) as file
  * tools refuse a path, and when one is a skill's file, which is not sent, or no image

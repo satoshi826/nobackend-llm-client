@@ -180,7 +180,11 @@ export const FolderTile = memo(function FolderTile({ f, picked, api }: { f: Fold
         />
         <span class="min-w-0">
           <span class="block truncate text-sm text-ink-strong">{f.name}</span>
-          <span class="block truncate text-xs text-muted tabular-nums">{f.count ? `${t('folder.count', { n: formatNumber(f.count) })} · ${formatDate(f.updatedAt)}` : t('folder.isEmpty')}</span>
+          {/* The date goes to a second line where both do not fit */}
+          <span class="flex flex-wrap gap-x-2 text-xs text-muted tabular-nums">
+            <span>{f.count ? t('folder.count', { n: formatNumber(f.count) }) : t('folder.isEmpty')}</span>
+            {!!f.count && <span>{formatDate(f.updatedAt)}</span>}
+          </span>
         </span>
       </button>
       {entryMenu(entry, f.name)}

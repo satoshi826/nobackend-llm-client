@@ -21,9 +21,9 @@ const PlannedRequest = lazyPart(
 
 /**
  * The full request of a generate_image call: what it will send (planned, open while it waits for approval), or what was
- * sent and its cost. maxReferences: how many its model takes, when known
+ * sent and its cost. saveTo: where it will save, once known; maxReferences: how many its model takes, when known
  */
-export function RequestDetails({ req, planned, open, maxReferences }: { req: ImageToolRequest & { model: string }; planned?: boolean; open?: boolean; maxReferences?: number }) {
+export function RequestDetails({ req, planned, saveTo, open, maxReferences }: { req: ImageToolRequest & { model: string }; planned?: boolean; saveTo?: string; open?: boolean; maxReferences?: number }) {
   const cost = req.costUsd === undefined ? t('detail.costUnknown') : req.costEstimated ? t('detail.costEstimated', { cost: formatUsd(req.costUsd) }) : t('detail.costReported', { cost: formatUsd(req.costUsd) });
   const row = (label: string, value: string) => (
     <div key={label} class="grid gap-0.5 sm:grid-cols-[8rem_1fr] sm:gap-2">
@@ -43,6 +43,7 @@ export function RequestDetails({ req, planned, open, maxReferences }: { req: Ima
             </dd>
           </div>
         )}
+        {saveTo && row(t('detail.saveTo'), saveTo)}
         {row(t('detail.cost'), cost)}
       </dl>
       {planned && <p class="mt-2 text-faint">{t('detail.planned')}</p>}

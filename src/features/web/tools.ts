@@ -10,7 +10,7 @@ import { t } from './messages';
 import { TranslatedError } from '../../lib/i18n';
 import { scaled } from '../../lib/tools/caps';
 import { args, integer, optional, string } from '../../lib/tools/args';
-import { isRecord } from '../../lib/parse';
+import { fieldsOf, finiteOf, isRecord } from '../../lib/parse';
 
 // What the model reads is English whatever the UI language (tool descriptions, notes, result headers): models follow
 // English descriptions most reliably, and the request stays the same when the language changes (prompt cache).
@@ -43,10 +43,16 @@ export interface SearchInput {
   max_results: number;
 }
 
+const MAX_RESULTS = 10;
+const RESULTS = 5;
+
 const SEARCH_ARGS = args('web_search', {
   query: string({ description: 'What to search for: specific words, in the language most likely to find good sources (e.g. "EU AI Act enforcement date").' }),
-  max_results: optional(integer({ minimum: 1, maximum: 10, description: 'Number of results; default 5.' }))
+  max_results: optional(integer({ minimum: 1, maximum: MAX_RESULTS, description: `Number of results; default ${RESULTS}.` }))
 });
+
+/** How many results a call as the model wrote it asks for */
+export const resultsAsked = (raw: unknown): number => Math.min(MAX_RESULTS, Math.max(1, Math.trunc(finiteOf(fieldsOf(raw).max_results) ?? RESULTS)));
 
 /** A search result as the tool gives it */
 interface SearchResult {
@@ -78,7 +84,7 @@ export const webSearchTool: Tool<SearchInput> = {
   parallel: true,
   summarize: (i) => i.query,
   prepare(raw) {
-    const { query, max_results = 5 } = SEARCH_ARGS.parse(raw);
+    const { query, max_results = RESULTS } = SEARCH_ARGS.parse(raw);
     const q = query.trim();
     if (!q) throw new TranslatedError(() => t('search.emptyQuery'));
     return { query: q.slice(0, 400), max_results };

@@ -121,7 +121,7 @@ async function approvalLines(id: string, plan: unknown): Promise<Line[]> {
     const { rows, note: said } = await imageCallInWords(chatNow(), input);
     return [...rows.map((r) => ({ text: `${r.label}: ${r.value}` })), { text: said }];
   }
-  const said = name === 'web_search' ? searchNote() : approvalNote({ name, toolCallId: id, input });
+  const said = name === 'web_search' ? searchNote({ input }) : approvalNote({ name, toolCallId: id, input });
   return [...(await planLines(plan, input, folder)), ...(said ? [{ text: said }] : [])];
 }
 

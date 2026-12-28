@@ -1,7 +1,7 @@
 // Joining, moving and realizing geometry, and an attribute's values from one domain of a mesh on another
 import { at, axisAngleToQuat, eulerToQuat, f32, matToEuler, mul, normalize, quatToMat, scale, slerp, type Mat4, type Quat, type Vec3 } from '../math';
 import { toLinear, toSrgb } from '../colors';
-import { edgeKey, MeshData } from '../mesh';
+import { MeshData } from '../mesh';
 import type { Collection, Material, Obj } from '../scene';
 import { hash2 } from './hash';
 import { matRotation, mixedMatrices, sheared } from './nodes/matrices';
@@ -447,19 +447,6 @@ export function adaptedCurve({ offsets, curveCount, pointCount }: Pick<Curves, '
   return out;
 }
 
-/** For each vertex of a mesh, how many edges or faces or corners it has is not kept: these give which elements meet */
-function edgeOfCorners(me: MeshData): Int32Array {
-  const byKey = new Map<number, number>();
-  for (let e = 0; e < me.edges.length / 2; e++) byKey.set(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), e);
-  const out = new Int32Array(me.loopCount).fill(-1);
-  for (let f = 0; f < me.faceCount; f++) {
-    const s = at(me.loopStart, f);
-    const n = at(me.loopTotal, f);
-    for (let i = 0; i < n; i++) out[s + i] = byKey.get(edgeKey(at(me.loopVert, s + i), at(me.loopVert, s + ((i + 1) % n)))) ?? -1;
-  }
-  return out;
-}
-
 /** The rotation of each edge: halfway between its vertices' */
 function halfway(me: MeshData, a: Row): Row {
   const quat = (v: number): Quat => [at(a, v * 4), at(a, v * 4 + 1), at(a, v * 4 + 2), at(a, v * 4 + 3)];
@@ -472,7 +459,7 @@ export const rounded = (x: number): number => Math.sign(x) * Math.floor(Math.abs
 function reachesAll(me: MeshData, from: Domain, to: Domain): boolean {
   if ((to !== 'POINT' && to !== 'EDGE') || (from === 'POINT' && to === 'EDGE')) return true;
   const met = new Uint8Array(meshSize(me)(to));
-  for (const x of to === 'EDGE' ? edgeOfCorners(me) : from === 'EDGE' ? me.edges : me.loopVert) met[x] = 1;
+  for (const x of to === 'EDGE' ? me.cornerEdges() : from === 'EDGE' ? me.edges : me.loopVert) met[x] = 1;
   return !met.includes(0);
 }
 /** An attribute's values on another domain of the mesh: the mean of what meets each element; a flag is on where all
@@ -503,7 +490,7 @@ function spreadOver(me: MeshData, a: Attr, to: Domain, alpha: number): Row {
     pairs[size++] = s;
   };
   const faceOf = from === 'FACE' || to === 'FACE' ? me.loopFaces() : undefined;
-  const edgeOf = from === 'EDGE' || to === 'EDGE' ? edgeOfCorners(me) : undefined;
+  const edgeOf = from === 'EDGE' || to === 'EDGE' ? me.cornerEdges() : undefined;
   const el = (d: Domain, c: number): number => (d === 'CORNER' ? c : d === 'POINT' ? at(me.loopVert, c) : d === 'FACE' ? at(faceOf ?? [], c) : at(edgeOf ?? [], c));
   let all = false;
   if (from === 'POINT' && to === 'EDGE') {

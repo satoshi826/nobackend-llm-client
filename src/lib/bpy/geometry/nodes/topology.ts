@@ -1,7 +1,7 @@
 // The nodes that look up what meets what by its number: the corners, edges and points of a face, a vertex, an edge or a
 // curve, one of them picked by its place in an order, and the way back
 import { at } from '../../math';
-import { edgeKey, type MeshData } from '../../mesh';
+import type { MeshData } from '../../mesh';
 import { ctxOf, Field, INDEX, pick, type Ctx } from '../field';
 import type { NodeCall, NodeFn } from '../node';
 import { rowOf, type Comp, type Domain, type Kind } from '../set';
@@ -21,8 +21,7 @@ function gathered(n: number, of: ArrayLike<number>, number: (i: number) => numbe
 }
 /** For each corner, the edge from it to the next corner of its face */
 function edgeAfter(me: MeshData): number[] {
-  const edges = new Map(Array.from({ length: me.edges.length / 2 }, (_, e): [number, number] => [edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), e]));
-  return Array.from({ length: me.faceCount }, (_, f) => me.faceVerts(f)).flatMap((verts) => verts.map((v, i) => edges.get(edgeKey(v, at(verts, (i + 1) % verts.length))) ?? 0));
+  return Array.from(me.cornerEdges(), (e) => Math.max(e, 0));
 }
 const run = (from: number, n: number): number[] => Array.from({ length: n }, (_, i) => from + i);
 const cornersOfVertex = ofMesh((me) => gathered(me.vertCount, me.loopVert));

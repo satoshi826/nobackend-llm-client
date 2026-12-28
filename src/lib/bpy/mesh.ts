@@ -15,8 +15,6 @@ const together = (a: Float32Array, b: Float32Array): Float32Array => {
   out.set(b, a.length);
   return out;
 };
-/** One number for the edge between two vertices, whichever comes first */
-export const edgeKey = (a: number, b: number): number => (a < b ? a * 0x4000000 + b : b * 0x4000000 + a);
 const ofEdges = (me: MeshData): Attribute[] => me.attributes.filter((a) => a.domain === 'EDGE' && isOwn(a));
 /** 1 for each that is so */
 function flagged(v: ArrayLike<number | boolean>): ArrayLike<number> {
@@ -35,8 +33,6 @@ function weightAt(points: Vec3[], i: number): number {
   const v = points[i] ?? [0, 0, 0];
   return cornerWeight(sub(points[i ? i - 1 : points.length - 1] ?? v, v), sub(points[i + 1 === points.length ? 0 : i + 1] ?? v, v));
 }
-/** The two vertices of an edge key, the lower first */
-export const edgeEnds = (k: number): [number, number] => [Math.floor(k / 0x4000000), k % 0x4000000];
 
 /** How much each vertex belongs to a group: the bone of its name moves it, and a modifier that names it acts on it, as much */
 export interface VertexGroup {

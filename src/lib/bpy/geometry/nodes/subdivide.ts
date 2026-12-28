@@ -2,9 +2,9 @@
 // Blender's subdivision makes them. The smooth surface's places come from the modifier (mod-subsurf.ts)
 import { CREASE_VERT } from '../../attributes';
 import { UvLayer } from '../../columns';
-import { add, at, scale, sub, type Vec3 } from '../../math';
-import { edgeKey, type MeshData } from '../../mesh';
-import { subdivided } from '../../mod-subsurf';
+import { at } from '../../math';
+import type { MeshData } from '../../mesh';
+import { alongWires, subdivided } from '../../mod-subsurf';
 import { unsupported } from '../../scene';
 import type { Share } from '../curve-eval';
 import { ctxOf, pick } from '../field';
@@ -37,15 +37,14 @@ export function divided(mesh: GeoMesh, level: number, half = false): { mesh: Geo
   const src = once?.mesh ?? mesh;
   const out = new Remade(src, true);
   for (let v = 0; v < me.vertCount; v++) out.vert([v, 1]);
-  const edgeOf = new Map<number, number>();
+  const edgeOf = me.edgeNumbers();
   const ends = (e: number): [number, number] => [at(me.edges, e * 2), at(me.edges, e * 2 + 1)];
-  for (let e = 0; e < me.edges.length / 2; e++) edgeOf.set(edgeKey(...ends(e)), e);
   // An edge is divided as the first face on it is
   const inQuad: (boolean | undefined)[] = [];
   me.loopTotal.forEach((n, f) => {
     const verts = me.faceVerts(f);
     verts.forEach((v, k) => {
-      const e = edgeOf.get(edgeKey(v, at(verts, (k + 1) % n)));
+      const e = edgeOf.get(v, at(verts, (k + 1) % n));
       if (e !== undefined) inQuad[e] ??= n === 4;
     });
   });
@@ -65,7 +64,7 @@ export function divided(mesh: GeoMesh, level: number, half = false): { mesh: Geo
   }
   /** The point i steps from one end of an edge to the other */
   const along = (a: number, b: number, i: number): number => {
-    const e = edgeOf.get(edgeKey(a, b)) ?? 0;
+    const e = edgeOf.get(a, b) ?? 0;
     return i === 0 ? a : i === N ? b : half ? middleFrom(e, a) : at(first, e) + (ends(e)[0] === a ? i : N - i) - 1;
   };
   first.forEach((_, e) => {
@@ -155,28 +154,12 @@ export function divided(mesh: GeoMesh, level: number, half = false): { mesh: Geo
   return { mesh: out.done(), places: once ? places.map((p) => p.flatMap(([c, w]) => (once.places[c] ?? []).map(([o, part]): Share => [o, part * w]))) : places };
 }
 
-/** Puts the points of the edges without a face, which are divided to n parts each, on a smooth line through them. It bends at a vertex
- * with two such edges and no other, and goes straight into any other end */
+/** Puts the points of the edges without a face, which are divided to n parts each, on the modifier's curve through them */
 function curved(me: MeshData, n: number, co: Float32Array): void {
   const facesAt = me.facesByEdge();
-  const others = Array.from({ length: me.vertCount }, (): number[] => []);
-  me.edges.forEach((v, i) => others[v]?.push(at(me.edges, i ^ 1)));
-  const next = (v: number, from: number): Vec3 => {
-    const [a, b, more] = others[v] ?? [];
-    const on = a === from ? b : a;
-    return on === undefined || b === undefined || more !== undefined ? sub(scale(me.vert(v), 2), me.vert(from)) : me.vert(on);
-  };
-  for (let e = 0; e < me.edges.length / 2; e++) {
-    if (facesAt[e]?.length) continue;
-    const [a, b] = [at(me.edges, e * 2), at(me.edges, e * 2 + 1)];
-    const four = [next(a, b), me.vert(a), me.vert(b), next(b, a)];
-    for (let i = 0; i <= n; i++) {
-      const t = i / n;
-      const w = [(1 - t) ** 3 / 6, (3 * t ** 3 - 6 * t ** 2 + 4) / 6, (-3 * t ** 3 + 3 * t ** 2 + 3 * t + 1) / 6, t ** 3 / 6];
-      const v = i === 0 ? a : i === n ? b : me.vertCount + e * (n - 1) + i - 1;
-      co.set(four.reduce((sum, p, k) => add(sum, scale(p, at(w, k))), [0, 0, 0]), v * 3);
-    }
-  }
+  const wires = Array.from({ length: me.edges.length / 2 }, (_, e) => e).filter((e) => !facesAt[e]?.length);
+  const curve = alongWires(me, wires);
+  for (const e of wires) for (let i = 0; i <= n; i++) co.set(curve(e, i / n), (i === 0 ? at(me.edges, e * 2) : i === n ? at(me.edges, e * 2 + 1) : me.vertCount + e * (n - 1) + i - 1) * 3);
 }
 
 /** Subdivision Surface: the same elements and values as Subdivide Mesh, but for the places and the UVs, which are the modifier's */
@@ -190,10 +173,7 @@ function smoothed(c: NodeCall, mesh: GeoMesh, level: number): GeoMesh {
   const crease = c.field('Edge Crease').at(ctxOf(comp, 'EDGE'));
   own.crease = Array.from({ length: me.edges.length / 2 }, (_, e) => pick(crease, e));
   const points = c.field('Vertex Crease').at(ctxOf(comp, 'POINT'));
-  // A vertex of a face that an edge without a face ends at stays where it is
-  const facesAt = me.facesByEdge();
-  const held = new Set(Array.from(me.edges).filter((_, i) => !facesAt[i >> 1]?.length));
-  own.attributes = [{ name: CREASE_VERT, type: 'FLOAT', domain: 'POINT', v: Array.from({ length: me.vertCount }, (_, v) => (held.has(v) ? 1 : pick(points, v))) }];
+  own.attributes = [{ name: CREASE_VERT, type: 'FLOAT', domain: 'POINT', v: Array.from({ length: me.vertCount }, (_, v) => pick(points, v)) }];
   // Its elements come in another order: a corner carries its face and its place there along, on a circle round it
   const spots = Array.from(me.loopFaces(), (f, l): [number, number] => {
     const turn = (2 * Math.PI * (l - at(me.loopStart, f))) / at(me.loopTotal, f);

@@ -1,7 +1,8 @@
 // A Boolean of meshes that are not closed: Manifold cuts them with a tent over each opening, and the pieces between the
 // real cuts are taken or left by whether the other mesh is around them, as Blender does
 import { add, at, cross, dot, length, polygonNormal, scale, sub, type Vec3 } from './math';
-import { edgeKey, type MeshData } from './mesh';
+import type { MeshData } from './mesh';
+import { EdgeMap, Edges } from './rows';
 import type { TriTree } from './tri-tree';
 
 /** What closes an opening: a point out over the middle of its rim, and triangles from there to the rim's edges */
@@ -54,7 +55,8 @@ export function openResult(outside: Cut, inside: Cut, op: string, ownerOf: Owner
   const co: number[] = [];
   const places = new Map<string, number>();
   const tris: { v: [number, number, number]; id: number; mesh: number; normal: Vec3 }[] = [];
-  const seams = new Set<number>();
+  // The edges where the two meshes cut each other
+  const seams = new Edges();
   for (const cut of [outside, inside]) {
     const vert = Array.from({ length: cut.vertProperties.length / 3 }, (_, v) => {
       const p = [...cut.vertProperties.subarray(v * 3, v * 3 + 3)];
@@ -66,17 +68,17 @@ export function openResult(outside: Cut, inside: Cut, op: string, ownerOf: Owner
       }
       return known;
     });
-    const beside = new Map<number, number>();
+    const beside = new EdgeMap<number>();
     for (let t = 0; t < cut.numTri; t++) {
       const id = at(cut.faceID, t);
       const [a, b, c] = [0, 1, 2].map((i) => at(vert, at(cut.triVerts, t * 3 + i)));
       if (a === undefined || b === undefined || c === undefined) continue;
       const owner = ownerOf(id);
       const mesh = owner?.mesh ?? -1;
-      for (const e of [edgeKey(a, b), edgeKey(b, c), edgeKey(c, a)]) {
-        const other = beside.get(e);
-        if (other === undefined) beside.set(e, mesh);
-        else if (mesh >= 0 && other >= 0 && other !== mesh) seams.add(e);
+      for (const [v, w] of [[a, b], [b, c], [c, a]] as const) {
+        const other = beside.get(v, w);
+        if (other === undefined) beside.set(v, w, mesh);
+        else if (mesh >= 0 && other >= 0 && other !== mesh) seams.of(v, w);
       }
       if (owner) tris.push({ v: [a, b, c], id, ...owner });
     }
@@ -89,12 +91,13 @@ export function openResult(outside: Cut, inside: Cut, op: string, ownerOf: Owner
     while (at(part, p) !== p) p = part[p] = at(part, at(part, p));
     return p;
   };
-  const across = new Map<string, number>();
+  // By the mesh the triangle is of
+  const across = [new EdgeMap<number>(), new EdgeMap<number>()];
   tris.forEach(({ v: [a, b, c], mesh }, i) => {
-    for (const e of [edgeKey(a, b), edgeKey(b, c), edgeKey(c, a)]) {
-      if (seams.has(e)) continue;
-      const other = across.get(`${mesh} ${e}`);
-      if (other === undefined) across.set(`${mesh} ${e}`, i);
+    for (const [v, w] of [[a, b], [b, c], [c, a]] as const) {
+      if (seams.has(v, w)) continue;
+      const other = across[mesh]?.get(v, w);
+      if (other === undefined) across[mesh]?.set(v, w, i);
       else part[partOf(i)] = partOf(other);
     }
   });
@@ -117,7 +120,7 @@ export function openResult(outside: Cut, inside: Cut, op: string, ownerOf: Owner
     const facing = dot(cross(sub(vert(b), vert(a)), sub(vert(c), vert(a))), normal) >= 0;
     return facing === (op === 'DIFFERENCE' && mesh > 0) ? [a, c, b] : [a, b, c];
   });
-  return { split, idle: !seams.size, cut: { numTri: kept.length, vertProperties: Float32Array.from(co), triVerts: Uint32Array.from(triVerts), faceID: Uint32Array.from(kept, (t) => t.id) } };
+  return { split, idle: !seams.count, cut: { numTri: kept.length, vertProperties: Float32Array.from(co), triVerts: Uint32Array.from(triVerts), faceID: Uint32Array.from(kept, (t) => t.id) } };
 }
 
 const WAYS: Vec3[] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];

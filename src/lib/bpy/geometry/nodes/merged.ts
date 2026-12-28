@@ -1,6 +1,6 @@
 // A mesh, or points, with some points made one: each of what is left has the mean of what went into it
 import { at } from '../../math';
-import { edgeKey } from '../../mesh';
+import { Edges } from '../../rows';
 import { Mix, type Share } from '../curve-eval';
 import { asBytes, asVectors, wholeIds } from '../ops';
 import { Cloud, isOne, oneFor, type Attr, type GeoMesh, type Row } from '../set';
@@ -48,7 +48,8 @@ export function mergedMesh(mesh: GeoMesh, map: number[]): GeoMesh {
   const out = new Remade(mesh, true);
   for (const v of now.keys()) out.vert(...even(sets.get(v) ?? []));
   const ends = (e: number): [number, number] => [place(at(me.edges, e * 2)), place(at(me.edges, e * 2 + 1))];
-  for (const [, of] of gathered(me.edges.length / 2, (e) => edgeKey(...ends(e)))) {
+  const edges = new Edges();
+  for (const [, of] of gathered(me.edges.length / 2, (e) => edges.of(...ends(e)))) {
     const [a, b] = ends(at(of, 0));
     if (a !== b) out.edge(a, b, ...even(of));
   }

@@ -1,17 +1,12 @@
 // Dual Mesh: a vertex in the middle of each face, a face around each vertex, and an edge across each edge
 import { add, at, scale, type Vec3 } from '../../math';
-import { edgeKey, MeshData } from '../../mesh';
+import { MeshData } from '../../mesh';
+import { EdgeMap, Edges } from '../../rows';
 import { unsupported } from '../../scene';
 import type { NodeFn } from '../node';
 import { GeoMesh, type Attrs } from '../set';
 import { cornersOf, meshNode } from './mesh-ops';
 import { taken } from './util';
-
-/** The edge from each corner to the next of its face */
-function edgesOf(me: MeshData): number[] {
-  const numbers = new Map(Array.from({ length: me.edges.length / 2 }, (_, e): [number, number] => [edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), e]));
-  return Array.from({ length: me.faceCount }, (_, f) => me.faceVerts(f)).flatMap((verts) => verts.map((v, i) => numbers.get(edgeKey(v, at(verts, (i + 1) % verts.length))) ?? 0));
-}
 
 /** The faces around a vertex, one after another */
 interface Fan {
@@ -24,7 +19,7 @@ interface Fan {
 }
 
 /** The fan at each vertex. None where the faces do not hang together in a single one, or an edge has more than two faces */
-function fansOf(me: MeshData, edgeOf: number[]): (Fan | undefined)[] {
+function fansOf(me: MeshData, edgeOf: Int32Array): (Fan | undefined)[] {
   const cornersAt = Array.from({ length: me.vertCount }, (): number[] => []);
   me.loopVert.forEach((v, l) => cornersAt[v]?.push(l));
   const before = Array.from({ length: me.faceCount }, (_, f) => cornersOf(me, f)).flatMap((all) => [...all.slice(-1), ...all.slice(0, -1)]);
@@ -61,13 +56,13 @@ interface Joined {
   like?: number;
 }
 /** The edges at vertices that lie between two faces and touch no other: by each edge, all those of the same two faces together */
-function joinedEdges(edgeOf: number[], faceOf: ArrayLike<number>, fans: (Fan | undefined)[]): Map<number, Joined> {
-  const [byFaces, byEdge] = [new Map<number, Joined>(), new Map<number, Joined>()];
+function joinedEdges(edgeOf: Int32Array, faceOf: ArrayLike<number>, fans: (Fan | undefined)[]): Map<number, Joined> {
+  const [byFaces, byEdge] = [new EdgeMap<Joined>(), new Map<number, Joined>()];
   for (const fan of fans) {
     if (!fan || fan.ends || fan.corners.length !== 2) continue;
     const [f = 0, g = 0] = fan.corners.map((l) => at(faceOf, l)).sort((a, b) => a - b);
-    const all = byFaces.get(edgeKey(f, g)) ?? { faces: [f, g] };
-    byFaces.set(edgeKey(f, g), all);
+    const all = byFaces.get(f, g) ?? { faces: [f, g] };
+    byFaces.set(f, g, all);
     for (const e of fan.across) byEdge.set(e, all);
   }
   for (const e of edgeOf) {
@@ -79,7 +74,7 @@ function joinedEdges(edgeOf: number[], faceOf: ArrayLike<number>, fans: (Fan | u
 
 /** keep: vertices on a border get a face too, closed off by the middles of their border edges and the vertex itself */
 function dual({ me, attrs }: GeoMesh, keep: boolean): GeoMesh {
-  const edgeOf = edgesOf(me);
+  const edgeOf = me.cornerEdges();
   const fans = fansOf(me, edgeOf);
   const faceOf = me.loopFaces();
   const out = { co: Array<number>(), edges: Array<number>(), starts: Array<number>(), loops: Array<number>() };
@@ -103,12 +98,13 @@ function dual({ me, attrs }: GeoMesh, keep: boolean): GeoMesh {
   }
 
   const joined = joinedEdges(edgeOf, faceOf, fans);
+  const between = new Edges();
   const made = new Set<string>();
   /** The new edge between two new vertices that crosses an old one, or is half of it */
   const edge = (a: number, b: number, old: number): void => {
     const from = joined.get(old)?.like ?? old;
     // It is met from both sides. Two faces with other edges in common have a new one for each
-    const key = `${from} ${edgeKey(a, b)}`;
+    const key = `${from} ${between.of(a, b)}`;
     if (made.has(key)) return;
     made.add(key);
     out.edges.push(a, b);

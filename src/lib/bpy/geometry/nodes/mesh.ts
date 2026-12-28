@@ -1,7 +1,8 @@
 // The nodes that make a mesh from nothing
 import { BMesh } from '../../bmesh';
 import { at, f32, identity, type Vec3 } from '../../math';
-import { edgeEnds, edgeKey, MeshData } from '../../mesh';
+import { MeshData } from '../../mesh';
+import { Edges } from '../../rows';
 import { createIcosphere } from '../../primitives';
 import { attributeField } from '../field';
 import type { NodeCall, NodeFn } from '../node';
@@ -90,15 +91,15 @@ export function grid(sizeX: number, sizeY: number, vx: number, vy: number): Made
 
 /** The edges of faces, each where a face first has it, the one into a face's first corner first */
 function edgesOf(sizes: number[], corners: number[]): number[] {
-  const keys = new Set<number>();
+  const edges = new Edges();
   let start = 0;
   for (const n of sizes) {
-    for (const i of upTo(n)) keys.add(edgeKey(at(corners, start + ((i + n - 1) % n)), at(corners, start + i)));
+    for (const i of upTo(n)) edges.of(at(corners, start + ((i + n - 1) % n)), at(corners, start + i));
     start += n;
   }
-  const edges = Array.from(keys, edgeEnds);
+  const { ends } = edges;
   // Blender finds the edges of many faces in parallel, in eight groups on a computer of eight threads or more
-  return (sizes.length < 1000 ? edges : upTo(8).flatMap((k) => edges.filter(([low]) => low % 8 === k))).flat();
+  return (sizes.length < 1000 ? ends : upTo(8).flatMap((k) => ends.filter(([low]) => low % 8 === k))).flat();
 }
 
 /** Blender's cube around the origin, with so many vertices along each side: with 1 along one it is a flat grid */

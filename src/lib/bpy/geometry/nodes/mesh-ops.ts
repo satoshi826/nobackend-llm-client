@@ -1,7 +1,8 @@
 // The nodes that change how a mesh's elements hang together and leave its shape: faces turned over, taken apart at
 // their edges, cut into triangles
 import { at, length, sub, type Vec3 } from '../../math';
-import { edgeKey, MeshData } from '../../mesh';
+import { MeshData } from '../../mesh';
+import { Edges } from '../../rows';
 import { splitNgon, splitsFromFirst, type NgonMethod, type QuadMethod } from '../../triangulate';
 import { ctxOf, pick } from '../field';
 import type { NodeCall, NodeFn } from '../node';
@@ -41,10 +42,9 @@ function split(c: NodeCall, mesh: GeoMesh): GeoMesh {
   const facesAt = me.facesByEdge();
   const loose = Array.from({ length: me.vertCount }, (): number[] => []);
   const cut = new Uint8Array(me.vertCount);
-  const edgeOf = new Map<number, number>();
+  const edgeOf = me.edgeNumbers();
   for (let e = 0; e < edgeCount; e++) {
     const [a, b] = [at(me.edges, e * 2), at(me.edges, e * 2 + 1)];
-    edgeOf.set(edgeKey(a, b), e);
     if (sel(e)) cut[a] = cut[b] = 1;
     if (!facesAt[e]?.length) for (const x of [a, b]) loose[x]?.push(e);
   }
@@ -67,7 +67,7 @@ function split(c: NodeCall, mesh: GeoMesh): GeoMesh {
         const s = at(me.loopStart, at(faceOf, l));
         const n = at(me.loopTotal, at(faceOf, l));
         for (const step of [n - 1, 1]) {
-          const e = edgeOf.get(edgeKey(x, at(me.loopVert, s + ((l - s + step) % n)))) ?? -1;
+          const e = edgeOf.get(x, at(me.loopVert, s + ((l - s + step) % n))) ?? -1;
           if (sel(e)) continue;
           for (const m of left) if (facesAt[e]?.includes(at(faceOf, m))) {
             left.delete(m);
@@ -91,13 +91,13 @@ function split(c: NodeCall, mesh: GeoMesh): GeoMesh {
   // An edge between faces that came apart is there for each of them, the first in its old place
   const others: [number, number, number][] = [];
   for (let e = 0; e < edgeCount; e++) {
-    const faces = facesAt[e] ?? [];
-    const pairs = new Map(faces.map((f): [number, [number, number]] => {
+    const pairs = new Edges();
+    for (const f of facesAt[e] ?? []) {
       const own = cornersOf(me, f);
       const now = [e * 2, e * 2 + 1].map((k) => at(corner, own.find((l) => at(me.loopVert, l) === at(me.edges, k)) ?? 0));
-      return [edgeKey(at(now, 0), at(now, 1)), [Math.min(...now), Math.max(...now)]];
-    }));
-    const [first = [at(ends, e * 2), at(ends, e * 2 + 1)] as const, ...rest] = pairs.values();
+      pairs.of(at(now, 0), at(now, 1));
+    }
+    const [first = [at(ends, e * 2), at(ends, e * 2 + 1)] as const, ...rest] = pairs.ends;
     out.edge(first[0], first[1], [e, 1]);
     for (const [a, b] of rest) others.push([a, b, e]);
   }

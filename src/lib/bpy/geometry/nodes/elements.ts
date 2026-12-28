@@ -1,6 +1,6 @@
 // The nodes that make several of an element, or one of several: Duplicate Elements, Merge by Distance
 import { add, at, length, scale, sub } from '../../math';
-import { edgeKey, MeshData } from '../../mesh';
+import { MeshData } from '../../mesh';
 import { unsupported } from '../../scene';
 import { nearX } from '../../weld';
 import { attributeField, ctxOf, pick } from '../field';
@@ -56,13 +56,13 @@ export function meshPieces(mesh: GeoMesh, domain: Domain, of: number[], attrs = 
     }
     return out.done();
   }
-  const edges = new Map(Array.from({ length: me.edges.length / 2 }, (_, e): [number, number] => [edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), e]));
+  const edges = me.edgeNumbers();
   const out = new Remade(new GeoMesh(me, attrs, mesh.each));
   for (const f of of) {
     const own = cornersOf(me, f);
     const old = own.map((l) => at(me.loopVert, l));
     const verts = old.map((v) => out.vert([v, 1]));
-    verts.forEach((v, k) => out.edge(v, at(verts, (k + 1) % verts.length), [edges.get(edgeKey(at(old, k), at(old, (k + 1) % old.length))) ?? 0, 1]));
+    verts.forEach((v, k) => out.edge(v, at(verts, (k + 1) % verts.length), [edges.get(at(old, k), at(old, (k + 1) % old.length)) ?? 0, 1]));
     out.face(verts, own, f);
   }
   return out.done();

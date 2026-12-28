@@ -3,7 +3,8 @@
 // exact solver's Self Intersection and Hole Tolerant change nothing for the closed meshes it takes here
 import { UvLayer } from '../../columns';
 import { at, cross, dot, f32, length, sub, type Vec3 } from '../../math';
-import { edgeKey, type MeshData } from '../../mesh';
+import type { MeshData } from '../../mesh';
+import type { EdgeMap } from '../../rows';
 import { combined } from '../../mod-boolean';
 import { unsupported, type Material } from '../../scene';
 import type { Share } from '../curve-eval';
@@ -41,13 +42,13 @@ function sharesOf(corners: Vec3[], p: Vec3, size: number): number[] {
 }
 
 /** The edge of a mesh's face that both points lie on */
-function edgeUnder(me: MeshData, f: number, edges: Map<number, number>, a: Vec3, b: Vec3): number | undefined {
+function edgeUnder(me: MeshData, f: number, edges: EdgeMap<number>, a: Vec3, b: Vec3): number | undefined {
   const verts = me.faceVerts(f);
   for (const [i, v] of verts.entries()) {
     const w = at(verts, (i + 1) % verts.length);
     const [from, along] = [me.vert(v), sub(me.vert(w), me.vert(v))];
     const size = length(along);
-    if ([a, b].every((p) => length(cross(sub(p, from), along)) <= 1e-6 * size * size && dot(sub(p, from), along) >= -1e-6 * size * size && dot(sub(p, from), along) <= (1 + 1e-6) * size * size)) return edges.get(edgeKey(v, w));
+    if ([a, b].every((p) => length(cross(sub(p, from), along)) <= 1e-6 * size * size && dot(sub(p, from), along) >= -1e-6 * size * size && dot(sub(p, from), along) <= (1 + 1e-6) * size * size)) return edges.get(v, w);
   }
   return undefined;
 }
@@ -119,7 +120,7 @@ export const BOOLEAN_NODES: Record<string, NodeFn> = {
       const size = Math.max(...Array.from(me.co, Math.abs));
       const place = (v: Vec3): string => v.map(f32).join();
       const old = new Map(Array.from({ length: me.vertCount }, (_, v): [string, number] => [place(me.vert(v)), v]));
-      const oldEdges = new Map(Array.from({ length: me.edges.length / 2 }, (_, e): [number, number] => [edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), e]));
+      const oldEdges = me.edgeNumbers();
       // The fast solver gives the corners of a face it cuts values only where a mesh has a UV map
       const bare = solver === 'FLOAT' && ![...all.attrs.values()].some((a) => a.domain === 'CORNER' && a.as === 'FLOAT2');
       const vertsBefore = meshes.map((_, i) => meshes.slice(0, i).reduce((n, m) => n + m.me.vertCount, 0));

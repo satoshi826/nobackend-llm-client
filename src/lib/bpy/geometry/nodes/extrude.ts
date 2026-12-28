@@ -1,6 +1,6 @@
 // Extrude Mesh. The new elements come after the old in the node's order, which bmesh's extrusions (extrude.ts) do not follow
 import { add, at, scale, type Vec3 } from '../../math';
-import { edgeKey, type MeshData } from '../../mesh';
+import type { MeshData } from '../../mesh';
 import { attributeField, ctxOf, pick } from '../field';
 import type { NodeCall, NodeFn } from '../node';
 import type { Domain, GeoMesh } from '../set';
@@ -94,13 +94,13 @@ function facesAlone(c: NodeCall, mesh: GeoMesh): Extruded {
   out.keepVerts();
   out.keepEdges();
   const moves = new Map<number, Vec3>();
-  const edgeOf = new Map(Array.from({ length: me.edges.length / 2 }, (_, e): [number, number] => [edgeKey(...ends(me, e)), e]));
+  const edgeOf = me.edgeNumbers();
   const parts = taken.map((f) => {
     const verts = me.faceVerts(f);
     const up = verts.map((v) => out.vert([v, 1]));
     for (const u of up) moves.set(u, move(f));
     const next = (i: number): number => (i + 1) % verts.length;
-    return { f, verts, up, next, sides: verts.map((v, i) => edgeOf.get(edgeKey(v, at(verts, next(i)))) ?? 0) };
+    return { f, verts, up, next, sides: verts.map((v, i) => edgeOf.get(v, at(verts, next(i))) ?? 0) };
   });
   for (const { verts, up, sides } of parts) verts.forEach((v, i) => out.edgeOf(v, at(up, i), mean([sides.at(i - 1) ?? 0, at(sides, i)])));
   for (const { up, sides, next } of parts) up.forEach((u, i) => out.edge(u, at(up, next(i)), [at(sides, i), 1]));

@@ -4,8 +4,9 @@ import { add, at, cross, dot, normalize, scale, sub, type Vec3 } from './math';
 import { lidsOf } from './boolean-open';
 import { evalNotes } from './eval-notes';
 import { principal } from './ik';
-import { edgeKey, MeshData } from './mesh';
+import { MeshData } from './mesh';
 import { triangulate } from './polyfill';
+import { EdgeMap } from './rows';
 import { BpyError } from './scene';
 
 /** Where the edges of a cell meet the surface */
@@ -117,14 +118,14 @@ function large(quads: Quad[], least: number): Quad[] {
     return p;
   };
   const number = new Map([...new Set(quads.flatMap((q) => q.around))].map((c, i) => [c, i]));
-  const beside = new Map<number, number[]>();
+  const beside = new EdgeMap<number[]>();
   quads.forEach(({ around }, i) => around.forEach((c, k) => {
-    const key = edgeKey(number.get(c) ?? 0, number.get(around[(k + 1) % 4] ?? c) ?? 0);
-    const all = beside.get(key);
+    const [a, b] = [number.get(c) ?? 0, number.get(around[(k + 1) % 4] ?? c) ?? 0];
+    const all = beside.get(a, b);
     if (all) all.push(i);
-    else beside.set(key, [i]);
+    else beside.set(a, b, [i]);
   }));
-  for (const all of beside.values()) for (const i of all) for (const j of all) {
+  for (const all of beside.values) for (const i of all) for (const j of all) {
     if (j < i && (all.length < 3 || quads[i]?.inner === quads[j]?.inner)) part[partOf(i)] = partOf(j);
   }
   const sizes = new Map<number, number>();

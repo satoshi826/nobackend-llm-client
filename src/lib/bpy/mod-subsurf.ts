@@ -5,7 +5,7 @@ import { avg, blunted, comb, limit, refine, refined, settled, sharpness, valueAt
 import { int, Net, num } from './catmull-net';
 import { faceless } from './carry';
 import { isCarried, UvLayer } from './columns';
-import { at, f32, zeros, type Vec3 } from './math';
+import { add, at, f32, scale, zeros, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { Edges, Rows } from './rows';
@@ -378,16 +378,12 @@ function looseEdges(me: MeshData, net: Net): number[] {
 }
 
 /**
- * Splits the edges on no face into n: along the cubic B-spline of the vertices they join one after another, or straight.
- * The curve ends at a vertex on a face and where not just two of them meet; what the vertices have goes on evenly
+ * The point a share of the way from one vertex of an edge on no face to the other, along the cubic B-spline of the vertices
+ * that such edges join one after another. The curve ends at a vertex on a face and where not just two of them meet
  */
-function giveWires(out: MeshData, me: MeshData, wires: number[], simple: boolean, n: number): void {
-  const own = me.attributes.filter((a) => a.domain === 'POINT' && isOwn(a)).map((a) => ({ ...a, v: [...a.v, ...zeros((out.vertCount - me.vertCount) * SIZES[a.type])] }));
-  out.attributes.push(...own);
-  if (!wires.length) return;
+export function alongWires(me: MeshData, wires: number[]): (e: number, t: number) => Vec3 {
   const beside = new Map<number, number[]>();
-  const ends = wires.map((e): [number, number] => [at(me.edges, e * 2), at(me.edges, e * 2 + 1)]);
-  for (const [a, b] of ends) for (const [v, to] of [[a, b] as const, [b, a] as const]) beside.set(v, [...(beside.get(v) ?? []), to]);
+  for (const e of wires) for (const [v, to] of [[at(me.edges, e * 2), at(me.edges, e * 2 + 1)] as const, [at(me.edges, e * 2 + 1), at(me.edges, e * 2)] as const]) beside.set(v, [...(beside.get(v) ?? []), to]);
   const free = new Set(faceless(me));
   // The point before a on the way to b
   const before = (a: number, b: number): number[] => {
@@ -395,26 +391,38 @@ function giveWires(out: MeshData, me: MeshData, wires: number[], simple: boolean
     const next = free.has(a) && to.length === 2 ? to.find((v) => v !== b) : undefined;
     return next === undefined ? comb([[2, me.vert(a)], [-1, me.vert(b)]]) : me.vert(next);
   };
-  const along = (a: number, b: number, t: number): Vec3 => {
-    const points = simple ? [me.vert(a), me.vert(b)] : [before(a, b), me.vert(a), me.vert(b), before(b, a)];
-    const [x = 0, y = 0, z = 0] = comb((simple ? [1 - t, t] : spline(t)).map((w, i): [number, number[]] => [w, points[i] ?? []]));
+  return (e, t) => {
+    const [a, b] = [at(me.edges, e * 2), at(me.edges, e * 2 + 1)];
+    const points = [before(a, b), me.vert(a), me.vert(b), before(b, a)];
+    const [x = 0, y = 0, z = 0] = comb(spline(t).map((w, i): [number, number[]] => [w, points[i] ?? []]));
     return [x, y, z];
   };
-  if (!simple) for (const [a, b] of ends) for (const [v, p] of [[a, along(a, b, 0)] as const, [b, along(a, b, 1)] as const]) if (free.has(v)) out.setVert(v, p);
-  ends.forEach(([a, b], i) => {
-    const mark = me.markOf(at(wires, i));
+}
+
+/** Splits the edges on no face into n, along their curve or straight. What the vertices have goes on evenly */
+function giveWires(out: MeshData, me: MeshData, wires: number[], simple: boolean, n: number): void {
+  const own = me.attributes.filter((a) => a.domain === 'POINT' && isOwn(a)).map((a) => ({ ...a, v: [...a.v, ...zeros((out.vertCount - me.vertCount) * SIZES[a.type])] }));
+  out.attributes.push(...own);
+  if (!wires.length) return;
+  const curve = alongWires(me, wires);
+  if (!simple) {
+    const free = new Set(faceless(me));
+    for (const e of wires) for (const t of [0, 1]) if (free.has(at(me.edges, e * 2 + t))) out.setVert(at(me.edges, e * 2 + t), curve(e, t));
+  }
+  for (const e of wires) {
+    const [a, b, mark] = [at(me.edges, e * 2), at(me.edges, e * 2 + 1), me.markOf(e)];
     let last = a;
     for (let k = 1; k <= n; k++) {
       let to = b;
       if (k < n) {
         to = out.vertCount;
-        out.addVert(...along(a, b, k / n));
+        out.addVert(...(simple ? add(scale(me.vert(a), 1 - k / n), scale(me.vert(b), k / n)) : curve(e, k / n)));
         for (const { type, v } of own) for (let j = 0, size = SIZES[type]; j < size; j++) v.push(kept(type, at(v, a * size + j) * (1 - k / n) + at(v, b * size + j) * (k / n)));
       }
       out.addEdge(last, to, mark);
       last = to;
     }
-  });
+  }
 }
 
 /** The edges of what was made, in the order calcEdges finds them, marked as those they are parts of */

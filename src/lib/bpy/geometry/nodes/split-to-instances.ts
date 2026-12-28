@@ -1,12 +1,13 @@
 // Split to Instances: the elements of each group as a geometry of their own, shown by an instance
 import { at } from '../../math';
-import { edgeKey, MeshData } from '../../mesh';
+import { MeshData } from '../../mesh';
 import { usedOnly } from '../curve-eval';
 import { attributeField, ctxOf, pick } from '../field';
 import type { NodeCall, NodeFn, Out } from '../node';
 import { Cloud, Curves, domainsOf, Geo, GeoMesh, Instances, type Comp, type Domain } from '../set';
 import { instancesOf } from '../shown';
 import { curvePieces } from './elements';
+import { cornersOf } from './mesh-ops';
 import { domainOf, taken } from './util';
 
 /** The groups in the order Blender has them, which is that of the slots of its hash table: at most half full, and a
@@ -73,8 +74,8 @@ function meshOf({ me: from, attrs, each }: GeoMesh, verts: number[], edges: numb
 function meshes(mesh: GeoMesh, domain: Domain, groups: Groups): (g: number) => GeoMesh {
   const { me } = mesh;
   const vertsOf = (e: number): number[] => [at(me.edges, e * 2), at(me.edges, e * 2 + 1)];
-  const byVerts = new Map(Array.from({ length: me.edges.length / 2 }, (_, e) => [edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), e]));
-  const edgesOf = (f: number): number[] => me.faceVerts(f).map((v, i, all) => byVerts.get(edgeKey(v, at(all, (i + 1) % all.length))) ?? 0);
+  const edgeOf = me.cornerEdges();
+  const edgesOf = (f: number): number[] => cornersOf(me, f).map((l) => at(edgeOf, l));
   const groupOf = new Map([...groups].flatMap(([g, own]) => own.map((i) => [i, g] as const)));
   /** The elements all of whose parts are in one group, by it */
   const whole = (n: number, parts: (i: number) => number[]): Groups => {

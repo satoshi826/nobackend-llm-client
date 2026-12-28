@@ -1,4 +1,6 @@
-What the path tracer (src/lib/pathtracer) holds that follows the code of others, and their notices.
+What the path tracer (src/lib/pathtracer) holds that follows the code of others, and their notices. No code of
+theirs is copied; each part named here was written after theirs had been read, and gives the same result by the
+same steps. Everything else follows papers and specifications (named where it is used), not code.
 
 three.js 0.187 (MIT): written after its shaders and functions, with the same steps and constants:
 - iridescence (iridescence.ts, gpu/wgsl/bsdf.ts, gl/glsl/bsdf.ts), after iridescence_fragment.glsl.js
@@ -61,3 +63,84 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+Cycles, the renderer of Blender, as its kernel is shipped with Blender (scripts/addons_core/cycles/source/kernel).
+These of its files were read before the parts named were written:
+- closure/bsdf_microfacet.h (the thin glass; BSD-3-Clause) and svm/closure.h (the thin glass of its Principled BSDF;
+  Apache-2.0): a thin wall of glass as a slab of two boundaries with all the bounces between them, its blur on the
+  way through taken on the facets' α, and the light a rough surface gets back from its further facets
+  (cpu/bsdf.ts, gpu/wgsl/bsdf.ts, gl/glsl/bsdf.ts)
+- light/sun.h and light/light.h (Apache-2.0): a sun with a size, drawn as a disc of its angle
+  (punctual.ts, gpu/wgsl/lights.ts, gl/glsl/lights.ts)
+Blender's glTF add-on (Apache-2.0) was read too, to know what its importer makes of a file when pictures are
+compared. Nothing of Blender's that is under the GPL was read for the path tracer.
+
+svm/closure.h, light/sun.h, light/light.h: Copyright 2011-2022 Blender Foundation (light/light.h: 2010-2022).
+Licensed under the Apache License, Version 2.0; its text is in sandbox/denoiser/LICENSE.txt of this repository and,
+in the app's list of licences, under Intel Open Image Denoise.
+
+closure/bsdf_microfacet.h:
+
+Copyright 2009-2010 Sony Pictures Imageworks Inc., et al. All Rights Reserved.
+Copyright 2011-2022 Blender Foundation
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+---
+
+Joe and Kuo's parameters of the Sobol sequence (new-joe-kuo-6.21201, https://web.maths.unsw.edu.au/~fkuo/sobol/):
+the degree, coefficients and first values of dimensions 2 to 4, from which rng.ts works out its direction numbers.
+
+Copyright (c) 2008, Frances Y. Kuo and Stephen Joe
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in the
+      documentation and/or other materials provided with the distribution.
+
+    * Neither the names of the copyright holders nor the names of the
+      University of New South Wales and the University of Waikato
+      and its contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS ``AS IS'' AND ANY
+EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDERS BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

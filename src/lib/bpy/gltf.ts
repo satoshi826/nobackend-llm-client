@@ -1,6 +1,7 @@
 // glTF export as Blender 5.3's exporter (io_scene_gltf2) writes it with the options the survey's scripts use: the
 // same nodes, transforms (+Z up to +Y up), meshes split by material, corner normals, UV maps, materials from the
-// Principled BSDF, skins, cameras, KHR_lights_punctual lights and extras from custom properties
+// Principled BSDF, skins, cameras, KHR_lights_punctual lights and extras from custom properties. The add-on
+// (Apache-2.0) was read before this was written: NOTICE.txt
 import { animator, everyCurve } from './animation';
 import { partsOf } from './held';
 import { driversOf } from './drivers';

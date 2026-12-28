@@ -3167,7 +3167,6 @@ result = [
     error(lambda: box.constraints.new('GEOMETRY_ATTRIBUTE')),
     error(lambda: box.constraints.new('IK')),
     error(lambda: setattr(hold, 'subtarget', 'Top')),
-    error(lambda: bpy.ops.nla.bake()),
 ]
 shin.constraints.remove(ik)
 result += [error(lambda: ik.influence), len(shin.constraints)]`);
@@ -3175,8 +3174,33 @@ result += [error(lambda: ik.influence), len(shin.constraints)]`);
       expect.stringMatching(/^NotImplementedError: Constraint 'GEOMETRY_ATTRIBUTE' is not supported .*COPY_LOCATION/),
       expect.stringMatching(/^NotImplementedError: An 'IK' constraint on an object .*pose\.bones/),
       expect.stringMatching(/^NotImplementedError: .*vertex group.*Add an empty/),
-      expect.stringMatching(/^NotImplementedError: .*nla\.bake .*export_scene\.gltf/),
       'ReferenceError: StructRNA of type KinematicConstraint has been removed',
+      0
+    ]);
+  });
+
+  test('nla.bake says what it does not take, and that there is nothing to bake', () => {
+    expect(run(`import bpy
+def said(**options):
+    try:
+        return sorted(bpy.ops.nla.bake(**options))
+    except (RuntimeError, TypeError, ValueError, NotImplementedError) as e:
+        return f"{type(e).__name__}: {e}"
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.object.empty_add()
+result = [
+    said(),
+    said(bake_types={"OBJECT"}, frame_start=5, frame_end=1),
+    said(bake_types={"OBJECT"}, clean_curves=True),
+    said(bake_types={"MESH"}),
+    said(bake_types="OBJECT"),
+    len(bpy.data.actions),
+]`)).toEqual([
+      ['CANCELLED'],
+      'RuntimeError: Error: nla.bake has no frame from frame_start=5 to frame_end=1',
+      expect.stringMatching(/^NotImplementedError: nla\.bake\(clean_curves=true\) is not supported/),
+      "ValueError: Converting py args to operator properties:: 'MESH' not found in ('POSE', 'OBJECT')",
+      'TypeError: Converting py args to operator properties:, NLA_OT_bake.bake_types expected a set, not a str',
       0
     ]);
   });

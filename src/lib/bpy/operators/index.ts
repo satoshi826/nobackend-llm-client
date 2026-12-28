@@ -13,6 +13,7 @@ import { FILE_OPS } from './file';
 import { MESH_OPS } from './mesh';
 import { METABALL_OPS } from './metaball';
 import { OBJECT_OPS } from './object';
+import { NLA_OPS } from './nla-bake';
 import { pollFailed, type OpFn } from './operator';
 import { ORIGIN_OPS } from './origin';
 import { POSE_OPS } from './pose';
@@ -27,7 +28,7 @@ import { TRANSFORM_OPS } from './transform';
 import { UV_OPS } from './uv';
 import { VERTEX_GROUP_OPS } from './vertex-groups';
 
-const OPERATORS: Record<string, OpFn | undefined> = { ...OBJECT_OPS, ...DUPLICATE_OPS, ...ORIGIN_OPS, ...SLOT_OPS, ...SHARE_OPS, ...VERTEX_GROUP_OPS, ...MESH_OPS, ...PRIMITIVE_OPS, ...SELECT_OPS, ...JOIN_OPS, ...FILL_OPS, 'mesh.separate': separateOp, ...TRANSFORM_OPS, ...UV_OPS, ...FILE_OPS, ...CURVE_OPS, ...METABALL_OPS, ...CONSTRAINT_OPS, ...POSE_OPS, ...BAKE_OPS };
+const OPERATORS: Record<string, OpFn | undefined> = { ...OBJECT_OPS, ...DUPLICATE_OPS, ...ORIGIN_OPS, ...SLOT_OPS, ...SHARE_OPS, ...VERTEX_GROUP_OPS, ...MESH_OPS, ...PRIMITIVE_OPS, ...SELECT_OPS, ...JOIN_OPS, ...FILL_OPS, 'mesh.separate': separateOp, ...TRANSFORM_OPS, ...UV_OPS, ...FILE_OPS, ...CURVE_OPS, ...METABALL_OPS, ...CONSTRAINT_OPS, ...POSE_OPS, ...NLA_OPS, ...BAKE_OPS };
 /** Operators Blender runs in object mode only */
 const OBJECT_MODE_ONLY = new Set(['object.select_all', 'object.shade_smooth', 'object.shade_flat', 'object.shade_smooth_by_angle', 'object.shade_auto_smooth', 'object.transform_apply', 'object.delete']);
 /** Operators that change nothing of bpy.data, or set whether it is saved themselves */
@@ -47,7 +48,6 @@ function opHint(op: string): string {
     return `Edit meshes with bmesh instead (bmesh.new(), bm.from_mesh(obj.data), ${same ? `bmesh.ops.${same}` : 'bmesh.ops'}, bm.to_mesh(obj.data)).`;
   }
   if (op.startsWith('constraint.') || op === 'pose.constraints_clear' || op === 'pose.ik_add') return 'Use the constraints of the object or of the posed bone: owner.constraints.new(type), .remove(c), .move(from, to), .copy(c), .clear().';
-  if (op === 'nla.bake') return 'Leave the constraints as they are: bpy.ops.export_scene.gltf writes the movement they make into the animation.';
   if (op.startsWith('font.')) return 'Set the text itself: curve.body, curve.font = bpy.data.fonts.load(path), curve.body_format[i].use_bold and the like.';
   if (op.startsWith('pose.')) return 'Set the pose on the bones: rig.pose.bones[name].rotation_euler, location and scale.';
   if (op.startsWith('armature.')) return 'Make and change the bones in edit mode: bones = rig.data.edit_bones; b = bones.new(name); b.head, b.tail, b.parent.';

@@ -4,7 +4,7 @@ import { BMEdge, BMFace, BMVert, type BMElem } from '../bmesh';
 import { at, identity, type Mat4, type Vec3 } from '../math';
 import { BpyError, unsupported } from '../scene';
 import OP_ARGS from '../op-args.json';
-import { bool, enumOf, int, isRecord, matrix, num, str, vec3 } from '../values';
+import { bool, enumOf, int, isRecord, matrix, num, pyType, str, vec3 } from '../values';
 
 /** Blender's argument names (written by scripts/bpy-diff/op-args.py) */
 export const ARGS: { ops: Record<string, string[] | undefined>; bmesh: Record<string, string[] | undefined> } = OP_ARGS;
@@ -88,9 +88,9 @@ export class OpArgs {
   flags<T extends string>(name: string, items: readonly T[]): Set<T> {
     const v = this.take(name);
     if (v === undefined) return new Set();
-    if (!Array.isArray(v)) throw new BpyError('TypeError', `${this.what(name)} expected a set of strings`);
+    if (!Array.isArray(v)) throw new BpyError('TypeError', `${this.what(name).replace(`${CONVERTING} `, `${CONVERTING}, `)} expected a set, not a ${pyType(v)}`);
     const given: unknown[] = v;
-    for (const x of given) if (typeof x === 'string' && !items.some((i) => i === x)) throw new BpyError('ValueError', `Converting py args to operator properties: enum "${x}" not found in (${items.map((i) => `'${i}'`).join(', ')})`);
+    for (const x of given) if (typeof x === 'string' && !items.some((i) => i === x)) throw new BpyError('ValueError', `${CONVERTING}: '${x}' not found in (${items.map((i) => `'${i}'`).join(', ')})`);
     return new Set(given.map((x) => enumOf(x, items, this.what(name))));
   }
   /** An argument Blender has that this takes only at its default */

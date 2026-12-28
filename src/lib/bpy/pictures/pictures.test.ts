@@ -5,7 +5,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { setPicture } from '../blend/image';
 import { Textures } from '../gltf-material';
 import { pixelsOf, readImage } from '../image-file';
-import { setZlib } from '../png';
+import { setPacking } from '../png';
+import { pythonPacking } from '../python-packing';
 import { Blend, BpyError, type Image } from '../scene';
 import { readExr } from './exr';
 import { decodePng } from './png';
@@ -35,7 +36,7 @@ beforeAll(() => {
   function pyimport(): typeof zlib {
     return zlib;
   }
-  setZlib({ pyimport, toPy: (b) => Object.assign(b.slice(), { destroy: () => undefined }) });
+  setPacking(pythonPacking({ pyimport, toPy: (b) => Object.assign(b.slice(), { destroy: () => undefined }) }));
 });
 function raw(data: unknown): Uint8Array {
   if (data instanceof Uint8Array) return data;

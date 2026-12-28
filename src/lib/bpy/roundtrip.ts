@@ -284,9 +284,13 @@ function exportWarnings(s: Session, opt: ExportOptions, evaluate: (o: Obj, me: M
   return out;
 }
 
-/** The materials whose nodes make what a glTF cannot hold */
+/** The materials the objects show, with what their nodes make that a glTF cannot hold */
+export const lostOf = (objects: Obj[]): { name: string; drawn: string[]; shaders: string[] }[] =>
+  [...new Set(objects.flatMap((o) => (o.data instanceof Mesh ? materialSlots(o, o.data.data) : [])))].flatMap((m) => (m ? [{ name: m.name, ...lost(flat(m)) }] : []));
+
+/** What is told of them */
 function drawnByNodes(objects: Obj[]): string[] {
-  const all = [...new Set(objects.flatMap((o) => (o.data instanceof Mesh ? materialSlots(o, o.data.data) : [])))].flatMap((m) => (m ? [{ name: m.name, ...lost(flat(m)) }] : []));
+  const all = lostOf(objects);
   const told = (kind: 'drawn' | 'shaders'): string => {
     const those = all.filter((x) => x[kind].length).map((x) => `${x.name} (${x[kind].join(', ')})`);
     return those.slice(0, 5).join(', ') + (those.length > 5 ? ` and ${those.length - 5} more` : '');
@@ -371,6 +375,9 @@ export function sceneSummary(s: Session, written: string[]): string {
   return `${parts.join('; ')}.`;
 }
 
+/** The whole scene as it shows at the current frame */
+export const AS_IT_STANDS: ExportOptions = { ...DEFAULT_EXPORT, applyModifiers: true, metaballs: true, cameras: true, lights: true, currentFrame: true, skin: { ...DEFAULT_EXPORT.skin, rest: false } };
+
 /**
  * save_mainfile: the session as glTF (cameras, lights, extras, the evaluated meshes), with all of bpy.data in the
  * root's extras.bpy so that opening it again goes on where this left off
@@ -382,7 +389,7 @@ export function saveMain(s: Session, path: string): void {
   // Saving leaves the objects as the script has them
   const drawn = new Map<Image, number>();
   const restore = keepValues(s.blend.animated.filter((o) => everyCurve(o).length));
-  const out = exportGltf(s.blend, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, metaballs: true, cameras: true, lights: true, extras: true, copies: true, currentFrame: true, skin: { ...DEFAULT_EXPORT.skin, rest: false }, morph: { ...DEFAULT_EXPORT.morph, whole: true } }, `${base}.bin`, (o, d, posed) => {
+  const out = exportGltf(s.blend, { ...AS_IT_STANDS, format: glb ? 'GLB' : 'GLTF_SEPARATE', extras: true, copies: true, morph: { ...DEFAULT_EXPORT.morph, whole: true } }, `${base}.bin`, (o, d, posed) => {
     const data = d instanceof Mesh ? evaluatedShapes(o, d, posed) : evaluatedSurface(o, d);
     if (!data) s.messages.push(`Warning: the shape keys of ${o.name} do not move in the saved file: its modifiers make another number of faces from some of them. Apply the modifiers before adding shape keys.`);
     return data ?? evaluatedSurface(o, d, posed);

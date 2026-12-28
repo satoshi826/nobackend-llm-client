@@ -3,7 +3,7 @@ import { Action, Armature, Blend, Camera, Collection, Curve, f32v, Image, isWork
 import { readAction, readAnimation } from './action';
 import { readArmature } from './armature';
 import { beyond, beyondMoves } from './beyond';
-import { BrokenFile } from './bytes';
+import { BrokenFile, OldFile } from './bytes';
 import { isSurface, isText, readCurve, readFace } from './curve';
 import { readBlend } from './file';
 import { readPicture } from './image';
@@ -57,7 +57,8 @@ const assign = <T extends object>(o: T, table: readonly (readonly [keyof T, stri
 /** known: where each ID is in the file. left: what of the file bpy does not have. files: the images and fonts that hold none */
 export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; left: string[]; files: (Image | VectorFont)[] } {
   const file = readBlend(bytes);
-  if (file.version < OLDEST) throw new BrokenFile(`Blender ${Math.floor(file.version / 100)}.${file.version % 100} saved it, and only files of Blender 5.0 and later can be opened here; saved again in Blender 5, it opens`);
+  const version = `${Math.floor(file.version / 100)}.${file.version % 100}`;
+  if (file.version < OLDEST) throw new OldFile(version, `Blender ${version} saved it, and only files of Blender 5.0 and later can be opened here; saved again in Blender 5, it opens`);
   const records = new Records(file, freshOne);
   const b = new Blend();
   b.scenes.length = 0;

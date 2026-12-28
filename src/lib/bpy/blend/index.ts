@@ -55,7 +55,7 @@ export function openBlend(path: string, packed: Uint8Array): Opened {
       })
     };
   } catch (e) {
-    throw new BpyError('RuntimeError', `Error: Cannot read file "${path}": ${wrong(e)}`);
+    throw Object.assign(new BpyError('RuntimeError', `Error: Cannot read file "${path}": ${wrong(e)}`), { cause: e });
   }
 }
 

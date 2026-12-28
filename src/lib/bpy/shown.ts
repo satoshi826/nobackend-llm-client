@@ -1,0 +1,81 @@
+// A .blend file as the glTF model that shows it, and what of it that model is without: for looking at a file where no
+// script runs, and so without a Python
+import { Session } from './api';
+import type { BlendPart } from './blend/index';
+import { evalNotes } from './eval-notes';
+import { exportGltf } from './gltf';
+import { evaluatedShapes, evaluatedSurface } from './modifiers';
+import { givePictures, isBlend, openBlendFile, picturesBeside } from './operators/blend-file';
+import { AS_IT_STANDS, lostOf } from './roundtrip';
+import { BpyError, Mesh } from './scene';
+import { isRecord } from './values';
+
+/** What a model of a file can be without */
+export const LOST = ['modifier', 'nodes', 'material', 'object', 'motion', 'constraint', 'physics', 'picture', 'font', 'world'] as const;
+export type Lost = { kind: (typeof LOST)[number]; name: string };
+export interface Shown {
+  glb: Uint8Array;
+  lost: Lost[];
+}
+/** Why a file cannot be shown: saved by a Blender too old for this one, too large, or broken (what is wrong with it, in English) */
+export type NotShown = { why: 'old'; version: string } | { why: 'heavy' } | { why: 'broken'; detail: string };
+
+/**
+ * How what bpy says it left out is told where a file is only looked at: which kind it is, and its name. What shows in
+ * no view (a sound, a text, how a render is finished) is not told
+ */
+const TOLD: [RegExp, Lost['kind']][] = [
+  [/^.*?\bmodifiers? (.+?)(?: of (.+))?$/, 'modifier'],
+  [/^the sculpted detail .*? of the mesh (.+)$/, 'modifier'],
+  [/^(?:the geometry nodes? .+? of|the group of nodes|the node .+? of|nodes of the type) (.+)$/, 'nodes'],
+  [/^the constraint (.+?) of (.+)$/, 'constraint'],
+  [/^(?:the rigid body of|the force field of|the particles) (.+)$/, 'physics'],
+  [/^(?:the picture of|the sequence of pictures of|the movie of|the tiles \(UDIM\) of) the image (.+?)(?: \(.*\))?$/, 'picture'],
+  [/^the font (.+?) \(.*$/, 'font'],
+  [/^(?:the animation of (?:the mesh|the nodes of the light)|the NLA strips of|the drivers of|the movement of .+? of|the old noise .+? of the action|the i\w+ .*?of|the bending bones of) (.+?)(?: that are no plain ones.*| \(.*\))?$/, 'motion'],
+  [/^(?:the drawing|the surface|the hair|the point cloud|the volume|from another file,|what the object|the bevel profile of) (.+?)(?: shows)?$/, 'object']
+];
+const toldOf = (left: string): Lost[] => {
+  for (const [what, kind] of TOLD) {
+    const m = what.exec(left);
+    if (m?.[1]) return [{ kind, name: m[2] ? `${m[2]} (${m[1]})` : m[1] }];
+  }
+  return [];
+};
+/** The modifiers that were not worked out, as evaluating them noted */
+const unworked = (note: string): Lost[] => {
+  const m = /^Warning: (?:this bpy does not work out .*?modifier "(.+?)" \(\w+\) of "(.+?)"|the modifier "(.+?)" of "(.+?)" is not worked out)/.exec(note);
+  return m ? [{ kind: 'modifier', name: `${m[2] ?? m[4]} (${m[1] ?? m[3]})` }] : [];
+};
+/** Nodes of a world that light with a picture or a sky */
+const SKIES = new Set(['ShaderNodeTexEnvironment', 'ShaderNodeTexSky', 'ShaderNodeTexImage']);
+
+/** beside: gives those of the pictures and fonts that lie beside the file, by the names it has for them */
+export async function shown(part: BlendPart, file: Uint8Array, beside: (names: string[]) => Promise<Map<string, Uint8Array>>): Promise<Shown | NotShown> {
+  if (!isBlend(file)) return { why: 'broken', detail: 'it is no .blend file' };
+  const s = new Session(Infinity, part);
+  try {
+    openBlendFile(s, '/file.blend', file);
+  } catch (e) {
+    if (!(e instanceof BpyError)) throw e;
+    // As unpacking says of one that holds too much
+    if (/ more than \d+ MB unpacked$/.test(e.message)) return { why: 'heavy' };
+    return isRecord(e.cause) && typeof e.cause.version === 'string' ? { why: 'old', version: e.cause.version } : { why: 'broken', detail: e.message };
+  }
+  const names = picturesBeside(s);
+  givePictures(s, names.length ? await beside(names) : new Map<string, Uint8Array>());
+  const { blend } = s;
+  // What a render leaves out does not belong to what the file shows either
+  for (const x of [...blend.objects, ...blend.collections]) if (x.hideRender) x.hideViewport = true;
+  evalNotes.clear();
+  const [out] = exportGltf(blend, { ...AS_IT_STANDS, useVisible: true }, '', (o, d, posed) => (d instanceof Mesh ? evaluatedShapes(o, d, posed) : undefined) ?? evaluatedSurface(o, d, posed));
+  const { world } = blend.scene;
+  const lost = [
+    ...(s.openBlend?.left ?? []).flatMap(toldOf),
+    ...[...evalNotes].flatMap(unworked),
+    ...lostOf(blend.visibleObjects()).flatMap(({ name, drawn, shaders }): Lost[] => (drawn.length || shaders.length ? [{ kind: 'material', name: `${name} (${[...drawn, ...shaders].join(', ')})` }] : [])),
+    ...(world && world.nodes.some((n) => SKIES.has(n.idname)) ? [{ kind: 'world', name: world.name } as const] : [])
+  ];
+  evalNotes.clear();
+  return { glb: out?.bytes ?? new Uint8Array(), lost: [...new Map(lost.map((x) => [`${x.kind} ${x.name}`, x])).values()] };
+}

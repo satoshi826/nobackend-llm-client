@@ -3,9 +3,11 @@
 import type { PyodideAPI } from 'pyodide';
 import { importBlob } from './import-blob';
 import { encodeJpeg } from './jpeg';
+import { crc32, deflate, inflate } from './png';
+import { unzstd } from './zstd';
 import { BPY_CORE, BPY_FILES } from './shell-protocol';
 import * as core from '../src/lib/bpy/blend/core';
-import { BPY_PATH, installBpy, isBlendPart, isManifoldLib, type BlendPart, type BpyParts, type ManifoldLib } from '../src/lib/bpy/index';
+import { BPY_PATH, installBpy, isBlendPart, isManifoldLib, shown, givenParts, type BlendPart, type BpyParts, type ManifoldLib, type NotShown, type Shown } from '../src/lib/bpy/index';
 
 /**
  * Manifold from the files the app hands over: its module imported from its Blob, its WebAssembly given as bytes. One
@@ -55,4 +57,36 @@ export async function bpyPartsFrom(file: (name: string) => Promise<Blob | undefi
 export function startBpy(py: PyodideAPI, parts: BpyParts): void {
   installBpy(py, parts);
   py.runPython(`import sys\nsys.path.insert(0, ${JSON.stringify(BPY_PATH)})`);
+}
+
+/**
+ * A .blend file as the model that shows it, without a Python (blend-view.js). file: gives what the app ships for bpy;
+ * beside: those of the pictures and fonts that lie beside the file, by the names it has for them
+ */
+export async function showBlend(blend: Blob, file: (name: string) => Promise<Blob | undefined>, beside: (names: string[]) => Promise<Map<string, Uint8Array>>): Promise<Shown | NotShown> {
+  const old = await gzipped(blend);
+  if (old) return old;
+  const { blend: part, ...parts } = await bpyPartsFrom(file, true);
+  if (!part) throw new Error('what reads .blend files did not load');
+  givenParts(parts, {
+    deflate,
+    inflate,
+    crc32,
+    pack: () => {
+      throw new Error('no .blend file is written here');
+    },
+    unpack: unzstd
+  });
+  return shown(part, new Uint8Array(await blend.arrayBuffer()), beside);
+}
+
+/** Blender before 3.0 packed its files with gzip: which one, where it says so */
+async function gzipped(blend: Blob): Promise<NotShown | undefined> {
+  const [a, b] = new Uint8Array(await blend.slice(0, 2).arrayBuffer());
+  if (a !== 0x1f || b !== 0x8b) return undefined;
+  const reader = blend.stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+  const first = await reader.read().catch(() => undefined);
+  void reader.cancel().catch(() => {});
+  const version = /^BLENDER[-_][vV](\d)(\d\d)/.exec(new TextDecoder().decode(first?.value?.subarray(0, 12)));
+  return version ? { why: 'old', version: `${version[1]}.${Number(version[2])}` } : { why: 'broken', detail: 'it is packed with gzip, and holds no .blend file' };
 }

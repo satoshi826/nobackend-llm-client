@@ -3,10 +3,11 @@ import { deflateSync } from 'node:zlib';
 import { loadPyodide } from 'pyodide';
 import { beforeAll, expect, test } from 'vitest';
 import { readFont } from './font';
-import { setZlib } from './png';
+import { setPacking } from './png';
+import { pythonPacking } from './python-packing';
 import interUrl from '../../../scripts/bpy-diff/inter.otf?url&inline';
 
-beforeAll(async () => setZlib(await loadPyodide()), 60_000);
+beforeAll(async () => setPacking(pythonPacking(await loadPyodide())), 60_000);
 
 const u8 = (v: number): number[] => [v & 255];
 const u16 = (v: number): number[] => [(v >> 8) & 255, v & 255];

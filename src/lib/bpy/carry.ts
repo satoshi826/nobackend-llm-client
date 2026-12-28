@@ -37,6 +37,8 @@ export const groupOf = (layer: string): string | undefined => (layer.startsWith(
 /** Whether a layer carries what vertices have, the same on all corners of one */
 export const isOfVertices = (layer: string): boolean => /^\0[vsg]/.test(layer);
 
+/** Whether a layer carries a script's own values of corners */
+export const isOfCorners = (layer: string): boolean => layer.startsWith('\0a');
 /** Whether a layer carries colors of corners */
 export const isOfColors = (layer: string): boolean => layer.startsWith('\0c');
 /** Whether a layer carries what faces have */

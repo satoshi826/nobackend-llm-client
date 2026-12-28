@@ -3,8 +3,8 @@
 // triangles of one face join back into as few faces as they can. Each new face keeps its source face's
 // material, shading and UVs (interpolated where the face was cut)
 import { readingFace } from './bevel-uv';
-import { carriedOf, carry, colorLayers, groupOf, isOfVertices, restoreCarried, type Carried } from './carry';
-import { UvLayer } from './columns';
+import { carriedOf, carry, colorLayers, groupOf, isOfColors, isOfCorners, isOfVertices, restoreCarried, type Carried } from './carry';
+import { isCarried, UvLayer } from './columns';
 import { angle, at, cross, dot, length, normalize, polygonNormal, sub, type Vec3 } from './math';
 import { MeshData, type EdgeMark } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
@@ -91,7 +91,7 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o: Obj, giv
   }
   const solver = s.str('solver');
   const white = new Set(solver === 'FLOAT' ? [...own.colors, ...beside.colors].flatMap(colorLayers) : []);
-  const out = combined(me, operands, { operation: s.str('operation'), self: s.bool('use_self'), transfer: s.str('material_mode') === 'TRANSFER', simple: solver === 'MANIFOLD', exact: solver === 'EXACT', white, slots: ctx.slotsOf(me) }, o ? ` on ${o.name}` : '');
+  const out = combined(me, operands, { operation: s.str('operation'), self: s.bool('use_self'), transfer: s.str('material_mode') === 'TRANSFER', simple: solver === 'MANIFOLD', exact: solver === 'EXACT', float: solver === 'FLOAT', white, slots: ctx.slotsOf(me) }, o ? ` on ${o.name}` : '');
   restoreCarried(out, { ...beside, attributes: beside.attributes.filter((a) => a.domain !== 'EDGE') });
   return out;
 }
@@ -99,8 +99,10 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o: Obj, giv
 /**
  * How meshes are combined. self: the first mesh's parts are made one too, where they run through each other, as those of
  * the others always are. simple: vertices the meshes had go too where nothing bends at them. exact: as Blender's exact
- * solver, which gives a vertex of a later mesh what the one of its number has, counted from the first mesh on. white:
- * the layers of colors, which are 1 where there is none to take, not 0. slots: the first mesh's materials
+ * solver, which gives a vertex of a later mesh what the one of its number has, counted from the first mesh on. float: as
+ * its float solver, which gives the corners of a face that was cut nothing of a script's own where no mesh has a UV map
+ * or colors of corners. white: the layers of colors, which are 1 where there is none to take, not 0. slots: the first
+ * mesh's materials
  */
 export interface Combination {
   operation: string;
@@ -108,6 +110,7 @@ export interface Combination {
   simple: boolean;
   self?: boolean;
   exact?: boolean;
+  float?: boolean;
   white?: Set<string>;
   slots: (Material | null)[];
 }
@@ -251,7 +254,7 @@ function joinSlots([self, ...operands]: Source[], own: (Material | null)[], tran
 }
 
 /** The result as faces */
-function fromManifold(m: Cut, sources: Source[], self: MeshData, { simple, exact, white }: Combination): MeshData {
+function fromManifold(m: Cut, sources: Source[], self: MeshData, { simple, exact, float, white }: Combination): MeshData {
   const out = new MeshData();
   out.co = m.vertProperties;
   // The mesh's own UV maps, then those only the others have
@@ -295,14 +298,17 @@ function fromManifold(m: Cut, sources: Source[], self: MeshData, { simple, exact
   out.co = order.flatMap((v) => out.vert(v));
   const none = out.uvLayers.map((l) => (white?.has(l.name) ? [1, 1] : [0, 0]));
   const ofVertices = verticesOf(sources, out.uvLayers, order.map((v) => ownOf[v]), exact === true, none);
+  const bare = float && out.uvLayers.every((l) => isCarried(l.name) && !isOfColors(l.name));
   const marks = new EdgeMap<EdgeMark>();
   const marksOf = new Map(sources.map((x) => [x, x.me.marked ? x.me.edgeMarks() : undefined]));
   for (const { src, f, faces } of parts) {
     const markAt = marksOn(src.me, f, marksOf.get(src));
     const uvAt = readingFace(src.me, f);
     const material = src.me.materialIndex[f] ?? 0;
+    const corners = src.me.faceVerts(f).map((v) => place(src.me.vert(v)));
     for (const face of faces) {
       const vs = face.map((v) => kept.get(v) ?? 0);
+      const isCut = bare && (vs.length !== corners.length || vs.some((v, i) => place(out.vert(v)) !== corners[i]));
       if (markAt) vs.forEach((v, i) => {
         const w = at(vs, (i + 1) % vs.length);
         const mark = markAt(out.vert(v), out.vert(w));
@@ -315,7 +321,7 @@ function fromManifold(m: Cut, sources: Source[], self: MeshData, { simple, exact
           for (const v of vs) l.add(at(own, v * 2), at(own, v * 2 + 1));
           return;
         }
-        const sl = src.me.uvLayers.find((x) => x.name === l.name);
+        const sl = isCut && isOfCorners(l.name) ? undefined : src.me.uvLayers.find((x) => x.name === l.name);
         for (const v of vs) l.add(...(sl ? uvAt(sl.uv, out.vert(v)) : (none[i] ?? [])));
       });
     }

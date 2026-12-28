@@ -23,6 +23,7 @@ def solid(name, at=(0, 0, 0), uv=True, other=False):
         a = me.color_attributes.new(n, type, domain)
         a.data.foreach_set('color', [i * 7 % 19 / 20.7 for i in range(len(a.data) * 4)])
     me.attributes.new('own' if not other else 'its', 'FLOAT', 'FACE').data.foreach_set('value', [i * 13 % 31 + 1 for i in range(6)])
+    me.attributes.new('corners', 'FLOAT', 'CORNER').data.foreach_set('value', [i * 11 % 29 / 3.7 for i in range(24)])
     o = bpy.data.objects.new(name, me)
     o.location = at
     scene.collection.objects.link(o)
@@ -47,9 +48,9 @@ def told(o):
         said[a.name] = sums([sum(x.color) / (10 if a.data_type == 'BYTE_COLOR' else 1) for x in a.data], points if a.domain == 'POINT' else corners)
     for u in me.uv_layers:
         said[u.name] = sums([x.uv[0] + 2 * x.uv[1] for x in u.data], corners)
-    for n in ('own', 'its'):
+    for n, places in (('own', faces), ('its', faces), ('corners', corners)):
         if n in me.attributes:
-            said[n] = sums([x.value for x in me.attributes[n].data], faces)
+            said[n] = sums([x.value for x in me.attributes[n].data], places)
     for g in o.vertex_groups:
         said[g.name] = sums([next((x.weight for x in v.groups if x.group == g.index), 0) for v in me.vertices], points)
     return dict(sorted(said.items()))
@@ -69,6 +70,12 @@ for uv in (True, False):
             m = o.modifiers.new('M', 'BOOLEAN')
             m.object, m.operation, m.solver = cutter, operation, solver
             out[f'boolean {uv} {solver} {operation}'] = told(o)
+            if not uv:
+                # What only corners have goes another way where no mesh has colors of corners
+                for c in (o, cutter):
+                    for n in [a.name for a in c.data.color_attributes if a.domain == 'CORNER']:
+                        c.data.color_attributes.remove(c.data.color_attributes[n])
+                out[f'boolean plain {solver} {operation}'] = told(o)
     o = solid('Screw', uv=uv)
     m = o.modifiers.new('M', 'SCREW')
     m.steps = m.render_steps = 4

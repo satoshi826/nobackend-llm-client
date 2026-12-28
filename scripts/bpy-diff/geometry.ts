@@ -13,7 +13,7 @@ import type { Env } from '../../src/lib/bpy/geometry/tree';
 import { MeshData } from '../../src/lib/bpy/mesh';
 import { groupOn } from '../../src/lib/bpy/mod-nodes';
 import { materialSlots, NODES } from '../../src/lib/bpy/modifiers';
-import { Blend, BUILT_IN, Collection, COLORSPACES, Curve, ID, Mesh, newBezierPoint, newSpline, newSplinePoint, NodeGroup, Obj, ShaderNode, type HandleType, type Material, type Modifier, type SocketType, type SocketValue } from '../../src/lib/bpy/scene';
+import { Blend, BUILT_IN, Collection, COLORSPACES, Curve, ID, Mesh, newBezierPoint, newSpline, newSplinePoint, NodeGroup, Obj, ShaderNode, SOCKET_CLASSES, type HandleType, type Material, type Modifier, type SocketType, type SocketValue } from '../../src/lib/bpy/scene';
 import { fieldsOf, listOf, numberOf, stringOf } from '../../src/lib/parse';
 import { BLENDER, startBlender } from './run';
 
@@ -35,6 +35,9 @@ export function blenderDump(file: string): unknown {
   const parsed: unknown = JSON.parse(readFileSync(kept, 'utf8'));
   return parsed;
 }
+
+/** The type of a group's socket by its class, after NodeSocket */
+const BY_CLASS = new Map(Object.entries(SOCKET_CLASSES).flatMap(([t, c]) => (c ? [[c, t] as const] : [])));
 
 const numbers = (v: unknown): number[] => listOf(v).map((x) => numberOf(x) ?? 0);
 
@@ -170,12 +173,14 @@ export function treesOf(dump: unknown, scene: ReturnType<typeof sceneOf>): Map<s
     const tree = trees.get(name);
     if (!tree) continue;
     const f = fieldsOf(g);
-    const KIND: Record<string, string> = { Geometry: 'GEOMETRY', Float: 'VALUE', Int: 'INT', Bool: 'BOOLEAN', Vector: 'VECTOR', Color: 'RGBA', Rotation: 'ROTATION', Matrix: 'MATRIX', String: 'STRING', Object: 'OBJECT', Collection: 'COLLECTION', Material: 'MATERIAL', Image: 'IMAGE', Menu: 'MENU' };
     tree.sockets = listOf(f.interface).map((s) => {
       const i = fieldsOf(s);
       const kind = /^NodeSocket([A-Z][a-z]+)/.exec(String(i.c))?.[1] ?? '';
+      const t = BY_CLASS.get(kind);
+      // A type taken for another would have its links dropped without a word
+      if (!t) throw new Error(`The group "${name}" has a socket of a class this comparison does not know: ${String(i.c)}`);
       const d = value(i.v);
-      return { id: String(i.id), n: String(i.n), t: KIND[kind] ?? 'VALUE', out: i.io === 'OUTPUT', props: new Map(typeof i.from === 'string' ? [['default_input', i.from]] : []), ...(d !== undefined && { d }) };
+      return { id: String(i.id), n: String(i.n), t, out: i.io === 'OUTPUT', props: new Map(typeof i.from === 'string' ? [['default_input', i.from]] : []), ...(d !== undefined && { d }) };
     });
     tree.arrange();
   }

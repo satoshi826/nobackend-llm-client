@@ -3,9 +3,10 @@
 // edge lengths along its borders and wires
 import { influence } from './influence';
 import { add, at, cross, dot, length, sub, type Vec3 } from './math';
-import { edgeKey, type MeshData } from './mesh';
+import type { MeshData } from './mesh';
 import type { Settings } from './modifiers';
 import { unsupported } from './scene';
+import { Sides } from './sides';
 
 /** Below this Blender takes a corner as having no area, and leaves the mesh around it in a way not reproduced here */
 const NO_AREA = 1e-5;
@@ -18,22 +19,14 @@ interface Row {
 
 export function laplacianSmooth(me: MeshData, s: Settings): MeshData {
   const n = me.vertCount;
-  // Faces on each edge: with two it is inside the surface, else a border or a wire
-  const faces = new Map<number, number>();
-  for (let e = 0; e < me.edges.length / 2; e++) faces.set(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), 0);
-  for (let f = 0; f < me.faceCount; f++) {
-    const vs = me.faceVerts(f);
-    vs.forEach((v, i) => {
-      const k = edgeKey(v, at(vs, (i + 1) % vs.length));
-      faces.set(k, (faces.get(k) ?? 0) + 1);
-    });
-  }
+  const sides = new Sides(me);
   const border = new Uint8Array(n);
   const rims = Array.from({ length: n }, () => new Map<number, number>());
   for (let e = 0; e < me.edges.length / 2; e++) {
     const a = at(me.edges, e * 2);
     const b = at(me.edges, e * 2 + 1);
-    if (faces.get(edgeKey(a, b)) === 2) continue;
+    // With two faces an edge is inside the surface, else a border or a wire
+    if (sides.usesOf(a, b) === 2) continue;
     border[a] = border[b] = 1;
     const l = length(sub(me.vert(a), me.vert(b)));
     if (!l) continue;

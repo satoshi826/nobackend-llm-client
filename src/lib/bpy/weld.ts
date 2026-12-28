@@ -5,7 +5,8 @@
 import { groupOf } from './carry';
 import { UvLayer } from './columns';
 import { at, UP, type Vec3 } from './math';
-import { edgeKey, MeshData } from './mesh';
+import { MeshData } from './mesh';
+import { Edges } from './rows';
 
 /**
  * For finding the vertices near a point: gives those from `first` to `end` whose X lies within dist of a given one, in
@@ -44,12 +45,12 @@ export function weld(me: MeshData, map: number[]): MeshData {
     }
   }
   const idx = (v: number) => at(newIndex, root(v));
-  const seen = new Set<number>();
+  const seen = new Edges();
   for (let e = 0; e < me.edges.length / 2; e++) {
     const a = idx(at(me.edges, e * 2));
     const b = idx(at(me.edges, e * 2 + 1));
-    if (a === b || seen.has(edgeKey(a, b))) continue;
-    seen.add(edgeKey(a, b));
+    if (a === b || seen.has(a, b)) continue;
+    seen.of(a, b);
     out.addEdge(a, b, me.markOf(e));
   }
   out.uvLayers = me.uvLayers.map((l) => new UvLayer(l.name));

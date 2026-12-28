@@ -1,8 +1,9 @@
 // The Screw modifier: a profile turned in steps about an axis of the object, or of another object through that one's origin
 import { UvLayer } from './columns';
 import { add, at, cross, dot, f32, invert, length, mul, normalize, scale, sub, transformPoint, type Vec3 } from './math';
-import { edgeKey, MeshData } from './mesh';
+import { MeshData } from './mesh';
 import type { Settings } from './modifiers';
+import { EdgeMap } from './rows';
 import { Obj, unsupported } from './scene';
 
 type Edge = [number, number];
@@ -62,7 +63,7 @@ export function screw(me: MeshData, s: Settings, _: unknown, o: Obj): MeshData {
   const beside = lastFaces(me);
   const lines = Array.from({ length: me.edges.length / 2 }, (_, e): Edge => {
     const own: Edge = [at(me.edges, e * 2), at(me.edges, e * 2 + 1)];
-    return beside.get(edgeKey(...own))?.edge ?? own;
+    return beside.get(...own)?.edge ?? own;
   });
   const edges = s.bool('use_normal_calculate') && !me.faceCount ? facingOut(lines, to ? profile.map((p): Vec3 => [dot(sub(p, center), column(0)), dot(sub(p, center), column(1)), dot(sub(p, center), column(2))]) : profile, axis, angle) : lines;
   const edge = (x: number | undefined, y: number | undefined) => {
@@ -84,7 +85,7 @@ export function screw(me: MeshData, s: Settings, _: unknown, o: Obj): MeshData {
   for (const [v1, v2] of edges) {
     if (onAxis[v1] && onAxis[v2]) continue;
     // Its faces look as the face it came from does; the texture goes on around the axis
-    const from = beside.get(edgeKey(v1, v2));
+    const from = beside.get(v1, v2);
     copy.forEach((ring, k) => {
       const next = copy[(k + 1) % rings];
       if (k > 0) edge(ring[v1], ring[v2]);
@@ -107,13 +108,13 @@ export function screw(me: MeshData, s: Settings, _: unknown, o: Obj): MeshData {
 }
 
 /** The last face along each edge, and the edge as it runs there */
-function lastFaces(me: MeshData): Map<number, { face: number; edge: Edge }> {
-  const out = new Map<number, { face: number; edge: Edge }>();
+function lastFaces(me: MeshData): EdgeMap<{ face: number; edge: Edge }> {
+  const out = new EdgeMap<{ face: number; edge: Edge }>();
   for (let face = 0; face < me.faceCount; face++) {
     const vs = me.faceVerts(face);
     vs.forEach((v, i) => {
       const w = at(vs, (i + 1) % vs.length);
-      out.set(edgeKey(v, w), { face, edge: [v, w] });
+      out.set(v, w, { face, edge: [v, w] });
     });
   }
   return out;

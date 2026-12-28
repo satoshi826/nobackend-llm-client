@@ -3,9 +3,10 @@
 import { evalNotes } from './eval-notes';
 import { influence } from './influence';
 import { add, angle, at, cross, dot, normalize, scale, sub, type Vec3 } from './math';
-import { edgeKey, type MeshData } from './mesh';
+import type { MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { Mesh, type Obj } from './scene';
+import { Sides } from './sides';
 
 /** Positions smoothed step by step: every vertex goes toward the neighbors its edges lead to, all at once */
 function smoother(me: MeshData, s: Settings): (co: ArrayLike<number>) => Vec3[] {
@@ -18,16 +19,10 @@ function smoother(me: MeshData, s: Settings): (co: ArrayLike<number>) => Vec3[] 
   }
   const pinned = new Set<number>();
   if (s.bool('use_pin_boundary')) {
-    const faces = new Map<number, number[]>();
-    for (let f = 0; f < me.faceCount; f++) {
-      const vs = me.faceVerts(f);
-      vs.forEach((v, i) => {
-        const w = at(vs, (i + 1) % vs.length);
-        const k = edgeKey(v, w);
-        faces.set(k, faces.has(k) ? [] : [v, w]);
-      });
-    }
-    for (const ends of faces.values()) for (const v of ends) pinned.add(v);
+    const { edges, uses } = new Sides(me);
+    edges.ends.forEach((ends, e) => {
+      if (uses[e] === 1) for (const v of ends) pinned.add(v);
+    });
   }
   const weighted = s.str('smooth_type') === 'LENGTH_WEIGHTED';
   const weight = influence(me.groups, s);

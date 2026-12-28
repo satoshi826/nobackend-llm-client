@@ -2,7 +2,7 @@
 import { heldColors, shownColors } from './colors';
 import { UvLayer } from './columns';
 import { at, f32, length, scale, sub, type Vec3 } from './math';
-import { edgeKey, type MeshData } from './mesh';
+import type { MeshData } from './mesh';
 import { voxelSurface } from './remesh';
 import { TriTree, type Spot } from './tri-tree';
 
@@ -64,14 +64,13 @@ function transfer(me: MeshData, tree: TriTree, out: MeshData): void {
   }
   if (!me.sharpEdge.includes(1)) return;
   // An edge takes after the one of the nearest face whose middle is nearest
-  const edges = new Map<number, number>();
-  me.sharpEdge.forEach((_, e) => edges.set(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), e));
+  const edges = me.edgeNumbers();
   const middle = (a: Vec3, b: Vec3): Vec3 => scale([a[0] + b[0], a[1] + b[1], a[2] + b[2]], 0.5);
   for (let e = 0; e < out.sharpEdge.length; e++) {
     const p = middle(out.vert(at(out.edges, e * 2)), out.vert(at(out.edges, e * 2 + 1)));
     const vs = me.faceVerts(face(p));
     const away = vs.map((v, i) => length(sub(middle(me.vert(v), me.vert(at(vs, (i + 1) % vs.length))), p)));
     const i = away.indexOf(Math.min(...away));
-    out.sharpEdge[e] = at(me.sharpEdge, edges.get(edgeKey(at(vs, i), at(vs, (i + 1) % vs.length))) ?? -1);
+    out.sharpEdge[e] = at(me.sharpEdge, edges.get(at(vs, i), at(vs, (i + 1) % vs.length)) ?? -1);
   }
 }

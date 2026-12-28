@@ -4,8 +4,9 @@
 import { carriedAttributes, carriedValues, groupOf, restoreCarried } from './carry';
 import { UvLayer } from './columns';
 import { add, at, f32, normalize, scale, type Vec3 } from './math';
-import { edgeKey, MeshData } from './mesh';
+import { MeshData } from './mesh';
 import type { Settings } from './modifiers';
+import { EdgeMap } from './rows';
 
 /** What an element of the result is mixed of: elements of the mesh, each with its share */
 type Mix = [number, number][];
@@ -30,7 +31,7 @@ export function mask(me: MeshData, s: Settings): MeshData {
   const edges: { a: number; b: number; from: number }[] = [];
   const cuts: typeof edges = [];
   /** The vertex that cuts an edge, and how far along the edge from its first end */
-  const cut = new Map<number, { vert: number; from: number; t: number }>();
+  const cut = new EdgeMap<{ vert: number; from: number; t: number }>();
   for (let e = 0; e < me.edges.length / 2; e++) {
     const a = at(me.edges, e * 2);
     const b = at(me.edges, e * 2 + 1);
@@ -38,7 +39,7 @@ export function mask(me: MeshData, s: Settings): MeshData {
     else if (smooth && (stays[a] || stays[b])) {
       const t = (threshold - weight(a)) / (weight(b) - weight(a));
       const vert = verts.push([[a, 1 - t], [b, t]]) - 1;
-      cut.set(edgeKey(a, b), { vert, from: a, t });
+      cut.set(a, b, { vert, from: a, t });
       cuts.push({ a: vert, b: place.get(stays[a] ? a : b) ?? 0, from: e });
     }
   }
@@ -69,7 +70,7 @@ export function mask(me: MeshData, s: Settings): MeshData {
         part.corners.push([[start + i, 1]]);
       }
       if (stays[a] === stays[b]) continue;
-      const c = cut.get(edgeKey(a, b));
+      const c = cut.get(a, b);
       if (!c) continue;
       const t = c.from === a ? c.t : 1 - c.t;
       part.verts.push(c.vert);

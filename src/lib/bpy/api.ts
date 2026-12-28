@@ -8,8 +8,7 @@ import { BMEdge, BMesh, BMFace, BMVert, type BMElem } from './bmesh';
 import { runUtil } from './bmesh-utils';
 import type { MakeArray, SharedArray } from './columns';
 import { doing } from './doing';
-import { at } from './math';
-import { edgeKey, type MeshData } from './mesh';
+import type { MeshData } from './mesh';
 import type { BlendPart } from './blend/index';
 import { objectsInMode, settleEdits } from './mode';
 import { givePictures, picturesBeside, type OpenBlend } from './operators/blend-file';
@@ -50,10 +49,7 @@ const WORKED_OUT = {
       return Array.from({ length: corners.length / 3 }, (_x, t) => [f, ...corners.slice(t * 3, t * 3 + 3)]);
     }).flat(),
   /** The edge from each corner to the next */
-  cornerEdges: (me: MeshData): number[][] => {
-    const edges = new Map(Array.from({ length: me.edges.length / 2 }, (_, e) => [edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), e]));
-    return Array.from({ length: me.faceCount }, (_, f) => me.faceVerts(f).map((v, i, vs) => [edges.get(edgeKey(v, at(vs, (i + 1) % vs.length))) ?? -1])).flat();
-  }
+  cornerEdges: (me: MeshData): number[][] => Array.from(me.cornerEdges(), (e) => [e])
 };
 
 interface OutFile {

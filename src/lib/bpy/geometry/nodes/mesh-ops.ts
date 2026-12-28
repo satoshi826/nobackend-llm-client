@@ -113,10 +113,10 @@ const QUADS: Record<string, QuadMethod | undefined> = { Beauty: 'BEAUTY', Fixed:
 const NGONS: Record<string, NgonMethod | undefined> = { Beauty: 'BEAUTY', Clip: 'EAR_CLIP' };
 
 /** Whether a quad is split from its first corner. Of two equal diagonals the node takes the second for the longest too, unlike the modifier */
-function fromFirst(points: Vec3[], normal: Vec3, method: QuadMethod): boolean {
+function fromFirst(points: Vec3[], method: QuadMethod): boolean {
   const [a, b, c, d] = points;
   if (method === 'LONG_EDGE' && a && b && c && d) return length(sub(a, c)) > length(sub(b, d));
-  return splitsFromFirst(points, normal, method);
+  return splitsFromFirst(points, method);
 }
 
 /** Triangulate: the triangles of the selected n-gons, then those of the quads, then the faces that stay */
@@ -124,15 +124,14 @@ function triangulated(c: NodeCall, mesh: GeoMesh): GeoMesh {
   const { me } = mesh;
   const sel = c.field('Selection').at(ctxOf({ k: 'MESH', mesh }, 'FACE'));
   const quad = QUADS[c.text('Quad Method')] ?? 'FIXED';
-  const ngon = NGONS[c.text('N-gon Method')] ?? 'BEAUTY';
+  const ngon = NGONS[c.text('N-gon Method')] ?? 'EAR_CLIP';
   const sides = (f: number) => at(me.loopTotal, f);
   const all = Array.from({ length: me.faceCount }, (_, f) => f);
   const cut = all.filter((f) => pick(sel, f) && sides(f) > 3);
   if (!cut.length) return mesh;
   const tris = [...cut.filter((f) => sides(f) > 4), ...cut.filter((f) => sides(f) === 4)].flatMap((f) => {
     const points = me.facePoints(f);
-    const normal = me.faceNormal(f);
-    const corners = sides(f) > 4 ? splitNgon(points, normal, ngon) : fromFirst(points, normal, quad) ? [2, 0, 1, 0, 2, 3] : [1, 3, 0, 3, 1, 2];
+    const corners = sides(f) > 4 ? splitNgon(points, me.faceNormal(f), ngon) : fromFirst(points, quad) ? [2, 0, 1, 0, 2, 3] : [1, 3, 0, 3, 1, 2];
     return Array.from({ length: corners.length / 3 }, (_, i) => ({ f, own: corners.slice(i * 3, i * 3 + 3).map((k) => at(me.loopStart, f) + k) }));
   });
   const gone = new Set(cut);

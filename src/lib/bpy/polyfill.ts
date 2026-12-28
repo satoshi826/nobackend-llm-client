@@ -1,5 +1,6 @@
 // Faces cut into triangles as Blender cuts them (the exporter, the Triangulate modifier, the Boolean's input)
-import { at, cross, dot, f32v, normalize, polygonNormal, sub, type Vec3 } from './math';
+import { Heap } from './heap';
+import { at, cross, cross32, dot, dot32, f32, f32v, polygonNormal, sub, sub32, unit32, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 
 /**
@@ -22,70 +23,91 @@ export function triangulate(me: MeshData, f: number): number[] {
 }
 
 export type Flat = readonly [number, number];
-/** Corners in the plane of a normal, where the face runs counter-clockwise */
-export function flatten(vs: Vec3[], nrm: Vec3): Flat[] {
-  const helper: Vec3 = Math.abs(nrm[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
-  const u = normalize(cross(helper, nrm));
-  const w = cross(nrm, u);
-  return vs.map((v) => [v[0] * u[0] + v[1] * u[1] + v[2] * u[2], v[0] * w[0] + v[1] * w[1] + v[2] * w[2]]);
+/**
+ * Corners in the plane of a normal, where the face runs counter-clockwise. Here and in turnGain each step is rounded to
+ * 32 bits in Blender's order: the triangles of a regular polygon are all as even, so the rounding decides between them
+ */
+export function flatten(vs: Vec3[], [x, y, z]: Vec3): Flat[] {
+  const across = f32(f32(x * x) + f32(y * y));
+  const by = f32(1 / f32(Math.sqrt(across)));
+  const [ux, uy] = across > 1.2e-7 ? [f32(y * by), -f32(x * by)] : [z < 0 ? -1 : 1, 0];
+  const u: Vec3 = [ux, uy, 0];
+  const w: Vec3 = across > 1.2e-7 ? [f32(-z * uy), f32(z * ux), f32(f32(x * uy) - f32(y * ux))] : [0, 1, 0];
+  return vs.map((v) => [dot32(v, u), dot32(v, w)]);
 }
 const area2 = (A: Flat, B: Flat, C: Flat) => (B[0] - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (B[1] - A[1]);
-/** How even a triangle is: its area by its perimeter; a folded one is less even than any */
-function evenness(A: Flat, B: Flat, C: Flat): number {
-  const area = area2(A, B, C);
-  return area <= 0 ? -Infinity : area / (Math.hypot(B[0] - A[0], B[1] - A[1]) + Math.hypot(C[0] - B[0], C[1] - B[1]) + Math.hypot(A[0] - C[0], A[1] - C[1]));
+const area32 = (A: Flat, B: Flat, C: Flat) => f32(f32(f32(B[0] - A[0]) * f32(C[1] - A[1])) - f32(f32(C[0] - A[0]) * f32(B[1] - A[1])));
+function distance(A: Flat, B: Flat): number {
+  const [x, y] = [f32(A[0] - B[0]), f32(A[1] - B[1])];
+  return f32(Math.sqrt(f32(f32(x * x) + f32(y * y))));
 }
 
 /**
- * What the triangles (a, b, d) and (b, c, d) gain in evenness when the edge b-d between them becomes a-c; not a number
- * when either way folds one
+ * What the triangles (a, b, d) and (b, c, d) gain when the edge b-d between them becomes a-c: how even a triangle is, is
+ * its area by its perimeter. Two that turn opposite ways overlap: never turned into, always turned away from
  */
-export const turnGain = (a: Flat, b: Flat, c: Flat, d: Flat): number => evenness(a, b, c) + evenness(a, c, d) - (evenness(a, b, d) + evenness(b, c, d));
-
-/** The corners as seen from the side where they run counter-clockwise: BEAUTY does not ask for the face's own side */
-function fromAbove(p: Flat[]): Flat[] {
-  const area = p.reduce((sum, b, i) => sum + area2([0, 0], p[(i + p.length - 1) % p.length] ?? b, b), 0);
-  return area < 0 ? p.map(([x, y]) => [-x, y]) : p;
+function turnGain(a: Flat, b: Flat, c: Flat, d: Flat): number {
+  const then = [area32(a, b, c), area32(d, a, c)] as const;
+  if (then[0] * then[1] < 0) return -Infinity;
+  const now = [area32(a, b, d), area32(b, c, d)] as const;
+  if (now[0] * now[1] < 0) return Infinity;
+  const [ab, bc, cd, da, ac, bd] = [distance(a, b), distance(b, c), distance(c, d), distance(d, a), distance(a, c), distance(b, d)];
+  const even = (area: number, one: number, two: number, turned: number) => f32(Math.abs(area) / f32(f32(one + two) + turned));
+  return f32(f32(even(then[0], ab, bc, ac) + even(then[1], cd, da, ac)) - f32(even(now[0], da, ab, bd) + even(now[1], bc, cd, bd)));
 }
-
-/** Whether BEAUTY splits a quad from its first corner; it does where either way folds a triangle */
-export function firstCornerSplits(quad: Flat[]): boolean {
-  const [a, b, c, d] = fromAbove(quad);
-  return a !== undefined && b !== undefined && c !== undefined && d !== undefined && !(turnGain(a, b, c, d) <= 1e-7);
+/** The same of four points in space, in the plane between the two triangles there are */
+export function edgeGain(a: Vec3, b: Vec3, c: Vec3, d: Vec3): number {
+  const [n, m] = [cross32(sub32(d, a), sub32(a, b)), cross32(sub32(d, b), sub32(b, c))];
+  const [p, q, r, s] = flatten([a, b, c, d], unit32([f32(n[0] + m[0]), f32(n[1] + m[1]), f32(n[2] + m[2])]));
+  return p && q && r && s ? turnGain(p, q, r, s) : 0;
 }
 
 /**
  * The ngon method BEAUTY: the edges that make the triangles most uneven are turned, the worst first, until none is
  * left. The sides of the triangles stay where the ears had them, and a triangle is listed at its first side
  */
-export function beautify(corners: Flat[], ears: number[]): number[] {
-  const p = fromAbove(corners);
+export function beautify(p: Flat[], ears: number[]): number[] {
   // Side i runs from corner from[i] to that of the side after it, next[i]
   const from = [...ears];
   const next = ears.map((_, i) => (i % 3 === 2 ? i - 2 : i + 1));
   const triangle = (i: number): [number, number, number] => [i, at(next, i), at(next, at(next, i))];
-  // Every turn makes the sum of the evenness larger, so this ends; the bound is for rounding
+  const side = new Map(from.map((v, i) => [v * p.length + at(from, at(next, i)), i]));
+  /** The side along the same edge in the other triangle; the outer sides have none */
+  const other = from.map((v, i) => side.get(at(from, at(next, i)) * p.length + v));
+  /** After a turn beside it an edge has to gain more than the rounding may give, which grows with the mean area of its triangles */
+  const gain = (i: number, j: number, again: boolean): number => {
+    const [a, b, c, d] = [p[at(from, triangle(i)[2])], p[at(from, i)], p[at(from, triangle(j)[2])], p[at(from, j)]];
+    if (!a || !b || !c || !d) return 0;
+    const g = turnGain(a, b, c, d);
+    return again && g <= 1e-6 * Math.max(1, (Math.abs(area2(a, b, d)) + Math.abs(area2(b, c, d))) / 4) ? 0 : g;
+  };
+  // By an edge's first side; the order they are added in decides between edges that gain the same
+  const waiting = new Heap<number>();
+  other.forEach((i, j) => {
+    if (i === undefined || i > j) return;
+    const g = gain(i, j, false);
+    if (g > 0) waiting.add(i, -g);
+  });
+  // Every turn makes the triangles more even, so this ends; the bound is for rounding
   for (let turn = 0; turn < ears.length * ears.length; turn++) {
-    const side = new Map(from.map((v, i) => [v * p.length + at(from, at(next, i)), i]));
-    let best = 1e-7;
-    let worst: [number, number] | undefined;
-    from.forEach((b, i) => {
-      const j = side.get(at(from, at(next, i)) * p.length + b);
-      if (j === undefined || j < i) return;
-      const [A, B, C, D] = [p[at(from, triangle(i)[2])], p[b], p[at(from, triangle(j)[2])], p[at(from, j)]];
-      const g = A && B && C && D ? turnGain(A, B, C, D) : 0;
-      if (!(g > best)) return;
-      best = g;
-      worst = [i, j];
-    });
-    if (!worst) break;
-    const [i, j] = worst;
+    const i = waiting.first?.of;
+    const j = i === undefined ? undefined : other[i];
+    if (i === undefined || j === undefined) break;
+    waiting.delete(i);
     const [, da, ab] = triangle(i);
     const [, bc, cd] = triangle(j);
     // Side i becomes c-a of (a, b, c), side j becomes a-c of (a, c, d)
     [from[i], from[j]] = [at(from, cd), at(from, ab)];
     [next[ab], next[bc], next[i]] = [bc, i, ab];
     [next[j], next[cd], next[da]] = [cd, da, j];
+    for (const k of [cd, da, ab, bc]) {
+      const l = other[k];
+      if (l === undefined) continue;
+      const e = Math.min(k, l);
+      const g = gain(e, Math.max(k, l), true);
+      if (g <= 0) waiting.delete(e);
+      else if (!waiting.update(e, () => -g)) waiting.add(e, -g);
+    }
   }
   const listed = new Set<number>();
   return from.flatMap((_, i) => {
@@ -100,7 +122,7 @@ export function beautify(corners: Flat[], ears: number[]): number[] {
  * Ear clipping as Blender does it, giving the corners of the triangles in the order they are cut. An ear is a convex
  * corner whose triangle holds no reflex corner, not even on its edges. The first is looked for from the first corner on;
  * each next one from the corner after the next, on both sides by turns, and the side to look at first changes when a
- * reflex corner was passed. The last three corners make the last triangle, in their order
+ * corner that is not convex was passed. The last three corners make the last triangle, in their order
  */
 export function earClip(p: Flat[]): number[] {
   const n = p.length;
@@ -133,7 +155,7 @@ export function earClip(p: Flat[]): number[] {
     let passed = false;
     for (let t = 0, x = init, y = init; t < n; t++) {
       const look = t === 0 ? [init] : first ? [(x = at(next, x))] : [(x = at(ahead, x)), (y = at(behind, y))];
-      const hit = look.find((k) => isEar(k, alive) || (sign(k) === -1 && !(passed = true)));
+      const hit = look.find((k) => isEar(k, alive) || (sign(k) !== 1 && !(passed = true)));
       if (hit !== undefined) {
         ear = hit;
         break;

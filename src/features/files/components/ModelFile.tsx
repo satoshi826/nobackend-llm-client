@@ -31,7 +31,7 @@ const loadCode = async () => {
   return { modelView, pictureShown, ModelControls, pressed, choseLight, sceneLit };
 };
 type Code = Awaited<ReturnType<typeof loadCode>>;
-type Loaded = { html: string; page: SandboxPage; own: LightSettings; clips: string[]; together: boolean; parts: ModelPart[]; code: Code };
+type Loaded = { html: string; page: SandboxPage; own: LightSettings; clips: string[]; together: boolean; parts: ModelPart[]; traces: boolean; code: Code };
 
 /** The colours of the plain ground, as the view-ground class paints it */
 const groundColors = () => {
@@ -152,7 +152,7 @@ export function ModelFile({ f }: { f: FileEntry }) {
             )}
             {/* The frame's own ground is clear only in the scheme its page has */}
             {loaded && <SandboxFrame html={loaded.html} page={loaded.page} reach="none" title={t('model.view')} class="absolute! inset-0 rounded-none! border-0! bg-transparent! [&_iframe]:[color-scheme:light]" />}
-            {loaded && Controls && <Controls f={f} viewing={viewing.value} onChange={change} own={loaded.own} clips={loaded.clips} together={loaded.together} facts={facts} picture={picture} working={working} parts={loaded.parts} />}
+            {loaded && Controls && <Controls f={f} viewing={viewing.value} onChange={change} own={loaded.own} traces={loaded.traces} clips={loaded.clips} together={loaded.together} facts={facts} picture={picture} working={working} parts={loaded.parts} />}
           </>
         )}
       </div>

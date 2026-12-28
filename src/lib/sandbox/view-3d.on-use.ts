@@ -10,6 +10,7 @@ import { EMPTY_SCENE, NODE_PATHS, type Vec3 } from '../scene/model';
 import type { ModelPart } from '../scene/named-parts';
 import type { Played } from '../scene/play';
 import { previewLook } from '../scene/preview-look';
+import { untoned } from '../scene/tone';
 import { FINAL_SKY_WIDTH, litStudioPicture, skyPicture, type HdrPicture } from '../scene/sky';
 import { firstLight, litBy, underSky, type Viewing } from '../scene/view-light';
 import { denoiserFile, gltfEngineFile, pathtracerSource, pathtracerWebgl2Source, playSource, view3dSource } from './carried';
@@ -106,6 +107,9 @@ export function teller(own: LightSettings): (viewing: Viewing, draft?: boolean) 
       ...(day && seen.sun ? { sun: { ...seen.sun, color: day.sun.irradiance, intensity: 1 }, disc: day.sun.angle } : {}),
       soft: lit.sun.angularDiameter,
       shade: seen.sun ? (day ? shadeOf(luminance(day.sun.irradiance) * seen.sun.direction[1], luminance(day.sky)) : 0.8 * shareOf(seen.sun.intensity * Math.max(...seen.sun.color) * seen.sun.direction[1], 1.6 * intensity)) : 0,
+      // The plain colour behind the model as light: what the path tracer's picture, tone mapped as a whole, holds for
+      // it to come out as it is (three.js leaves it out of its tone mapping)
+      ...('color' in seen.background ? { behind: untoned(seen.background.color, seen.toneMapping).map((v) => v / seen.exposure) } : {}),
       // The file's own light shows what the file holds, and no ground it does not
       ground: !ofFile,
       plain: lit.background.type === 'color' && own.background?.type !== 'color'
@@ -206,12 +210,23 @@ async function tracerFiles(still?: { each: number }): Promise<{ by: 'webgpu' | '
  */
 let slow: { each: number; why: string } | undefined;
 
+/** What the user's view is told as `tracer` when its style is first the path tracer's (sandbox/view-3d.js tracedOver()); nothing where it cannot draw */
+export const tracerTold = async (): Promise<{ source: string; denoiser: Blob } | undefined> => {
+  const files = await tracerFiles();
+  return files?.denoiser && { source: files.tracer, denoiser: files.denoiser };
+};
+
 /**
  * Why the path tracer draws nothing more here: the GPU was lost while it drew. Each such loss may take the browser's GPU
  * process with it, the app's own WebGL views too, and a browser gives no context after some, so none is risked again
  * until the app is opened anew
  */
 let lost: string | undefined;
+
+/** Remembers a loss a view tells of ({ lost }: the user's view to turn says it so, a view that draws shots with its pictures) */
+export function heardLost(v: unknown): void {
+  if (isRecord(v) && typeof v.lost === 'string') lost ??= `${v.lost.slice(0, 110)} (path tracing an earlier picture; it is not tried again until the app is reloaded)`;
+}
 
 /** Remembers a loss the view tells of; gives what it told, where it is an object */
 function told(text: string): Record<string, unknown> {
@@ -221,9 +236,8 @@ function told(text: string): Record<string, unknown> {
   } catch {
     return {};
   }
-  if (!isRecord(v)) return {};
-  if (typeof v.lost === 'string') lost ??= `${v.lost.slice(0, 110)} (path tracing an earlier picture; it is not tried again until the app is reloaded)`;
-  return v;
+  heardLost(v);
+  return isRecord(v) ? v : {};
 }
 
 /** How long the browser may take to say whether it has WebGPU, in ms: one whose GPU process is busy may never say */

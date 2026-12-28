@@ -43,6 +43,7 @@
   "mirror": {"seconds":{"chromium":31,"webkit":25},"loads":["src/lib/providers"]},
   "model-3d": {"seconds":{"chromium":74,"webkit":49},"loads":["sandbox","src/components/ui","src/features/files","src/features/sandbox","src/features/scene-editor","src/lib","src/lib/db","src/lib/markdown","src/lib/pathtracer","src/lib/providers","src/lib/sandbox","src/lib/scene","src/lib/shell","src/lib/vfs"]},
   "model-pictures": {"seconds":{"chromium":102},"loads":["sandbox","src/components/ui","src/features/files","src/features/scene-editor","src/lib","src/lib/db","src/lib/markdown","src/lib/pathtracer","src/lib/providers","src/lib/sandbox","src/lib/scene","src/lib/shell","src/lib/vfs"]},
+  "model-realistic": {"seconds":{"chromium":10},"loads":["sandbox","sandbox/denoiser","src/features/files","src/lib","src/lib/db","src/lib/pathtracer","src/lib/providers","src/lib/sandbox","src/lib/scene","src/lib/vfs"]},
   "model-viewer": {"seconds":{"chromium":60},"loads":["sandbox","src/components/ui","src/features/files","src/features/scene-editor","src/lib","src/lib/db","src/lib/providers","src/lib/sandbox","src/lib/scene","src/lib/vfs"]},
   "model-web": {"seconds":{"chromium":26,"webkit":22},"loads":["sandbox","src/components/code-editor","src/features/files","src/features/sandbox","src/lib","src/lib/db","src/lib/markdown","src/lib/providers","src/lib/sandbox","src/lib/shell","src/lib/vfs"]},
   "motion-phone": {"seconds":{"chromium":19,"webkit":17},"loads":["src/lib/db","src/lib/providers","src/lib/vfs"]},

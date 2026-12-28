@@ -23,6 +23,8 @@ export interface ModelTools {
   viewing: Viewing;
   /** The light the file says */
   own: LightSettings;
+  /** Whether the path tracer draws here: its style is offered */
+  traces: boolean;
   /** Once its first frame is drawn */
   facts: ModelFacts | null;
   onChange(next: Partial<Viewing>): void;
@@ -65,13 +67,15 @@ const HALVES = 'grid items-start gap-x-6 gap-y-4 @xl:grid-cols-2';
 const DRAWN: Record<ViewStyle, ComponentChildren> = {
   shaded: <span class="size-9 rounded-full" style={{ background: SAMPLES.studio.ball }} />,
   wireframe: <IconPath d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 3c-5 5-5 13 0 18M12 3c5 5 5 13 0 18M3 12h18M4.5 7.5h15M4.5 16.5h15" class="size-10 [stroke-width:.9]" />,
-  through: <span class="size-9 rounded-full border border-ink/60 opacity-80" style={{ background: 'radial-gradient(circle at 50% 55%, #9aa1b0 0 28%, transparent 30%), radial-gradient(circle at 64% 28%, #ffffff66, #ffffff1a 60%)' }} />
+  through: <span class="size-9 rounded-full border border-ink/60 opacity-80" style={{ background: 'radial-gradient(circle at 50% 55%, #9aa1b0 0 28%, transparent 30%), radial-gradient(circle at 64% 28%, #ffffff66, #ffffff1a 60%)' }} />,
+  traced: <span class="size-9 rounded-full shadow-[0_7px_6px_-4px_#000c]" style={{ background: 'radial-gradient(circle at 36% 28%, #ffffff, #cfd4de 30%, #6b7282 70%, #3a4050)' }} />
 };
 
-function StyleTab({ viewing, onChange }: ModelTools) {
+function StyleTab({ viewing, traces, onChange }: ModelTools) {
+  const styles = VIEW_STYLES.filter((style) => style !== 'traced' || traces);
   return (
-    <div role="group" aria-label={t('tab.style')} class="grid grid-cols-3 gap-2 @xl:grid-cols-6">
-      {VIEW_STYLES.map((style) => (
+    <div role="group" aria-label={t('tab.style')} class={cx('grid gap-2 @xl:grid-cols-6', styles.length > 3 ? 'grid-cols-4' : 'grid-cols-3')}>
+      {styles.map((style) => (
         <Choice key={style} chosen={style === (viewing.style ?? 'shaded')} onClick={() => onChange({ style })} picture={DRAWN[style]}>
           {t(`style.${style}`)}
         </Choice>

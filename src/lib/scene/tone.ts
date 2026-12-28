@@ -81,6 +81,22 @@ function agx(color: Rgb): Rgb {
 
 const CURVES: Record<ToneMapping, (c: Rgb) => Rgb> = { neutral, aces, agx };
 
+/**
+ * The light (linear r, g, b, exposed) that the tone mapping shows as `shown` (linear): what a picture that is tone
+ * mapped as a whole holds where a colour is to come out as it is, as a plain colour behind a scene does in three.js,
+ * which leaves that one out of its tone mapping. Found step by step, each channel moved by half of what it misses: a
+ * colour the mapping cannot show (AgX and ACES show no pure one) comes out as near as it gets
+ */
+export function untoned(shown: Readonly<Rgb>, mapping: ToneMapping): Rgb {
+  const curve = CURVES[mapping];
+  let light: Rgb = [shown[0], shown[1], shown[2]];
+  for (let step = 0; step < 300; step++) {
+    const now = curve(light);
+    light = [Math.max(0, light[0] + (shown[0] - now[0]) / 2), Math.max(0, light[1] + (shown[1] - now[1]) / 2), Math.max(0, light[2] + (shown[2] - now[2]) / 2)];
+  }
+  return light;
+}
+
 /** sRGB's transfer curve, as a byte */
 function srgbByte(linear: number): number {
   const v = clamp01(linear);

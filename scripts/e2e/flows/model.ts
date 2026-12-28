@@ -1636,3 +1636,56 @@ export const modelViewer: Flow = {
     await phone.close();
   }
 };
+
+export const modelRealistic: Flow = {
+  name: 'model-realistic',
+  draws3d: true,
+  label:
+    "a model seen in the style Realistic: at rest the path tracer's picture is over the view → turned, it goes at once and three.js draws → at rest it comes back, of the other side → another style ends it; in a browser without WebGPU the style is not offered",
+  async run({ newContext, url }) {
+    // (a phone's browser, on a wide screen: in Chromium the one of the two that has WebGPU)
+    const page = await (await newContext({ phone: true })).newPage();
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await page.goto(url);
+    await addVenice(page);
+    await openFilesTab(page);
+    await page.getByRole('main').locator('input[type="file"]').setInputFiles({ name: 'blocks.gltf', mimeType: 'model/gltf+json', buffer: Buffer.from(BLOCKS) });
+    await entryName(page, 'blocks.gltf').click();
+    const layer = previewLayer(page);
+    const frame = layer.frameLocator('iframe[src*="/sandbox/"]');
+    const view = frame.locator('canvas:not([aria-hidden])');
+    const traced = frame.locator('canvas[aria-hidden]');
+    await view.waitFor();
+    await layer.getByRole('button', { name: 'Light', exact: true }).click();
+    await layer.getByRole('tab', { name: 'Style', exact: true }).click();
+    const styles = layer.getByRole('group', { name: 'Style', exact: true });
+    const realistic = styles.getByRole('button', { name: 'Realistic', exact: true });
+    await styles.getByRole('button', { name: 'Wireframe', exact: true }).waitFor();
+    const gpu = await page.evaluate(async () => 'gpu' in navigator && !!(await navigator.gpu.requestAdapter()));
+    if (!gpu) {
+      if (await realistic.count()) throw new Error('The path tracer is offered where the browser has no WebGPU');
+      return;
+    }
+    await realistic.click();
+    const over = () => traced.evaluate((c) => c.style.opacity === '1' && Number(c.dataset.samples) > 0);
+    await until("the path tracer's picture to be over the view", async () => (await traced.count()) > 0 && (await over()), 60_000);
+    // Every time it is taken away and shown again is kept: a turn may be over before it is looked for
+    await traced.evaluate((c) => {
+      const seen: string[] = [];
+      new MutationObserver(() => {
+        if (seen.at(-1) !== c.style.opacity) c.dataset.seen = (seen.push(c.style.opacity), seen.join(' '));
+      }).observe(c, { attributes: true, attributeFilter: ['style'] });
+    });
+    const picture = () => view.evaluate((c: HTMLCanvasElement) => c.toDataURL());
+    const front = await picture();
+    await layer.getByRole('tab', { name: 'Views', exact: true }).click();
+    await layer.getByRole('button', { name: 'Left', exact: true }).click();
+    await until("the turned view to be three.js's, then the path tracer's", async () => (await traced.getAttribute('data-seen')) === '0 1' && (await over()), 60_000);
+    if ((await picture()) === front) throw new Error('The view under the path tracer did not turn');
+    await layer.getByRole('tab', { name: 'Style', exact: true }).click();
+    await styles.getByRole('button', { name: 'As it is', exact: true }).click();
+    await until("the path tracer's picture to go", async () => !(await over()));
+    await page.waitForTimeout(1000);
+    if (await over()) throw new Error('The path tracer draws in another style');
+  }
+};

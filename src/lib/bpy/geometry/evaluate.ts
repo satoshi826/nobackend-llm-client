@@ -12,6 +12,7 @@ import { OWN_TRANSFORM } from './nodes/change';
 import { NODES } from './nodes/index';
 import { normals } from './nodes/input';
 import { itemsField, noItem, onPlaces } from './nodes/lists';
+import { NeverMade } from './nodes/near';
 import { changed, domainOf, store } from './nodes/util';
 import { joinable } from './ops';
 import { domainsOf, Geo, WIDTH, type Bundle, type InstanceRef, type Kind } from './set';
@@ -51,6 +52,19 @@ interface Zone {
 }
 const own = (sockets: SocketType[]): SocketType[] => sockets.filter((s) => !s.id.startsWith('__extend__'));
 
+/** Whether a node is a reroute nothing leads into, by way of others too: what it is linked to is as if it were not. One with a
+ * muted link counts, and gives its own value */
+function bareIn(tree: NodeGroup): (n: ShaderNode) => boolean {
+  const before = new Map(tree.links.flatMap((l) => (l.to.idname === 'NodeReroute' ? [[l.to, l.from]] : [])));
+  return (n) => {
+    // Reroutes may run in a circle
+    const seen = new Set<ShaderNode>();
+    let at: ShaderNode | undefined = n;
+    for (; at?.idname === 'NodeReroute' && !seen.has(at); at = before.get(at)) seen.add(at);
+    return !at;
+  };
+}
+
 /** The field an input of a group reads where nothing is linked or given to it, when it is not its value */
 export function fieldDefault(s: GroupSocket): Field | undefined {
   const from = s.props.get('default_input');
@@ -80,11 +94,12 @@ export class Run {
     this.into = round?.around.into ?? new Map<ShaderNode, Map<string, NodeLink[]>>();
     if (depth > 64) throw new BpyError('RuntimeError', `Error: The node group "${tree.name}" contains itself`);
     if (round) return;
+    const bare = bareIn(tree);
     for (const l of tree.links) {
       const of = this.into.get(l.to) ?? new Map<string, NodeLink[]>();
       const [from, to] = [l.from.kind.outputs.find((s) => s.id === l.fromSocket)?.t, l.to.kind.inputs.find((s) => s.id === l.toSocket)?.t];
       // Blender reads the links into one input from the last made to the first
-      if (!l.mute && (!from || !to || joinable(from, to))) of.set(l.toSocket, [l, ...(of.get(l.toSocket) ?? [])]);
+      if (!l.mute && !bare(l.from) && (!from || !to || joinable(from, to))) of.set(l.toSocket, [l, ...(of.get(l.toSocket) ?? [])]);
       this.into.set(l.to, of);
     }
   }
@@ -145,9 +160,11 @@ export class Run {
     if (!fn) throw unsupported(`The geometry node "${node.name}" (${node.idname})`, `Use other nodes in its place, or build the shape with bmesh. Supported: ${Object.keys(NODES).sort().join(', ')}.`);
     if (this.busy.has(node)) throw new BpyError('RuntimeError', `Error: The nodes of the group "${this.tree.name}" run in a circle through "${node.name}"`);
     this.busy.add(node);
-    const out = doing(`the geometry node "${node.name}" of "${this.tree.name}"`, () => this.itemByItem(node, fn) ?? fn(new Call(this, node)));
-    this.busy.delete(node);
-    return this.keep(node, out);
+    try {
+      return this.keep(node, doing(`the geometry node "${node.name}" of "${this.tree.name}"`, () => this.itemByItem(node, fn) ?? fn(new Call(this, node))));
+    } finally {
+      this.busy.delete(node);
+    }
   }
   /** What a node that works out numbers or texts gives for lists: a list, worked out at each place. A shorter list starts
    * anew, a field is worked out by the number of the place */
@@ -363,7 +380,8 @@ class Call implements NodeCall {
     const own = kindOf(this.socket(id).t);
     const kind = as ?? own ?? 'VALUE';
     const v = this.raw(id);
-    // Blender takes a list for a float field of zeros
+    // Blender takes a list for a float field of zeros. A switch that picks by a field reads past that one float: what lies there is chance
+    if (v instanceof List && WIDTH[kind] > 1 && this.node.idname.endsWith('Switch')) throw unsupported(`The geometry node "${this.node.name}" (${this.node.idname}) that picks by a field, with a list of ${kind} as one of its options`, 'Give it fields as options, or one value to pick by.');
     return v instanceof Field ? convert(own ? convert(v, own) : v, kind) : convert(number(0), kind);
   }
   /** An input that takes no field: its numbers */
@@ -403,6 +421,15 @@ class Call implements NodeCall {
   }
 }
 
+/** What work gives, or none where it asks for a value Blender never makes */
+function orNone<T>(work: () => T, none: () => T): T {
+  try {
+    return work();
+  } catch (e) {
+    if (e instanceof NeverMade) return none();
+    throw e;
+  }
+}
 /**
  * The geometry a modifier's group makes of an object's geometry: its first geometry output, given the first geometry
  * input. names: the attributes to store other outputs as, by their identifiers
@@ -413,16 +440,19 @@ export function evaluateTree(tree: NodeGroup, geometry: Geo, values: Map<string,
   if (!out) return geometry;
   const root: Root = { env, anonymous: 0, zones: new Map() };
   const run = new Run(tree, (id) => (id === first?.id ? geometry : values.get(id)), root);
-  const made = run.result(out.id);
+  const made = orNone(() => run.result(out.id), () => new Geo());
   if (!(made instanceof Geo)) return new Geo();
+  // An attribute that is never made is one of zeros, a float whatever its socket's type
+  const zeros = { kind: 'VALUE', v: number(0) } as const;
   const stored = tree.outputs.flatMap((s) => {
-    const [name, kind] = [names.get(s.id)?.name, kindOf(s.t)];
-    const v = name && kind ? run.result(s.id) : undefined;
-    return name && kind && v instanceof Field ? [{ name, kind, domain: s.props.get('attribute_domain') ?? 'POINT', v }] : [];
+    const [name, own] = [names.get(s.id)?.name, kindOf(s.t)];
+    if (!name || !own) return [];
+    const { kind, v } = orNone(() => ({ kind: own, v: run.result(s.id) }), () => zeros);
+    return v instanceof Field ? [{ name, kind, domain: s.props.get('attribute_domain') ?? 'POINT', v }] : [];
   });
   if (!stored.length) return made;
   return changed(made, (comp) => {
-    for (const { name, kind, domain, v } of stored) for (const d of domainsOf(comp)) if (d === domain) store(comp, name, kind, d, v);
+    for (const { name, kind, domain, v } of stored) for (const d of domainsOf(comp)) if (d === domain) orNone(() => store(comp, name, kind, d, v), () => store(comp, name, zeros.kind, d, zeros.v));
   });
 }
 

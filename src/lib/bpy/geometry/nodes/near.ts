@@ -148,6 +148,9 @@ function uvSurface(c: NodeCall): ReturnType<NodeFn> {
   return { Value: all.mixed(found), 'Is Valid': valid(found) };
 }
 
+/** Thrown for a value Blender never makes: the geometry of the modifier that asks for it, by whatever way, is empty */
+export class NeverMade extends Error {}
+
 function raycast(c: NodeCall): ReturnType<NodeFn> {
   const t = dataKind(c.prop('data_type'));
   const { mesh } = c.geo('Target Geometry');
@@ -158,7 +161,8 @@ function raycast(c: NodeCall): ReturnType<NodeFn> {
   // so few that it looks at each
   const high = lazy(() => [0, 1, 2].map((k) => all.verts.reduce((most, v) => Math.max(most, at(mesh.me.co, v * 3 + k)), -Infinity)));
   const beside = (p: Vec3, way: Vec3): boolean => all.faces.length > 4 && way.some((x, k) => x === 0 && at(p, k) >= at(high(), k));
-  const nearest = c.text('Interpolation') === 'Nearest';
+  const how = c.text('Interpolation');
+  const nearest = how === 'Nearest';
   const found = finder([from(c, 'Source Position'), c.field('Ray Direction'), c.field('Ray Length')], (i, [p, d, l]) => {
     const [start, way, reach] = [place(p, i), normalize(place(d, i)), number(l, i)];
     const { tri, far } = tree().ahead(start, way, reach);
@@ -176,7 +180,10 @@ function raycast(c: NodeCall): ReturnType<NodeFn> {
     'Hit Position': given('VECTOR', hits, (row, i, one) => row.set(one?.point ?? [], i * 3)),
     'Hit Normal': given('VECTOR', hits, (row, i, one) => row.set(one?.normal ?? [], i * 3)),
     'Hit Distance': given('VALUE', found, (row, i, { hit, reach }) => (row[i] = hit?.far ?? reach)),
-    Attribute: all.mixed((ctx) => hits(ctx).map((h) => h?.blend))
+    Attribute: () => {
+      if (!how) throw new NeverMade();
+      return all.mixed((ctx) => hits(ctx).map((h) => h?.blend));
+    }
   };
 }
 

@@ -132,8 +132,10 @@ function targets(me: MeshData, dist: number, takes: (v: number) => boolean): { m
 }
 function mergeByDistance(c: NodeCall): Geo {
   const dist = Math.abs(c.num('Distance'));
-  const connected = c.text('Mode') === 'Connected';
-  return everywhere(c, c.geo('Geometry'), (g) => changed(g, (comp) => {
+  const mode = c.text('Mode');
+  const connected = mode === 'Connected';
+  // As in Blender, with nothing chosen all stays
+  return !mode ? c.geo('Geometry') : everywhere(c, c.geo('Geometry'), (g) => changed(g, (comp) => {
     const sel = c.field('Selection').at(ctxOf(comp, 'POINT'));
     const takes = (v: number) => pick(sel, v) !== 0;
     if (comp.k === 'MESH') {

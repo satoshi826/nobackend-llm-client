@@ -9,6 +9,8 @@ import { bool, enumOf, int, isRecord, matrix, num, str, vec3 } from '../values';
 /** Blender's argument names (written by scripts/bpy-diff/op-args.py) */
 export const ARGS: { ops: Record<string, string[] | undefined>; bmesh: Record<string, string[] | undefined> } = OP_ARGS;
 
+const CONVERTING = 'Converting py args to operator properties:';
+
 /** The arguments a script gave: not the BMesh a bmesh operator works on, nor what the Python side adds */
 const given = (k: string): boolean => k !== 'bm' && !k.startsWith('_');
 
@@ -31,7 +33,11 @@ export class OpArgs {
   private what(name: string): string {
     if (this.op.startsWith('bmesh.ops.')) return `${this.op.slice(10)}: keyword "${name}"`;
     const [module = '', op = ''] = this.op.split('.');
-    return `Converting py args to operator properties: ${module.toUpperCase()}_OT_${op}.${name}`;
+    return `${CONVERTING} ${module.toUpperCase()}_OT_${op}.${name}`;
+  }
+  /** The same for an enum, which it does not name */
+  private whatEnum(name: string): string {
+    return this.op.startsWith('bmesh.ops.') ? this.what(name) : CONVERTING;
   }
   take(name: string): unknown {
     this.left.delete(name);
@@ -74,7 +80,7 @@ export class OpArgs {
   enum<T extends string>(name: string, items: readonly T[], d: T, supported: readonly T[] = items): T {
     const v = this.take(name);
     if (v === undefined) return d;
-    const e = enumOf(v, items, this.what(name));
+    const e = enumOf(v, items, this.whatEnum(name));
     if (!supported.includes(e)) throw unsupported(`${this.op}(${name}='${e}')`, `Supported: ${supported.map((x) => `'${x}'`).join(', ')}.`);
     return e;
   }

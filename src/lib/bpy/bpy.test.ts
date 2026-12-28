@@ -1487,6 +1487,47 @@ result.append(said(P.select_all, action="ALL"))`)).toEqual([
     ]);
   });
 
+  test('modifier_add, mode_set and join name what the active object takes, and refuse what only this bpy lacks', () => {
+    expect(run(`import bpy
+O = bpy.ops.object
+def said(f, **options):
+    try:
+        return sorted(f(**options))
+    except (RuntimeError, TypeError, NotImplementedError) as e:
+        return f"{type(e).__name__}: {str(e)[:110]}"
+result = []
+for add in (O.empty_add, O.camera_add):
+    add()
+    result += [said(O.modifier_add, type="SUBSURF"), said(O.modifier_add), said(O.mode_set, mode="EDIT"), said(O.join)]
+result.append(said(O.modifier_add, type="SUBSURF"))
+bpy.ops.mesh.primitive_cube_add()
+result += [said(O.join), said(O.mode_set, mode="POSE"), said(O.mode_set, mode="SCULPT"), said(O.modifier_add, type="CLOTH")]
+O.empty_add()
+result.append(said(O.modifier_add, type="NODES"))
+for i in range(2):
+    bpy.ops.curve.primitive_bezier_curve_add()
+result.append(said(O.join))
+O.select_all(action="SELECT")
+result.append(said(O.join))`)).toEqual([
+      `TypeError: Converting py args to operator properties: enum "SUBSURF" not found in ('NODES')`,
+      ['CANCELLED'],
+      `TypeError: Converting py args to operator properties: enum "EDIT" not found in ('OBJECT')`,
+      'RuntimeError: Operator bpy.ops.object.join.poll() failed, context is incorrect',
+      'TypeError: Converting py args to operator properties: enum "SUBSURF" not found in ()',
+      ['CANCELLED'],
+      `TypeError: Converting py args to operator properties: enum "EDIT" not found in ('OBJECT')`,
+      'RuntimeError: Operator bpy.ops.object.join.poll() failed, context is incorrect',
+      'TypeError: Converting py args to operator properties: enum "SUBSURF" not found in ()',
+      ['CANCELLED'],
+      expect.stringContaining(`enum "POSE" not found in ('OBJECT', 'EDIT', 'SCULPT',`),
+      expect.stringContaining("NotImplementedError: object.mode_set(mode='SCULPT') is not supported"),
+      expect.stringContaining("NotImplementedError: Modifier 'CLOTH' is not supported"),
+      expect.stringContaining("NotImplementedError: Modifier 'NODES' on an object of type EMPTY is not supported"),
+      ['FINISHED'],
+      expect.stringContaining('NotImplementedError: Joining curves is not supported')
+    ]);
+  });
+
   test('a Boolean leaves a face with a hole in two parts around it', () => {
     expect(run(`import bpy
 bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=1, depth=1)

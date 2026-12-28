@@ -2,7 +2,7 @@
 import type { Session } from '../api';
 import { hang, skinTo } from '../armature';
 import { moveBone, newBone } from '../bones';
-import { CURVE_MODIFIERS, movedSplines, MOVES } from '../curve-modifiers';
+import { movedSplines, MOVES } from '../curve-modifiers';
 import { at, det3, f32, f32v, identity, invert, mul, scaling, translation, type Mat4, type Vec3 } from '../math';
 import { shownBy } from '../instances';
 import { MeshData } from '../mesh';
@@ -13,7 +13,7 @@ import { switchMode } from '../mode';
 import { addModifier, applyModifier, evalContext, evaluatedCurve, evaluatedMesh, MODIFIER_NAMES, newModifier, removeModifiers, NODES, isSmoothByAngle } from '../modifiers';
 import { rotationOf } from '../placed';
 import { titled } from '../rna';
-import { Armature, BpyError, Camera, copyInto, Curve, dataType, EMPTY_TYPES, Lattice, Light, Mesh, MetaBall, Obj, ShaderNode, TextCurve, unsupported, type Modifier } from '../scene';
+import { Armature, BpyError, Camera, copyInto, Curve, dataType, EMPTY_TYPES, Lattice, Light, Mesh, MetaBall, Obj, ShaderNode, TextCurve, unsupported, type Modifier, type ObjectType } from '../scene';
 import { addShape, removeShape } from '../shapes';
 import { calcHandles } from '../spline';
 import { parentMatrix, parentPlace } from '../stands';
@@ -23,7 +23,19 @@ import { voxelRemesh } from '../voxel-remesh';
 import { OpArgs } from './args';
 import { convertMeta } from './metaball';
 import { scaleCurve } from './move';
-import { activeObject, addObject, CANCELLED, FINISHED, INCORRECT, PASS_THROUGH, pollFailed, type OpFn } from './operator';
+import { activeObject, addObject, CANCELLED, FINISHED, HIDDEN, INCORRECT, PASS_THROUGH, pollFailed, type OpFn } from './operator';
+
+/** What modifier_add may add, in the order in which its error lists them */
+const ADDABLE: Partial<Record<ObjectType, string>> = {
+  MESH: 'DATA_TRANSFER MESH_CACHE MESH_SEQUENCE_CACHE NORMAL_EDIT WEIGHTED_NORMAL UV_PROJECT UV_WARP VERTEX_WEIGHT_EDIT VERTEX_WEIGHT_MIX VERTEX_WEIGHT_PROXIMITY ARRAY BEVEL BOOLEAN BUILD DECIMATE EDGE_SPLIT NODES MASK MIRROR MULTIRES REMESH SCREW SKIN SOLIDIFY SUBSURF TRIANGULATE VOLUME_TO_MESH WELD WIREFRAME ARMATURE CAST CURVE DISPLACE HOOK LAPLACIANDEFORM LATTICE MESH_DEFORM SHRINKWRAP SIMPLE_DEFORM SMOOTH CORRECTIVE_SMOOTH LAPLACIANSMOOTH SURFACE_DEFORM WARP WAVE CLOTH COLLISION DYNAMIC_PAINT EXPLODE FLUID OCEAN PARTICLE_INSTANCE PARTICLE_SYSTEM SOFT_BODY',
+  CURVE: 'MESH_CACHE MESH_SEQUENCE_CACHE ARRAY BEVEL BUILD DECIMATE EDGE_SPLIT NODES MIRROR REMESH SCREW SOLIDIFY SUBSURF TRIANGULATE WELD ARMATURE CAST CURVE HOOK LATTICE MESH_DEFORM SHRINKWRAP SIMPLE_DEFORM SMOOTH WARP WAVE SOFT_BODY',
+  LATTICE: 'MESH_CACHE ARMATURE CAST CURVE HOOK LATTICE MESH_DEFORM SHRINKWRAP SIMPLE_DEFORM WARP WAVE SOFT_BODY',
+  EMPTY: 'NODES'
+};
+/** The modes mode_set takes besides object mode */
+const MODES: Partial<Record<ObjectType, string[]>> = {
+  MESH: ['EDIT', 'SCULPT', 'VERTEX_PAINT', 'WEIGHT_PAINT', 'TEXTURE_PAINT'], ARMATURE: ['EDIT', 'POSE'], CURVE: ['EDIT'], FONT: ['EDIT'], META: ['EDIT'], LATTICE: ['EDIT']
+};
 
 /** What an operator does to every selected mesh object */
 function selectedMeshes(s: Session, run: (o: Obj, me: Mesh) => void): string[] {
@@ -211,15 +223,26 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     }
     return objs.length ? FINISHED : CANCELLED;
   },
-  'object.join': (s) => {
+  'object.join': (s, a) => {
     const b = s.blend;
     const active = b.viewLayer.active;
-    if (active?.data instanceof Armature) throw unsupported('Joining armatures', 'Make all the bones in one armature: rig.data.edit_bones.new(name) in its edit mode.');
+    if (!active || !['MESH', 'CURVE', 'ARMATURE'].includes(active.type)) throw pollFailed(a.op);
     if (b.mode === 'EDIT') throw new BpyError('RuntimeError', 'Error: This data does not support joining in edit mode');
-    if (!active || !(active.data instanceof Mesh) || !b.viewLayer.selected.has(active)) throw pollFailed('object.join');
-    const others = b.selectedObjects().filter((o) => o !== active && o.data instanceof Mesh);
-    if (!others.length) throw new BpyError('RuntimeError', 'Error: No mesh objects are selected');
+    const kind = active.type.toLowerCase();
+    if (!b.viewLayer.selected.has(active)) {
+      s.messages.push(`Warning: Active object is not a selected ${kind}`);
+      return CANCELLED;
+    }
+    const others = b.selectedObjects().filter((o) => o !== active && o.type === active.type);
     const target = active.data;
+    if (!(target instanceof Mesh)) {
+      if (others.length) throw unsupported(`Joining ${kind}s`, target instanceof Armature ? 'Make all the bones in one armature: rig.data.edit_bones.new(name) in its edit mode.' : 'Make all the splines in one curve: curve.splines.new(type).');
+      return FINISHED;
+    }
+    if (!others.length) {
+      s.messages.push('Warning: No mesh data to join');
+      return CANCELLED;
+    }
     const colors = [active, ...others].flatMap((o) => (o.data instanceof Mesh ? o.data.data.colors : []));
     const split = colors.find((c) => colors.some((d) => d.name === c.name && d.domain !== c.domain));
     if (split) throw unsupported(`Joining meshes whose color attribute "${split.name}" is on vertices in one and on corners in another`, 'Give them the same domain.');
@@ -257,9 +280,15 @@ export const OBJECT_OPS: Record<string, OpFn> = {
   },
   'object.modifier_add': (s, a) => {
     const o = activeObject(s, a.op);
-    const type = a.enum('type', Object.keys(MODIFIER_NAMES).filter((t) => !(o?.data instanceof Curve) || CURVE_MODIFIERS.has(t)), 'SUBSURF');
+    if (o.hideViewport) throw pollFailed(a.op, HIDDEN);
+    const addable = ADDABLE[o.type === 'FONT' ? 'CURVE' : o.type]?.split(' ') ?? [];
+    const type = a.enum('type', addable, 'SUBSURF');
     activeOnly(a);
-    if (!(o.data instanceof Mesh || o.data instanceof Curve)) throw pollFailed(a.op);
+    if (!addable.includes(type)) {
+      s.messages.push(`Warning: Modifiers cannot be added to object '${o.name}'`);
+      return CANCELLED;
+    }
+    if (!(o.data instanceof Mesh || o.data instanceof Curve)) throw unsupported(`Modifier '${type}' on an object of type ${o.type}`, 'Meshes, curves and texts have modifiers here.');
     newModifier(o, MODIFIER_NAMES[type] ?? type, type);
     return FINISHED;
   },
@@ -375,13 +404,12 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     });
   },
   'object.mode_set': (s, a) => {
-    const mode = a.enum('mode', ['OBJECT', 'EDIT', 'POSE', 'SCULPT', 'VERTEX_PAINT', 'WEIGHT_PAINT', 'TEXTURE_PAINT', 'PARTICLE_EDIT', 'EDIT_GPENCIL', 'SCULPT_GPENCIL', 'PAINT_GPENCIL', 'WEIGHT_GPENCIL', 'VERTEX_GPENCIL', 'SCULPT_CURVES', 'PAINT_GREASE_PENCIL', 'SCULPT_GREASE_PENCIL', 'WEIGHT_GREASE_PENCIL', 'VERTEX_GREASE_PENCIL'], 'OBJECT', ['OBJECT', 'EDIT', 'POSE']);
-    const toggle = a.bool('toggle', false);
     const o = activeObject(s, a.op);
+    if (o.hideViewport) throw pollFailed(a.op, HIDDEN);
+    const mode = a.enum('mode', ['OBJECT', ...(MODES[o.type] ?? [])], 'OBJECT', ['OBJECT', 'EDIT', 'POSE']);
+    const toggle = a.bool('toggle', false);
     const want = toggle && mode === o.mode ? 'OBJECT' : mode === 'EDIT' || mode === 'POSE' ? mode : 'OBJECT';
-    if (want !== 'OBJECT' && o.hideViewport) throw new BpyError('RuntimeError', 'Operator bpy.ops.object.mode_set.poll() Cannot edit hidden object');
     if (want === 'EDIT' && !(o.data instanceof Armature || o.data instanceof Mesh)) throw unsupported(`Edit mode on a ${o.type.toLowerCase()} object`, 'Edit mode works on meshes and armatures here.');
-    if (want === 'POSE' && !(o.data instanceof Armature)) throw new BpyError('TypeError', `Converting py args to operator properties: enum "POSE" not found in ('OBJECT', 'EDIT'): the active object, ${o.name}, is no armature`);
     switchMode(s.blend, o, want);
     return FINISHED;
   },

@@ -12,6 +12,7 @@ export const CANCELLED = ['CANCELLED'];
 export const PASS_THROUGH = ['PASS_THROUGH'];
 
 export const INCORRECT = 'failed, context is incorrect';
+export const HIDDEN = 'Cannot edit hidden object';
 export const pollFailed = (op: string, why = INCORRECT): BpyError => new BpyError('RuntimeError', `Operator bpy.ops.${op}.poll() ${why}`);
 
 /** The active object, without which the operator says what is missing */

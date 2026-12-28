@@ -2,12 +2,12 @@
 import { poseOf } from '../bones';
 import { objectsInMode, switchMode } from '../mode';
 import { Armature } from '../scene';
-import { activeObject, FINISHED, PASS_THROUGH, pollFailed, type OpFn } from './operator';
+import { activeObject, FINISHED, HIDDEN, PASS_THROUGH, pollFailed, type OpFn } from './operator';
 
 export const POSE_OPS: Record<string, OpFn> = {
   'object.posemode_toggle': (s, a) => {
     const o = activeObject(s, a.op);
-    if (o.hideViewport) throw pollFailed(a.op, 'Cannot edit hidden object');
+    if (o.hideViewport) throw pollFailed(a.op, HIDDEN);
     // What has no bones only leaves the mode it is in
     const posable = o.data instanceof Armature;
     switchMode(s.blend, o, posable && o.mode !== 'POSE' ? 'POSE' : 'OBJECT');

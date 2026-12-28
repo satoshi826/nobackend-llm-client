@@ -39,7 +39,8 @@ function typeOf(c: NodeCall): string {
   return t;
 }
 
-const PARTS: Record<string, 'mesh' | 'points' | 'curves' | 'instances' | null> = { Mesh: 'mesh', 'Point Cloud': 'points', Curve: 'curves', Instances: 'instances', Volume: null, 'Grease Pencil': null };
+/** The parts a geometry has here. It never has a volume or a grease pencil, so those are not found, as with nothing chosen */
+const PARTS: Record<string, 'mesh' | 'points' | 'curves' | 'instances' | undefined> = { Mesh: 'mesh', 'Point Cloud': 'points', Curve: 'curves', Instances: 'instances' };
 
 export const BUNDLE_NODES: Record<string, NodeFn> = {
   NodeCombineBundle: (c) => ({ Bundle: () => new Bundle(new Map(own(c.node.kind.inputs).map((s): [string, unknown] => [s.n, c.raw(s.id)]))) }),
@@ -67,14 +68,10 @@ export const BUNDLE_NODES: Record<string, NodeFn> = {
     Bundle: () => c.geo('Geometry').bundle ?? new Bundle()
   }),
   GeometryNodeGetGeometryComponent: (c) => {
-    const part = (): 'mesh' | 'points' | 'curves' | 'instances' | null => {
-      const p = PARTS[c.text('Type')];
-      if (p === undefined) throw unsupported(`The geometry node "${c.node.name}" with the type "${c.text('Type')}"`, `Use one of ${Object.keys(PARTS).join(', ')}.`);
-      return p;
-    };
+    const part = (): 'mesh' | 'points' | 'curves' | 'instances' | undefined => PARTS[c.text('Type')];
     const has = (): boolean => {
       const p = part();
-      return p !== null && c.geo('Geometry')[p] !== undefined;
+      return p !== undefined && c.geo('Geometry')[p] !== undefined;
     };
     return {
       Geometry: () => {

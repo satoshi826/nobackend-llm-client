@@ -136,6 +136,7 @@ export const SAMPLE_NODES: Record<string, NodeFn> = {
       Value: () => {
         const comp = sampled(c.geo('Geometry'), domain);
         if (!comp) return constant(t, t === 'MATRIX' ? identity() : blank(t, 1));
+        if (c.zeros('Value')) return constant(t, rowOf(t, 1));
         const from = valuesOn(value, comp, domain);
         const at = (ctx: Ctx): Vals => picked(t, index.at(ctx), from, sizeOf(comp, domain), clamp);
         return index.single ? constant(t, picked(t, index.single, from, sizeOf(comp, domain), clamp).a) : new Field(t, at);

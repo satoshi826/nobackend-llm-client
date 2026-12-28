@@ -14,12 +14,6 @@ const OVERFLOW: Record<string, TextCurve['overflow']> = { Overflow: 'NONE', 'Sca
 /** Where in a character's box its pivot point is, from the left and from the bottom */
 const PIVOTS: Record<string, [number, number]> = { Midpoint: [0.5, 0.5], 'Top Left': [0, 1], 'Top Center': [0.5, 1], 'Top Right': [1, 1], 'Bottom Left': [0, 0], 'Bottom Center': [0.5, 0], 'Bottom Right': [1, 0] };
 
-function chosen<T>(c: NodeCall, id: string, all: Record<string, T>): T {
-  const v = all[c.text(id)];
-  if (v === undefined) throw unsupported(`The geometry node "${c.node.name}" with ${id} = '${c.text(id)}'`, `Use one of ${Object.keys(all).join(', ')}.`);
-  return v;
-}
-
 function shapeOf(splines: Spline[]): Geo {
   const curve = new Curve();
   curve.splines = splines;
@@ -47,12 +41,13 @@ function textOf(c: NodeCall): ReturnType<typeof placed> | undefined {
   text.body = c.text('String');
   text.font = font;
   text.size = Math.max(0, c.num('Size'));
-  text.alignX = chosen(c, 'Align X', ALIGN_X);
-  text.alignY = chosen(c, 'Align Y', ALIGN_Y);
+  // With nothing chosen: what a new node has, but for the pivot point
+  text.alignX = ALIGN_X[c.text('Align X')] ?? 'LEFT';
+  text.alignY = ALIGN_Y[c.text('Align Y')] ?? 'TOP_BASELINE';
   text.spaceCharacter = c.num('Character Spacing');
   text.spaceWord = c.num('Word Spacing');
   text.spaceLine = c.num('Line Spacing');
-  text.overflow = chosen(c, 'Overflow', OVERFLOW);
+  text.overflow = OVERFLOW[c.text('Overflow')] ?? 'NONE';
   // Unlike a text object's, a box that text may run over has no height here
   if (text.size) text.boxes = [{ x: 0, y: 0, width, height: text.overflow === 'NONE' ? 0 : height }];
   return placed(text);
@@ -69,13 +64,13 @@ export const TEXT_NODES: Record<string, NodeFn> = {
       'Curve Instances': () => {
         const places = textOf(c)?.places;
         if (!places?.length) return new Geo();
-        const corner = chosen(c, 'Pivot Point', PIVOTS);
+        const corner = PIVOTS[c.text('Pivot Point')];
         // A character shows the same curves everywhere, and all blanks the same nothing
         const drawn = new Map(places.map((p) => [p.char, p.outlines]));
         const splines = new Map(Array.from(drawn, ([char, outlines]) => [char, outlines()]));
         const shown = places.map(({ char }) => (splines.get(char)?.length ? char : ''));
         const shapes = [...new Set(shown)];
-        const pivots = new Map(shapes.map((char) => [char, pivotOf(splines.get(char) ?? [], corner)]));
+        const pivots = new Map(shapes.map((char) => [char, corner ? pivotOf(splines.get(char) ?? [], corner) : [0, 0, 0]]));
         const refs = shapes.map((char) => ({ geometry: char ? shapeOf(splines.get(char) ?? []) : new Geo() }));
         const instances = instancesOf(refs, Int32Array.from(shown, (char) => shapes.indexOf(char)), Float32Array.from(places.flatMap(({ x, y }) => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, 0, 0, 0, 0, 1])));
         instances.attrs.set(line, { t: 'INT', domain: 'INSTANCE', a: Int32Array.from(places, (p) => p.line) });
@@ -84,7 +79,7 @@ export const TEXT_NODES: Record<string, NodeFn> = {
         return new Geo({ instances });
       },
       Remainder: () => {
-        if (chosen(c, 'Overflow', OVERFLOW) !== 'TRUNCATE') throw unsupported(`The output "Remainder" of the geometry node "${c.node.name}" without Overflow = 'Truncate'`, "Set Overflow to 'Truncate', or do not link Remainder.");
+        if (c.text('Overflow') !== 'Truncate') throw unsupported(`The output "Remainder" of the geometry node "${c.node.name}" without Overflow = 'Truncate'`, "Set Overflow to 'Truncate', or do not link Remainder.");
         return new Thing(textOf(c)?.rest ?? '');
       },
       Line: attributeField(line, 'INT'),

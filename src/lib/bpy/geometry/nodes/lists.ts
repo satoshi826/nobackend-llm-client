@@ -80,7 +80,9 @@ export const LIST_NODES: Record<string, NodeFn> = {
     const t = typeOf(c, 'outputs', 'Value');
     return {
       Value: () => {
-        const items = itemsOf(c) ?? [];
+        const items = itemsOf(c);
+        // Without a list a matrix is one that moves nothing; past the ends of a list it is all zeros
+        if (!items) return t === 'MATRIX' ? socketValue(t, undefined) : noItem(t);
         const index = c.raw('Index');
         if (index instanceof List) return new List(index.items.map((x) => items[x instanceof Field ? (convert(x, 'INT').value[0] ?? 0) : -1] ?? noItem(t)));
         const where = c.field('Index');

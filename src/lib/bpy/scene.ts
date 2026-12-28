@@ -443,11 +443,13 @@ export interface ShaderNodeType extends Sockets {
 /** Where a new link makes a group a new socket in Blender's window */
 const EXTEND: SocketType = { n: '', id: '__extend__', t: 'CUSTOM' };
 const passing = (t: string, d?: SocketValue, c?: string): Sockets => ({ inputs: [{ n: 'Input', id: 'Input', t, d, c }], outputs: [{ n: 'Output', id: 'Output', t, c, ...(t === 'MENU' && { d }) }] });
+/** What a reroute starts with by the type of its socket, whatever the socket before it holds. A menu's is chosen elsewhere */
+const REROUTED: Record<string, SocketValue | undefined> = { VALUE: 0, INT: 0, BOOLEAN: false, VECTOR: [0, 0, 0], RGBA: [0, 0, 0, 1], ROTATION: [0, 0, 0], STRING: '', MENU: -1 };
 /** Those that the trees of every kind have. The sockets of a Group Input and a Group Output are those of the group they are in */
 const COMMON_NODES: Record<string, ShaderNodeType> = {
   NodeGroupInput: { type: 'GROUP_INPUT', name: 'Group Input', world: false, inputs: [], outputs: [EXTEND], props: {} },
   NodeGroupOutput: { type: 'GROUP_OUTPUT', name: 'Group Output', world: false, inputs: [EXTEND], outputs: [], props: { is_active_output: { t: 'boolean', d: false } } },
-  NodeReroute: { type: 'REROUTE', name: 'Reroute', world: false, ...passing('RGBA', [0, 0, 0, 1]), props: {} },
+  NodeReroute: { type: 'REROUTE', name: 'Reroute', world: false, ...passing('RGBA', REROUTED.RGBA), props: {} },
   NodeFrame: { type: 'FRAME', name: 'Frame', world: false, inputs: [], outputs: [], props: { shrink: { t: 'boolean', d: true }, label_size: { t: 'int', d: 20, min: 1, max: 32767 } } }
 };
 /** The table has the names of what menus start with, or none where they lead to no choices yet */
@@ -590,8 +592,7 @@ export class ShaderNode {
   }
   /** Makes a reroute one of what comes into it */
   carry({ t, d, c }: SocketType): void {
-    // A menu's is chosen elsewhere
-    this.sockets = passing(t, t === 'MENU' ? -1 : d, c);
+    this.sockets = passing(t, t === 'VECTOR' && Array.isArray(d) ? d.map(() => 0) : (REROUTED[t] ?? d), c);
     this.inputs.clear();
     this.fillInputs();
   }

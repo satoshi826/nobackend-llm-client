@@ -201,7 +201,7 @@ function smoothed(c: NodeCall, mesh: GeoMesh, level: number): GeoMesh {
   });
   const layer = (name: string, uv: ArrayLike<number>): UvLayer => new UvLayer(name, Array.from(uv));
   own.uvLayers = [layer('\0face', Array.from(me.loopFaces()).flatMap((f) => [f, 0])), layer('\0spot', spots.flat()), ...uvs.map(([name, a]) => layer(name, Array.from({ length: me.loopCount * 2 }, (_, i) => at(a.a, (i >> 1) * 3 + (i % 2)))))];
-  const round = subdivided(own, { levels: level, simple: false, uvSmooth: uvSmooth === 'None' ? 'NONE' : 'PRESERVE_BOUNDARIES', boundarySmooth: c.text('Boundary Smooth') === 'All' ? 'ALL' : 'PRESERVE_CORNERS', useLimit: c.bool('Limit Surface'), quality: Math.max(1, c.int('Quality')), useCreases: true }, own);
+  const round = subdivided(own, { levels: level, simple: false, uvSmooth: uvSmooth === 'None' ? 'NONE' : 'PRESERVE_BOUNDARIES', boundarySmooth: c.text('Boundary Smooth') === 'Keep Corners' ? 'PRESERVE_CORNERS' : 'ALL', useLimit: c.bool('Limit Surface'), quality: Math.max(1, c.int('Quality')), useCreases: true }, own);
   // A little off, for the many places that would lie halfway between two numbers
   const key = (f: number, x: number, y: number): string => `${f} ${Math.round(x * 1e4 + 0.137)} ${Math.round(y * 1e4 + 0.137)}`;
   const [faceAt, spotAt, ...uvAt] = round.uvLayers.map((l) => l.uv);

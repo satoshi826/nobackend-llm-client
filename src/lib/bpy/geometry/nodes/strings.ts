@@ -63,7 +63,7 @@ export const STRING_NODES: Record<string, NodeFn> = {
   },
   FunctionNodeMatchString: (c) => {
     const [s, key, how] = [c.text('String'), c.text('Key'), c.text('Operation')];
-    return { Result: flag(how === 'Ends With' ? s.endsWith(key) : how === 'Contains' ? s.includes(key) : s.startsWith(key)) };
+    return { Result: flag(how === 'Ends With' ? s.endsWith(key) : how === 'Contains' ? s.includes(key) : how === 'Starts With' && s.startsWith(key)) };
   },
   FunctionNodeStringToValue: (c) => {
     const int = c.prop('data_type') === 'INT';

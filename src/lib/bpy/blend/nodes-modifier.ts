@@ -50,7 +50,7 @@ export function writeNodes(w: BlendWriter, m: Modifier): Rec {
       ...(s.t === 'BOOLEAN' ? [stringOf(w, 'layer_name', '')] : [])
     ]);
   });
-  const stored = g.outputs.flatMap((s) => (BY_ATTRIBUTE.has(s.t) ? [{ id: s.id, name: attributes.get(s.id)?.name ?? '' }] : []));
+  const stored = g.outputs.flatMap((s) => (BY_ATTRIBUTE.has(s.t) || s.t === 'MATRIX' ? [{ id: s.id, name: attributes.get(s.id)?.name ?? '' }] : []));
   const before = all.flatMap(({ s, value, name, on }) => {
     const v = value();
     return [...(v ? [{ ...v, name: s.id }] : []), { type: T.int, name: `${s.id}_use_attribute`, data: { val: Number(on) } }, ...(BY_ATTRIBUTE.has(s.t) ? [stringOf(w, `${s.id}_attribute_name`, name)] : [])];

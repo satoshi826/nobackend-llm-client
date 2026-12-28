@@ -24,7 +24,9 @@ function takes(pattern: string, wild: boolean): (name: string) => boolean {
   return end === undefined ? (name) => name === pattern : (name) => name.length >= start.length + end.length && name.startsWith(start) && name.endsWith(end);
 }
 function removed(c: NodeCall): Geo {
-  const takesName = takes(c.text('Name'), c.text('Pattern Mode') === 'Wildcard');
+  const mode = c.text('Pattern Mode');
+  if (!mode) return c.geo('Geometry');
+  const takesName = takes(c.text('Name'), mode === 'Wildcard');
   // A name that starts with a dot is an attribute only the nodes see
   const goes = (name: string): boolean => takesName(name) && !KEPT.includes(name) && !name.startsWith('.');
   const strip = (g: Geo): Geo =>

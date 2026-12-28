@@ -169,17 +169,17 @@ const menuAt = (o: Modifier, s: GroupSocket) => {
 const BY_ATTRIBUTE = new Set(['VALUE', 'INT', 'BOOLEAN', 'VECTOR', 'RGBA', 'ROTATION']);
 const attributeAt = (o: Modifier, i: number): SocketAttribute => attributesOf(o.settings).get(socketAt(o, i).id) ?? { name: '', on: false };
 const tellAttribute = (o: Modifier, i: number, to: Partial<SocketAttribute>): void => void o.settings.set('attributes', attributesOf(o.settings).set(socketAt(o, i).id, { ...attributeAt(o, i), ...to }));
-/** The attribute an input takes its value from, or an output is stored as */
-const attributeName: Prop<Modifier> = {
+/** The attribute an input takes its value from, or an output is stored as, by the types of socket that have one */
+const attributeName = (types: ReadonlySet<string>): Prop<Modifier> => ({
   get: (o, p) => {
-    if (!BY_ATTRIBUTE.has(socketAt(o, p.i).t)) throw missing(socketAt(o, p.i).id, 'attribute_name');
+    if (!types.has(socketAt(o, p.i).t)) throw missing(socketAt(o, p.i).id, 'attribute_name');
     return attributeAt(o, p.i).name;
   },
   set: (o, v, p) => {
-    if (!BY_ATTRIBUTE.has(socketAt(o, p.i).t)) throw missing(socketAt(o, p.i).id, 'attribute_name');
+    if (!types.has(socketAt(o, p.i).t)) throw missing(socketAt(o, p.i).id, 'attribute_name');
     tellAttribute(o, p.i, { name: str(v, p.what) });
   }
-};
+});
 export const nodesModifierStructs: Record<string, Struct<Modifier>> = {
   GeometryNodesModifierInterface: {
     props: { inputs: { get: (o, p) => p.s.ref(o, 'GeometryNodesInterfaceInputs') }, outputs: { get: (o, p) => p.s.ref(o, 'GeometryNodesInterfaceOutputs') } }
@@ -209,8 +209,8 @@ export const nodesModifierStructs: Record<string, Struct<Modifier>> = {
           o.settings.set('inputs', inputs.set(s.id, socketValue(s, old, v, p, menuAt(o, s))));
         }
       },
-      attribute_name: attributeName
+      attribute_name: attributeName(BY_ATTRIBUTE)
     }
   },
-  GeometryNodesInterfaceOutput: { type: (o, { i = 0 }) => socketAt(o, i).id, props: { name: { get: (o, p) => socketAt(o, p.i).n }, attribute_name: attributeName } }
+  GeometryNodesInterfaceOutput: { type: (o, { i = 0 }) => socketAt(o, i).id, props: { name: { get: (o, p) => socketAt(o, p.i).n }, attribute_name: attributeName(new Set([...BY_ATTRIBUTE, 'MATRIX'])) } }
 };

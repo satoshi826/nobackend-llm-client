@@ -28,7 +28,7 @@ beforeAll(async () => {
   setLang('en');
   keyInfos.value = { venice: { ...EMPTY_KEY_STATUS, present: true } };
   settings.value = { ...DEFAULT_SETTINGS, enabledProviders: ['venice'], modelFilters: [] };
-  models.value = [model('a', 'Says what a does.'), model('b'), model('c', 'Says what c does.')];
+  models.value = [model('a', 'Says what a does.'), { ...model('b'), pricing: { inputPerMTok: 1, outputPerMTok: 2, currency: 'USD' } }, model('c', 'Says what c does.')];
   box = document.createElement('div');
   document.body.append(box);
   await act(() => render(<ModelPicker />, box));
@@ -88,6 +88,11 @@ describe('the model list', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     // The other rows still have none
     expect(box.querySelectorAll('li .collapse-grid')).toHaveLength(1);
-    expect(row('Model b').querySelector('[aria-label^="Details"]')).toBeNull();
+    // One that says nothing of itself opens too: what its price and its badge mean, which their tooltips tell a pointer only
+    await act(() => row('Model b').querySelector<HTMLButtonElement>('[aria-label^="Details"]')!.click());
+    await vi.waitFor(async () => {
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      expect(row('Model b').querySelector('.collapse-grid')!.textContent).toMatch(/Input \/ output per million tokens.*Retention depends on the provider/s);
+    });
   });
 });

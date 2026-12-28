@@ -93,8 +93,9 @@ function ApprovalCard({ p }: { p: ToolPart }) {
           <Icon name="x" />
           {t('tool.deny')}
         </Button>
+        {/* On a line of its own where what is left beside the buttons would cut off what it is for */}
         <TextField compact
-          class="min-w-0 flex-1"
+          class="min-w-0 flex-[1_1_18rem]"
           placeholder={t('tool.reasonPlaceholder')}
           value={reason}
           onInput={(e) => setReason(e.currentTarget.value)}

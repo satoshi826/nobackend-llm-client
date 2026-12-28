@@ -26,33 +26,22 @@ function copyOf(providerId: string) {
   return PRESETS[providerId]?.copy ?? {};
 }
 
-function PrivacyBadge({ m }: { m: ModelInfo }) {
-  if (m.privacy === 'private')
-    return (
-      <Badge tone="green" title={copyOf(m.providerId).private ?? t('picker.privateTitle')}>
-        <Icon name="eye-off" class="size-3" />
-        private
-      </Badge>
-    );
-  if (m.privacy === 'anonymized')
-    return (
-      <Badge tone="amber" title={copyOf(m.providerId).relayed ?? t('picker.relayedTitle')}>
-        {t('picker.relayed')}
-      </Badge>
-    );
-  if (m.privacy === 'device')
-    return (
-      <Badge tone="green" title={copyOf(m.providerId).device}>
-        {t('picker.device')}
-      </Badge>
-    );
-  if (m.privacy === 'cloud')
-    return (
-      <Badge tone="amber" title={copyOf(m.providerId).cloud}>
-        {t('picker.cloud')}
-      </Badge>
-    );
-  return <Badge title={t('picker.byProviderTitle')}>{t('picker.byProvider')}</Badge>;
+/** Who sees what is sent to a model: its badge's word, and what that means */
+function privacyOf(m: ModelInfo): { label: string; means?: string; tone?: 'green' | 'amber' } {
+  const copy = copyOf(m.providerId);
+  switch (m.privacy) {
+    case 'private':
+      return { label: 'private', means: copy.private ?? t('picker.privateTitle'), tone: 'green' };
+    case 'anonymized':
+      return { label: t('picker.relayed'), means: copy.relayed ?? t('picker.relayedTitle'), tone: 'amber' };
+    case 'device':
+      return { label: t('picker.device'), means: copy.device, tone: 'green' };
+    case 'cloud':
+      return { label: t('picker.cloud'), means: copy.cloud, tone: 'amber' };
+    case 'unknown':
+    case undefined:
+      return { label: t('picker.byProvider'), means: t('picker.byProviderTitle') };
+  }
 }
 
 const SALE_END: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
@@ -73,7 +62,9 @@ const ModelRow = memo(function ModelRow({ m, selected, fav, onPick, showProvider
   const priced = m.pricing?.inputPerMTok !== undefined || m.pricing?.outputPerMTok !== undefined;
   // Its size, as the server that runs it on this machine says
   const size = [m.local?.parameters, m.local?.quantization, m.local?.sizeBytes && formatBytes(m.local.sizeBytes)].filter(Boolean).join(' · ');
-  const details = !!(m.description || m.knowledgeCutoff);
+  const prices = `${m.pricing?.listedAt ? '≈ ' : ''}${price(m.pricing?.inputPerMTok)} / ${price(m.pricing?.outputPerMTok)}`;
+  const priceMeans = [t('picker.priceTitle'), m.pricing?.listedAt && t(m.pricing.listedBy ? 'picker.priceRead' : 'picker.priceListed', { date: m.pricing.listedAt })].filter(Boolean).join('\n');
+  const privacy = privacyOf(m);
   return (
     // A control focused here scrolls clear of the section's sticky heading above it: 36 px tall, stuck under the
     // dialog's 20 px padding
@@ -91,13 +82,7 @@ const ModelRow = memo(function ModelRow({ m, selected, fav, onPick, showProvider
           {(priced || m.releasedAt || size) && (
             <div class="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted tabular-nums">
               {priced && (
-                <span
-                  data-tip={m.pricing?.listedAt ? `${t('picker.priceTitle')}
-${t(m.pricing.listedBy ? 'picker.priceRead' : 'picker.priceListed', { date: m.pricing.listedAt })}` : t('picker.priceTitle')}
-                >
-                  {m.pricing?.listedAt && '≈ '}
-                  {price(m.pricing?.inputPerMTok)} / {price(m.pricing?.outputPerMTok)}
-                </span>
+                <span data-tip={priceMeans}>{prices}</span>
               )}
               {m.pricing?.saleEndsAt && (
                 <span class="text-warn" data-tip={t('picker.saleTitle')}>
@@ -109,7 +94,10 @@ ${t(m.pricing.listedBy ? 'picker.priceRead' : 'picker.priceListed', { date: m.pr
             </div>
           )}
           <div class="mt-1 flex flex-wrap items-center gap-1">
-            <PrivacyBadge m={m} />
+            <Badge tone={privacy.tone} title={privacy.means}>
+              {m.privacy === 'private' && <Icon name="eye-off" class="size-3" />}
+              {privacy.label}
+            </Badge>
             {m.contextLength ? <Badge title={m.local && t('picker.contextLoaded')}>{formatContextLength(m.contextLength)}</Badge> : null}
             {m.capabilities.reasoning && (
               <Badge tone="sky">
@@ -154,7 +142,7 @@ ${t(m.pricing.listedBy ? 'picker.priceRead' : 'picker.priceListed', { date: m.pr
         <div class="flex w-11 shrink-0 flex-col">
           <button
             type="button"
-            class={cx('flex flex-1 justify-center rounded-tr-lg pt-2.5 hover:text-ink-strong', !details && 'rounded-br-lg', fav ? 'text-ink-strong' : 'text-faint')}
+            class={cx('flex flex-1 justify-center rounded-tr-lg pt-2.5 hover:text-ink-strong', fav ? 'text-ink-strong' : 'text-faint')}
             aria-pressed={fav}
             aria-label={fav ? t('picker.unbookmarkNamed', { name: m.name }) : t('picker.bookmarkNamed', { name: m.name })}
             data-tip={fav ? t('picker.unbookmark') : t('picker.bookmarkTitle')}
@@ -162,24 +150,33 @@ ${t(m.pricing.listedBy ? 'picker.priceRead' : 'picker.priceListed', { date: m.pr
           >
             <Icon name="star" filled={fav} class="size-4" />
           </button>
-          {details && (
-            <button
-              type="button"
-              class="group flex flex-1 items-end justify-center rounded-br-lg pb-3"
-              aria-expanded={open}
-              aria-label={t('picker.detailsNamed', { name: m.name })}
-              data-tip={t('picker.details')}
-              onClick={toggle}
-            >
-              <Chevron open={open} class="group-hover:text-ink-strong" />
-            </button>
-          )}
+          <button
+            type="button"
+            class="group flex flex-1 items-end justify-center rounded-br-lg pb-3"
+            aria-expanded={open}
+            aria-label={t('picker.detailsNamed', { name: m.name })}
+            data-tip={t('picker.details')}
+            onClick={toggle}
+          >
+            <Chevron open={open} class="group-hover:text-ink-strong" />
+          </button>
         </div>
       </div>
       {made && (
         <Collapse open={open}>
           <div class="space-y-1 px-3 pb-3 text-xs leading-5 text-muted">
             {m.description && <p class="whitespace-pre-line [overflow-wrap:anywhere]">{m.description}</p>}
+            {/* What the price and the badge mean, which their tooltips say under a pointer only */}
+            {priced && (
+              <p class="whitespace-pre-line">
+                <span class="text-ink tabular-nums">{prices}</span> {priceMeans}
+              </p>
+            )}
+            {privacy.means && (
+              <p>
+                <span class="text-ink">{privacy.label}</span> {privacy.means}
+              </p>
+            )}
             {m.knowledgeCutoff && <p>{t('picker.knowledgeCutoff', { date: formatDate(m.knowledgeCutoff, CUTOFF) })}</p>}
           </div>
         </Collapse>

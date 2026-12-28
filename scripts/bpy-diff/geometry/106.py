@@ -153,16 +153,6 @@ case("offset passed", lambda n: n("SetPosition", {0: grid(n), "Offset": passed(n
 case("math passed", lambda n: told(n, {"v": n("FunctionNodeIntegerMath", {0: passed(n, "INT"), 1: 5})}))
 
 
-def found(name, node, outs):
-    """What a node that looks at a geometry from a list of places gives: a list too"""
-    for out, t in outs.items():
-        case(f"{name} {out}", lambda n: (lambda v: told(n, {"length": n("ListLength", {0: v}, data_type=t), **{f"v{k}": n("ListGetItem", {"List": v, "Index": k}, socket_type=t) for k in range(3)}}))(node(n).outputs[out]))
-
-
-found("rays", lambda n: n("Raycast", {0: cube(n), "Source Position": listed(n, "VECTOR")}), {"Is Hit": "BOOLEAN", "Hit Position": "VECTOR"})
-found("near", lambda n: n("Proximity", {0: cube(n), "Source Position": listed(n, "VECTOR")}), {"Is Valid": "BOOLEAN", "Position": "VECTOR", "Distance": "FLOAT"})
-
-
 # Reroutes and a modifier's outputs --------------------------------------------------------------------------------------
 
 def muted(n, x, k=0):

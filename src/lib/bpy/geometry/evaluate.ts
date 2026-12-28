@@ -180,11 +180,9 @@ export class Run {
     const given = inputs.flatMap((s) => (this.links(node, s.id).length && node.isOn(s) && (!looks || looks.includes(s.id)) ? [{ s, v: this.input(node, s) }] : []));
     const lengths = given.flatMap(({ v }) => (v instanceof List ? [v.items.length] : []));
     if (!lengths.length) return undefined;
-    // Blender 5.3 stops at a list in most of these places, and at one together with a field
-    if (looks && (this.links(node, 'Attribute').length || given.some(({ s, v }) => (v instanceof List ? s.id !== 'Source Position' : v instanceof Field && !v.single)))) throw unsupported(`The geometry node "${node.name}" (${node.idname}) with a list for where it looks`, 'Give it a field there, or work it out for each item in a Repeat zone.');
+    // Blender 5.3 stops at a list in most of these places, or crashes: none is worked out
+    if (looks) throw unsupported(`The geometry node "${node.name}" (${node.idname}) with a list for where it looks`, 'Give it a field there, or work it out for each item in a Repeat zone.');
     const n = Math.max(...lengths);
-    // Blender finds nothing near the items of a list
-    if (node.idname === 'GeometryNodeProximity') return Object.fromEntries(outputs.map((o) => [o.id, new List(Array.from({ length: n }, () => noItem(o.t)))]));
     const places = onPlaces(n);
     const work = (of: (v: List | Field, t: string) => Value): Record<string, Out> =>
       fn(new Call(this, node, new Map(given.map(({ s, v }) => [s.id, v instanceof List || (v instanceof Field && !v.single) ? of(v, s.t) : v]))));

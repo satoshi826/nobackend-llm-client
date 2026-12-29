@@ -106,6 +106,6 @@ Don't open a public issue. Use GitHub's private vulnerability reporting instead.
 
 [MIT License](LICENSE). The licenses of the bundled software are in the files whose names start with `licenses`, which a build writes to `dist/`.
 
-The `bpy` that runs Blender scripts here is written for this project and holds none of Blender's GPL-licensed source code. It is made by running the same scripts in Blender 5.3 and comparing the results. The code was also compared with Blender's source, and parts that were alike without need were written anew. [How it is made](docs/bpy.md#how-it-is-made) has the details. This project is not affiliated with the Blender Foundation. Thanks to everyone who makes [Blender](https://www.blender.org/).
+The `bpy` that runs Blender scripts here is written for this project and holds none of Blender's GPL-licensed source code. It is made by running the same scripts in Blender 5.3 and comparing the results. Subagents that take no part in writing the code compared it with Blender's source and confirmed that no code is left that is alike without need. [How it is made](docs/bpy.md#how-it-is-made) has the details. This project is not affiliated with the Blender Foundation. Thanks to everyone who makes [Blender](https://www.blender.org/).
 
 This software is provided as is, without warranty. You are responsible for API costs and for what you send to providers. This project is not affiliated with any of the providers it supports.

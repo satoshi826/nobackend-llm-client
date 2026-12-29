@@ -65,6 +65,16 @@ describe('render', () => {
     expect((await render('render scene.blend', { 'scene.blend': '' }, { blend: () => Promise.reject(new Error('this .blend could not be read')) })).err).toBe('render: scene.blend: this .blend could not be read\n');
   });
 
+  it("draws a .blend in the shape of its scene, no larger than a picture is where nothing is asked", async () => {
+    const json = new TextEncoder().encode(JSON.stringify({ asset: { version: '2.0' }, scene: 0, scenes: [{ extras: { render: { width: 1920, height: 1080 } } }] }).padEnd(120));
+    const glb = new Uint8Array(20 + json.length);
+    const view = new DataView(glb.buffer);
+    [0x46546c67, 2, glb.length, json.length, 0x4e4f534a].forEach((x, i) => view.setUint32(i * 4, x, true));
+    glb.set(json, 20);
+    const r = await render('render scene.blend', { 'scene.blend': '' }, { blend: () => Promise.resolve({ glb, lost: '' }) });
+    expect(r.asked.map((s) => [s.width, s.height])).toEqual([[1280, 720]]);
+  });
+
   it('draws several shots at once, one picture each', async () => {
     const r = await render('render scene.glb --shot front,side,back --size 64x48', { 'scene.glb': 'glTF' });
     expect(r.out).toBe('wrote /w/scene-front.png (64×48 px, path traced with 256 samples)\nwrote /w/scene-side.png (64×48 px, path traced with 256 samples)\nwrote /w/scene-back.png (64×48 px, path traced with 256 samples)\n');

@@ -58,7 +58,7 @@ export function renderCommand(app: RenderApp, sees: boolean, start?: (video: Vid
       if (typeof scene === 'string') return fail(scene);
       const { name, files, json, lost } = scene;
       if (lost) await ctx.stderr.write(`render: ${lost}\n`);
-      const [width, height] = a.size ?? (json && /\.gltf$/i.test(name) ? sizeOf(json) : undefined) ?? [1280, 960];
+      const [width, height] = a.size ?? (json && /\.gltf$/i.test(name) ? sizeOf(json) : ofBlend(a.scene, json)) ?? [1280, 960];
       // The shots are drawn together (the scene is read and made ready once), each into a picture of its own
       let drawn: Drawn[];
       try {
@@ -100,7 +100,7 @@ export function renderCommand(app: RenderApp, sees: boolean, start?: (video: Vid
       const played = playedOf(json, a.video);
       if (typeof played === 'string') return fail(`${a.scene}: ${played}`);
       // H.264 has no odd sides
-      const [width, height] = even(a.size ?? sizeOf(json) ?? VIDEO_SIZE);
+      const [width, height] = even(a.size ?? ofBlend(a.scene, json) ?? sizeOf(json) ?? VIDEO_SIZE);
       start({ title: ctx.argv.join(' '), path: name, files, out, width, height, samples: a.video.samples ?? VIDEO_SAMPLES, ...played, ...(shot === undefined ? {} : { shot }) });
       return 0;
     }
@@ -381,11 +381,13 @@ function sceneExtras(json: Record<string, unknown>): Record<string, unknown> {
 }
 
 /** The picture's size the scene keeps (the editor's render settings: its scene's extras), within the limits */
-function sizeOf(json: Record<string, unknown>): [number, number] | undefined {
+function sizeOf(json: Record<string, unknown>, most: number = PICTURE_MAX): [number, number] | undefined {
   const { render } = sceneExtras(json);
   if (!isRecord(render)) return undefined;
   const { width: w, height: h } = render;
   if (typeof w !== 'number' || typeof h !== 'number' || !(w >= 16 && h >= 16)) return undefined;
-  const k = Math.min(1, PICTURE_MAX / Math.max(w, h));
+  const k = Math.min(1, most / Math.max(w, h));
   return [Math.round(w * k), Math.round(h * k)];
 }
+/** Of a .blend, the shape its scene asks for: Blender's own size, larger than a first look needs, is there with none chosen */
+const ofBlend = (scene: string, json?: Record<string, unknown>) => (json && /\.blend$/i.test(scene) ? sizeOf(json, VIDEO_SIZE[0]) : undefined);

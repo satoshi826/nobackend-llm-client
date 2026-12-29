@@ -9,7 +9,7 @@ import { fileEntry } from '../state';
 import { FileName, FilePlace, UseInChat } from './common';
 import { FileView } from './FileView';
 import { OtherFile } from './OtherFile';
-import { editable, ModelFile } from './ModelFile';
+import { ModelFile } from './ModelFile';
 import { InPane } from '../../../components/preview/in-pane';
 import { lazyComponent } from '../../../components/lazy';
 import { pane } from '../../../state/screen/ui';
@@ -35,7 +35,7 @@ export function FilePreview({ id }: { id: string }) {
   if (!f) return <p class="grid flex-1 place-items-center px-4 text-sm text-muted">{t('file.notFound')}</p>;
   // The app never reads it: its card says so
   if (tooLargeToOpen(f)) return <OtherFile f={f} />;
-  if (isModel(f.path)) return inPane && editing && editable(f) ? <SceneEdit f={f} /> : <ModelFile key={f.id} f={f} />;
+  if (isModel(f.path)) return inPane && editing ? <SceneEdit f={f} /> : <ModelFile key={f.id} f={f} />;
   if (f.kind === 'text') return <FileView f={f} />;
   if (f.kind === 'image' || f.kind === 'video')
     return <MediaViewer item={{ fileId: f.id, conversationId: f.conversationId, messageId: f.messageId }} video={f.kind === 'video'} title={<FileName f={f} />} place={<FilePlace f={f} />} use={<UseInChat files={[f]} />} />;

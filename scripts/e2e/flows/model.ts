@@ -1489,6 +1489,85 @@ const downloaded = async (page: Page, press: () => Promise<void>) => {
 /** A cube with rounded edges, whose wood is painted by a Wave Texture, which a glTF cannot hold, under a sky, which it cannot hold either; saved by the app's own bpy */
 const BLOCK = readFileSync(new URL('../block.blend', import.meta.url));
 
+export const sceneBlend: Flow = {
+  name: 'scene-blend',
+  draws3d: true,
+  label:
+    'a .blend beside the chat opens in the scene editor: the block moved and a ball added are put into the file when the user saves, and the model is told; they are there when the page is loaded again, and an undo saved is',
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await page.locator('input[type="file"]').first().setInputFiles({ name: 'part.blend', mimeType: '', buffer: BLOCK });
+    await send(page, 'A part');
+    await settled(page);
+    await send(page, bash('mkdir -p /user/made && cp /attachments/part.blend /user/made/'));
+    await settled(page);
+    await unfoldChanges(page);
+    const pane = page.getByRole('complementary', { name: 'File' });
+    const editor = pane.getByRole('region', { name: '3D scene editor' });
+    const save = pane.getByRole('button', { name: 'Save', exact: true });
+    const objects = editor.getByRole('list', { name: 'Objects' });
+    const x = editor.getByRole('slider', { name: 'Position X', exact: true });
+    const at = async () => Number(await x.getAttribute('aria-valuenow'));
+    const edit = async () => {
+      if (!(await pane.isVisible())) await page.getByRole('button', { name: 'Open made/part.blend' }).first().click();
+      await pane.getByRole('button', { name: 'Edit', exact: true }).click({ timeout: 60_000 });
+      await editor.getByRole('application').waitFor({ timeout: 60_000 });
+    };
+    const choose = async (name: string) => {
+      if (!(await objects.isVisible())) await editor.getByRole('button', { name: 'Scene', exact: true }).click();
+      await objects.getByRole('button', { name }).click();
+      if (!(await x.isVisible())) await editor.getByRole('button', { name: 'Object', exact: true }).click();
+    };
+    const saved = async () => {
+      await save.click();
+      await until('the scene to be saved', () => save.isDisabled(), 60_000);
+    };
+    await edit();
+    if (await save.isEnabled()) throw new Error('There is something to save before anything is changed');
+    await choose('Block');
+    const from = await at();
+    await x.focus();
+    for (let i = 0; i < 5; i++) await x.press('ArrowRight');
+    const to = await at();
+    if (to === from) throw new Error('The block did not move');
+    await editor.getByRole('button', { name: /^Add/ }).first().click();
+    await page.getByRole('menuitem', { name: 'Add sphere' }).click();
+    const names = async () => {
+      if (!(await objects.isVisible())) await editor.getByRole('button', { name: 'Scene', exact: true }).click();
+      return (await objects.getByRole('button').allTextContents()).filter(Boolean).sort().join(' ');
+    };
+    await until('the sphere in the scene', async () => (await names()).includes('Sphere'));
+    await shot('a .blend edited');
+    await saved();
+    await a11y('a .blend edited and saved');
+    if (await editor.getByText(/^Not saved/).count()) throw new Error(`The file did not take: ${await editor.getByText(/^Not saved/).innerText()}`);
+    const asked = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('I moved it'));
+    await send(page, 'I moved it');
+    const told = JSON.stringify(sentMessages(await asked).at(-1)?.content);
+    if (!told.includes('The user changed part.blend in the editor') || !told.includes('- object \\"Block\\": translation')) throw new Error(`The model is not told of what was saved: ${told.slice(0, 900)}`);
+    await settled(page);
+
+    // Opened again it is read from the file, which has it; another save goes into that
+    await page.reload();
+    await page.getByRole('button', { name: /^Files changed: / }).click();
+    await edit();
+    if (!(await names()).includes('Sphere')) throw new Error(`The sphere is not in the file: ${await names()}`);
+    await choose('Block');
+    if (Math.abs((await at()) - to) > 0.001) throw new Error(`The block is at ${await at()}, and was saved at ${to}`);
+    await x.focus();
+    await x.press('ArrowRight');
+    await saved();
+    await editor.getByRole('button', { name: 'Undo' }).click();
+    await saved();
+    await pane.getByRole('button', { name: 'Done editing' }).click();
+    await pane.frameLocator('iframe[src*="/sandbox/"]').getByRole('img', { name: /^3D model\./ }).waitFor({ timeout: 60_000 });
+    await edit();
+    await choose('Block');
+    if (Math.abs((await at()) - to) > 0.001) throw new Error(`Undone and saved, the block is at ${await at()}, not at ${to}`);
+  }
+};
+
 export const blendViewer: Flow = {
   name: 'blend-viewer',
   draws3d: true,
@@ -1519,7 +1598,6 @@ export const blendViewer: Flow = {
     await layer.frameLocator('iframe[src*="/sandbox/"]').getByRole('img', { name: /^3D model\./ }).waitFor({ timeout: 60_000 });
     if (!reader().length) throw new Error('What reads a .blend was not fetched');
     if (fetched.some((path) => path.includes('pyodide'))) throw new Error('Python was fetched to show a .blend');
-    if (await layer.getByRole('button', { name: 'Edit', exact: true }).count()) throw new Error('The scene editor is offered for a .blend');
     const line = layer.getByRole('button', { name: 'Not shown here: 1' });
     await line.click();
     await layer.getByText('Morning').waitFor();

@@ -9,7 +9,7 @@
 import { computed, signal, type ReadonlySignal } from '@preact/signals';
 import { Box3, Vector3 } from 'three';
 import { withMore } from '../../lib/scene/clips';
-import { readModel, writeScene, writeSceneFiles, makeShape, type PickedFile, type ReadModel } from '../../lib/scene/gltf';
+import { readModel, writeChanges, writeScene, writeSceneFiles, makeShape, type PickedFile, type ReadModel } from '../../lib/scene/gltf';
 import { focusedOn } from '../../lib/scene/three-values';
 import { cancel, commit, record, redo, replace, startHistory, undo, type History } from '../../lib/scene/history';
 import { EMPTY_SCENE, materialsUnder, reachable, withoutObject, type CameraState, type SceneState, type Vec3 } from '../../lib/scene/model';
@@ -32,6 +32,18 @@ function framing(centre: Vec3, radius: number, fovY: number): CameraState {
   const position: Vec3 = [centre[0] + distance * Math.cos(e) * Math.sin(a), centre[1] + distance * Math.sin(e), centre[2] + distance * Math.cos(e) * Math.cos(a)];
   return { position, target: centre, fovY, fStop: 0, focusDistance: distance, focusOn: null };
 }
+
+/** Whether two cameras stand at one place and look one way, however far */
+function sameView(a: CameraState, b: CameraState): boolean {
+  const way = ({ position, target }: CameraState) => {
+    const d = target.map((x, i) => x - (position[i] ?? 0));
+    return [...position, ...d.map((x) => x / Math.hypot(...d))];
+  };
+  const of = way(b);
+  return way(a).every((x, i) => Math.abs(x - (of[i] ?? 0)) < 1e-4);
+}
+
+const glbOf = (bytes: Uint8Array): Blob => new Blob([bytes.slice().buffer], { type: 'model/gltf-binary' });
 
 /** What a step of undo holds */
 interface Present {
@@ -262,7 +274,7 @@ export class EditorStore {
       ...EMPTY_SCENE,
       ...settings,
       // What it follows is an object of the scene it comes from
-      camera: settings.camera ?? { ...camera, focusOn: null },
+      camera: settings.camera ? { ...settings.camera, ...(!model.aimed && sameView(settings.camera, camera) && { target: camera.target, focusDistance: camera.focusDistance }) } : { ...camera, focusOn: null },
       assets: [asset],
       objects: model.objects,
       roots: model.roots,
@@ -293,18 +305,22 @@ export class EditorStore {
    * The scene written to its file elsewhere, with what the user changed since `since` (the scene the model last knew)
    * put back in (lib/scene/merge.ts), as one step of undo; the changes declined because the user changed the same
    * values are kept in `declined`. byModel: a model wrote it, so it is told as what the model changed in this turn.
-   * Gives the scene as read; nothing if the file could not be read
+   * Gives the scene as read; nothing if the file could not be read. written: a scene of the user's saved before, and the
+   * file it was saved to where that says it otherwise (a .blend: a color becomes a part of a picture), so that this is
+   * not taken for a change; that file's scene is given too
    */
-  async merge(files: readonly File[], since: SceneState, byModel: boolean): Promise<SceneState | undefined> {
+  async merge(files: readonly File[], since: SceneState, byModel: boolean, written?: { scene: SceneState; files: readonly File[] }): Promise<{ theirs: SceneState; written?: SceneState } | undefined> {
     return this.loading(async () => {
       const theirs = await this.readScene(files, since.camera);
-      const ours = this.base.value;
-      const { scene, declined } = mergeScenes(since, ours, theirs);
+      const same = written && { from: written.scene, to: await this.readScene(written.files, since.camera) };
+      const said = (scene: SceneState) => (same ? mergeScenes(same.from, scene, same.to).scene : scene);
+      const ours = said(this.base.value);
+      const { scene, declined } = mergeScenes(said(since), ours, theirs);
       this.take(scene, byModel ? nextTurn(this.turnOver ? null : this.turn.value, ours, scene, (a, b) => this.models.reshaped(a, b)) : null);
       this.turnOver = false;
       this.declined.value = declined;
       this.showing.value = 'marked';
-      return theirs;
+      return { theirs, ...(same && { written: same.to }) };
     });
   }
 
@@ -508,6 +524,18 @@ export class EditorStore {
     return this.loading(async () => {
       const bytes = await writeScene(this.base.value, this.assets, this.read);
       return new Blob([bytes.slice().buffer], { type: 'model/gltf-binary' });
+    }, 'save');
+  }
+
+  /**
+   * What was changed since the scene's file was read, for a file written elsewhere (writeChanges); asset: the version
+   * of the file it was read from, by its asset, which after an undo may be one before the last
+   */
+  async saveChanges(): Promise<{ asset: string; was: Blob; now: Blob } | undefined> {
+    return this.loading(async () => {
+      const { read } = this;
+      const { was, now } = await writeChanges(this.base.value, this.assets, read);
+      return { asset: read.assets[0] ?? '', was: glbOf(was), now: glbOf(now) };
     }, 'save');
   }
 

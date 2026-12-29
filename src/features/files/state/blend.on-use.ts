@@ -4,7 +4,7 @@ import { atPath, ensureCatalog, type FileEntry } from '../../../lib/db/catalog';
 import * as fdb from '../../../lib/db/files';
 import { TranslatedError } from '../../../lib/i18n';
 import { folderOf, isInside } from '../../../lib/paths';
-import type { BlendModel, Lost, NoModel } from '../../../lib/sandbox/blend-view.on-use';
+import type { BlendModel, Lost, NoModel, Untaken } from '../../../lib/sandbox/blend-view.on-use';
 import { t } from '../components/model-view-messages';
 
 /** The most bytes of models kept */
@@ -67,17 +67,28 @@ export async function firstOfBlend(f: FileEntry): Promise<Shown & { whole?: Prom
 
 function make(f: FileEntry, within: string | undefined): Kept {
   const beside: Kept['beside'] = new Map();
-  const read = async (from: string) => {
-    const path = placed(folderOf(f.path), from);
-    if (path === undefined || (within !== undefined && !isInside(path, within))) return undefined;
-    beside.set(path, stamp(path));
-    const at = atPath(path);
-    return (at && (await fdb.readBytes(at.id).catch(() => null))) ?? undefined;
-  };
+  const read = besideOf(f, within, (path) => beside.set(path, stamp(path)));
   let given: (glb: Blob) => void = () => {};
   const first = new Promise<Blob>((resolve) => (given = resolve));
   const model = Promise.all([fdb.readBytes(f.id), reader()]).then(([file, { blendModel }]): BlendModel | Promise<BlendModel> => (file ? blendModel(file, read, given) : { why: 'broken', detail: 'it is not stored in this browser' }));
   return { model, first, beside, bytes: 0 };
+}
+
+/** Reads what a file names by its path from there; asked: is told each path */
+const besideOf = (f: FileEntry, within?: string, asked?: (path: string) => void) => async (from: string) => {
+  const path = placed(folderOf(f.path), from);
+  if (path === undefined || (within !== undefined && !isInside(path, within))) return undefined;
+  asked?.(path);
+  const at = atPath(path);
+  return (at && (await fdb.readBytes(at.id).catch(() => null))) ?? undefined;
+};
+
+/** A version of the file with what was changed in the model of it (lib/sandbox/blend-view.on-use.ts editedBlend) */
+export async function editBlend(f: FileEntry, version: Blob, was: Blob, now: Blob): Promise<{ file: Blob; untaken: Untaken[] }> {
+  await ensureCatalog();
+  const made = await (await reader()).editedBlend(version, besideOf(f), was, now);
+  if (!('file' in made)) throw await notShown(made);
+  return made;
 }
 
 /** Where a path from a folder leads; none above the top */

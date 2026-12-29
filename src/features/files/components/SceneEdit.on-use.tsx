@@ -2,6 +2,7 @@
 // edited: the editor on the file's session (state/scene-session.on-use.ts), which reads the file, and writes it when the
 // user saves; leaving it with something unsaved asks first (components/preview/unsaved.ts)
 import { useEffect, useMemo, useState } from 'preact/hooks';
+import type { Untaken } from '../../../lib/sandbox/blend-view.on-use';
 import type { FileEntry } from '../../../lib/db/catalog';
 import { FPS_MAX, FRAMES_MAX, PICTURE_MAX } from '../../../lib/sandbox/shell';
 import { PreviewBar } from '../../../components/preview/Preview';
@@ -18,6 +19,7 @@ import { pointAt } from '../state/screen/attach';
 import { anyUnsaved, dropSession, sceneSession } from '../state/scene-session.on-use';
 import { unsavedScene } from '../state/unsaved-scene';
 import { viewedLight } from '../state/viewed-light';
+import { formatList } from '../../../lib/i18n';
 import { namesOf } from '../../../lib/scene/merge';
 import { FileName, FilePlace } from './common';
 import { SaveButton, useSaveKeys } from './SaveButton';
@@ -25,6 +27,16 @@ import { t } from './scene-edit-messages';
 
 // Kept in its session, a scene stays unsaved also while another screen is shown
 askBeforeUnload(anyUnsaved);
+
+/** What a .blend could not take of the scene when it was saved, by what it is */
+const UNTAKEN: Record<Untaken['what'], (name: string) => string> = {
+  mesh: (name) => t('untaken.mesh', { name }),
+  added: () => t('untaken.added'),
+  copy: (name) => t('untaken.copy', { name }),
+  place: (name) => t('untaken.place', { name }),
+  material: (name) => t('untaken.material', { name }),
+  motion: (name) => t('untaken.motion', { name })
+};
 
 export function SceneEdit({ f }: { f: FileEntry }) {
   // oxlint-disable-next-line react/exhaustive-deps -- one session for the file shown (the pane draws another file afresh)
@@ -65,6 +77,7 @@ export function SceneEdit({ f }: { f: FileEntry }) {
   useEffect(() => () => session.close(), [session]);
 
   const unsaved = session.unsaved.value;
+  const untaken = session.untaken.value;
   const [saving, setSaving] = useState(false);
   const save = async () => {
     // A number being typed is part of what is saved
@@ -115,6 +128,14 @@ export function SceneEdit({ f }: { f: FileEntry }) {
             {t('model.useViewedLight')}
           </Button>
           <IconButton size="dense" label={t('model.leaveViewedLight')} onClick={() => (viewedLight.value = null)}>
+            <Icon name="x" />
+          </IconButton>
+        </Collapse>
+        <Collapse open={ready && untaken.length > 0} class="flex items-start gap-2 border-b border-line px-3 py-1 text-xs text-muted">
+          <p role="status" class="scroll-thin max-h-20 min-w-0 flex-1 overflow-y-auto py-1.5 [overflow-wrap:anywhere]">
+            {untaken.length > 0 && t('untaken.list', { changes: formatList(untaken.map(({ what, name }) => UNTAKEN[what](name))) })}
+          </p>
+          <IconButton size="dense" label={t('untaken.close')} onClick={() => (session.untaken.value = [])}>
             <Icon name="x" />
           </IconButton>
         </Collapse>

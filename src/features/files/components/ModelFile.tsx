@@ -25,9 +25,6 @@ import { viewedLight } from '../state/viewed-light';
 import { DeleteFileButton, FileName, FileNameMenu, FilePlace, UseInChat } from './common';
 import { t } from '../messages';
 
-/** Whether the scene editor can edit the model: a .glb, which it writes back whole, or a .gltf, with the files it names */
-export const editable = (f: FileEntry) => /\.gl(b|tf)$/i.test(f.path);
-
 /** What a model's view needs, loaded when one is first shown */
 const loadCode = async () => {
   const [{ modelView, pictureShown }, { ModelControls, pressed }, { choseLight, sceneLit }] = await Promise.all([import('../state/models.on-use'), import('./ModelControls.on-use'), import('../../../lib/scene/view-light')]);
@@ -122,7 +119,7 @@ export function ModelFile({ f }: { f: FileEntry }) {
           over
           title={<FileNameMenu f={f} more={layoutWidth.value === 'phone' ? [{ icon: 'chevron-down', label: t('model.fold'), run: () => moveSheet('bar', frame.current) }] : undefined} />}
           actions={
-            editable(f) && !failed && (
+            !failed && (
               <Button class="px-3! text-sm" disabled={working} onClick={edit}>
                 <Icon name="edit" />
                 {t('model.edit')}

@@ -153,6 +153,8 @@ export interface ReadModel {
   materials: Record<string, MaterialValues>;
   /** What the file says of the editor's settings, where it says it (a scene this editor saved, or one an LLM wrote) */
   settings: LightSettings & Partial<Pick<SceneState, 'camera'>>;
+  /** Whether the file says how far away its camera looks: else that is the middle of the model, which moves with it */
+  aimed: boolean;
   /** Box of the model's meshes in world space (for framing it); null when it has none */
   bounds: { min: Vec3; max: Vec3 } | null;
   /** The nodes that are the editor's camera and sun, by the ids they would have as objects */
@@ -361,6 +363,8 @@ function readMaterial(material: Material, index: number): Omit<MaterialValues, '
 }
 
 const isGlb = (b: Uint8Array): boolean => b.byteLength >= 12 && b[0] === 0x67 && b[1] === 0x6c && b[2] === 0x54 && b[3] === 0x46;
+/** A .glb's first part is its JSON, its length at byte 12 */
+const glbJson = (glb: Uint8Array): string => new TextDecoder().decode(glb.subarray(20, 20 + new DataView(glb.buffer, glb.byteOffset).getUint32(12, true)));
 const isGltf = (v: unknown): v is GLTF.IGLTF => isRecord(v) && isRecord(v.asset);
 
 /** A resource's path from its .gltf, which may write it %-encoded */
@@ -512,9 +516,7 @@ function lightSettings(scene: Scene | undefined, sunNode: Node | undefined): Lig
  * animations' names in the file's order ('' for one without) and whether they can play together, and its parts
  */
 export async function readForLook(bytes: Uint8Array): Promise<{ settings: LightSettings; clips: string[]; together: boolean; parts: ModelPart[] }> {
-  // A .glb's first part is its JSON, its length at byte 12
-  const text = isGlb(bytes) ? bytes.subarray(20, 20 + new DataView(bytes.buffer, bytes.byteOffset).getUint32(12, true)) : bytes;
-  const json: unknown = JSON.parse(new TextDecoder().decode(text));
+  const json: unknown = JSON.parse(isGlb(bytes) ? glbJson(bytes) : new TextDecoder().decode(bytes));
   if (!isGltf(json)) throw new Error('not a glTF model');
   const lights = [KHRLightsPunctual.EXTENSION_NAME];
   const nodes = (json.nodes ?? []).map(({ mesh: _mesh, skin: _skin, camera: _camera, weights: _weights, ...node }) => node);
@@ -622,6 +624,7 @@ export async function readModel(files: PickedFile[], assetId: string): Promise<R
     return i !== undefined && objects[id] ? id : null;
   };
   const settings: ReadModel['settings'] = {};
+  let aimed = false;
   const lens = cameraNode?.getCamera();
   if (cameraNode && lens) {
     const position = cameraNode.getWorldTranslation();
@@ -634,6 +637,7 @@ export async function readModel(files: PickedFile[], assetId: string): Promise<R
     const centre = bounds ? scale(add(bounds.min, bounds.max), 0.5) : undefined;
     const target =
       given ?? add(position, scale(forward, focus && focus > 0 ? focus : centre ? length(sub(centre, position)) : 3));
+    aimed = !!given || (focus ?? 0) > 0;
     const fStop = finiteOf(extras.fStop);
     settings.camera = {
       position,
@@ -671,6 +675,7 @@ export async function readModel(files: PickedFile[], assetId: string): Promise<R
     file: facts.file,
     fixed: { ...(cameraNode ? { camera: idOf(cameraNode) } : {}), ...(sunNode ? { sun: idOf(sunNode) } : {}) },
     settings,
+    aimed,
     bounds,
     ...(animation && animation.clips.length > 0 ? { animation } : {})
   };
@@ -825,6 +830,14 @@ function oneBuffer(doc: Document): Document {
  */
 export async function writeScene(state: SceneState, assets: ReadonlyMap<string, Uint8Array>, read: SceneState): Promise<Uint8Array> {
   return io.writeBinary(await sceneDocument(state, assets, read));
+}
+
+/**
+ * What was changed in a scene since its file was read, for what puts it into a file this app does not write itself: the
+ * scene as it was read and as it is, both as writeScene gives them
+ */
+export async function writeChanges(state: SceneState, assets: ReadonlyMap<string, Uint8Array>, read: SceneState): Promise<{ was: Uint8Array; now: Uint8Array }> {
+  return { was: await writeScene(read, assets, read), now: await writeScene(state, assets, read) };
 }
 
 /**

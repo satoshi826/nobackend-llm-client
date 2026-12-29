@@ -113,7 +113,8 @@ function sandboxWorkerPlugin(minify: boolean): Plugin {
       const chunks = (Array.isArray(out) ? out : [out]).flatMap((o) => ('output' in o ? o.output : [])).filter((c) => c.type === 'chunk');
       const [chunk, ...more] = chunks;
       if (!chunk || more.length) throw new Error(`${entry}: bundled into ${chunks.length} scripts, not one`);
-      for (const m of chunk.moduleIds) this.addWatchFile(m);
+      // (not the bundler's own code, \0…: no file, and the dev server fails on it)
+      for (const m of chunk.moduleIds) if (!m.startsWith('\0')) this.addWatchFile(m);
       const module = kind === 'part' ? `\nexport const { ${chunk.exports.join(', ')} } = part;` : '';
       return { code: `export default ${JSON.stringify(chunk.code + module)};`, meta: { madeOf: chunk.moduleIds } };
     }

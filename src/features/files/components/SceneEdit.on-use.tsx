@@ -1,25 +1,30 @@
 // A 3D model edited in the pane beside the chat, in the scene editor (features/scene-editor), loaded when first
-// edited: the editor on the file's session (state/scene-session.on-use.ts), which reads and writes the file
+// edited: the editor on the file's session (state/scene-session.on-use.ts), which reads the file, and writes it when the
+// user saves; leaving it with something unsaved asks first (components/preview/unsaved.ts)
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { FileEntry } from '../../../lib/db/catalog';
 import { FPS_MAX, FRAMES_MAX, PICTURE_MAX } from '../../../lib/sandbox/shell';
 import { PreviewBar } from '../../../components/preview/Preview';
+import { askBeforeUnload, mayLeave, useUnsaved } from '../../../components/preview/unsaved';
 import { Button, Collapse, Icon, IconButton, Spinner } from '../../../components/ui';
 import { currentConv, messages } from '../../../state/screen/open';
 import { editInPane } from '../../../state/screen/pane';
+import { showToast } from '../../../state/toast';
 import { SceneEditor, type SceneEditorProps } from '../../scene-editor';
 import { modelPathOf } from '../state/attachments';
 import { keepPointed } from '../state/pointed';
 import { startVideo, videoHere } from '../state/render';
 import { pointAt } from '../state/screen/attach';
-import { dropSession, sceneSession } from '../state/scene-session.on-use';
+import { anyUnsaved, dropSession, sceneSession } from '../state/scene-session.on-use';
+import { unsavedScene } from '../state/unsaved-scene';
 import { viewedLight } from '../state/viewed-light';
 import { namesOf } from '../../../lib/scene/merge';
 import { FileName, FilePlace } from './common';
+import { SaveButton, useSaveKeys } from './SaveButton';
 import { t } from './scene-edit-messages';
 
-/** How long the scene stays unchanged before it is written, in ms */
-const SAVE_AFTER = 800;
+// Kept in its session, a scene stays unsaved also while another screen is shown
+askBeforeUnload(anyUnsaved);
 
 export function SceneEdit({ f }: { f: FileEntry }) {
   // oxlint-disable-next-line react/exhaustive-deps -- one session for the file shown (the pane draws another file afresh)
@@ -46,7 +51,6 @@ export function SceneEdit({ f }: { f: FileEntry }) {
     );
   }, [version, editing, session, f.id]);
 
-  // Written once the scene rests, and at once when the editor closes
   const scene = store.base.value;
   const selection = store.selection.value;
   useEffect(() => {
@@ -57,10 +61,27 @@ export function SceneEdit({ f }: { f: FileEntry }) {
     // What was pointed at in the chat goes with its object
     const { objectIds } = namesOf(scene);
     keepPointed(f.id, (path) => objectIds.has(path));
-    const timer = setTimeout(() => void session.write(), SAVE_AFTER);
-    return () => clearTimeout(timer);
-  }, [scene, ready, session, f.id]);
+  }, [scene, ready, f.id]);
   useEffect(() => () => session.close(), [session]);
+
+  const unsaved = session.unsaved.value;
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    // A number being typed is part of what is saved
+    if (store.typing.peek() && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setSaving(true);
+    if (await session.save()) showToast(t('model.saved'));
+    setSaving(false);
+  };
+  useSaveKeys(() => void save());
+  useUnsaved(() => session.unsaved.peek(), () => session.discard());
+  useEffect(() => {
+    unsavedScene.value = unsaved ? { fileId: f.id, save: () => void save() } : null;
+    return () => void (unsavedScene.value = null);
+    // oxlint-disable-next-line react/exhaustive-deps -- save reads nothing of a drawing
+  }, [unsaved, f.id]);
+  // oxlint-disable-next-line react/exhaustive-deps -- save reads nothing of a drawing
+  const file = useMemo((): SceneEditorProps['file'] => ({ unsaved: session.unsaved, save: () => void save(), mayLeave: () => mayLeave('pane') }), []);
 
   // The light the user looked at the model in is not the scene's until they make it so: a change of theirs like any
   // other, one step of undo
@@ -77,10 +98,12 @@ export function SceneEdit({ f }: { f: FileEntry }) {
         title={<FileName f={f} />}
         place={<FilePlace f={f} />}
         actions={
-          <Button class="text-sm" onClick={() => editInPane(false)}>
-            <Icon name="check" />
-            {t('model.editDone')}
-          </Button>
+          <>
+            <SaveButton saving={saving} disabled={!unsaved} onSave={() => void save()} />
+            <Button class="text-sm" onClick={() => void mayLeave('pane').then((left) => left && editInPane(false))}>
+              {t('model.editDone')}
+            </Button>
+          </>
         }
       />
       <section aria-label={t('model.editLabel')} class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-b-[22px] border-t border-line">
@@ -101,7 +124,7 @@ export function SceneEdit({ f }: { f: FileEntry }) {
           ) : ready ? (
             <SceneEditor
               store={store}
-              onSave={() => void session.write()}
+              file={file}
               video={video}
               chat={{ reaches: () => modelPathOf(currentConv.value.id, messages.value, f.id) !== undefined, point: (objects) => void pointAt(f, objects) }}
             />

@@ -10,7 +10,8 @@ import { currentConv } from '../../state/screen/open';
 import { seeMessage } from '../../state/screen/actions';
 import { goOnLater, letGoOn, MOST_BY_ITSELF } from '../../state/go-on';
 import { askedToGoOn } from '../../state/screen/context';
-import { fileShown, openPane } from '../../state/screen/pane';
+import { fileShown } from '../../state/screen/pane';
+import { openBeside } from '../preview/unsaved';
 import { settings } from '../../state/settings';
 import { activeTasks, stopTask, taskProgress, tasksLoaded } from '../../state/tasks';
 import { taskViewFor, toolViewFor } from '../extensions';
@@ -210,7 +211,7 @@ export function TaskLine() {
                       {view?.stopNote?.(x) && t('task.between') + view.stopNote(x)}
                     </div>
                   </div>
-                  {seeButton(() => (x.from ? openPane(x.from.fileId) : seeMessage(x.messageId ?? '')), name)}
+                  {seeButton(() => (x.from ? openBeside(x.from.fileId) : seeMessage(x.messageId ?? '')), name)}
                   <Button variant="outline" class="text-xs pointer-coarse:h-10" aria-label={t('task.stopOf', { name })} onClick={() => void stopTask(x.id)}>
                     <Icon name="stop" class="size-3.5" />
                     {t('task.stop')}

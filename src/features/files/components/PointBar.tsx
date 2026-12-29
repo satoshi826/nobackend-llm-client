@@ -3,7 +3,7 @@
 import { useComputed } from '@preact/signals';
 import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { MenuItem, Popover } from '../../../components/menu';
-import { InPane } from '../../../components/preview/Preview';
+import { InPane } from '../../../components/preview/in-pane';
 import { Chevron, cx, Icon, IconButton } from '../../../components/ui';
 import type { FileEntry } from '../../../lib/db/catalog';
 import type { ModelPart } from '../../../lib/scene/named-parts';

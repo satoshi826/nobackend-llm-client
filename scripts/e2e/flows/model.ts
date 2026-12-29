@@ -6,7 +6,8 @@ import { gzipSync } from 'node:zlib';
 import type { Locator, Page } from 'playwright';
 import { fieldsOf, listOf } from '../../../src/lib/parse.ts';
 import { everything, NOTES } from '../everything.ts';
-import { addVenice, entryName, type Flow, found, openFilesTab, openSettings, pickModel, previewLayer, send, sentMessages, settled, until } from './helpers.ts';
+import { answerDiscard } from './preview.ts';
+import { addVenice, composer, entryName, type Flow, found, openFilesTab, openSettings, pickModel, previewLayer, send, sentMessages, settled, until } from './helpers.ts';
 
 const latest = (page: Parameters<Flow['run']>[0]['page']) => page.locator('[data-message-id]').last();
 /** Unfolds the list of the files the last answer changed, and waits until it has opened: a row pressed while it still slides can move from under the pointer between down and up, which is no press of it */
@@ -181,7 +182,7 @@ export const model3d: Flow = {
     await pane.getByText('table.glb', { exact: true }).waitFor();
     await a11y('pane');
     await shot('pane');
-    // Edited there, the model is written back as the user changes it: the answer then says the user changed it
+    // Edited there, the model is written back as the user saves it: the answer then says the user changed it
     await pane.getByRole('button', { name: 'Edit', exact: true }).click();
     const editor = pane.getByRole('region', { name: '3D scene editor' });
     await editor.getByRole('application').waitFor({ timeout: 60_000 });
@@ -189,6 +190,7 @@ export const model3d: Flow = {
     await page.getByRole('menuitem', { name: 'Add sphere' }).click();
     await a11y('editor');
     await shot('editor');
+    await saveScene(pane);
     await pane.getByRole('button', { name: 'Done editing' }).click();
     await pane.locator('iframe[title^="3D model"]').waitFor({ timeout: 60_000 });
     await pane.getByRole('button', { name: 'Close', exact: true }).click();
@@ -554,6 +556,143 @@ const FLOOR: Thing = ['Floor', [0, -0.02, 0], [4, 0.04, 3], 0];
 export const ROOM = boxScene([FLOOR, ['Table', [0, 0.35, 0], [1.4, 0.7, 0.8], 0], ['Vase', [0, 0.85, 0], [0.2, 0.3, 0.2], 1], ['Chair', [-1.3, 0.25, 0.3], [0.5, 0.5, 0.5], 1]], [WOOD, CLOTH]);
 export const ROOM_CHANGED = boxScene([FLOOR, ['Table', [0, 0.35, 0], [1.4, 0.7, 0.8], 0], ['Chair', [0.2, 0.25, 1.1], [0.5, 0.5, 0.5], 1], ['Lamp', [1.4, 0.6, -0.4], [0.2, 1.2, 0.2], 0]], [WOOD, ['Cloth', [0.6, 0.1, 0.1]]]);
 
+/** Saves the scene in the pane's editor, which then has nothing more to save */
+async function saveScene(pane: ReturnType<Page['locator']>) {
+  const save = pane.getByRole('button', { name: 'Save', exact: true });
+  await save.click();
+  await until('the scene to be saved', () => save.isDisabled());
+}
+
+export const sceneSave: Flow = {
+  name: 'scene-save',
+  draws3d: true,
+  label:
+    "a scene edited reaches its file only when the user saves it: Save is on while something is unsaved, and undoing turns it off → a message being written says that the AI does not know the changes yet, and is sent without them → done, closing the pane and opening another file ask first (Cancel keeps the scene, Discard drops the changes), and so does leaving the page; another conversation, another screen and the model writing the file keep them unsaved → ⌘S / Ctrl+S saves, once, and the next message tells the model",
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    const write = (content: string) => send(page, `#call write_file ${JSON.stringify({ path: '/user/room/scene.gltf', content })}`);
+    await write(ROOM);
+    await settled(page);
+    await unfoldChanges(page);
+    await send(page, `#call write_file ${JSON.stringify({ path: '/user/room/notes.md', content: 'Notes' })}`);
+    await settled(page);
+    await unfoldChanges(page);
+    const pane = page.getByRole('complementary', { name: 'File' });
+    const editor = pane.getByRole('region', { name: '3D scene editor' });
+    const save = pane.getByRole('button', { name: 'Save', exact: true });
+    const done = pane.getByRole('button', { name: 'Done editing' });
+    const objects = editor.getByRole('list', { name: 'Objects' });
+    const x = editor.getByRole('slider', { name: 'Position X', exact: true });
+    const at = async () => Number(await x.getAttribute('aria-valuenow'));
+    const open = page.getByRole('button', { name: 'Open room/scene.gltf' }).first();
+    const edit = async () => {
+      await pane.getByRole('button', { name: 'Edit', exact: true }).click();
+      await editor.getByRole('application').waitFor({ timeout: 60_000 });
+    };
+    const choose = async (name: string) => {
+      if (!(await objects.isVisible())) await editor.getByRole('button', { name: 'Scene', exact: true }).click();
+      await objects.getByRole('button', { name }).click();
+      if (!(await x.isVisible())) await editor.getByRole('button', { name: 'Object', exact: true }).click();
+    };
+    const move = async (steps = 5) => {
+      await choose('Table');
+      await x.focus();
+      for (let i = 0; i < steps; i++) await x.press('ArrowRight');
+    };
+    /** The user messages' texts of the request a message makes */
+    const sentWith = async (text: string) => {
+      const asked = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes(text));
+      await send(page, text);
+      const said = JSON.stringify(sentMessages(await asked).at(-1)?.content);
+      await settled(page);
+      return said;
+    };
+    await open.click();
+    await edit();
+    if (await save.isEnabled()) throw new Error('There is something to save before anything is changed');
+    await choose('Table');
+    const from = await at();
+
+    // Undone, there is nothing to save
+    await move(1);
+    await until('something to save', () => save.isEnabled());
+    await editor.getByRole('button', { name: 'Undo' }).click();
+    await until('nothing to save once undone', () => save.isDisabled());
+
+    // Said where a message is written, and the message goes without them
+    await move();
+    const to = await at();
+    if (to === from) throw new Error('The table did not move');
+    await shot('a scene changed');
+    const note = page.getByRole('status').getByText("The AI won't know your changes to the scene until you save them.");
+    if (await note.isVisible()) throw new Error('The input box speaks of unsaved changes though nothing is written in it');
+    await composer(page).fill('What is on the table?');
+    await note.waitFor();
+    await a11y('unsaved changes');
+    await shot('unsaved changes');
+    const without = await sentWith('What is on the table?');
+    if (without.includes('The user changed')) throw new Error(`The model is told of what is not saved: ${without.slice(0, 600)}`);
+    await until('the changes still unsaved', () => save.isEnabled());
+
+    // Asked before they go
+    await done.click();
+    await answerDiscard(page, false);
+    await pane.getByRole('button', { name: 'Close', exact: true }).click();
+    await answerDiscard(page, false);
+    await page.getByRole('button', { name: 'Open room/notes.md' }).first().click();
+    await answerDiscard(page, false);
+    await choose('Table');
+    if ((await at()) !== to) throw new Error('A change kept is gone');
+    const leaving = page.waitForEvent('dialog');
+    // (the page stays: the reload is not waited for)
+    const reload = page.reload({ timeout: 5000 }).catch(() => null);
+    const ask = await leaving;
+    if (ask.type() !== 'beforeunload') throw new Error(`Leaving the page asks with ${ask.type()}`);
+    await ask.dismiss();
+    await reload;
+
+    // Kept while another conversation or another screen shows
+    const { hash } = new URL(page.url());
+    await page.getByRole('button', { name: 'New chat' }).first().click();
+    await choose('Table');
+    if ((await at()) !== to) throw new Error('Another conversation lost the changes');
+    await openFilesTab(page);
+    await editor.waitFor({ state: 'detached' });
+    await page.evaluate((to) => (location.hash = to), hash);
+    await editor.getByRole('application').waitFor({ timeout: 60_000 });
+    await until('the changes unsaved after another screen', () => save.isEnabled());
+    await choose('Table');
+    if ((await at()) !== to) throw new Error('Another screen lost the changes');
+
+    // Dropped, the file is as it was
+    await done.click();
+    await answerDiscard(page, true);
+    await edit();
+    await choose('Table');
+    if ((await at()) !== from) throw new Error('Discarded changes are in the scene');
+    if (await save.isEnabled()) throw new Error('Discarded changes are still to be saved');
+
+    // The model's version keeps what is unsaved so; saved by the keys, from the input box too, it goes with the next message
+    await move();
+    await write(ROOM_CHANGED);
+    await settled(page);
+    await editor.getByRole('button', { name: /^AI changes: / }).waitFor();
+    if (!(await save.isEnabled())) throw new Error("The model's version made the user's changes saved");
+    await choose('Table');
+    if ((await at()) !== to) throw new Error("The model's version took the user's change away");
+    await composer(page).focus();
+    await page.keyboard.press('ControlOrMeta+s');
+    await page.getByText('Saved', { exact: true }).waitFor();
+    await until('nothing left to save', () => save.isDisabled());
+    const told = await sentWith('I moved the table');
+    if (!told.includes('The user changed scene.gltf in the editor') || !told.includes('- object \\"Table\\": translation')) throw new Error(`The model is not told of what was saved: ${told.slice(0, 900)}`);
+    if (told.includes('Lamp')) throw new Error(`The model is told of its own change: ${told.slice(0, 900)}`);
+    await done.click();
+    await pane.locator('iframe[title^="3D model"]').waitFor({ timeout: 60_000 });
+  }
+};
+
 export const sceneTogether: Flow = {
   name: 'scene-together',
   draws3d: true,
@@ -625,6 +764,7 @@ export const sceneTogether: Flow = {
     await until('the changes back', async () => (await names()) === 'Chair Floor Lamp Sphere Table');
     await editor.getByRole('button', { name: 'Redo' }).click();
     await until('the changes taken back again', async () => (await names()) === 'Chair Floor Sphere Table Vase');
+    await saveScene(pane);
 
     const noted = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('The user took back what your last answer changed in scene.gltf'));
     await send(page, 'Keep it as it was');
@@ -1172,6 +1312,7 @@ export const sceneEverything: Flow = {
     const x = (await panel('Object')).getByRole('slider', { name: 'Position X' });
     await x.focus();
     for (let i = 0; i < 5; i++) await x.press('ArrowRight');
+    await saveScene(pane);
     await pane.getByRole('button', { name: 'Done editing' }).click();
     await pane.getByRole('button', { name: 'Close', exact: true }).click();
     await send(page, `#call write_file ${JSON.stringify({ path: '/user/all/compare.mjs', content: COMPARE })}`);
@@ -1207,6 +1348,7 @@ export const sceneEverything: Flow = {
     await (await panel('Object')).getByRole('button', { name: 'Select all bones', exact: true }).click();
     if (await (await panel('Object')).getByRole('button', { name: 'Delete', exact: true }).isEnabled()) throw new Error('A bone can be deleted from under its mesh');
     await editor.getByRole('button', { name: 'Add key', exact: true }).click();
+    await saveScene(pane);
     await pane.getByRole('button', { name: 'Done editing' }).click();
     await edit();
     await (await panel('Object')).getByRole('button', { name: 'Remove the key for Blink', exact: true }).waitFor();
@@ -1630,8 +1772,6 @@ export const modelViewerChat: Flow = {
     await offer.waitFor();
     await a11y('editor offers the light');
     await shot('editor offers the light');
-    // Longer than the editor waits before it writes
-    await page.waitForTimeout(1500);
     await done();
     if ((await saved()) !== BLOCKS) throw new Error('room/blocks.gltf was written by looking at it');
     await openLight();
@@ -1639,6 +1779,7 @@ export const modelViewerChat: Flow = {
     await edit();
     await offer.click();
     await offer.waitFor({ state: 'detached' });
+    await saveScene(pane);
     await done();
     await openLight();
     await until("the file's own light to be the one shown", async () => (await chosen(pane)) === 'File');

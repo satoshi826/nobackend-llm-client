@@ -7,7 +7,7 @@ import { registerAssistantExtra, registerChatHeaderPart, registerCodeOutput, reg
 import { lazyComponent } from '../../components/lazy';
 import { SettingsPanelPlaceholder } from '../../components/placeholders';
 import { AskPlaceholder, FilePreviewPlaceholder, FilerPlaceholder } from './components/placeholders';
-import { attachEntry, AttachButton, AttachmentChips } from './components/Composer';
+import { attachEntry, AttachButton, AboveText } from './components/Composer';
 import { withSceneVideos } from './components/SceneVideos';
 import { showsWorkDir, WorkDirControl } from './components/WorkDir';
 import { FilesPanel } from './components/FilesPanel';
@@ -40,7 +40,7 @@ registerComposerAddon({
   id: 'files',
   placement: 'inside',
   Button: AttachButton,
-  Above: AttachmentChips,
+  Above: AboveText,
   onFiles: (files, conv) => void uploadFiles(files, conv),
   entry: attachEntry
 });

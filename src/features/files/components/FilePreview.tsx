@@ -10,7 +10,7 @@ import { FileName, FilePlace, UseInChat } from './common';
 import { FileView } from './FileView';
 import { OtherFile } from './OtherFile';
 import { editable, ModelFile } from './ModelFile';
-import { InPane } from '../../../components/preview/Preview';
+import { InPane } from '../../../components/preview/in-pane';
 import { lazyComponent } from '../../../components/lazy';
 import { pane } from '../../../state/screen/ui';
 import { isModel } from '../../../lib/sandbox/view-3d-options';

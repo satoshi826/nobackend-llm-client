@@ -50,7 +50,7 @@ const scene = (text: string) => new Blob([text], { type: 'application/octet-stre
 it("keeps a file's bytes as they were read when the file changes, and when it is deleted", async () => {
   await createBytes({ id: 'b', path: 'all/scene.bin', mime: 'application/octet-stream', origin: { kind: 'made' }, by: 'user' }, scene('one'));
   const [bytes, stored, version] = [await readBytes('b'), await readStored('b'), await readVersion('b', (await getFile('b'))!.current.at)];
-  await setContent('b', scene('two'), 'application/octet-stream', 'user', true);
+  await setContent('b', scene('two'), 'application/octet-stream', 'user');
   assert(bytes && stored instanceof Blob && version instanceof Blob);
   expect(await Promise.all([bytes.text(), stored.text(), version.text()])).toEqual(['one', 'one', 'one']);
   const now = await readBytes('b');

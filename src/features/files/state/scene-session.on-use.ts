@@ -1,22 +1,21 @@
 // A 3D model's file being edited in the scene editor (components/SceneEdit.on-use.tsx): its scene with its undo, kept
 // apart from the editor on screen, so an editor closed and opened again goes on where it was, and shows what a model
-// changed meanwhile. It writes the file as the user changes the scene, in the same form (a .glb whole, a .gltf and
-// the files it names): the first change after the file was read, or after a message was sent, makes a version, the
-// next ones amend it. A version written by someone else (a model) is merged with the user's changes as one step of
-// undo.
-import { computed } from '@preact/signals';
+// changed meanwhile. The file is written when the user saves, in the same form (a .glb whole, a .gltf and the files it
+// names), and only that is told to the model. A version written by someone else (a model) is merged with what the user
+// changed as one step of undo, and what of it is not in the file stays unsaved.
+import { computed, signal } from '@preact/signals';
 import { catalogFile, type FileEntry } from '../../../lib/db/catalog';
 import * as fdb from '../../../lib/db/files';
 import { messageOf } from '../../../lib/parse';
 import { baseName } from '../../../lib/paths';
-import { changesNote } from '../../../lib/scene/merge';
+import { changesNote, sameScene } from '../../../lib/scene/merge';
 import type { SceneState } from '../../../lib/scene/model';
 import { stopGeneration, writersOf } from '../../../state/runs';
 import { sends, setSceneNote } from '../../../state/scene-notes';
 import { EditorStore } from '../../scene-editor';
 import { keepPicture, modelFilesOf, saveGltf } from './models.on-use';
 
-/** How long the writes rest before the version written gets its picture, in ms */
+/** How long after a version is read or written it gets its picture, in ms */
 const PICTURE_AFTER = 3000;
 
 /** The model and the files it names, as the editor opens them */
@@ -28,12 +27,15 @@ async function filesOf(f: FileEntry): Promise<File[]> {
 export class SceneSession {
   readonly store: EditorStore;
   private readonly id: string;
-  /** The version last read or written here (0: none yet), the scene as it then was, and whether the next write amends it */
+  /** The version last read or written here (0: none yet), and the scene it holds */
   private at = 0;
-  private clean: SceneState | null = null;
-  private amend = false;
-  /** The scene the model last knew: as read, as it wrote it, or as it was when the user last sent a message */
+  private readonly saved = signal<SceneState | null>(null);
+  /** Whether the AI's changes were taken back in it */
+  private tookBack = false;
+  /** The scene the model last knew: as read, as it wrote it, or as it was saved when the user last sent a message */
   private since: SceneState | null = null;
+  /** Whether the scene has what the file has not (worked out between edits: a drag under way is none yet) */
+  readonly unsaved = computed(() => !!this.saved.value && !sameScene(this.saved.value, this.store.settled.value));
   /** Reads and writes, one at a time */
   private queue: Promise<unknown> = Promise.resolve();
   private resting: ReturnType<typeof setTimeout> | undefined;
@@ -69,101 +71,98 @@ export class SceneSession {
       await store.open(files);
       const error = store.error.peek();
       if (error) throw new Error(error.message);
-      this.since = this.clean = store.base.peek();
+      this.since = this.saved.value = store.base.peek();
     } else {
-      // What the user changed since the model last knew the scene stays where both changed one value
-      const theirs = await store.merge(files, this.since ?? store.base.peek(), by === 'model');
-      if (theirs) this.since = theirs;
-      // Merged with nothing of the user's, the scene is the file's
-      this.clean = store.base.peek() === theirs ? theirs : null;
+      // What the user changed since a model that wrote it last knew the scene stays where both changed one value; the
+      // user's own version (an earlier one put back) replaces what was saved
+      const base = by === 'model' ? this.since : this.saved.peek();
+      const theirs = await store.merge(files, base ?? store.base.peek(), by === 'model');
+      if (theirs) this.since = this.saved.value = theirs;
     }
     this.at = at;
-    this.amend = false;
+    this.tookBack = false;
     this.tell();
     this.picture();
   }
 
-  /** Writes what the user changed, on the file as it is now (a version written meanwhile is merged first) */
-  write(): Promise<void> {
+  /** Writes what the user changed, on the file as it is now (a version written meanwhile is merged first); whether it did */
+  save(): Promise<boolean> {
     return this.queued(async () => {
-      if (!this.ready) return;
-      const f = catalogFile(this.id);
-      // A merge waits for the end of an edit under way (the editor reads the file then, and what comes of it is written)
-      if (f?.current.at !== this.at && this.store.editing.peek()) return;
-      await this.catchUp();
-      const scene = this.store.base.peek();
-      if (!f || scene === this.clean) return;
-      const { amend, at } = this;
+      if (!this.ready) return false;
       let e: FileEntry;
+      let scene: SceneState;
+      let tookBack: boolean;
       try {
+        this.store.commit();
+        await this.catchUp();
+        const f = catalogFile(this.id);
+        if (!f || !this.unsaved.peek()) return false;
+        scene = this.store.base.peek();
+        tookBack = !!this.store.turn.peek()?.takenBack;
         if (/\.gltf$/i.test(f.path)) {
           const out = await this.store.saveFiles(baseName(f.path));
-          if (!out) return;
-          e = await saveGltf(f, out.json, out.resources, amend, at);
+          if (!out) return false;
+          e = await saveGltf(f, out.json, out.resources);
         } else {
           const blob = await this.store.save();
-          if (!blob) return;
-          e = await fdb.setContent(f.id, blob, 'model/gltf-binary', 'user', amend);
+          if (!blob) return false;
+          e = await fdb.setContent(f.id, blob, 'model/gltf-binary', 'user');
         }
       } catch (err) {
         // The editor says why, as when the scene itself cannot be made a file
         this.store.error.value = { when: 'save', message: messageOf(err) };
-        return;
+        return false;
       }
       this.at = e.current.at;
-      this.clean = scene;
-      this.amend = true;
+      this.saved.value = scene;
+      this.tookBack = tookBack;
+      this.tell();
       this.picture();
+      return true;
     });
+  }
+
+  /** What is not saved goes: the scene is as the file has it (one step of undo, which brings it back) */
+  discard(): void {
+    const saved = this.saved.peek();
+    if (saved && this.unsaved.peek()) this.store.goBackTo(saved);
   }
 
   /**
-   * Keeps for the next message what the user changed since the scene the model last knew, and what is selected
+   * Keeps for the next message what the user changed and saved since the scene the model last knew, and what is selected
    * (worked out then): none once a version the editor did not write came since (a model's, written with the editor closed)
    */
   tell(): void {
-    const { since, store } = this;
-    const now = store.base.peek();
+    const { since, store, tookBack } = this;
+    const now = this.saved.peek();
     const f = catalogFile(this.id);
-    if (!f || !since || since === now) return setSceneNote(this.id, null);
+    if (!f || !since || !now || since === now) return setSceneNote(this.id, null);
     const selected = store.selection.peek().ids;
-    const tookBack = !!store.turn.peek()?.takenBack;
     setSceneNote(this.id, { path: f.path, note: (name) => (catalogFile(this.id)?.current.at === this.at ? changesNote(name, since, now, selected, tookBack) : '') });
   }
 
-  /** A message was sent: what the user changed so far is a version of its own, and the scene the model knows from then */
+  /** A message was sent: the scene the model knows from then is the saved one */
   sent(): void {
     this.store.endTurn();
-    const { since } = this;
-    const scene = this.store.base.peek();
-    void this.write().then(() => {
-      this.amend = false;
-      // What the user changed while it was written goes with the next message (a version merged meanwhile is the base anew)
-      this.since = this.since === since ? scene : this.store.base.peek();
-      this.tell();
-    });
+    this.since = this.saved.peek();
+    this.tell();
   }
 
-  /** The editor closes: what is not yet written is, with a picture of it */
+  /** The editor closes; what is not saved stays here for as long as the page does */
   close(): void {
-    clearTimeout(this.resting);
     this.store.commit();
     this.store.select(null);
     this.tell();
-    void this.write().then(() => {
-      clearTimeout(this.resting);
-      return keepPicture(this.id).catch(() => {});
-    });
   }
 
-  /** Each version read or written keeps a picture of it, so a card showing it has one: made once the writes rest, not for each */
+  /** Each version read or written keeps a picture of it, so a card showing it has one */
   private picture(): void {
     clearTimeout(this.resting);
     this.resting = setTimeout(() => void keepPicture(this.id).catch(() => {}), PICTURE_AFTER);
   }
 }
 
-/** The files edited since the last message sent, and the one edited last, which stays */
+/** The files edited since the last message sent, the one edited last, and those with something unsaved */
 const sessions = new Map<string, SceneSession>();
 
 export function sceneSession(id: string): SceneSession {
@@ -174,6 +173,9 @@ export function sceneSession(id: string): SceneSession {
   return s;
 }
 
+/** Whether a file still there has changes not saved, on screen or not */
+export const anyUnsaved = (): boolean => [...sessions].some(([id, s]) => s.unsaved.peek() && !!catalogFile(id));
+
 /** A file that could not be read: opened again, it is read anew */
 export const dropSession = (id: string) => sessions.delete(id);
 
@@ -181,6 +183,6 @@ sends.subscribe(() => {
   const last = [...sessions.keys()].at(-1);
   for (const [id, s] of sessions) {
     s.sent();
-    if (id !== last || !catalogFile(id)) sessions.delete(id);
+    if ((id !== last && !s.unsaved.peek()) || !catalogFile(id)) sessions.delete(id);
   }
 });

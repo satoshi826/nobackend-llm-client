@@ -6,7 +6,7 @@ import { Editor, type Tool } from './editor';
 describe('Editor', () => {
   it('takes a tool from an extension of its own: a line in the strip, a key, and what it does in a view', () => {
     const tool: Tool = { id: 'probe', title: () => 'Probe', icon: 'plus', key: 'p', view: () => ({ dispose: () => undefined }), hints: () => [] };
-    const editor = new Editor(new EditorStore(), [layout, { id: 'probe', tools: [tool] }], { onSave: () => undefined });
+    const editor = new Editor(new EditorStore(), [layout, { id: 'probe', tools: [tool] }], {});
     expect(editor.tools.map((x) => x.id)).toContain('probe');
     const choose = editor.commandFor({ key: 'p', shiftKey: false, altKey: false, metaKey: false, ctrlKey: false });
     expect(choose?.id).toBe('tool.probe');

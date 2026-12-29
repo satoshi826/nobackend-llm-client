@@ -14,7 +14,7 @@ import { conversationTitles } from '../../../state/conversations';
 import { currentConv, openConversation } from '../../../state/screen/open';
 import { mainView } from '../../../state/screen/ui';
 import { ConversationPicker } from '../../../components/ConversationPicker';
-import { hasUnsaved, leavePreview } from '../../../components/preview/unsaved';
+import { hasUnsaved, leavePreview, usePlace } from '../../../components/preview/unsaved';
 import { t } from '../messages';
 import { sentences } from '../../../components/messages';
 
@@ -250,6 +250,7 @@ export const exportActions = (f: FileEntry): MenuAction[] => (isBlend(f.path) ? 
 export function FileNameMenu({ f, more }: { f: FileEntry; more?: MenuAction[] }) {
   const rename = useInPlace<HTMLButtonElement>();
   const [open, setOpen] = useState(false);
+  const place = usePlace();
   if (rename.open)
     return (
       <div class="w-56 max-w-full px-2">
@@ -263,7 +264,7 @@ export function FileNameMenu({ f, more }: { f: FileEntry; more?: MenuAction[] })
     ...exportActions(f),
     { icon: 'folder', label: t('file.openFolder'), run: () => openFolder(folderOf(f.path) || null) },
     ...(more ?? []),
-    { icon: 'trash', label: t('delete'), run: () => void askDelete(f), danger: true }
+    { icon: 'trash', label: t('delete'), run: () => void askDelete(f, hasUnsaved(place)), danger: true }
   ];
   return (
     <>
@@ -336,14 +337,15 @@ export function UseInChat({ files }: { files: readonly FileEntry[] }) {
  * Delete the file in the preview, once the user confirms (it leaves the preview, which shows the next item); the question
  * says when changes not saved go with it
  */
-async function askDelete(f: FileEntry) {
-  const message = sentences(t('file.deleteMessage', { name: f.path }), deletedHow([f.id]), hasUnsaved() && t('file.deleteUnsaved'));
+async function askDelete(f: FileEntry, unsaved: boolean) {
+  const message = sentences(t('file.deleteMessage', { name: f.path }), deletedHow([f.id]), unsaved && t('file.deleteUnsaved'));
   if (await askConfirm({ title: t('file.deleteTitle'), message, confirmLabel: t('delete'), danger: true })) await deleteFiles([f.id]);
 }
 
 export function DeleteFileButton({ f }: { f: FileEntry }) {
+  const place = usePlace();
   return (
-    <IconButton variant="remove" label={t('file.deleteTitle')} onClick={() => void askDelete(f)}>
+    <IconButton variant="remove" label={t('file.deleteTitle')} onClick={() => void askDelete(f, hasUnsaved(place))}>
       <Icon name="trash" />
     </IconButton>
   );

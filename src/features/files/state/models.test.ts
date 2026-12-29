@@ -30,7 +30,7 @@ describe('3D models', () => {
   it('write none of a .gltf and the files it names when one is too large', async () => {
     const gltf = new Blob(['{}'], { type: 'model/gltf+json' });
     const f = await fdb.storeBytes({ id: 'm0', mime: gltf.type, origin: { kind: 'made' }, folder: 'Big/', name: 'a.gltf' }, gltf, false);
-    const saved = saveGltf(f, '{"asset":{}}', { 'a.bin': new Uint8Array(4), 'wood.png': new Uint8Array(fdb.MAX_FILE_BYTES + 1) }, false, 0);
+    const saved = saveGltf(f, '{"asset":{}}', { 'a.bin': new Uint8Array(4), 'wood.png': new Uint8Array(fdb.MAX_FILE_BYTES + 1) });
     await expect(saved).rejects.toThrow('Big/wood.png');
     expect((await fdb.listFiles()).filter((x) => x.path.startsWith('Big/')).map((x) => [x.path, x.bytes])).toEqual([['Big/a.gltf', 2]]);
   });

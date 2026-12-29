@@ -23,6 +23,7 @@ import { settings } from '../../../state/settings';
 import { parseDelimited } from '../csv';
 import { downloadFile, pageOf, saveUserText, siteSignature } from '../state';
 import { readText } from '../../../lib/db/files';
+import { SaveButton, useSaveKeys } from './SaveButton';
 import { ActionMenu, BodyStrip, DeleteFileButton, FileName, FilePlace, UseInChat, WebSource } from './common';
 import { FileBodyPlaceholder } from './placeholders';
 import { firstShown, viewOf, type TextView } from './views';
@@ -35,9 +36,6 @@ const RUNS: Record<string, string> = { js: 'node', mjs: 'node', cjs: 'node', py:
 
 /** A file's folder in the Files tab (null: the top) */
 const folderOfFile = (f: TextEntry) => folderAt(folderOf(f.path))?.id ?? null;
-
-/** The keys that save, as the tooltip of Save names them */
-const SAVE_KEYS = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘S' : 'Ctrl+S';
 
 export function FileView({ f }: { f: TextEntry }) {
   // Its saved text, read with it (records carry no texts). A newer version of the file is shown once it is read: until
@@ -115,18 +113,7 @@ function TextFile({ f, saved }: { f: TextEntry; saved: string }) {
       setSaving(false);
     }
   };
-  const saveNow = useRef(save);
-  saveNow.current = save;
-  // ⌘S / Ctrl+S saves while the file is shown, and never asks the browser to save the page
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== 's' || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-      e.preventDefault();
-      void saveNow.current();
-    };
-    addEventListener('keydown', onKey);
-    return () => removeEventListener('keydown', onKey);
-  }, []);
+  useSaveKeys(() => void save());
 
   const runFile = async () => {
     if (changed) await save();
@@ -171,11 +158,7 @@ function TextFile({ f, saved }: { f: TextEntry; saved: string }) {
           <>
             {/* The same order for every file: save (while there is something to save), use, download, delete, the rest in the menu */}
             {changed && (
-              <Button variant="primary" class="py-1.5! text-sm" aria-label={t('save')} title={t('file.saveTitle', { keys: SAVE_KEYS })} onClick={() => void save()}>
-                {saving ? <Spinner class="size-4" /> : <Icon name="check" />}
-                {/* On a phone the icon alone, so the file's name keeps its room */}
-                <span class="hidden sm:inline">{t('save')}</span>
-              </Button>
+              <SaveButton saving={saving} onSave={() => void save()} />
             )}
             <UseInChat files={[f]} />
             <IconButton label={t('download')} onClick={() => void downloadFile(f, saved)}>

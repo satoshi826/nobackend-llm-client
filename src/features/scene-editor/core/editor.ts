@@ -1,7 +1,7 @@
 // The editor's core: the store, and what the extensions bring to it (commands, tools, panels, modes). The workspace
 // draws what is registered and runs commands; adding a feature is adding an extension (extensions/index.ts), not
 // changing this file or the workspace. A mode's own parts are loaded when it first opens, not with the editor.
-import { signal } from '@preact/signals';
+import { signal, type ReadonlySignal } from '@preact/signals';
 import type { ComponentType } from 'preact';
 import type { Object3D, PerspectiveCamera } from 'three';
 import type { IconName } from '../../../components/ui';
@@ -154,8 +154,14 @@ export interface SceneVideo {
 export interface EditorHost {
   /** What draws the final picture; without one there is no Render */
   renderer?: FinalRenderer;
-  /** Where a saved scene goes */
-  onSave: (file: Blob, name: string) => void;
+  /** The scene's file, where the host keeps it; none: saving downloads the scene */
+  file?: {
+    /** Whether the scene has what the file has not */
+    unsaved: ReadonlySignal<boolean>;
+    save(): void;
+    /** Whether what is unsaved may go, which the user is asked */
+    mayLeave(): Promise<boolean>;
+  };
   /** Makes videos of the scene, which go on without the editor and are shown by the host; none: it makes none */
   video?: {
     /** The most frames, frames a second and px a side */

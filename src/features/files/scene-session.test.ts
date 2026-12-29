@@ -1,11 +1,12 @@
-// A scene's file edited in the pane: what a model writes meanwhile is merged as its turn, taken back as one thing and
-// written so, with the editor open or closed; and what is pointed at in it goes with the next message
+// A scene's file edited in the pane: it is written when the user saves, and only that is told to the model; what a model
+// writes meanwhile is merged as its turn, taken back as one thing, with the editor open or closed; and what is pointed
+// at in it goes with the next message
 import 'fake-indexeddb/auto';
 import { NodeIO } from '@gltf-transform/core';
 import { KHRLightsPunctual } from '@gltf-transform/extensions';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { catalogFile, folderAt, resetCatalog } from '../../lib/db/catalog';
-import { createBytes, createFile, MAX_FILE_BYTES, newFile, readBytes, setContent } from '../../lib/db/files';
+import { createBytes, createFile, listVersions, MAX_FILE_BYTES, newFile, readBytes, setContent } from '../../lib/db/files';
 import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
 import { readModel, makeShape } from '../../lib/scene/gltf';
 import { conversations } from '../../state/conversations';
@@ -20,7 +21,7 @@ import { EditorStore } from '../scene-editor';
 import './state';
 import { pointedOf } from './state/pointed';
 import { pointAt } from './state/screen/attach';
-import { sceneSession } from './state/scene-session.on-use';
+import { anyUnsaved, sceneSession } from './state/scene-session.on-use';
 import { attachmentsTransform } from './transform';
 
 vi.mock('./state/models.on-use', async (original) => ({ ...(await original<typeof import('./state/models.on-use')>()), keepPicture: async () => {} }));
@@ -77,10 +78,9 @@ describe('a scene edited with a model', () => {
       ['Box', ['moved']]
     ]);
     await store.addShape('plane');
-    await session.write();
+    await session.save();
     store.takeBack();
-    await session.write();
-    session.tell();
+    await session.save();
     expect(Object.keys(await inFile(id)).sort()).toEqual(['Box', 'Plane']);
     expect((await inFile(id)).Box).toBe(0);
     messageSent('c1');
@@ -109,7 +109,7 @@ describe('a scene edited with a model', () => {
     await session.read();
     await session.store.addShape('sphere');
     await modelWrites(id, (s) => move(s, 'Box', 2));
-    await session.write();
+    await session.save();
     expect(await inFile(id)).toMatchObject({ Box: 2 });
     expect(Object.keys(await inFile(id)).sort()).toEqual(['Box', 'Sphere']);
   });
@@ -148,18 +148,100 @@ describe('a scene edited with a model', () => {
     expect(session.store.changed.value).toEqual([]);
   });
 
-  it('tells with the next message what the user changed right after sending one, before it was written', async () => {
+  it('writes the file and tells the model only once the user saves, each time as a version of its own', async () => {
     const id = await saved('f9', 'Room/nine.glb');
     const session = sceneSession(id);
     await session.read();
+    const noted = () => {
+      messageSent('c1');
+      return sceneNotesFor('c1').flatMap((n) => (n.path === 'Room/nine.glb' ? [n.note(n.path)] : [])).join();
+    };
     move(session.store, 'Box', 1);
+    expect(session.unsaved.value).toBe(true);
     session.tell();
-    messageSent('c1');
+    expect(noted()).toBe('');
+    session.close();
+    await session.read();
+    expect(await inFile(id)).toEqual({ Box: 0 });
+    // The scene kept, also once another file is edited and a message sent
+    await sceneSession(await saved('f9b', 'Room/other.glb')).read();
+    noted();
+    expect(sceneSession(id)).toBe(session);
+    expect(anyUnsaved()).toBe(true);
+    await session.save();
+    expect(session.unsaved.value).toBe(false);
+    expect(anyUnsaved()).toBe(false);
     move(session.store, 'Box', 2);
-    await session.write();
-    session.tell();
-    messageSent('c1');
-    expect(sceneNotesFor('c1').map((n) => n.note(n.path))).toContainEqual(expect.stringContaining('- object "Box": translation [1, 0, 0] → [2, 0, 0]'));
+    await session.save();
+    expect(await inFile(id)).toEqual({ Box: 2 });
+    expect((await listVersions(id)).map((v) => v.by)).toEqual(['user', 'user', 'model']);
+    expect(noted()).toContain('- object "Box": translation [0, 0, 0] → [2, 0, 0]');
+    // Nothing to save makes no version
+    expect(await session.save()).toBe(false);
+    expect(await listVersions(id)).toHaveLength(3);
+  });
+
+  it('has nothing unsaved once the scene is again what was saved: undone, moved back, or discarded', async () => {
+    const session = sceneSession(await saved('f11', 'Room/eleven.glb'));
+    await session.read();
+    const { store } = session;
+    move(store, 'Box', 1);
+    store.undo();
+    expect(session.unsaved.value).toBe(false);
+    move(store, 'Box', 1);
+    move(store, 'Box', 0);
+    expect(session.unsaved.value).toBe(false);
+    await store.addShape('sphere');
+    session.discard();
+    expect(session.unsaved.value).toBe(false);
+    expect(store.base.value.roots).toHaveLength(1);
+    store.undo();
+    expect(session.unsaved.value).toBe(true);
+    expect(store.base.value.roots).toHaveLength(2);
+  });
+
+  it("keeps the user's unsaved changes unsaved as a model writes the file, and its version alone is nothing unsaved", async () => {
+    const id = await saved('f12', 'Room/twelve.glb');
+    const session = sceneSession(id);
+    await session.read();
+    await modelWrites(id, (s) => s.addShape('sphere'));
+    await session.read();
+    expect(session.unsaved.value).toBe(false);
+    move(session.store, 'Box', 5);
+    await modelWrites(id, (s) => move(move(s, 'Box', 1) ? s : fail(), 'Sphere', 2));
+    await session.read();
+    expect(session.unsaved.value).toBe(true);
+    expect(session.store.declined.value.map((d) => d.field)).toEqual(['translation']);
+    expect(await inFile(id)).toEqual({ Box: 1, Sphere: 2 });
+    await session.save();
+    expect(await inFile(id)).toEqual({ Box: 5, Sphere: 2 });
+    // Taken back is unsaved too, until saved
+    session.store.takeBack();
+    expect(session.unsaved.value).toBe(true);
+    // Discarded, the AI's changes are there again to take back
+    session.discard();
+    expect(session.unsaved.value).toBe(false);
+    expect(session.store.changed.value.length).toBeGreaterThan(0);
+  });
+
+  it('puts an earlier version back over what was saved, and leaves what was not', async () => {
+    const id = await saved('f13', 'Room/thirteen.glb');
+    const session = sceneSession(id);
+    await session.read();
+    await session.store.addShape('sphere');
+    const first = (await readBytes(id)) ?? fail();
+    move(session.store, 'Box', 3);
+    session.store.commit();
+    await session.save();
+    await setContent(id, first, GLB, 'user');
+    await session.read();
+    expect(session.unsaved.value).toBe(false);
+    expect(session.store.base.value.roots).toHaveLength(1);
+    await session.store.addShape('plane');
+    await setContent(id, first, GLB, 'user');
+    await session.read();
+    expect(session.unsaved.value).toBe(true);
+    expect(session.store.base.value.roots).toHaveLength(2);
   });
 
   it('sends what is pointed at before the text, named by its path in the scene and the file’s', async () => {
@@ -201,10 +283,10 @@ describe('a scene edited with a model', () => {
     const before = await written('f6');
     expect(before).toMatchObject({ nodes: ['Box', 'view'], camera: { name: 'lens', extras: { made: 'camera.mjs' } } });
     move(session.store, 'Box', 3);
-    await session.write();
+    await session.save();
     expect(await written('f6')).toEqual(before);
     move(session.store, 'Box', 0);
-    await session.write();
+    await session.save();
     expect(await written('f6')).toEqual(before);
     expect(told('f6')).toBe('');
   });
@@ -214,11 +296,11 @@ describe('a scene edited with a model', () => {
     await setContent('f8', new Blob([(await makeShape('box')).slice()], { type: GLB }), GLB, 'model');
     await session.read();
     move(session.store, 'Box', 3);
-    await session.write();
+    await session.save();
     expect((await written('f8')).nodes).toEqual(['Box']);
     expect(told('f8')).not.toContain('camera');
     session.store.update((s) => ({ ...s, camera: { ...s.camera, fStop: 2 } }));
-    await session.write();
+    await session.save();
     expect((await written('f8')).nodes).toEqual(['Box', 'Camera']);
     expect(told('f8')).toContain('- camera: fStop 0 → 2');
   });
@@ -227,10 +309,10 @@ describe('a scene edited with a model', () => {
     const session = await scripted('f9');
     move(session.store, 'Box', 3);
     vi.spyOn(session.store, 'save').mockResolvedValueOnce(fake<Blob>({ size: MAX_FILE_BYTES + 1 }));
-    await session.write();
+    await session.save();
     expect(session.store.error.value?.message).toContain('30.1 MB');
     expect(file('f9').current.by).toBe('model');
-    await session.write();
+    await session.save();
     expect(session.store.error.value).toBeNull();
     expect(file('f9').current.by).toBe('user');
   });
@@ -238,7 +320,7 @@ describe('a scene edited with a model', () => {
   it('writes a setting once the user sets it, that one alone, and tells the model', async () => {
     const session = await scripted('f7');
     session.store.update((s) => ({ ...s, render: { ...s.render, exposure: 1 }, sun: { ...s.sun, azimuth: 90 } }));
-    await session.write();
+    await session.save();
     expect(await written('f7')).toMatchObject({ nodes: ['Box', 'view', 'Sun'] });
     expect((await written('f7')).extras).toEqual({ render: { exposure: 1 } });
     // (the exposure before: the one a new scene's light asks for)

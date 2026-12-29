@@ -123,11 +123,10 @@ export async function modelFilesOf(f: FileEntry, within?: string): Promise<Model
 }
 
 /**
- * A .gltf the user changed, written back with the files it names beside it (made where they are not there): each
- * file's new content is a version of its own, or, with `amend`, takes the place of the one the user wrote since
- * `since` (the .gltf's last write). The files it names go first, so a reader of the .gltf finds them there; none is written when one is too large
+ * A .gltf the user changed, written back with the files it names beside it (made where they are not there). The
+ * files it names go first, so a reader of the .gltf finds them there; none is written when one is too large
  */
-export async function saveGltf(f: FileEntry, json: string, resources: Record<string, Uint8Array>, amend: boolean, since: number): Promise<FileEntry> {
+export async function saveGltf(f: FileEntry, json: string, resources: Record<string, Uint8Array>): Promise<FileEntry> {
   await ensureCatalog();
   const dir = folderOf(f.path);
   const blobs = Object.entries(resources).map(([uri, bytes]) => ({ uri, bytes, blob: new Blob([bytes.slice().buffer], { type: mimeOfResource(uri) }) }));
@@ -142,9 +141,9 @@ export async function saveGltf(f: FileEntry, json: string, resources: Record<str
     }
     const was = await fdb.readBytes(at.id);
     if (was && (await sameBytes(was, bytes))) continue;
-    await fdb.setContent(at.id, blob, blob.type, 'user', amend && there.current.by === 'user' && there.current.at >= since);
+    await fdb.setContent(at.id, blob, blob.type, 'user');
   }
-  return fdb.setContent(f.id, json, 'model/gltf+json', 'user', amend);
+  return fdb.setContent(f.id, json, 'model/gltf+json', 'user');
 }
 
 const mimeOfResource = (uri: string) => (/\.png$/i.test(uri) ? 'image/png' : /\.jpe?g$/i.test(uri) ? 'image/jpeg' : /\.webp$/i.test(uri) ? 'image/webp' : 'application/octet-stream');

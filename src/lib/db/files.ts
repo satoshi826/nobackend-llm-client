@@ -349,7 +349,7 @@ export async function createBytes(o: NewRecord, data: Blob, temporary = false): 
  * a disk): the version it replaces becomes the one before (for undo), and an image's thumbnail is made again (the
  * image itself where none can be made, so the one before is not shown for it)
  */
-async function withContent(n: FileNode, data: string | Blob, mime: string, by: SavedBy, now: number, amend = false): Promise<{ node: FileNode; contents: Contents }> {
+async function withContent(n: FileNode, data: string | Blob, mime: string, by: SavedBy, now: number): Promise<{ node: FileNode; contents: Contents }> {
   const text = typeof data === 'string' ? data : undefined;
   const { preview: _p, ...rest } = n;
   const current = stampAfter(by, n.current, now);
@@ -361,22 +361,19 @@ async function withContent(n: FileNode, data: string | Blob, mime: string, by: S
       ...(text !== undefined ? { preview: withoutMark(text).slice(0, PREVIEW_CHARS) } : {}),
       updatedAt: current.at,
       current,
-      ...(amend ? {} : { previous: n.current })
+      previous: n.current
     },
     contents: { current: data, ...(mime.startsWith('image/') && data instanceof Blob ? { thumb: data } : {}), ...(await thumbOf(mime, data)) }
   };
 }
 
-/**
- * Save a new current content of any type at a file's path, which becomes what it holds (withContent); amended, it
- * takes the current version's place instead of making one (an edit saved as it goes)
- */
-export async function setContent(id: string, data: string | Blob, mime: string, by: SavedBy, amend = false): Promise<FileEntry> {
+/** Save a new current content of any type at a file's path, which becomes what it holds (withContent) */
+export async function setContent(id: string, data: string | Blob, mime: string, by: SavedBy): Promise<FileEntry> {
   await ensureCatalog();
   const n = tree.get(id);
   if (n?.kind !== 'file') throw new Error(`No file ${id}`);
   checkSize(tree.pathOf(id), data);
-  const { node, contents } = await withContent(n, typeof data === 'string' ? await asMarked(id, data) : data, mime, by, Date.now(), amend);
+  const { node, contents } = await withContent(n, typeof data === 'string' ? await asMarked(id, data) : data, mime, by, Date.now());
   await userFs.commit([{ op: 'put', node, contents }], { held: isTemporary(id) });
   return written(id);
 }

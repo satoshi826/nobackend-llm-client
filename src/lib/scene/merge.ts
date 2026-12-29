@@ -5,7 +5,7 @@
 // the top (the second of two siblings of one name gets "#2"), materials by their names. Each value has a key (an
 // object's translation, a material's roughness, the camera's field of view…), a form to compare and show, with ids
 // turned into those names, and a way to put it into another scene.
-import { exposureOf, focalLength, materialsUnder, withoutObject, type Quat, type SceneObject, type SceneState, type Track, type TrackTarget, type Vec3 } from './model';
+import { exposureOf, focalLength, materialsUnder, reachable, withoutObject, type Quat, type SceneObject, type SceneState, type Track, type TrackTarget, type Vec3 } from './model';
 import { numbered } from './named-parts';
 
 /** Where an object or a material of a scene is, by its key, and the other way */
@@ -219,6 +219,13 @@ export function sceneChanges(before: SceneState, after: SceneState): ValueChange
     if (was && !same(was.shown, v.shown)) out.push({ of: v.of, field: v.field, from: was.shown, to: v.shown });
   }
   return out;
+}
+
+/** Whether two scenes are the same: the same objects of the same files, and every value */
+export function sameScene(a: SceneState, b: SceneState): boolean {
+  if (a === b) return true;
+  const [here, there] = [reachable(a), new Set(reachable(b))];
+  return here.length === there.size && here.every((id) => there.has(id)) && sceneChanges(a, b).length === 0;
 }
 
 /** The object of `from` (and all under it, with their materials and assets) put into `into` under its parent there */

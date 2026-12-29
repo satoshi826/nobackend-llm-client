@@ -391,6 +391,7 @@ export const t = defineMessages(
     'file.pdfNote': 'PDF から抽出したテキストです。表や図の配置は崩れていることがあります。',
     'file.content': 'ファイルの内容',
     'file.savedNew': '保存しました（「元に戻す」で前の内容に戻せます）',
+    'scene.unsaved': 'シーンの変更は、保存するまで AI に伝わりません。',
     'file.csvTruncated': '先頭 {n} 行だけを表示しています。全体はダウンロードして確認してください。'
   },
   {
@@ -773,6 +774,7 @@ export const t = defineMessages(
       'file.pdfNote': 'Text extracted from a PDF. Tables and figures may be out of place.',
       'file.content': 'File contents',
       'file.savedNew': 'Saved (Undo brings back the text before)',
+      'scene.unsaved': "The AI won't know your changes to the scene until you save them.",
       'file.csvTruncated': 'Showing only the first {n} rows. Download the file to see all of it.'
     },
     zh: {
@@ -1154,6 +1156,7 @@ export const t = defineMessages(
       'file.pdfNote': '这是从 PDF 中提取的文本。表格和图表的排版可能有错乱。',
       'file.content': '文件内容',
       'file.savedNew': '已保存（可用“撤销”恢复之前的内容）',
+      'scene.unsaved': '场景的更改保存后，AI 才会知道。',
       'file.csvTruncated': '仅显示前 {n} 行。请下载文件查看全部内容。'
     }
   }

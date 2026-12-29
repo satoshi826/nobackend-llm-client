@@ -12,7 +12,7 @@ const JS = 'export function total(items) {\n  let sum = 0;\n  for (const item of
 const CSV = 'city,days\nKyoto,3\nNara,1\n';
 
 /** The question asked before changes not saved are lost, answered */
-async function answerDiscard(page: Page, discard: boolean) {
+export async function answerDiscard(page: Page, discard: boolean) {
   const ask = page.getByRole('alertdialog').filter({ hasText: 'Discard changes?' });
   await ask.waitFor();
   await ask.getByRole('button', { name: discard ? 'Discard' : 'Cancel', exact: true }).click();

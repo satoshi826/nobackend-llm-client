@@ -2,7 +2,7 @@
 // the rest, a tab each (ModelTabs.tsx). They change how it looks here only, never its file. What stands over the view's
 // edges is told to it, so that the model stays in sight in the rest of it
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { InPane } from '../../../components/preview/Preview';
+import { InPane } from '../../../components/preview/in-pane';
 import { Collapse, cx, Icon, IconButton, IconPath, LineTabs, Mark } from '../../../components/ui';
 import type { Lost } from '../../../lib/sandbox/blend-view.on-use';
 import type { ModelPart } from '../../../lib/scene/named-parts';

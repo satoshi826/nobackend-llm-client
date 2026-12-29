@@ -181,7 +181,7 @@ describe('exportBackup', () => {
       async write(part: Blob | Uint8Array<ArrayBuffer>) {
         parts.push(part);
         // The first file's bytes are in: both change
-        if (parts.length === 2) for (const id of ['a', 'b']) await setContent(id, new Blob([`${id} the second, longer`]), 'application/octet-stream', 'user', true);
+        if (parts.length === 2) for (const id of ['a', 'b']) await setContent(id, new Blob([`${id} the second, longer`]), 'application/octet-stream', 'user');
       },
       close: () => new Blob(parts, { type: 'application/zip' })
     };

@@ -1,7 +1,7 @@
 // What the drawer of a 3D model's view holds (ModelControls.on-use.tsx), a tab each. A function to come is an entry of TABS
 import type { ComponentChildren, FunctionComponent } from 'preact';
 import { useContext, useState } from 'preact/hooks';
-import { InPane } from '../../../components/preview/Preview';
+import { InPane } from '../../../components/preview/in-pane';
 import { Button, cx, Icon, IconPath, Segmented, Spinner } from '../../../components/ui';
 import type { FileEntry } from '../../../lib/db/catalog';
 import { formatBytes, formatNumber } from '../../../lib/i18n';

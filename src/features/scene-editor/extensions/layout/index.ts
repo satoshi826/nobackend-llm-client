@@ -5,6 +5,7 @@ import { PRESETS } from '../../../../lib/scene/presets';
 import { added, NOTHING } from '../../../../lib/scene/selection';
 import { carriesMesh, skeletonOf } from '../../../../lib/scene/skeleton';
 import { ICONS } from '../../icons';
+import { download } from '../../RenderView';
 import { t } from '../../texts';
 import { CameraPanel } from './panels/CameraPanel';
 import { LightPanel } from './panels/LightPanel';
@@ -19,17 +20,18 @@ const hasObjects: Command['when'] = (e) => e.store.scene.value.roots.length > 0;
 const hasSelection: Command['when'] = (e) => e.store.selection.value.ids.length > 0;
 
 const commands: Command[] = [
-  { id: 'file.open', title: () => t('cmd.open'), icon: 'folder', keys: ['mod+o'], menu: 'file', run: (e) => e.pick('open') },
+  { id: 'file.open', title: () => t('cmd.open'), icon: 'folder', keys: ['mod+o'], menu: 'file', run: async (e) => ((await e.host.file?.mayLeave()) ?? true) && e.pick('open') },
   {
     id: 'file.save',
     title: () => t('cmd.save'),
-    icon: 'download',
+    icon: 'check',
     keys: ['mod+s'],
     menu: 'file',
-    when: hasObjects,
+    when: (e) => e.host.file?.unsaved.value ?? hasObjects(e),
     run: async (e) => {
-      const file = await e.store.save();
-      if (file) e.host.onSave(file, e.store.fileName.value);
+      if (e.host.file) return e.host.file.save();
+      const blob = await e.store.save();
+      if (blob) download(blob, e.store.fileName.value);
     }
   },
   { id: 'add.model', title: () => t('cmd.addModel'), icon: 'upload', menu: 'add', run: (e) => e.pick('add') },

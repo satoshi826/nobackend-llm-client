@@ -1,14 +1,16 @@
 // Input box pieces: the attach button (device / saved files), and the list of attached files
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { computed, signal } from '@preact/signals';
+import { computed, signal, useComputed } from '@preact/signals';
 import type { Conversation } from '../../../lib/db/schema';
 import type { NewChatEntry } from '../../../components/extensions';
-import { Button, Icon, Spinner, cx } from '../../../components/ui';
+import { Button, Collapse, Icon, Spinner, cx } from '../../../components/ui';
 import { MenuItem, Popover } from '../../../components/menu';
 import { FilePicker } from '../../../components/FilePicker';
 import { ATTACH_INLINE_CHARS, attachExisting, detach, uploadFiles } from '../state';
 import { pointedName, unpoint } from '../state/pointed';
-import { currentDraft } from '../../../state/screen/open';
+import { modelPathOf } from '../state/attachments';
+import { unsavedScene } from '../state/unsaved-scene';
+import { currentDraft, messages } from '../../../state/screen/open';
 import { MediaImage } from '../../../components/media/Thumb';
 import { modelOf } from '../../../state/models';
 import { formatBytes } from '../../../lib/i18n';
@@ -96,8 +98,34 @@ export function AttachButton({ conv }: { conv: Conversation }) {
   );
 }
 
-/** Above the text area: what the message points at in a scene, and the attached files */
-export function AttachmentChips({ conv }: { conv: Conversation }) {
+/** Above the text area: that the scene in the pane is not saved, what the message points at in a scene, and the attached files */
+export function AboveText({ conv }: { conv: Conversation }) {
+  return (
+    <>
+      <UnsavedScene conv={conv} />
+      <AttachmentChips conv={conv} />
+    </>
+  );
+}
+
+/** While a message is written: what is not saved in the scene is not what the model works on */
+function UnsavedScene({ conv }: { conv: Conversation }) {
+  const scene = unsavedScene.value;
+  const writes = useComputed(() => !!currentDraft.value.text.trim() || !!pointed.value).value;
+  const open = !!scene && writes && modelPathOf(conv.id, messages.value, scene.fileId) !== undefined;
+  return (
+    <Collapse open={open} class="flex items-center gap-2 pt-1.5 pr-1.5 pl-3 text-xs text-muted">
+      <p role="status" class="min-w-0 flex-1">
+        {t('scene.unsaved')}
+      </p>
+      <Button size="dense" variant="outline" onClick={() => scene?.save()}>
+        {t('save')}
+      </Button>
+    </Collapse>
+  );
+}
+
+function AttachmentChips({ conv }: { conv: Conversation }) {
   const list = attached.value;
   const sees = !!modelOf(conv.providerId, conv.modelId)?.capabilities.vision;
   const at = pointed.value;

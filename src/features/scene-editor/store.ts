@@ -106,7 +106,7 @@ export class EditorStore {
   /** What the model changed in its last turn, while it can be taken back */
   readonly turn = computed(() => this.history.value.present.turn);
   /** The scene between edits: during a drag, as it was before it (what is worked out from the whole scene waits for its end) */
-  private readonly settled = computed(() => (this.history.value.step?.before ?? this.history.value).present.scene);
+  readonly settled = computed(() => (this.history.value.step?.before ?? this.history.value).present.scene);
   /** What of the model's last turn is still as it left it */
   readonly changed = computed(() => (this.turn.value ? changedThings(changesLeft(this.turn.value, this.settled.value)) : []));
   /** The model's changes not made because the user changed the same values */
@@ -323,6 +323,13 @@ export class EditorStore {
     const back = takeBack(turn, this.base.value);
     this.declined.value = [];
     this.take(back.takenBack.scene, back);
+  }
+
+  /** A scene from before put back, one step of undo */
+  goBackTo(scene: SceneState): void {
+    this.declined.value = [];
+    const turn = this.turn.value;
+    this.take(scene, turn && { without: turn.without, after: turn.after, changes: turn.changes });
   }
 
   /** The user sent a message: the marks go (the bar stays until the next change), and one taken back is told and over */

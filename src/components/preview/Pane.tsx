@@ -10,13 +10,14 @@ import { CHAT_MIN_WIDTH, DEFAULT_SETTINGS, PANE_MIN_WIDTH, saveSettings, setting
 import { filePreview } from '../extensions';
 import { Chevron, Icon, IconButton, cx, pointerDrag } from '../ui';
 import { WidthHandle } from '../WidthHandle';
-import { InPane, Slots } from './Preview';
+import { InPane } from './in-pane';
+import { Slots } from './Preview';
 import { mayLeave } from './unsaved';
 import { t } from './pane-messages';
 
 /** Closed once what the file holds not saved may go */
 const leave = async () => {
-  if (await mayLeave()) closePane();
+  if (await mayLeave('pane')) closePane();
 };
 
 /**

@@ -161,9 +161,18 @@ export const sceneStructs = {
       angle: {
         get: (o) => f32(o.angle),
         set: (o, v, p) => (o.lens = f32(o.sensorWidth / 2 / Math.tan(num(v, p.what) / 2)))
-      }
+      },
+      dof: { get: (o, p) => p.s.ref(o, 'CameraDOFSettings') }
     }
   }),
+  CameraDOFSettings: {
+    props: {
+      use_dof: flag('useDof'),
+      focus_object: { get: (o, p) => p.s.id(o.focusObject), set: (o, v, p) => (o.focusObject = pointer(v, Obj, 'Object', p.what)) },
+      focus_distance: float('focusDistance', 0),
+      aperture_fstop: float('fStop', 0)
+    }
+  } satisfies Struct<Camera>,
 
   Light: movable<Light>((b, name, o) => b.newLight(name, o.type), {
     type: lightClass,

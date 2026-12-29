@@ -92,7 +92,7 @@ interface Source {
   to?: number;
 }
 
-const linkTo = (m: Material, node: ShaderNode, socket: string): NodeLink | undefined => m.links.find((l) => l.to === node && l.toSocket === socket);
+export const linkTo = (m: Material, node: ShaderNode, socket: string): NodeLink | undefined => m.links.find((l) => l.to === node && l.toSocket === socket);
 
 /** An Image Texture an input's link leads to, whatever is between, and the channel a Separate Color takes from it */
 interface Found {
@@ -129,7 +129,7 @@ interface Shaders {
   color?: ShaderNode;
   all: ShaderNode[];
 }
-function shadersOf(m: Material): Shaders {
+export function shadersOf(m: Material): Shaders {
   const out = m.output;
   const all = new Set<ShaderNode>();
   const look = (n: ShaderNode): void => {
@@ -149,7 +149,7 @@ function shadersOf(m: Material): Shaders {
 const kindOf = ({ from, fromSocket }: NodeLink): string => from.kind.outputs.find((o) => o.id === fromSocket)?.t ?? '';
 
 /** A socket's value, when no texture or attribute has a part in it: its own, a constant node's, or their product */
-function constant(m: Material, node: ShaderNode, socket: string): number[] | undefined {
+export function constant(m: Material, node: ShaderNode, socket: string): number[] | undefined {
   const link = linkTo(m, node, socket);
   const { from } = link ?? {};
   if (from && multiplied(from)) {
@@ -162,7 +162,7 @@ function constant(m: Material, node: ShaderNode, socket: string): number[] | und
 }
 
 /** What a socket's texture or attribute is multiplied by: the constant beside it */
-function factor(m: Material, node: ShaderNode, socket: string): number[] | undefined {
+export function factor(m: Material, node: ShaderNode, socket: string): number[] | undefined {
   const from = linkTo(m, node, socket)?.from;
   return from && multiplied(from)?.flatMap((s) => [constant(m, from, s)]).find(Boolean);
 }

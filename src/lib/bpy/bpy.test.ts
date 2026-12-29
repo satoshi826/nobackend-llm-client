@@ -3089,6 +3089,39 @@ result = [[round(v, 4) for v in cube.location], cube.rotation_mode, [round(v, 4)
     expect(r).toEqual([[1, 3, 2], 'XZY', [0.1, 0.2, 0.3], true, true, expect.any(Array)]);
   });
 
+  test('takes the camera, light, look and visibility another tool changed, into the nodes that are there; what it added beside, with a name taken too', () => {
+    const r = run(`${setup}
+tree = mat.node_tree
+bsdf = tree.nodes["Principled BSDF"]
+noise = tree.nodes.new("ShaderNodeTexNoise")
+tree.links.new(noise.outputs[0], bsdf.inputs["Roughness"])
+bpy.context.scene["mood"] = "calm"
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/changed.gltf")
+g = json.load(open("/tmp/changed.gltf"))
+named = lambda kind, name: next(x for x in g[kind] if x["name"] == name)
+named("cameras", "Camera")["perspective"]["yfov"] = 1
+named("cameras", "Camera")["extras"] = {"fStop": 2, "focusDistance": 4}
+light = g["extensions"]["KHR_lights_punctual"]["lights"][0]
+light["intensity"] *= 2
+named("nodes", "Cylinder").setdefault("extensions", {})["KHR_node_visibility"] = {"visible": False}
+named("materials", "Material")["pbrMetallicRoughness"].update(baseColorFactor=[1, 0, 0, 1])
+named("materials", "Material")["pbrMetallicRoughness"].pop("metallicFactor", None)
+g["scenes"][0]["extras"]["render"] = {"samples": 32}
+del g["scenes"][0]["extras"]["mood"]
+g["materials"].append({"name": "Material", "pbrMetallicRoughness": {"baseColorFactor": [0, 1, 0, 1]}})
+g["meshes"].append({"name": "Cube", "primitives": [{**g["meshes"][0]["primitives"][0], "material": len(g["materials"]) - 1}]})
+g["nodes"].append({"name": "Cube", "mesh": len(g["meshes"]) - 1, "translation": [0, 1, 0]})
+g["scenes"][0]["nodes"].append(len(g["nodes"]) - 1)
+json.dump(g, open("/tmp/changed.gltf", "w"))
+bpy.ops.wm.open_mainfile(filepath="/tmp/changed.gltf")
+D, s = bpy.data, bpy.context.scene
+cam, bsdf = D.cameras["Camera"], D.materials["Material"].node_tree.nodes["Principled BSDF"]
+r = lambda v: [round(x, 3) for x in v]
+result = [cam.dof.use_dof, cam.dof.aperture_fstop, cam.dof.focus_distance, round(D.lights["Light"].energy), D.objects["Cylinder"].hide_render, r(bsdf.inputs["Base Color"].default_value), bsdf.inputs["Metallic"].default_value, bsdf.inputs["Roughness"].is_linked, round(bsdf.inputs["Coat Weight"].default_value, 3),
+    s["render"].to_dict(), "mood" in s, [o.name for o in D.objects if o.name.startswith("Cube")], r(D.objects["Cube.001"].location), r(D.objects["Cube.001"].active_material.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value)]`);
+    expect(r).toEqual([true, 2, 4, 2000, true, [1, 0, 0, 1], 1, true, 0.25, { samples: 32 }, false, ['Cube', 'Cube.001'], [0, 0, 1], [0, 1, 0, 1]]);
+  });
+
   test('lights keep their energies through the main file and through a plain glTF, in units a viewer without exposure can show', () => {
     const r = run(`import bpy, json
 bpy.ops.wm.read_factory_settings(use_empty=True)

@@ -45,7 +45,8 @@ import bmeshTypes from './python/bmesh/types.py?raw';
 import bmeshUtils from './python/bmesh/utils.py?raw';
 
 export { BPY_PATH, Session };
-export { shown, type NotShown, type Shown } from './shown';
+export { edited, shown, type Edited, type NotShown, type Shown } from './shown';
+export type { Untaken } from './outside';
 
 /** What installBpy needs of a Pyodide */
 export interface PyodideLike extends ZlibHost {

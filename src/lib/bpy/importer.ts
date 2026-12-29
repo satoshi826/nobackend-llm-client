@@ -154,6 +154,10 @@ export function importGltf(blend: Blend, file: GltfFile, opt: ImportOptions = WH
     if (orphans.length) roots({ nodes: orphans }, inside('Orphan Nodes'));
     if (typeof j.scene === 'number') first = into[j.scene];
   }
+  objects.forEach((o, i) => {
+    const { focusOn } = obj(obj(arr(j.cameras)[numOr(nodes[i]?.camera, -1)]).extras);
+    if (o.data instanceof Camera && typeof focusOn === 'number') o.data.focusObject = objects.get(focusOn) ?? null;
+  });
   for (const { o, by } of skinned) {
     if (!by.object) {
       left.add('skins');
@@ -178,8 +182,9 @@ export function importGltf(blend: Blend, file: GltfFile, opt: ImportOptions = WH
   return { made, notes: left.size ? [`Warning: the glTF file was imported without its ${[...left].join(', ')}.`] : [] };
 }
 
-function importCamera(blend: Blend, c: Json): Camera {
+export function importCamera(blend: Blend, c: Json): Camera {
   const cam = blend.newCamera(typeof c.name === 'string' ? c.name : 'Camera');
+  takeFocus(cam, obj(c.extras));
   if (c.type === 'orthographic') {
     const o = obj(c.orthographic);
     cam.type = 'ORTHO';
@@ -196,12 +201,23 @@ function importCamera(blend: Blend, c: Json): Camera {
   return cam;
 }
 
-function importLight(blend: Blend, l: Json, lighting: LightingMode): Light {
+/** What the app's own glTF says in a camera's extras of what it keeps sharp; 0: all of it */
+export function takeFocus(cam: Camera, { fStop, focusDistance }: Json): void {
+  if (typeof fStop === 'number') {
+    cam.useDof = fStop > 0;
+    if (fStop > 0) cam.fStop = f32(fStop);
+  }
+  if (typeof focusDistance === 'number') cam.focusDistance = f32(focusDistance);
+}
+
+export function importLight(blend: Blend, l: Json, lighting: LightingMode): Light {
   const type = l.type === 'directional' ? 'SUN' : l.type === 'spot' ? 'SPOT' : 'POINT';
   const light = blend.newLight(typeof l.name === 'string' ? l.name : type === 'SUN' ? 'Sun' : type === 'SPOT' ? 'Spot' : 'Point', type);
   const c = arr(l.color).map((x) => numOr(x, 1));
   if (c.length === 3) light.color = f32v([c[0] ?? 1, c[1] ?? 1, c[2] ?? 1]);
   light.energy = f32(numOr(l.intensity, 1) / lightUnit(type, lighting));
+  const { angularDiameter } = obj(l.extras);
+  if (type === 'SUN' && typeof angularDiameter === 'number') light.angle = f32((angularDiameter * Math.PI) / 180);
   if (type === 'SPOT') {
     const s = obj(l.spot);
     const outer = numOr(s.outerConeAngle, Math.PI / 4);

@@ -725,6 +725,11 @@ export class Camera extends Movable {
   shiftX = 0;
   shiftY = 0;
   lensUnit = 'MILLIMETERS';
+  /** Depth of field: what is kept sharp, an object or what lies so far away, and how much blurs before and behind it */
+  useDof = false;
+  focusObject: Obj | null = null;
+  focusDistance = 10;
+  fStop = f32(2.8);
   /** The field of view the lens gives across the sensor's fitted side (Camera.angle) */
   get angle(): number {
     const sensor = this.sensorFit === 'VERTICAL' ? this.sensorHeight : this.sensorWidth;
@@ -1547,6 +1552,7 @@ export class Blend {
       c.followCurve = swap(Obj, c.followCurve);
       for (const k of FONTS_OF_TEXT) c[k] = swap(VectorFont, c[k]);
     }
+    for (const c of this.cameras) c.focusObject = swap(Obj, c.focusObject);
     [this.scene.camera, this.scene.bakeCage, this.scene.world] = [swap(Obj, this.scene.camera), swap(Obj, this.scene.bakeCage), swap(World, this.scene.world)];
   }
 

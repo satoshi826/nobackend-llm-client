@@ -4,7 +4,7 @@ import { animator, bagOf, lettersOf, newSlot } from './animation';
 import { bonePath, shapePath } from './held';
 import { settle } from './fcurve';
 import { arr, numOr, obj, type GltfFile, type Json } from './gltfread';
-import { at, decompose, f32, matToQuat, mul, mulQuat, scaling, transformPoint, type Mat4, type Quat, type Vec3 } from './math';
+import { at, decompose, f32, matToQuat, mul, mulQuat, scaling, transformPoint, type Mat4 } from './math';
 import { newStrip, newTrack } from './nla';
 import { Mesh, type ActionSlot, type Animated, type Blend, type Interpolation, type Obj } from './scene';
 
@@ -77,17 +77,25 @@ export function importAnimations(blend: Blend, file: GltfFile, placed: Map<numbe
   animator(blend)(blend.scene.frameCurrent + blend.scene.subframe);
 }
 
-/** The values of a channel as those of the object or the bone */
-function placedValues(path: keyof typeof AXES, { before, after, bone }: Placing, count: number, read: (key: number, i: number) => number): number[][] {
+/** What makes a node's value that of the object or the bone; of a turn, x y z w, the quaternion with w first */
+export function intoScene(path: keyof typeof AXES, { before, after }: Placing): (v: number[]) => number[] {
   const [first, last] = [decompose(before).r, matToQuat(after)];
+  return ([x = 0, y = 0, z = 0, w = 0]) => {
+    if (path === 'translation') return transformPoint(before, [x, y, z]);
+    if (path === 'scale') return decompose(mul(scaling([x, y, z]), after)).s;
+    return mulQuat(mulQuat(first, [w, x, y, z]), last);
+  };
+}
+
+/** The values of a channel as those of the object or the bone */
+function placedValues(path: keyof typeof AXES, by: Placing, count: number, read: (key: number, i: number) => number): number[][] {
+  const to = intoScene(path, by);
   // The short way from key to key, and for a bone from its rest to the first
-  let was: Quat = bone === undefined ? [0, 0, 0, 0] : [1, 0, 0, 0];
+  let was = by.bone === undefined ? [0, 0, 0, 0] : [1, 0, 0, 0];
   return Array.from({ length: count }, (_, k) => {
-    const three: Vec3 = [read(k, 0), read(k, 1), read(k, 2)];
-    if (path === 'translation') return transformPoint(before, three);
-    if (path === 'scale') return decompose(mul(scaling(three), after)).s;
-    let q = mulQuat(mulQuat(first, [read(k, 3), three[0], three[1], three[2]]), last);
-    if (q.reduce((sum, x, i) => sum + x * at(was, i), 0) < 0) q = [-q[0], -q[1], -q[2], -q[3]];
+    let q = to([read(k, 0), read(k, 1), read(k, 2), path === 'rotation' ? read(k, 3) : 0]);
+    if (path !== 'rotation') return q;
+    if (q.reduce((sum, x, i) => sum + x * at(was, i), 0) < 0) q = q.map((x) => -x);
     was = q;
     return q;
   });

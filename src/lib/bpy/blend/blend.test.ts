@@ -378,9 +378,8 @@ describe('a script', () => {
     const by = (field: string) => all.ids.filter((r) => r.has(field));
     by('restrictflag')[0]?.set({ restrictflag: 1024 });
     by('view_settings')[0]?.inner('view_settings').set({ view_transform: 'Filmic', exposure: 0.5 });
-    by('dof')[0]?.inner('dof').set({ flag: 1 });
     const { left } = openBlend('a.blend', writeBlend(file));
-    expect(left.map((x) => x.replace(/(Armature|Camera)$/, '…')).sort()).toEqual(['the depth of field of the camera …', 'the look (Filmic, exposure 0.5) of Scene', 'which rays see …']);
+    expect(left.map((x) => x.replace(/Armature$/, '…')).sort()).toEqual(['the look (Filmic, exposure 0.5) of Scene', 'which rays see …']);
   });
 
   test('has geometry nodes and what their modifier gives them; those bpy cannot work out are named, and are kept', () => {

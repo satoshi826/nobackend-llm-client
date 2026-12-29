@@ -22,7 +22,7 @@ import { instancedBeside, type Instanced } from './mod-nodes';
 import { evaluatedSurface, materialSlots } from './modifiers';
 import { triangulate } from './polyfill';
 import { Rows } from './rows';
-import { Armature, BpyError, Camera, copyInto, Curve, ID, Light, Material, Mesh, MetaBall, Obj, type Blend, type Image } from './scene';
+import { Armature, BpyError, Camera, Collection, copyInto, Curve, ID, Light, Material, Mesh, MetaBall, Obj, type Blend, type Image, type Scene } from './scene';
 import { openedAt, type ShapeKey } from './shapes';
 import { atOnce } from './stands';
 import { plain, toBase64 } from './values';
@@ -36,8 +36,12 @@ export interface ExportOptions {
   cameras: boolean;
   lights: boolean;
   extras: boolean;
-  /** Whether the nodes of what objects show beside themselves say so (COPY) */
-  copies: boolean;
+  /**
+   * For the app's own readers, what Blender's exporter leaves out: the nodes of what objects show beside themselves say so
+   * (COPY), the scene's camera comes before others, a camera says what it keeps sharp and a sun how wide it is, and an
+   * object hidden everywhere is a node that does not show
+   */
+  own: boolean;
   copyright: string;
   materials: 'EXPORT' | 'PLACEHOLDER' | 'NONE';
   /** Metaballs go out as the mesh they show, which Blender's exporter leaves out */
@@ -80,7 +84,7 @@ export const DEFAULT_EXPORT: ExportOptions = {
   cameras: false,
   lights: false,
   extras: false,
-  copies: false,
+  own: false,
   copyright: '',
   materials: 'EXPORT',
   images: { format: 'AUTO', quality: 0.75 },
@@ -134,7 +138,8 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   // A camera or light is left out when cameras or lights are not exported, as Blender's exporter does: its children
   // become roots
   const inFile = (o: Obj): boolean => !(o.type === 'CAMERA' && !opt.cameras) && !(o.type === 'LIGHT' && !opt.lights);
-  const shown = blend.visibleObjects();
+  const hidden = opt.own ? hiddenOnes(blend) : new Set<Obj>();
+  const shown = [...blend.visibleObjects(), ...hidden];
   // Blender's exporter goes down from the scene's objects without a parent, through every child: what hangs below an
   // object outside the scene is left out, and an object outside the scene below one of the scene is written
   const there = new Set(blend.sceneObjects());
@@ -251,6 +256,11 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     return meshes.length - 1;
   };
 
+  /** By name, but the scene's camera, and what it hangs on, before all others */
+  const leading = new Set<Obj>();
+  for (let o = opt.own ? blend.scene.camera : null; o; o = o.parent) leading.add(o);
+  const inTurn = (a: Obj, b: Obj): number => Number(leading.has(b)) - Number(leading.has(a)) || byName(a, b);
+
   const trsOf = (m: Mat4, turned: boolean): Trs => {
     const { t, r, s } = decompose(m);
     const q = normalizeQuat(r);
@@ -319,7 +329,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     const rig = rigs.get(o);
     return [
       // Those an object spreads over its mesh are there only
-      ...(spreads(o) ? [] : scope.list.filter((c) => exportedParent(c) === o && heldBy(c) === bone).sort(byName).map((c) => makeNode(c))),
+      ...(spreads(o) ? [] : scope.list.filter((c) => exportedParent(c) === o && heldBy(c) === bone).sort(inTurn).map((c) => makeNode(c))),
       ...(rig?.bones.filter((b) => rig.above(b) === bone) ?? []).map((b) => addNode({ name: b.name }, trs(o, b, worldMatrix, !opt.skin.rest), b, () => childrenOf(o, b)))
     ];
   };
@@ -365,7 +375,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     });
     return shown.all.flatMap((x) => {
       const mi = made[x.mesh];
-      return mi === undefined ? [] : [nodes.push(placed({ name: 'GN Instance', mesh: mi, ...(opt.copies && { extras: { [COPY]: true } }) }, trsOf(x.matrix, opt.yUp))) - 1];
+      return mi === undefined ? [] : [nodes.push(placed({ name: 'GN Instance', mesh: mi, ...(opt.own && { extras: { [COPY]: true } }) }, trsOf(x.matrix, opt.yUp))) - 1];
     });
   };
   /** place: where it is from the node above, when it is not where the scene has it */
@@ -396,15 +406,27 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     if (o.data instanceof Light && opt.lights) {
       const l = lightJson(o.data, opt.lighting);
       if (l) {
+        if (opt.own && o.data.type === 'SUN') l.extras = { angularDiameter: (o.data.angle * 180) / Math.PI };
         node.extensions = { KHR_lights_punctual: { light: once(o, () => lights.push(l) - 1) } };
         used.add('KHR_lights_punctual');
       }
     }
     addExtras(node, o, opt);
-    if (opt.copies && scope !== main) node.extras = { ...obj(node.extras), [COPY]: true };
+    const over = exportedParent(o);
+    if (hidden.has(o) && !(over && hidden.has(over))) {
+      node.extensions = { ...obj(node.extensions), KHR_node_visibility: { visible: false } };
+      used.add('KHR_node_visibility');
+    }
+    if (opt.own && scope !== main) node.extras = { ...obj(node.extras), [COPY]: true };
     return addNode(node, place ?? (skinned.has(o) ? STILL : trs(o)), o, () => [...(place ? [] : childrenOf(o)), ...shownBy(o), ...instanceNodes(o)]);
   };
-  const roots = atOnce(() => objects.filter((o) => !exportedParent(o)).sort(byName).map((o) => makeNode(o)));
+  const roots = atOnce(() => objects.filter((o) => !exportedParent(o)).sort(inTurn).map((o) => makeNode(o)));
+  // Which node a camera keeps sharp is known when all are made
+  if (opt.own) for (const [o, i] of main.nodes) {
+    const focus = o instanceof Obj && o.data instanceof Camera && o.data.focusObject ? main.nodes.get(o.data.focusObject) : undefined;
+    const camera = cameras[numOr(nodes[i]?.camera, -1)];
+    if (camera && focus !== undefined) camera.extras = { ...obj(camera.extras), focusOn: focus };
+  }
 
   const skins: Json[] = [];
   for (const { nodes: nodeOf } of opt.skin.on ? scopes : []) for (const [o, rig] of rigs) {
@@ -485,6 +507,18 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   if (opt.format === 'GLTF_EMBEDDED') return [{ suffix: '', bytes: json }];
   if (opt.format === 'GLTF_SEPARATE') return w.accessors.length ? [{ suffix: '', bytes: json }, { suffix: '.bin', bytes: bin }] : [{ suffix: '', bytes: json }];
   return [{ suffix: '', bytes: glb(json, w.accessors.length ? bin : undefined) }];
+}
+
+/** Objects that no view and no render shows, for themselves and not as tools of others: those with something to show, and what is hidden above them */
+function hiddenOnes(blend: Blend): Set<Obj> {
+  const seen = new Set(blend.visibleObjects());
+  const above = new Set<Obj>();
+  for (const o of seen) for (let p = o.parent; p; p = p.parent) above.add(p);
+  const tools = new Set<unknown>(blend.objects.flatMap((o) => o.modifiers.flatMap((m) => [...m.settings.values()].flatMap((v): unknown[] => (v instanceof Collection ? v.allObjects() : [v])))));
+  const could = new Set(blend.sceneObjects().filter((o) => o.hideViewport && o.hideRender && !above.has(o) && !tools.has(o)));
+  const out = new Set<Obj>();
+  for (const o of could) if (o.data) for (let x: Obj | null = o; x && could.has(x); x = x.parent) out.add(x);
+  return out;
 }
 
 /** More nodes than any scene has: a few objects that show one another's collections may stand for millions */
@@ -607,8 +641,11 @@ function cameraJson(c: Camera, blend: Blend, opt: ExportOptions): Json {
     json.type = 'perspective';
   }
   addExtras(json, c, opt);
+  if (opt.own && (c.useDof || c.focusDistance !== NEW_FOCUS)) json.extras = { ...obj(json.extras), fStop: c.useDof ? c.fStop : 0, focusDistance: c.focusDistance };
   return json;
 }
+/** How far a new camera is set, which says nothing of the scene */
+const NEW_FOCUS = new Camera().focusDistance;
 
 /** A material without its images, as the exporter has it: a color input has its own value, and a number is 1 */
 function withoutImages(m: Material): Material {
@@ -624,11 +661,20 @@ function withoutImages(m: Material): Material {
 
 /** The exporter's yfov_blender_to_gltf */
 function yfov(c: Camera, width: number, height: number): number {
-  const aspect = width / height;
-  const fit = c.sensorFit === 'AUTO' ? (width >= height ? 'HORIZONTAL' : 'VERTICAL') : c.sensorFit;
-  const sensor = c.sensorFit === 'AUTO' || c.sensorFit === 'HORIZONTAL' ? c.sensorWidth : c.sensorHeight;
+  const { sensor, across } = sensorOf(c, width, height);
   const angle = 2 * Math.atan(sensor / 2 / c.lens);
-  return fit === 'HORIZONTAL' ? 2 * Math.atan(Math.tan(angle * 0.5) / aspect) : angle;
+  return across ? 2 * Math.atan(Math.tan(angle * 0.5) / (width / height)) : angle;
+}
+/** The lens that gives a camera that angle in the scene's picture */
+export function lensOf(c: Camera, s: Scene, angle: number): number {
+  const [width, height] = [s.pixelAspectX * s.resolutionX, s.pixelAspectY * s.resolutionY];
+  const { sensor, across } = sensorOf(c, width, height);
+  return sensor / 2 / (Math.tan(angle / 2) * (across ? width / height : 1));
+}
+/** The side of the sensor that its angle is told of, and whether that angle is the picture's from side to side */
+function sensorOf(c: Camera, width: number, height: number): { sensor: number; across: boolean } {
+  const across = c.sensorFit === 'AUTO' ? width >= height : c.sensorFit === 'HORIZONTAL';
+  return { sensor: c.sensorFit === 'VERTICAL' ? c.sensorHeight : c.sensorWidth, across };
 }
 
 function lightJson(l: Light, mode: LightingMode): Json | undefined {

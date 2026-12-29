@@ -28,7 +28,7 @@ CollectionObjects CollectionChildren SceneObjects LayerObjects Nodes NodeLinks C
 SplineBezierPoints SplinePoints ObjectConstraints PoseBoneConstraints Constraint KinematicConstraint CopyLocationConstraint CopyRotationConstraint CopyScaleConstraint
 CopyTransformsConstraint LimitLocationConstraint LimitRotationConstraint LimitScaleConstraint DampedTrackConstraint TrackToConstraint LockedTrackConstraint StretchToConstraint
 ChildOfConstraint FollowPathConstraint FloorConstraint LimitDistanceConstraint MaintainVolumeConstraint PivotConstraint ShrinkwrapConstraint TransformConstraint ClampToConstraint SplineIKConstraint ArmatureConstraint ArmatureConstraintTargets ConstraintTarget ConstraintTargetBone
-ActionConstraint LatticePoint BlendDataLattices Driver ChannelDriverVariables DriverVariable DriverTarget LayerCollection BakeSettings CyclesRenderSettings""".split()
+ActionConstraint LatticePoint BlendDataLattices Driver ChannelDriverVariables DriverVariable DriverTarget LayerCollection BakeSettings CyclesRenderSettings CameraDOFSettings""".split()
 # The modules of operators a script that makes things calls: a wrong name in the others is said to be unsupported
 OPS = "armature constraint curve export_scene font import_scene material mball mesh nla object pose transform uv wm".split()
 

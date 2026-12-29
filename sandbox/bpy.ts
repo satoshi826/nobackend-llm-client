@@ -5,9 +5,10 @@ import { importBlob } from './import-blob';
 import { encodeJpeg } from './jpeg';
 import { crc32, deflate, inflate } from './png';
 import { unzstd } from './zstd';
+import { packZstd } from './zstd-pack';
 import { BPY_CORE, BPY_FILES } from './shell-protocol';
 import * as core from '../src/lib/bpy/blend/core';
-import { BPY_PATH, installBpy, isBlendPart, isManifoldLib, shown, givenParts, type BlendPart, type BpyParts, type ManifoldLib, type NotShown, type Shown } from '../src/lib/bpy/index';
+import { BPY_PATH, installBpy, isBlendPart, isManifoldLib, edited, shown, givenParts, type BlendPart, type BpyParts, type Edited, type ManifoldLib, type NotShown, type Shown } from '../src/lib/bpy/index';
 
 /**
  * Manifold from the files the app hands over: its module imported from its Blob, its WebAssembly given as bytes. One
@@ -68,26 +69,31 @@ export function startBpy(py: PyodideAPI, parts: BpyParts): void {
   py.runPython(START);
 }
 
+type Shipped = (name: string) => Promise<Blob | undefined>;
+type Beside = (names: string[]) => Promise<Map<string, Uint8Array>>;
+
+/** What reads and writes .blend files, for a bpy without a Python */
+async function bareBlend(file: Shipped): Promise<BlendPart> {
+  const { blend, ...parts } = await bpyPartsFrom(file, true);
+  if (!blend) throw new Error('what reads .blend files did not load');
+  givenParts(parts, { deflate, inflate, crc32, pack: packZstd, unpack: unzstd });
+  return blend;
+}
+
 /**
  * A .blend file as the model that shows it, without a Python (blend-view.js). file: gives what the app ships for bpy;
  * beside: those of the pictures and fonts that lie beside the file, by the names it has for them; first: is given the
  * model before the pictures of its materials are drawn
  */
-export async function showBlend(blend: Blob, file: (name: string) => Promise<Blob | undefined>, beside: (names: string[]) => Promise<Map<string, Uint8Array>>, first: (glb: Uint8Array) => void): Promise<Shown | NotShown> {
+export async function showBlend(blend: Blob, file: Shipped, beside: Beside, first: (glb: Uint8Array) => void): Promise<Shown | NotShown> {
   const old = await gzipped(blend);
   if (old) return old;
-  const { blend: part, ...parts } = await bpyPartsFrom(file, true);
-  if (!part) throw new Error('what reads .blend files did not load');
-  givenParts(parts, {
-    deflate,
-    inflate,
-    crc32,
-    pack: () => {
-      throw new Error('no .blend file is written here');
-    },
-    unpack: unzstd
-  });
-  return shown(part, new Uint8Array(await blend.arrayBuffer()), beside, first);
+  return shown(await bareBlend(file), new Uint8Array(await blend.arrayBuffer()), beside, first);
+}
+
+/** A .blend file with what was changed in its model: that model's GLB before and after */
+export async function editBlend(blend: Blob, file: Shipped, beside: Beside, was: Blob, now: Blob): Promise<Edited> {
+  return edited(await bareBlend(file), new Uint8Array(await blend.arrayBuffer()), beside, new Uint8Array(await was.arrayBuffer()), new Uint8Array(await now.arrayBuffer()));
 }
 
 /** Blender before 3.0 packed its files with gzip: which one, where it says so */

@@ -257,7 +257,8 @@ class Merge {
     const { name } = f;
     const [pb, pa] = [b.pointer(name), a.pointer(name)];
     const [bb, ba] = [b.block(pb), a.block(pa)];
-    if (f.count > 1 || this.now.has(pa)) return;
+    // Data of its own that was met already. An ID may have been too, and is led to all the same
+    if (f.count > 1 || (this.now.has(pa) && (ba || bb))) return;
     const [os, bs, as] = [o, b, a].map((r) => (f.pointer > 1 ? r.each(name) : r.many(name)));
     if (!os || !bs || !as) return;
     const open = OPEN_ARRAYS[`${a.struct.name}.${name}`];

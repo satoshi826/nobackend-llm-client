@@ -83,7 +83,7 @@ export interface Delta {
 }
 const turned = (p: Placed & Delta): boolean => (p.rotationMode === 'QUATERNION' ? p.deltaRotationQuaternion.some((x, i) => x !== (i ? 0 : 1)) : p.rotationMode !== 'AXIS_ANGLE' && p.deltaRotationEuler.some(Boolean));
 const deltaTurn = (p: Placed & Delta): Quat => normalizeQuat(p.rotationMode === 'QUATERNION' ? p.deltaRotationQuaternion : eulerToQuat(p.deltaRotationEuler, p.rotationMode));
-const isPlain = (p: Placed & Delta): boolean => !p.deltaLocation.some(Boolean) && p.deltaScale.every((x) => x === 1) && !turned(p);
+export const isPlain = (p: Placed & Delta): boolean => !p.deltaLocation.some(Boolean) && p.deltaScale.every((x) => x === 1) && !turned(p);
 
 /** The place with what comes on top of it */
 export function withDelta(p: Placed & Delta): Placed {

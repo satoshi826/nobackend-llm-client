@@ -21,6 +21,8 @@ import { BlendWriter, listOf, type Known } from './writer';
 /** The two letters each kind of ID goes by in a file */
 export const CODES: Record<IdKind, string> = { objects: 'OB', actions: 'AC', images: 'IM', meshes: 'ME', curves: 'CU', metaballs: 'MB', lattices: 'LT', armatures: 'AR', fonts: 'VF', materials: 'MA', cameras: 'CA', lights: 'LA', worlds: 'WO', textures: 'TE', node_groups: 'NT', collections: 'GR', scenes: 'SC' };
 const FAKE_USER = 512;
+/** The flag of a camera that blurs what is out of focus */
+const DOF = 1;
 const FILE_CODE = 'GLOB';
 export const BASE = { selected: 1, shown: 214, hidden: 448 };
 
@@ -82,6 +84,7 @@ export function writeBlendFile(b: Blend, known?: Known): Written {
   put(b.cameras, (c, id) => {
     const rec = w.one('Camera', { id });
     setProps([rec], rnaPlaces('Camera'), propsOf(c, CAMERA));
+    rec.inner('dof').set({ flag: c.useDof ? DOF : 0, focus_object: w.of(c.focusObject), focus_distance: c.focusDistance, aperture_fstop: c.fStop });
     return rec;
   });
   put(b.lights, (l, id) => writeLight(w, l, id, left));

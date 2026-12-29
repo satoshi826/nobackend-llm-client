@@ -1,19 +1,22 @@
-// A .blend file as the glTF model that shows it, and what of it that model is without: for looking at a file where no
-// script runs, and so without a Python
+// A .blend file as the glTF model that shows it, and what of it that model is without; and the file with what was changed
+// in that model. For where no script runs, and so without a Python
 import { Session } from './api';
 import type { BlendPart } from './blend/index';
+import { takeMotion } from './change-motion';
 import { evalNotes } from './eval-notes';
 import { exportGltf } from './gltf';
 import { evaluatedShapes, evaluatedSurface } from './modifiers';
-import { givePictures, isBlend, openBlendFile, picturesBeside } from './operators/blend-file';
+import { readGltf } from './gltfread';
+import { givePictures, isBlend, openBlendFile, picturesBeside, saveBlendFile } from './operators/blend-file';
+import { fingerprints, takeChanges, type Untaken } from './outside';
 import type { MeshData } from './mesh';
 import { AS_IT_STANDS } from './roundtrip';
-import { BpyError, Mesh, type Obj } from './scene';
+import { BpyError, Light, Mesh, type Obj } from './scene';
 import { ShownMaterials } from './shown-materials';
 import { isRecord } from './values';
 
 /** What a model of a file can be without */
-export const LOST = ['modifier', 'nodes', 'material', 'object', 'motion', 'constraint', 'physics', 'picture', 'font', 'world'] as const;
+export const LOST = ['modifier', 'nodes', 'material', 'object', 'light', 'motion', 'constraint', 'physics', 'picture', 'font', 'world'] as const;
 export type Lost = { kind: (typeof LOST)[number]; name: string };
 export interface Shown {
   glb: Uint8Array;
@@ -52,6 +55,7 @@ const unworked = (note: string): Lost[] => {
 /** Nodes of a world that light with a picture or a sky */
 const SKIES = new Set(['ShaderNodeTexEnvironment', 'ShaderNodeTexSky', 'ShaderNodeTexImage']);
 
+const PATH = '/file.blend';
 /** How long the pictures of materials may take, in ms */
 const DRAW_MS = 8000;
 
@@ -63,7 +67,7 @@ export async function shown(part: BlendPart, file: Uint8Array, beside: (names: s
   if (!isBlend(file)) return { why: 'broken', detail: 'it is no .blend file' };
   const s = new Session(Infinity, part);
   try {
-    openBlendFile(s, '/file.blend', file);
+    openBlendFile(s, PATH, file);
   } catch (e) {
     if (!(e instanceof BpyError)) throw e;
     // As unpacking says of one that holds too much
@@ -74,7 +78,15 @@ export async function shown(part: BlendPart, file: Uint8Array, beside: (names: s
   givePictures(s, names.length ? await beside(names) : new Map<string, Uint8Array>());
   const { blend } = s;
   // What a render leaves out does not belong to what the file shows either
-  for (const x of [...blend.objects, ...blend.collections]) if (x.hideRender) x.hideViewport = true;
+  for (const c of blend.collections) if (c.hideRender) c.hideViewport = true;
+  for (const o of blend.objects) if (o.hideRender) o.hidden = true;
+  // Its picture's size and how fast it runs, told as this app's own scenes tell it
+  const { scene } = blend;
+  const [width, height] = [scene.resolutionX, scene.resolutionY].map((x) => Math.round((x * scene.resolutionPercentage) / 100));
+  const render = scene.props.get('render');
+  scene.props.set('render', { ...(isRecord(render) && render), width, height });
+  const animation = scene.props.get('animation');
+  scene.props.set('animation', { fps: scene.fps / scene.fpsBase, ...(isRecord(animation) && animation) });
   evalNotes.clear();
   const meshes = new Map<Obj, MeshData>();
   const evaluate: typeof evaluatedSurface = (o, d, posed) => {
@@ -83,20 +95,45 @@ export async function shown(part: BlendPart, file: Uint8Array, beside: (names: s
     return made;
   };
   const materials = new ShownMaterials(Date.now);
-  const model = (): Uint8Array => exportGltf(blend, { ...AS_IT_STANDS, useVisible: true }, '', evaluate, undefined, materials)[0]?.bytes ?? new Uint8Array();
+  const model = (): Uint8Array => exportGltf(blend, { ...AS_IT_STANDS, useVisible: true, extras: true, own: true }, '', evaluate, undefined, materials)[0]?.bytes ?? new Uint8Array();
   let glb = model();
   if (materials.waits) {
     first?.(glb);
     materials.draw(Date.now() + DRAW_MS);
     glb = model();
   }
-  const { world } = blend.scene;
+  const { world } = scene;
   const lost = [
     ...(s.openBlend?.left ?? []).flatMap(toldOf),
     ...[...evalNotes].flatMap(unworked),
     ...[...materials.lost].map(([name, what]): Lost => ({ kind: 'material', name: what.size ? `${name} (${[...what].join(', ')})` : name })),
+    ...blend.visibleObjects().flatMap((o): Lost[] => (o.data instanceof Light && o.data.type === 'AREA' ? [{ kind: 'light', name: o.name }] : [])),
     ...(world && world.nodes.some((n) => SKIES.has(n.idname)) ? [{ kind: 'world', name: world.name } as const] : [])
   ];
   evalNotes.clear();
   return { glb, lost: [...new Map(lost.map((x) => [`${x.kind} ${x.name}`, x])).values()] };
 }
+
+/** A .blend file with what was changed in the model of it, and what of that it did not take */
+export interface Edited {
+  file: Uint8Array;
+  untaken: Untaken[];
+}
+/**
+ * was: the GLB that shows the file, as a tool wrote it before it changed anything; now: the one it wrote after. All else in the file stays as it is
+ */
+export async function edited(part: BlendPart, file: Uint8Array, beside: (names: string[]) => Promise<Map<string, Uint8Array>>, was: Uint8Array, now: Uint8Array): Promise<Edited> {
+  const s = new Session(Infinity, part);
+  openBlendFile(s, PATH, file);
+  const names = picturesBeside(s);
+  givePictures(s, names.length ? await beside(names) : new Map<string, Uint8Array>());
+  const [before, after] = [was, now].map((glb) => readGltf('/a.glb', new Map([['/a.glb', glb]])));
+  if (!before || !after) throw new Error('no model');
+  const untaken = [...takeChanges(s.blend, after, fingerprints(before, { meshes: false }), { sized: true }), ...takeMotion(s.blend, before, after)];
+  saveBlendFile(s, PATH, file[0] !== PLAIN, false);
+  const [out] = s.takeFiles();
+  if (!out) throw new Error('no file was written');
+  return { file: out.bytes, untaken };
+}
+/** The first byte of a file that is not packed: B, of BLENDER */
+const PLAIN = 0x42;

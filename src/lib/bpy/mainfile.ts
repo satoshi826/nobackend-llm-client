@@ -5,18 +5,13 @@
 import { isDomain, isType } from './attributes';
 import { UvLayer } from './columns';
 import { EXTENDS, isMapping, newFalloff, POINT_HANDLES, TONES, type CurveMapping } from './curve-mapping';
-import { arr, fingerprint, numOr, obj, readGltf, type GltfFile, type Json } from './gltfread';
-import { COPY } from './gltf';
-import { TO_GLTF, toBlender } from './gltf-skin';
-import { Materials } from './import-material';
-import { importMesh } from './import-mesh';
-import { nodeMatrix } from './gltf-node';
-import { importGltf, UNCORRECT, WHOLE } from './importer';
-import { newBone, parentOf as parentBone, poseOf, restMatrix } from './bones';
-import { f32v, invert, mul, translation, type Mat4 } from './math';
+import { arr, numOr, obj, readGltf, type GltfFile, type Json } from './gltfread';
+import { fingerprints, takeChanges, type Untaken } from './outside';
+import { importGltf, WHOLE } from './importer';
+import { newBone } from './bones';
+import { f32v } from './math';
 import { MeshData } from './mesh';
 import { newModifier } from './fmodifiers';
-import { placeAt } from './placed';
 import { retype, TEXTURE_RNA } from './texture';
 import { crc32, deflate, inflate } from './png';
 import { fromBase64, isRecord, toBase64 } from './values';
@@ -43,48 +38,6 @@ const KINDS: IdKind[] = ['images', 'meshes', 'fonts', 'curves', 'metaballs', 'la
 /** Adds extras.bpy to an exported main file's JSON: the data, and fingerprints of the glTF parts as written */
 export function addSnapshot(blend: Blend, json: Json, file: GltfFile, drawn: Map<Image, number>): void {
   json.extras = { ...obj(json.extras), bpy: { version: MAINFILE_VERSION, data: snapshot(blend, file, drawn), written: fingerprints(file) } };
-}
-
-/** What each glTF part was, by name: node transforms, mesh geometry, materials */
-function fingerprints(file: GltfFile): Json {
-  const joints = jointsOf(file);
-  const nodes: Json = {};
-  arr(file.json.nodes).forEach((n, i) => {
-    if (!joints.has(i) && !isCopy(obj(n))) nodes[String(obj(n).name)] = trsKey(obj(n));
-  });
-  const bones: Json = {};
-  for (const [i, { rig, name }] of joints) bones[rig] = { ...obj(bones[rig]), [name]: trsKey(obj(arr(file.json.nodes)[i])) };
-  const materials: Json = {};
-  for (const m of arr(file.json.materials)) materials[String(obj(m).name)] = JSON.stringify(m);
-  return { nodes, meshes: meshKeys(file), materials, ...(joints.size && { bones }) };
-}
-
-/** Whether a node is an object where another shows it */
-const isCopy = (n: Json): boolean => obj(n.extras)[COPY] === true;
-/** The bones among the nodes, by their skin: each skin has the name of the object that poses it */
-function jointsOf(file: GltfFile): Map<number, { rig: string; name: string }> {
-  const nodes = arr(file.json.nodes).map(obj);
-  return new Map(arr(file.json.skins).flatMap((s) => arr(obj(s).joints).map((j): [number, { rig: string; name: string }] => [Number(j), { rig: String(obj(s).name), name: String(nodes[Number(j)]?.name) }])));
-}
-/** The geometry by mesh name. Objects that share a mesh may each have one of its name, evaluated or moved by bones */
-function meshKeys(file: GltfFile): Json {
-  const out: Record<string, string> = {};
-  for (const m of arr(file.json.meshes).map(obj)) {
-    const name = String(m.name);
-    out[name] = (out[name] ?? '') + meshKey(file, m);
-  }
-  return out;
-}
-
-const trsKey = (n: Json) => JSON.stringify(nodeMatrix(n).map((x) => Math.round(x * 1e5) / 1e5));
-function meshKey(file: GltfFile, m: Json): string {
-  const parts: Uint8Array[] = [];
-  for (const p of arr(m.primitives)) {
-    const a = obj(obj(p).attributes);
-    for (const k of Object.keys(a).sort()) parts.push(new TextEncoder().encode(k), file.accessorBytes(a[k]));
-    if (obj(p).indices !== undefined) parts.push(file.accessorBytes(obj(p).indices));
-  }
-  return fingerprint(parts);
 }
 
 /** The pictures a glTF has, by the crc of their bytes */
@@ -257,7 +210,20 @@ export function openMain(path: string, files: Map<string, Uint8Array>): { blend:
       notes.push(`Image "${i.name}" was taken out of the file outside bpy.`);
     }
   }
-  return { blend, notes: [...notes, ...reconcile(blend, file, obj(bpy.written))] };
+  return { blend, notes: [...notes, ...takeChanges(blend, file, obj(bpy.written)).flatMap(noteOf)] };
+}
+
+/** How a change that is not kept is told */
+function noteOf({ what, name, why }: Untaken): string[] {
+  switch (what) {
+    case 'mesh': return [`Mesh "${name}" was changed outside bpy, but ${why === 'shapes' ? 'it has shape keys, which would be lost' : 'modifiers make it'}: the change is not kept.`];
+    case 'added': return [`What was added outside bpy came without its ${name}.`];
+    case 'place': return [`Object "${name}" was moved outside bpy, but a constraint or a driver places it: it is where that puts it.`];
+    // Told only where the movement is taken too (shown.ts)
+    case 'motion': return [];
+    case 'copy': return [`A copy of "${name}" was changed outside bpy, but an instance or a modifier makes it: the change is not kept.`];
+    case 'material': return [`Material "${name}" was changed outside bpy, but its nodes have no place for this: ${why}.`];
+  }
 }
 
 /** The curves of a node as they were saved; what is not said of them is as the node has it */
@@ -438,109 +404,4 @@ function restore(blend: Blend, data: Json): void {
   blend.activeCollection = ac instanceof Collection ? ac : blend.scene.collection;
   const c = arr(view.cursor).map((x) => numOr(x, 0));
   blend.cursor = f32v([c[0] ?? 0, c[1] ?? 0, c[2] ?? 0]);
-}
-
-/** Takes from the glTF what changed since it was saved; returns lines saying what could not be taken */
-function reconcile(blend: Blend, file: GltfFile, written: Json): string[] {
-  const notes: string[] = [];
-  const wNodes = obj(written.nodes);
-  const wMeshes = obj(written.meshes);
-  const wMaterials = obj(written.materials);
-  const nodes = arr(file.json.nodes).map(obj);
-  const joints = jointsOf(file);
-  // Neither bones nor what objects show beside themselves are objects of their own
-  const own = (i: number): boolean => !joints.has(i) && !isCopy(nodes[i] ?? {});
-  const byName = new Map(nodes.flatMap((n, i): [string, number][] => (!own(i) ? [] : [[String(n.name), i]])));
-  // Nodes another tool added: imported, as import_scene.gltf would
-  const added = nodes.map((n, i) => (own(i) && wNodes[String(n.name)] === undefined ? i : -1)).filter((i) => i >= 0);
-  // Objects whose node another tool removed: removed
-  for (const name of Object.keys(wNodes)) {
-    if (byName.has(name)) continue;
-    const o = blend.objects.find((x) => x.name === name);
-    if (o) blend.remove(o);
-  }
-  // Transforms another tool changed: the object goes where the node is
-  const parentOf = new Map<number, number>();
-  nodes.forEach((n, i) => {
-    for (const c of arr(n.children)) if (typeof c === 'number') parentOf.set(c, i);
-  });
-  const world = (i: number): Mat4 => {
-    const p = parentOf.get(i);
-    const m = nodeMatrix(nodes[i] ?? {});
-    return p === undefined ? m : mul(world(p), m);
-  };
-  // Bones another tool moved: the pose puts them there
-  for (const [i, { rig, name }] of joints) {
-    const o = blend.objects.find((x) => x.name === rig);
-    const was = obj(obj(written.bones)[rig])[name];
-    const bone = o?.data instanceof Armature ? o.data.bones.find((b) => b.name === name) : undefined;
-    if (!o || !(o.data instanceof Armature) || !bone || was === undefined || was === trsKey(nodes[i] ?? {})) continue;
-    const parent = parentBone(o.data.bones, bone);
-    placeAt(poseOf(o.pose, bone.id), mul(invert(parent ? mul(invert(restMatrix(parent)), restMatrix(bone)) : mul(TO_GLTF, restMatrix(bone))), nodeMatrix(nodes[i] ?? {})));
-  }
-  // The node of a mesh that bones move stands still: where it is means nothing
-  const moved = nodes.flatMap((n, i) => (own(i) && n.skin === undefined && wNodes[String(n.name)] !== undefined && wNodes[String(n.name)] !== trsKey(n) ? [i] : []));
-  // Parents first, so a child placed after its parent lands where its node is
-  moved.sort((a, b) => depth(a, parentOf) - depth(b, parentOf));
-  for (const i of moved) {
-    const n = nodes[i] ?? {};
-    const o = blend.objects.find((x) => x.name === n.name);
-    if (!o) continue;
-    let m = toBlender(world(i));
-    if (o.type === 'CAMERA' || o.type === 'LIGHT') m = mul(m, UNCORRECT);
-    if (o.instanceType === 'COLLECTION' && o.instanceCollection) m = mul(m, translation(o.instanceCollection.instanceOffset));
-    o.matrixWorld = m;
-  }
-  const left = new Set<string>();
-  const materials = new Materials(blend, file, left);
-  materials.useOwn();
-  // Materials another tool changed: their values replace the Principled BSDF's, and all their nodes when they have
-  // others than that one, or get them
-  const shows = new Set(arr(file.json.meshes).flatMap((m) => arr(obj(m).primitives)).map(obj).filter((p) => obj(p.attributes).COLOR_0 !== undefined).map((p) => p.material));
-  arr(file.json.materials).map(obj).forEach((m, i) => {
-    const was = wMaterials[String(m.name)];
-    const mat = blend.materials.find((x) => x.name === m.name);
-    if (!mat || was === undefined || was === JSON.stringify(m)) return;
-    const { nodes, links } = mat;
-    const old = mat.surfaceBsdf();
-    materials.renew(mat, i, shows.has(i));
-    const now = mat.surfaceBsdf();
-    if (!old || !now || links.length > 1 || mat.links.length > 1) return;
-    for (const [k, v] of now.inputs) old.inputs.set(k, v);
-    Object.assign(mat, { nodes, links });
-  });
-  // Meshes another tool changed: their triangles replace the mesh, unless modifiers make it (they would be lost)
-  const now = meshKeys(file);
-  for (const name of Object.keys(now)) {
-    const was = wMeshes[name];
-    if (was === undefined || was === now[name]) continue;
-    const me = blend.meshes.find((x) => x.name === name);
-    if (!me) continue;
-    const users = blend.objects.filter((o) => o.data === me);
-    if (me.data.shapes.length) {
-      notes.push(`Mesh "${name}" was changed outside bpy, but it has shape keys, which would be lost: the change is not kept.`);
-      continue;
-    }
-    if (users.some((o) => o.modifiers.length)) {
-      notes.push(`Mesh "${name}" was changed outside bpy, but modifiers make it: the change is not kept.`);
-      continue;
-    }
-    const index = arr(file.json.meshes).findIndex((x) => obj(x).name === name);
-    const fresh = importMesh(blend, file, index, [], materials, WHOLE, left);
-    me.data = fresh.data;
-    me.materials = fresh.materials;
-    blend.remove(fresh);
-  }
-  if (added.length) {
-    const roots = added.filter((i) => !added.includes(parentOf.get(i) ?? -1));
-    importGltf(blend, file, { ...WHOLE, select: false, nodes: roots }, left, materials);
-  }
-  if (left.size) notes.push(`What was added outside bpy came without its ${[...left].join(', ')}.`);
-  return notes;
-}
-
-function depth(i: number, parentOf: Map<number, number>): number {
-  let d = 0;
-  for (let p = parentOf.get(i); p !== undefined; p = parentOf.get(p)) d++;
-  return d;
 }

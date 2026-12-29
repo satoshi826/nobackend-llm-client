@@ -10,7 +10,6 @@ const LIGHT = 10;
 const PROFILE = 2;
 /** A light's own nodes: these two and the link between them */
 const LIGHT_NODES = ['ShaderNodeEmission', 'ShaderNodeOutputLight'];
-const DOF = 1;
 const ITASC = 1;
 const TRANSPARENT = 1;
 const MOTION_BLUR = 1 << 14;
@@ -39,7 +38,6 @@ export function beyond(r: Rec, code: string): string[] {
       const plain = nodes.every((n) => LIGHT_NODES.includes(n.text('idname')) && n.list('inputs').every((s) => s.pointer('link') === 0n || s.text('identifier') === 'Surface') && strength(n) === 1);
       return say(!plain, 'the nodes of the light');
     }
-    case 'CA': return say((r.inner('dof').num('flag') & DOF) !== 0, 'the depth of field of the camera');
     case 'IM': return say(SOURCES[r.num('source')] !== undefined, `${SOURCES[r.num('source')] ?? ''} of the image`);
     case 'SC': {
       const view = r.inner('view_settings');

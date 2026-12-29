@@ -126,7 +126,11 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
         assign(id, MATERIAL, getProps([r], rnaPlaces('Material')));
         id.diffuseColor = ['r', 'g', 'b', 'a'].map((c) => r.num(c));
       } else id.color = [r.num('horr'), r.num('horg'), r.num('horb')];
-    } else if (id instanceof Camera) assign(id, CAMERA, getProps([r], rnaPlaces('Camera')));
+    } else if (id instanceof Camera) {
+      assign(id, CAMERA, getProps([r], rnaPlaces('Camera')));
+      const dof = r.inner('dof');
+      Object.assign(id, { useDof: (dof.num('flag') & 1) !== 0, focusObject: objectOf(dof.id('focus_object')), focusDistance: dof.num('focus_distance'), fStop: dof.num('aperture_fstop') });
+    }
     else if (id instanceof Light) {
       assign(id, LIGHT, getProps([r], rnaPlaces('Light')));
       for (const [part, table] of LIGHT_PARTS) assign<Light>(id, table, getProps([r], rnaPlaces(part)));

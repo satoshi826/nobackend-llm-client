@@ -4,7 +4,7 @@ import { arr, isJson, numOr, obj, type GltfFile, type Json } from './gltfread';
 import { readImage } from './image-file';
 import { f32, f32v } from './math';
 import { crc32 } from './png';
-import { numbered, ShaderNode, Material, type Blend, type Image, type SocketValue } from './scene';
+import { numbered, ShaderNode, Material, Blend, type Image, type SocketValue } from './scene';
 
 /** The UV maps and color attributes of an imported mesh, by their number in the glTF */
 export const uvMapName = (i: number): string => numberedName('UVMap', i);
@@ -12,7 +12,7 @@ export const colorName = (i: number): string => numberedName('Color', i);
 const numberedName = (name: string, i: number): string => (i ? `${name}.${String(i).padStart(3, '0')}` : name);
 
 /** A socket of a node: an input something is linked to, or an output */
-interface Socket {
+export interface Socket {
   node: ShaderNode;
   id: string;
 }
@@ -24,7 +24,7 @@ interface NodeOptions {
 }
 
 /** The inputs of the group in which materials keep what glTF has and the Principled BSDF has not */
-const OUTPUT_GROUP = 'glTF Material Output';
+export const OUTPUT_GROUP = 'glTF Material Output';
 const GROUP_INPUTS: [string, number][] = [['Occlusion', 0], ['Thickness', 0], ['Dispersion', 0], ['Iridescence Factor', 0], ['Iridescence Thickness Minimum', 100]];
 
 const WRAPS: Record<number, string> = { 33071: 'EXTEND', 33648: 'MIRROR' };
@@ -66,7 +66,7 @@ export class Materials {
   }
 
   /** Has what the blend has already be what the file has of its name: the images with the same bytes, and the materials */
-  useOwn(): void {
+  useOwn(known: Set<number>): void {
     arr(this.file.json.images).map(obj).forEach((json, i) => {
       const bytes = this.file.picture(json)?.bytes;
       const crc = bytes && crc32(bytes);
@@ -74,7 +74,7 @@ export class Materials {
       if (same[0]) this.images.set(i, same.find((x) => x.name === json.name) ?? same[0]);
     });
     arr(this.file.json.materials).map(obj).forEach(({ name }, i) => {
-      const own = this.blend.materials.find((m) => m.name === name);
+      const own = known.has(i) && this.blend.materials.find((m) => m.name === name);
       if (own) for (const colored of [false, true]) this.made.set(`${i} ${colored}`, own);
     });
   }
@@ -86,7 +86,7 @@ export class Materials {
     this.fill(new Tree(m), obj(arr(this.file.json.materials)[i]), colored);
   }
 
-  private fill(t: Tree, json: Json, colored: boolean): void {
+  fill(t: Tree, json: Json, colored: boolean): void {
     const { m } = t;
     m.useBackfaceCulling = json.doubleSided !== true;
     m.surfaceRenderMethod = json.alphaMode === 'BLEND' ? 'BLENDED' : 'DITHERED';
@@ -128,12 +128,12 @@ export class Materials {
     if (film) {
       set('Thin Film Thickness', numOr(film.iridescenceThicknessMaximum, 400));
       set('Thin Film IOR', numOr(film.iridescenceIor, 1.3));
-      give(this.group(t, 'Iridescence Factor'), numOr(film.iridescenceFactor, 0));
-      give(this.group(t, 'Iridescence Thickness Minimum'), numOr(film.iridescenceThicknessMinimum, 100));
+      give(groupInput(this.blend, t, 'Iridescence Factor'), numOr(film.iridescenceFactor, 0));
+      give(groupInput(this.blend, t, 'Iridescence Thickness Minimum'), numOr(film.iridescenceThicknessMinimum, 100));
       if (film.iridescenceTexture ?? film.iridescenceThicknessTexture) this.notes.add('iridescence textures');
     }
     const dispersion = ext('dispersion');
-    if (dispersion) give(this.group(t, 'Dispersion'), numOr(dispersion.dispersion, 0));
+    if (dispersion) give(groupInput(this.blend, t, 'Dispersion'), numOr(dispersion.dispersion, 0));
     const volume = ext('volume');
     if (volume && Object.keys(volume).length) {
       const distance = numOr(volume.attenuationDistance, 0);
@@ -178,7 +178,7 @@ export class Materials {
     if (occlusion) {
       const strength = numOr(obj(json.occlusionTexture).strength, 1);
       const mix = strength === 1 ? undefined : t.node('ShaderNodeMix', { label: 'Occlusion Strength', props: { data_type: 'RGBA' }, inputs: { Factor_Float: strength, A_Color: [1, 1, 1, 1] } });
-      const to = this.group(t, 'Occlusion');
+      const to = groupInput(this.blend, t, 'Occlusion');
       if (mix) t.link({ node: mix, id: 'Result_Color' }, to);
       this.texture(t, obj(json.occlusionTexture), occlusion, 'OCCLUSION', 'Red', mix ? { node: mix, id: 'B_Color' } : to);
     }
@@ -190,7 +190,7 @@ export class Materials {
     }
     const through = ext('transmission');
     if (through) value(input('Transmission Weight'), numOr(through.transmissionFactor, 0), 'Transmission Factor', through.transmissionTexture, 'TRANSMISSION', 'Red', 'Non-Color');
-    if (volume && Object.keys(volume).length) value(this.group(t, 'Thickness'), numOr(volume.thicknessFactor, 0), 'Thickness Factor', volume.thicknessTexture, 'THICKNESS', 'Green', 'Non-Color');
+    if (volume && Object.keys(volume).length) value(groupInput(this.blend, t, 'Thickness'), numOr(volume.thicknessFactor, 0), 'Thickness Factor', volume.thicknessTexture, 'THICKNESS', 'Green', 'Non-Color');
     const specular = ext('specular');
     if (specular) {
       value(input('Specular IOR Level'), numOr(specular.specularFactor, 1) / 2, 'Specular Factor', specular.specularTexture, 'SPECULAR', 'Alpha', 'sRGB');
@@ -329,28 +329,34 @@ export class Materials {
     }
     return Object.assign(this.blend.newImage(typeof json.name === 'string' && json.name ? json.name : named.replace(/^.*\//, '') || `Image_${i}`), read, { path: file.path, alphaMode: 'CHANNEL_PACKED', held: true });
   }
+}
 
-  /** An input of the material's group node for what the Principled BSDF has not, made when it is first asked for */
-  private group(t: Tree, input: string): Socket {
-    const { blend } = this;
-    let group = blend.node_groups.find((g) => g.name === OUTPUT_GROUP);
-    if (!group) {
-      group = blend.newNodeGroup(OUTPUT_GROUP);
-      group.sockets = GROUP_INPUTS.map(([n, d], i) => ({ n, id: `Socket_${i}`, t: 'VALUE', d, out: false, props: new Map() }));
-      group.next = GROUP_INPUTS.length;
-    }
-    const node = t.m.nodes.find((n) => n.props.get('node_tree') === group) ?? t.node('ShaderNodeGroup', { props: { node_tree: group } });
-    return { node, id: group.sockets.find((s) => s.n === input)?.id ?? '' };
+/** A material of a glTF by itself, in no blend */
+export function materialAlone(file: GltfFile, json: Json): Material {
+  const m = new Material();
+  new Materials(new Blend(), file, new Set()).fill(new Tree(m), json, false);
+  return m;
+}
+
+/** An input of the material's group node for what the Principled BSDF has not, made when it is first asked for */
+export function groupInput(blend: Blend, t: Tree, input: string): Socket {
+  let group = blend.node_groups.find((g) => g.name === OUTPUT_GROUP);
+  if (!group) {
+    group = blend.newNodeGroup(OUTPUT_GROUP);
+    group.sockets = GROUP_INPUTS.map(([n, d], i) => ({ n, id: `Socket_${i}`, t: 'VALUE', d, out: false, props: new Map() }));
+    group.next = GROUP_INPUTS.length;
   }
+  const node = t.m.nodes.find((n) => n.props.get('node_tree') === group) ?? t.node('ShaderNodeGroup', { props: { node_tree: group } });
+  return { node, id: group.sockets.find((s) => s.n === input)?.id ?? '' };
 }
 
 /** The extensions of materials that are read */
-const READ = new Set(['unlit', 'ior', 'anisotropy', 'iridescence', 'dispersion', 'volume', 'emissive_strength', 'pbrSpecularGlossiness', 'clearcoat', 'transmission', 'specular', 'sheen'].map((k) => `KHR_materials_${k}`));
+export const READ = new Set(['unlit', 'ior', 'anisotropy', 'iridescence', 'dispersion', 'volume', 'emissive_strength', 'pbrSpecularGlossiness', 'clearcoat', 'transmission', 'specular', 'sheen'].map((k) => `KHR_materials_${k}`));
 
-const give = ({ node, id }: Socket, v: SocketValue) => node.inputs.set(id, Array.isArray(v) ? f32v(v.length === 3 && node.inputs.get(id) instanceof Array && node.kind.inputs.some((s) => s.id === id && s.t === 'RGBA') ? [...v, 1] : v) : typeof v === 'number' ? f32(v) : v);
+export const give = ({ node, id }: Socket, v: SocketValue) => node.inputs.set(id, Array.isArray(v) ? f32v(v.length === 3 && node.inputs.get(id) instanceof Array && node.kind.inputs.some((s) => s.id === id && s.t === 'RGBA') ? [...v, 1] : v) : typeof v === 'number' ? f32(v) : v);
 
 /** A material's nodes, added from the surface outward */
-class Tree {
+export class Tree {
   readonly m: Material;
   constructor(m: Material) {
     this.m = m;

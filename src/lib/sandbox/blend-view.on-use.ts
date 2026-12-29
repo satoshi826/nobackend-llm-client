@@ -10,7 +10,7 @@ import { inspectPage } from './inspect';
 import { pythonFile } from './python';
 
 /** What a model can be without (src/lib/bpy/shown.ts) */
-const LOST = ['modifier', 'nodes', 'material', 'object', 'motion', 'constraint', 'physics', 'picture', 'font', 'world'] as const;
+const LOST = ['modifier', 'nodes', 'material', 'object', 'light', 'motion', 'constraint', 'physics', 'picture', 'font', 'world'] as const;
 export type Lost = { kind: (typeof LOST)[number]; name: string };
 /** Why there is none: a Blender too old saved the file, it is broken (how, in English), or it took too long or too much */
 export type NoModel = { why: 'old'; version: string } | { why: 'broken'; detail: string } | { why: 'heavy' };
@@ -23,14 +23,14 @@ const MODEL_MS = 60_000;
 const GONE_MS = 10_000;
 /** The largest model taken from the sandbox */
 const MOST_BYTES = 300 * 1024 * 1024;
-const PAGE = '<!doctype html><meta charset="utf-8"><title>.blend</title><script type="module">import { start } from \'./blend-view.js\';\nstart();</script>';
+const page = (changes: string): string => `<!doctype html><meta charset="utf-8"><title>.blend</title><script type="module">import { start } from './blend-view.js';\nstart(${changes});</script>`;
 const SCRIPT = 'for (let i = 0; i < 400 && !window.blendShown; i++) await new Promise((r) => setTimeout(r, 5));\nreturn window.blendShown ? await window.blendShown : JSON.stringify({ error: "the page did not start" });';
 
-/**
- * beside: a picture or a font the file names by where it lies from it ('tex/wood.png', '../wood.png'), where it is there.
- * first: is given the model with its materials in one color each, when drawing the pictures that some take is still to come
- */
-export async function blendModel(file: Blob, beside: (path: string) => Promise<Blob | undefined>, first?: (glb: Blob) => void): Promise<BlendModel> {
+/** A picture or a font a file names by where it lies from it ('tex/wood.png', '../wood.png'), where it is there */
+type Beside = (path: string) => Promise<Blob | undefined>;
+
+/** Runs the page with a file; made: what came of it, told: what was said of that */
+async function run(file: Blob, beside: Beside, changes: Record<string, Blob>, first?: (glb: Blob) => void): Promise<{ made: Blob | undefined; told: string; no: string | undefined }> {
   const parts = await Promise.all(Object.values(BPY_FILES).map(async (name) => [name, await pythonFile(name)] as const));
   let told = '';
   const api = {
@@ -47,10 +47,26 @@ export async function blendModel(file: Blob, beside: (path: string) => Promise<B
       }
     }
   };
-  const files = { 'blend-view.js': view, 'file.blend': file, ...Object.fromEntries(parts.flatMap(([name, blob]) => (blob ? [[name, blob]] : []))) };
-  const r = await inspectPage(PAGE, { path: 'index.html', files, api }, { waitMs: 0, script: SCRIPT, scriptMs: MODEL_MS, scriptAlone: true, reach: 'none', signal: AbortSignal.timeout(MODEL_MS + GONE_MS) });
-  if (r.scriptBytes) return r.scriptBytes.size > MOST_BYTES ? { why: 'heavy' } : { glb: r.scriptBytes, lost: parseLost(told) };
-  return parseNoModel(r.scriptResult);
+  const files = { 'blend-view.js': view, 'file.blend': file, ...changes, ...Object.fromEntries(parts.flatMap(([name, blob]) => (blob ? [[name, blob]] : []))) };
+  const r = await inspectPage(page(JSON.stringify(Object.keys(changes))), { path: 'index.html', files, api }, { waitMs: 0, script: SCRIPT, scriptMs: MODEL_MS, scriptAlone: true, reach: 'none', signal: AbortSignal.timeout(MODEL_MS + GONE_MS) });
+  return { made: r.scriptBytes, told, no: r.scriptResult };
+}
+
+/** first: is given the model with its materials in one color each, when drawing the pictures that some take is still to come */
+export async function blendModel(file: Blob, beside: Beside, first?: (glb: Blob) => void): Promise<BlendModel> {
+  const { made, told, no } = await run(file, beside, {}, first);
+  if (made) return made.size > MOST_BYTES ? { why: 'heavy' } : { glb: made, lost: parseLost(told) };
+  return parseNoModel(no);
+}
+
+/** What was changed and the file does not take (src/lib/bpy/outside.ts) */
+const UNTAKEN = ['mesh', 'added', 'copy', 'place', 'material', 'motion'] as const;
+export type Untaken = { what: (typeof UNTAKEN)[number]; name: string };
+
+/** A .blend file with what was changed in the model that shows it: that model's GLB before and after */
+export async function editedBlend(file: Blob, beside: Beside, was: Blob, now: Blob): Promise<{ file: Blob; untaken: Untaken[] } | NoModel> {
+  const { made, told, no } = await run(file, beside, { 'was.glb': was, 'now.glb': now });
+  return made ? { file: made, untaken: parseUntaken(told) } : parseNoModel(no);
 }
 
 function parsed(text: string | undefined): unknown {
@@ -63,6 +79,8 @@ function parsed(text: string | undefined): unknown {
 /** What the page told, taken only in its shape */
 export const parseLost = (text: string): Lost[] =>
   listOf(parsed(text)).slice(0, MOST_LOST).flatMap((x) => (isRecord(x) && isOneOf(LOST, x.kind) && typeof x.name === 'string' ? [{ kind: x.kind, name: x.name.slice(0, 200) }] : []));
+export const parseUntaken = (text: string): Untaken[] =>
+  listOf(parsed(text)).slice(0, MOST_LOST).flatMap((x) => (isRecord(x) && isOneOf(UNTAKEN, x.what) && typeof x.name === 'string' ? [{ what: x.what, name: x.name.slice(0, 200) }] : []));
 export function parseNoModel(text: string | undefined): NoModel {
   const v = parsed(text);
   if (!isRecord(v) || v.why === 'heavy') return { why: 'heavy' };
@@ -86,6 +104,7 @@ const SAID: Record<Lost['kind'], string> = {
   nodes: 'geometry nodes',
   material: "materials' nodes",
   object: 'objects',
+  light: 'area lights',
   motion: 'movement',
   constraint: 'constraints',
   physics: 'physics',

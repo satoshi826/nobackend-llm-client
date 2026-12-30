@@ -23,14 +23,14 @@ const MODEL_MS = 60_000;
 const GONE_MS = 10_000;
 /** The largest model taken from the sandbox */
 const MOST_BYTES = 300 * 1024 * 1024;
-const page = (changes: string): string => `<!doctype html><meta charset="utf-8"><title>.blend</title><script type="module">import { start } from './blend-view.js';\nstart(${changes});</script>`;
+const page = (changes: string, plain: boolean): string => `<!doctype html><meta charset="utf-8"><title>.blend</title><script type="module">import { start } from './blend-view.js';\nstart(${changes}, ${plain});</script>`;
 const SCRIPT = 'for (let i = 0; i < 400 && !window.blendShown; i++) await new Promise((r) => setTimeout(r, 5));\nreturn window.blendShown ? await window.blendShown : JSON.stringify({ error: "the page did not start" });';
 
 /** A picture or a font a file names by where it lies from it ('tex/wood.png', '../wood.png'), where it is there */
 type Beside = (path: string) => Promise<Blob | undefined>;
 
-/** Runs the page with a file; made: what came of it, told: what was said of that */
-async function run(file: Blob, beside: Beside, changes: Record<string, Blob>, first?: (glb: Blob) => void): Promise<{ made: Blob | undefined; told: string; no: string | undefined }> {
+/** Runs the page with a file; made: what came of it, told: what was said of that. plain: for another program, not for the app's views */
+async function run(file: Blob, beside: Beside, changes: Record<string, Blob>, first?: (glb: Blob) => void, plain = false): Promise<{ made: Blob | undefined; told: string; no: string | undefined }> {
   const parts = await Promise.all(Object.values(BPY_FILES).map(async (name) => [name, await pythonFile(name)] as const));
   let told = '';
   const api = {
@@ -48,7 +48,7 @@ async function run(file: Blob, beside: Beside, changes: Record<string, Blob>, fi
     }
   };
   const files = { 'blend-view.js': view, 'file.blend': file, ...changes, ...Object.fromEntries(parts.flatMap(([name, blob]) => (blob ? [[name, blob]] : []))) };
-  const r = await inspectPage(page(JSON.stringify(Object.keys(changes))), { path: 'index.html', files, api }, { waitMs: 0, script: SCRIPT, scriptMs: MODEL_MS, scriptAlone: true, reach: 'none', signal: AbortSignal.timeout(MODEL_MS + GONE_MS) });
+  const r = await inspectPage(page(JSON.stringify(Object.keys(changes)), plain), { path: 'index.html', files, api }, { waitMs: 0, script: SCRIPT, scriptMs: MODEL_MS, scriptAlone: true, reach: 'none', signal: AbortSignal.timeout(MODEL_MS + GONE_MS) });
   return { made: r.scriptBytes, told, no: r.scriptResult };
 }
 
@@ -56,6 +56,13 @@ async function run(file: Blob, beside: Beside, changes: Record<string, Blob>, fi
 export async function blendModel(file: Blob, beside: Beside, first?: (glb: Blob) => void): Promise<BlendModel> {
   const { made, told, no } = await run(file, beside, {}, first);
   if (made) return made.size > MOST_BYTES ? { why: 'heavy' } : { glb: made, lost: parseLost(told) };
+  return parseNoModel(no);
+}
+
+/** The file as a .glb for another program: without what only the app's views read of a model (src/lib/bpy/shown.ts exported) */
+export async function exportedBlend(file: Blob, beside: Beside): Promise<Blob | NoModel> {
+  const { made, no } = await run(file, beside, {}, undefined, true);
+  if (made) return made.size > MOST_BYTES ? { why: 'heavy' } : made;
   return parseNoModel(no);
 }
 

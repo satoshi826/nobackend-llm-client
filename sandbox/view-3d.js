@@ -94,7 +94,72 @@ async function loadModel(path, missing, plugins = [], data) {
   data ??= await read();
   const base = '/' + path.replace(/[^/]*$/, '');
   const loader = plugins.reduce((l, plugin) => l.register(plugin), withoutFetch(new GLTFLoader(manager)));
-  return new Promise((resolve, reject) => loader.parse(data, base, resolve, (e) => reject(new Error(String((e && e.message) || e)))));
+  return withOwn(await new Promise((resolve, reject) => loader.parse(data, base, resolve, (e) => reject(new Error(String((e && e.message) || e))))));
+}
+
+/** A disc as the rectangle that is as large: the path tracer's and three.js's area lights are rectangles */
+const ROUND = Math.sqrt(Math.PI / 4);
+
+/**
+ * What a model of the app's own says in its extras, which glTF has no word for and three.js's loader leaves in
+ * userData (a .blend's model: src/lib/bpy/own.ts says what each means), put where three.js and the path tracer read it:
+ * - a light's area ({ shape, size, sizeY }, on the spot that stands for it elsewhere): a RectAreaLight under the spot,
+ *   which is put out. It sends what the spot does straight ahead, as an even surface does: all in all the light's power,
+ *   whatever its spread;
+ * - a lamp's radius, which softens the shadows the path tracer draws;
+ * - a material's subsurface ({ weight, radius: how far red, green and blue get, anisotropy }): for the path tracer, which
+ *   reads these of any material, a solid that scatters inside, to the surface's colour, what it meets within each
+ *   radius (userData.under: the weight, which under() lets in for it); for three.js, which draws none, the surface as
+ *   it is
+ */
+export async function withOwn(gltf) {
+  const areas = [];
+  gltf.scene.traverse((x) => {
+    if (x.isSpotLight && x.userData.area) areas.push(x);
+    if ((x.isPointLight || x.isSpotLight) && x.userData.radius > 0) x.radius = x.userData.radius;
+    for (const m of x.isMesh ? [x.material].flat() : []) {
+      const { weight, radius, anisotropy = 0 } = m.userData.subsurface ?? {};
+      // (the path tracer takes black for no scattering: glass)
+      if (!(weight > 0) || !Array.isArray(radius) || !m.isMeshStandardMaterial || m.userData.scatterColor || !(m.map || Math.max(...m.color.toArray()) > 0)) continue;
+      const reach = [0, 1, 2].map((i) => Math.max(Number(radius[i]) || 0, 1e-6));
+      const far = Math.max(...reach);
+      m.thickness = m.attenuationDistance = far;
+      m.attenuationColor = new THREE.Color().setRGB(...reach.map((r) => Math.exp(-far / r)), THREE.LinearSRGBColorSpace);
+      Object.assign(m.userData, { under: weight, scatterColor: m.color.toArray(), scatterStrength: 1, scatterAnisotropy: anisotropy, ...(m.map ? { scatterColorMap: m.map } : {}) });
+    }
+  });
+  if (areas.length) (await import('three/addons/lights/RectAreaLightUniformsLib.js')).RectAreaLightUniformsLib.init();
+  for (const spot of areas) {
+    const { shape, size, sizeY } = spot.userData.area;
+    const round = shape === 'DISK' || shape === 'ELLIPSE' ? ROUND : 1;
+    const [width, height] = [size * round, (shape === 'SQUARE' || shape === 'DISK' ? size : sizeY) * round];
+    if (!(width > 0 && height > 0)) continue;
+    const half = Math.max(spot.angle, 0.01);
+    const area = new THREE.RectAreaLight(spot.color, (spot.intensity * (1 - half / Math.tan(half))) / (width * height), width, height);
+    area.name = spot.name;
+    spot.intensity = 0;
+    spot.add(area);
+  }
+  return gltf;
+}
+
+/**
+ * The materials light goes under (withOwn) as the path tracer reads them (on), glass that scatters, or as three.js
+ * draws them (off): around each reading of the scene by the path tracer
+ */
+export function under(root, on) {
+  root.traverse((x) => {
+    for (const m of x.isMesh ? [x.material].flat() : []) if (m.userData.under) m.transmission = on ? m.userData.under : 0;
+  });
+}
+/** A scene as the path tracer takes it */
+function tracedSceneOf(tracer, root, sunAngle) {
+  under(root, true);
+  try {
+    return tracer.extractScene(root, [0, 0, 0], { sunAngle });
+  } finally {
+    under(root, false);
+  }
 }
 
 /**
@@ -1444,7 +1509,7 @@ async function tracedOver({ source, denoiser }, say) {
     }
   };
   return {
-    sceneOf: (root, sunAngle) => tracer.extractScene(root, [0, 0, 0], { sunAngle }),
+    sceneOf: (root, sunAngle) => tracedSceneOf(tracer, root, sunAngle),
     rest(asked) {
       if (failed) return;
       wanted = { ...asked, mine: ++turn };
@@ -1468,7 +1533,7 @@ async function tracedOver({ source, denoiser }, say) {
  * only, its noise taken out by itself; or { why } it draws none
  */
 async function tracerOf(tracer, scene, sunAngle) {
-  const sceneNow = (sunAngle) => tracer.extractScene(scene, [0, 0, 0], { sunAngle });
+  const sceneNow = (sunAngle) => tracedSceneOf(tracer, scene, sunAngle);
   let close;
   try {
     if (tracer.GlRenderer) {

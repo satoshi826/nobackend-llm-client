@@ -214,6 +214,9 @@ function readScene(r: Rec, s: Scene, idOf: (r: Rec | undefined) => ID | null, ob
   s.frameCurrent = render.num('cfra');
   s.subframe = render.num('subframe');
   s.engine = render.text('engine');
+  const view = r.inner('view_settings');
+  s.viewTransform = view.text('view_transform');
+  s.viewExposure = view.num('exposure');
   s.vertexGroupWeight = r.to('toolsettings')?.num('vgroup_weight') ?? 1;
   readRender(r, s, objectOf);
 }

@@ -148,12 +148,19 @@ const shareOf = (sun: number, around: number) => Math.max(0, sun) / Math.max(1e-
 /** How dark that is laid over the finished picture, whose numbers go up by about the 2.2nd root of the light */
 const shadeOf = (sun: number, around: number) => 1 - (1 - shareOf(sun, around)) ** (1 / 2.2);
 
+/** What of a model's file says what it holds: of a .glb its JSON, which comes first in it, so that its meshes and pictures are not read into the app's page */
+async function jsonOf(file: Blob): Promise<Blob> {
+  const head = new DataView(await file.slice(0, 20).arrayBuffer());
+  const isGlb = head.byteLength === 20 && head.getUint32(0, true) === 0x46546c67 && head.getUint32(16, true) === 0x4e4f534a;
+  return isGlb ? file.slice(20, 20 + head.getUint32(12, true)) : file;
+}
+
 /** A model's own light, its clips' names and whether they can play together, and its parts; nothing of a file that cannot be read (the view then says so) */
 export async function lookAt(model: ModelFiles): Promise<{ own: LightSettings; clips: string[]; together: boolean; parts: ModelPart[] }> {
   const { readForLook } = await reader();
   const file = model.files[model.path];
   try {
-    const { settings, ...rest } = await readForLook(typeof file === 'string' ? new TextEncoder().encode(file) : new Uint8Array((await file?.arrayBuffer()) ?? []));
+    const { settings, ...rest } = await readForLook(typeof file === 'string' ? new TextEncoder().encode(file) : new Uint8Array(file ? await (await jsonOf(file)).arrayBuffer() : []));
     return { own: settings, ...rest };
   } catch {
     return { own: {}, clips: [], together: false, parts: [] };
@@ -445,14 +452,19 @@ export async function notPlayed(video: VideoScene): Promise<string[]> {
  * through a lens that blurs
  */
 export async function sceneLight(shot: Pick<VideoScene, 'path' | 'files' | 'environment'>, plays = false): Promise<{ options: Record<string, unknown>; files: Record<string, Blob> }> {
-  const { settings, objects, roots, materials, animation = EMPTY_SCENE.animation, fixed } = await readScene(shot);
+  // A still through a lens that blurs nothing takes the scene's light and finish alone, read from the file's JSON: the
+  // model itself is read by the view, in the sandbox
+  const main = shot.files[shot.path];
+  const still = plays || !main ? undefined : await (await reader()).readForStill(main).catch(() => undefined);
+  const read = still && !still.blurs ? undefined : await readScene(shot);
+  const settings = read?.settings ?? still?.settings ?? {};
   // What the scene does not set is as a new scene in the editor has it
-  const state = { ...EMPTY_SCENE, ...settings, objects, roots, materials, animation };
+  const state = { ...EMPTY_SCENE, ...settings, ...(read && { objects: read.objects, roots: read.roots, materials: read.materials, animation: read.animation ?? EMPTY_SCENE.animation }) };
   const look = previewLook(state);
   // Without the HDR picture the scene names, it is lit by its sun and lights alone
   const picture = state.environment.type === 'image' ? shot.environment : undefined;
   const sky = picture ?? (state.environment.type === 'image' ? null : skyPicture(state.environment, state.sun, FINAL_SKY_WIDTH));
-  const played = plays || state.camera.fStop > 0;
+  const played = !!read && (plays || state.camera.fStop > 0);
   return {
     options: {
       look: { ...look, sun: settings.sun ? null : look.sun },
@@ -462,7 +474,7 @@ export async function sceneLight(shot: Pick<VideoScene, 'path' | 'files' | 'envi
       bounces: state.render.bounces,
       ...(played ? { state: STATE_FILE } : {})
     },
-    files: { ...(sky ? { [SKY_FILE]: new Blob([sky.data.slice().buffer]) } : {}), ...(played ? { [STATE_FILE]: new Blob([JSON.stringify({ ...state, fixed, picture: !!picture } satisfies Played)]) } : {}) }
+    files: { ...(sky ? { [SKY_FILE]: new Blob([sky.data.slice().buffer]) } : {}), ...(played ? { [STATE_FILE]: new Blob([JSON.stringify({ ...state, fixed: read?.fixed, picture: !!picture } satisfies Played)]) } : {}) }
   };
 }
 

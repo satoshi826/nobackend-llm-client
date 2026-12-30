@@ -8,7 +8,7 @@ import { unzstd } from './zstd';
 import { packZstd } from './zstd-pack';
 import { BPY_CORE, BPY_FILES } from './shell-protocol';
 import * as core from '../src/lib/bpy/blend/core';
-import { BPY_PATH, installBpy, isBlendPart, isManifoldLib, edited, shown, givenParts, type BlendPart, type BpyParts, type Edited, type ManifoldLib, type NotShown, type Shown } from '../src/lib/bpy/index';
+import { BPY_PATH, installBpy, isBlendPart, isManifoldLib, edited, exported, shown, givenParts, type BlendPart, type BpyParts, type Edited, type ManifoldLib, type NotShown, type Shown } from '../src/lib/bpy/index';
 
 /**
  * Manifold from the files the app hands over: its module imported from its Blob, its WebAssembly given as bytes. One
@@ -96,6 +96,14 @@ export async function showBlend(blend: Blob, file: Shipped, beside: Beside, firs
   if (old) return old;
   const { part, manifold } = await bareBlend(file);
   return shown(part, new Uint8Array(await blend.arrayBuffer()), beside, first, manifold);
+}
+
+/** A .blend file as a .glb for another program (src/lib/bpy/shown.ts exported) */
+export async function exportBlend(blend: Blob, file: Shipped, beside: Beside): Promise<Uint8Array | NotShown> {
+  const old = await gzipped(blend);
+  if (old) return old;
+  const { part, manifold } = await bareBlend(file);
+  return exported(part, new Uint8Array(await blend.arrayBuffer()), beside, manifold);
 }
 
 /** A .blend file with what was changed in its model: that model's GLB before and after */

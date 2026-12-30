@@ -12,6 +12,8 @@ import { fingerprints, takeChanges, type Untaken } from './outside';
 import type { MeshData } from './mesh';
 import { AS_IT_STANDS } from './roundtrip';
 import { BpyError, type Blend, Mesh, type Obj } from './scene';
+import type { OwnScene } from './own';
+import { tellLight } from './shown-light';
 import { ShownMaterials } from './shown-materials';
 import { isRecord } from './values';
 
@@ -67,7 +69,20 @@ const cuts = (blend: Blend): boolean => blend.objects.some((o) => o.modifiers.so
  * the model as it is before what its materials draw is worked out, which takes longer than all the rest, if there is any.
  * manifold: loads it (givenParts), for a file that needs it
  */
-export async function shown(part: BlendPart, file: Uint8Array, beside: (names: string[]) => Promise<Map<string, Uint8Array>>, first?: (glb: Uint8Array) => void, manifold?: () => Promise<void>): Promise<Shown | NotShown> {
+export const shown = (part: BlendPart, file: Uint8Array, beside: Beside, first?: (glb: Uint8Array) => void, manifold?: () => Promise<void>): Promise<Shown | NotShown> => model(part, file, beside, true, first, manifold);
+
+/**
+ * The file as a .glb for another program: as shown() has it, but with nothing of what only this app's views read (its
+ * light and finish in the scene's extras, area lights, how wide a lamp is, the light under a surface: own in gltf.ts)
+ */
+export const exported = async (part: BlendPart, file: Uint8Array, beside: Beside, manifold?: () => Promise<void>): Promise<Uint8Array | NotShown> => {
+  const made = await model(part, file, beside, false, undefined, manifold);
+  return 'glb' in made ? made.glb : made;
+};
+
+type Beside = (names: string[]) => Promise<Map<string, Uint8Array>>;
+
+async function model(part: BlendPart, file: Uint8Array, beside: Beside, own: boolean, first?: (glb: Uint8Array) => void, manifold?: () => Promise<void>): Promise<Shown | NotShown> {
   if (!isBlend(file)) return { why: 'broken', detail: 'it is no .blend file' };
   const s = new Session(Infinity, part);
   try {
@@ -85,13 +100,11 @@ export async function shown(part: BlendPart, file: Uint8Array, beside: (names: s
   // What a render leaves out does not belong to what the file shows either
   for (const c of blend.collections) if (c.hideRender) c.hideViewport = true;
   for (const o of blend.objects) if (o.hideRender) o.hidden = true;
-  // Its picture's size and how fast it runs, told as this app's own scenes tell it
+  // Its light, its picture's size and finish and how fast it runs, told as this app's own scenes tell them
   const { scene } = blend;
-  const [width, height] = [scene.resolutionX, scene.resolutionY].map((x) => Math.round((x * scene.resolutionPercentage) / 100));
-  const render = scene.props.get('render');
-  scene.props.set('render', { ...(isRecord(render) && render), width, height });
+  const worldLost = own && tellLight(blend).worldLost;
   const animation = scene.props.get('animation');
-  scene.props.set('animation', { fps: scene.fps / scene.fpsBase, ...(isRecord(animation) && animation) });
+  if (own) scene.props.set('animation', { fps: scene.fps / scene.fpsBase, ...(isRecord(animation) && animation) } satisfies OwnScene['animation']);
   evalNotes.clear();
   const meshes = new Map<Obj, MeshData>();
   const evaluate: typeof evaluatedSurface = (o, d, posed) => {
@@ -100,19 +113,18 @@ export async function shown(part: BlendPart, file: Uint8Array, beside: (names: s
     return made;
   };
   const materials = new ShownMaterials(Date.now);
-  const model = (): Uint8Array => exportGltf(blend, { ...AS_IT_STANDS, useVisible: true, extras: true, own: true }, '', evaluate, undefined, materials)[0]?.bytes ?? new Uint8Array();
-  let glb = model();
+  const made = (): Uint8Array => exportGltf(blend, { ...AS_IT_STANDS, useVisible: true, extras: true, own }, '', evaluate, undefined, materials)[0]?.bytes ?? new Uint8Array();
+  let glb = made();
   if (materials.waits) {
     first?.(glb);
     materials.draw(Date.now() + DRAW_MS);
-    glb = model();
+    glb = made();
   }
-  const { world } = scene;
   const lost = [
     ...(s.openBlend?.left ?? []).flatMap(toldOf),
     ...[...evalNotes].flatMap(unworked),
     ...[...materials.lost].map(([name, what]): Lost => ({ kind: 'material', name: what.size ? `${name} (${[...what].join(', ')})` : name })),
-    ...(world && world.nodes.some((n) => SKIES.has(n.idname)) ? [{ kind: 'world', name: world.name } as const] : [])
+    ...(worldLost && scene.world?.nodes.some((n) => SKIES.has(n.idname)) ? [{ kind: 'world', name: scene.world.name } as const] : [])
   ];
   evalNotes.clear();
   return { glb, lost: [...new Map(lost.map((x) => [`${x.kind} ${x.name}`, x])).values()] };

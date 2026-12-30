@@ -1,5 +1,5 @@
-// A .blend file as the model its views and its export have (lib/sandbox/blend-view.on-use.ts), kept while the app is
-// open for the next view of the same version. What reads one is loaded when one is first shown
+// A .blend file as the model its views have (lib/sandbox/blend-view.on-use.ts), kept while the app is open for the next
+// view of the same version, and as the .glb its export is. What reads one is loaded when one is first shown
 import { atPath, ensureCatalog, type FileEntry } from '../../../lib/db/catalog';
 import * as fdb from '../../../lib/db/files';
 import { TranslatedError } from '../../../lib/i18n';
@@ -82,6 +82,15 @@ const besideOf = (f: FileEntry, within?: string, asked?: (path: string) => void)
   const at = atPath(path);
   return (at && (await fdb.readBytes(at.id).catch(() => null))) ?? undefined;
 };
+
+/** The file as a .glb to download: made anew, without what only the app's views read (lib/sandbox/blend-view.on-use.ts exportedBlend) */
+export async function exportBlend(f: FileEntry): Promise<Blob> {
+  await ensureCatalog();
+  const file = await fdb.readBytes(f.id);
+  const made: Blob | NoModel = file ? await (await reader()).exportedBlend(file, besideOf(f)) : { why: 'broken', detail: 'it is not stored in this browser' };
+  if (!(made instanceof Blob)) throw await notShown(made);
+  return made;
+}
 
 /** A version of the file with what was changed in the model of it (lib/sandbox/blend-view.on-use.ts editedBlend) */
 export async function editBlend(f: FileEntry, version: Blob, was: Blob, now: Blob): Promise<{ file: Blob; untaken: Untaken[] }> {

@@ -4,7 +4,7 @@ import blockUrl from '../../../../scripts/e2e/block.blend?url&inline';
 import { loadParts } from '../../../../scripts/bpy-diff/run';
 import { crc32, deflate, inflate } from '../../../../sandbox/png';
 import { unzstd } from '../../../../sandbox/zstd';
-import { givenParts, shown, type NotShown, type Shown } from '../index';
+import { exported, givenParts, shown, type NotShown, type Shown } from '../index';
 import { isRecord } from '../values';
 import { readBlend, writeBlend } from './file';
 import * as part from './index';
@@ -34,11 +34,26 @@ const jsonOf = (r: Shown | NotShown): Record<string, unknown> => {
 describe('a .blend as a model', () => {
   test('has its objects with their modifiers worked out, and says what it is without', async () => {
     const r = await show(BLOCK);
-    expect(lostOf(r)).toEqual(['world: Morning']);
+    // Its world is a sky, which is told as the app's own: nothing of it is left out
+    expect(lostOf(r)).toEqual([]);
+    const { scenes } = jsonOf(r);
+    const scene: unknown = Array.isArray(scenes) ? scenes[0] : undefined;
+    expect(isRecord(scene) && scene.extras).toMatchObject({ environment: { type: 'sky', intensity: 1 }, sun: { azimuth: 180 }, render: { toneMapping: 'agx', width: 1920, height: 1080 } });
+    // Its lamp is as wide as the file says, which softens its shadow
+    expect(JSON.stringify(jsonOf(r).extensions)).toContain('"extras":{"radius":0.1');
     expect(JSON.stringify(jsonOf(r).nodes)).toContain('"Block"');
     // A cube has 24 corners; rounded it has more
     const { accessors } = jsonOf(r);
     expect(Array.isArray(accessors) && accessors.some((a: unknown) => isRecord(a) && a.type === 'VEC3' && Number(a.count) > 24)).toBe(true);
+  });
+
+  test('as a .glb for another program has nothing of what only this app reads', async () => {
+    const glb = await exported(part, BLOCK, async () => new Map());
+    if (!(glb instanceof Uint8Array)) throw new Error(glb.why);
+    const json = jsonOf({ glb, lost: [] });
+    expect(JSON.stringify(json.nodes)).toContain('"Block"');
+    expect(JSON.stringify(json.extensions)).not.toContain('extras');
+    expect(JSON.stringify(json.scenes)).not.toMatch(/environment|render|sun|animation/);
   });
 
   test('is made without a modifier that is not worked out here, which is told', async () => {

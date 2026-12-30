@@ -9,7 +9,7 @@ import { baseName, folderOf, isInside } from '../../../lib/paths';
 import { isRecord } from '../../../lib/parse';
 import { settledIn } from '../../../lib/sandbox/client';
 import { canTrace, heardLost, lookAt, orbitPage, parseViewSaid, teller, tracerTold, viewModel, readerSoon, type ModelFiles, type ModelViews, type OrbitLook, type ViewSaid } from '../../../lib/sandbox/view-3d.on-use';
-import { firstOfBlend, shownBlend } from './blend.on-use';
+import { exportBlend, firstOfBlend, shownBlend } from './blend.on-use';
 import type { SandboxPage } from '../../../lib/sandbox/client';
 import type { Lost } from '../../../lib/sandbox/blend-view.on-use';
 import type { Viewing } from '../../../lib/scene/view-light';
@@ -96,7 +96,7 @@ export function savePicture(f: FileEntry, picture: Blob): Promise<FileEntry> {
   return fdb.storeBytes({ id: newId(), mime: 'image/png', origin: { kind: 'made' }, folder: folderOf(f.path), name, ...(f.conversationId ? { conversationId: f.conversationId } : {}) }, picture, isTemporary(f.id));
 }
 
-export { shownBlend };
+export { exportBlend, shownBlend };
 
 const blendFiles = (glb: Blob): ModelFiles => ({ path: 'model.glb', files: { 'model.glb': glb } });
 

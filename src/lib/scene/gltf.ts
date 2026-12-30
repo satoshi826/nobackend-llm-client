@@ -47,6 +47,11 @@
 //
 // Objects also hold their morph targets' weights (the node's own, else its mesh's) and KHR_node_visibility.
 //
+// What the model of a .blend says beyond glTF (src/lib/bpy/own.ts) is in extras too, which the editor keeps as they
+// are written and the views draw by (sandbox/view-3d.js): a light's `radius` (metres: a point or spot lamp's, which
+// softens its shadows) and `area` ({ shape, size, sizeY, normalize }: an area light, on the spot that stands for it),
+// and a material's `subsurface` ({ weight, radius: [r, g, b] in metres, anisotropy }: the light under its surface).
+//
 // Animation: gltf-animation.ts. The camera's extras `focusOn` is the index of the node the focus follows (an object):
 // the plane kept sharp goes through the middle of its box, wherever it and the camera are.
 import {
@@ -516,6 +521,26 @@ function lightSettings(scene: Scene | undefined, sunNode: Node | undefined): Lig
  * animations' names in the file's order ('' for one without) and whether they can play together, and its parts
  */
 export async function readForLook(bytes: Uint8Array): Promise<{ settings: LightSettings; clips: string[]; together: boolean; parts: ModelPart[] }> {
+  const { json, settings } = await ownLight(bytes);
+  const animations = listOf(json.animations).map(fieldsOf);
+  const moved = (channel: unknown) => {
+    const target = fieldsOf(fieldsOf(channel).target);
+    return stringOf(fieldsOf(fieldsOf(target.extensions).KHR_animation_pointer).pointer) ?? `/nodes/${finiteOf(target.node)}/${stringOf(target.path)}`;
+  };
+  return { settings, clips: animations.map((a) => stringOf(a.name) ?? ''), together: playTogether(animations.map((a) => listOf(a.channels).map(moved))), parts: partsOf(json) };
+}
+
+/**
+ * What a still of a model takes, from its JSON alone: its own light and finish, and whether a camera of it blurs what
+ * is out of focus, which is drawn from the scene as the editor reads it (readModel)
+ */
+export async function readForStill(bytes: Uint8Array): Promise<{ settings: LightSettings; blurs: boolean }> {
+  const { json, settings } = await ownLight(bytes);
+  return { settings, blurs: (json.nodes ?? []).some((n) => n.camera !== undefined && (finiteOf(fieldsOf(n.extras).fStop) ?? 0) > 0) };
+}
+
+/** A model's JSON, and its own light read from it without its meshes */
+async function ownLight(bytes: Uint8Array) {
   const json: unknown = JSON.parse(isGlb(bytes) ? glbJson(bytes) : new TextDecoder().decode(bytes));
   if (!isGltf(json)) throw new Error('not a glTF model');
   const lights = [KHRLightsPunctual.EXTENSION_NAME];
@@ -523,12 +548,7 @@ export async function readForLook(bytes: Uint8Array): Promise<{ settings: LightS
   const { asset, scene, scenes, extensions } = json;
   const doc = await io.readJSON({ json: { asset, scene, scenes, nodes, extensions, extensionsUsed: lights }, resources: {} });
   const own = mainScene(doc);
-  const animations = listOf(json.animations).map(fieldsOf);
-  const moved = (channel: unknown) => {
-    const target = fieldsOf(fieldsOf(channel).target);
-    return stringOf(fieldsOf(fieldsOf(target.extensions).KHR_animation_pointer).pointer) ?? `/nodes/${finiteOf(target.node)}/${stringOf(target.path)}`;
-  };
-  return { settings: lightSettings(own, settingNodes(own).sun), clips: animations.map((a) => stringOf(a.name) ?? ''), together: playTogether(animations.map((a) => listOf(a.channels).map(moved))), parts: partsOf(json) };
+  return { json, settings: lightSettings(own, settingNodes(own).sun) };
 }
 
 /** Reads a model file (and, for a .gltf, the resources among `files`) into the editor's terms */

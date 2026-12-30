@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BoxGeometry, ImageBitmapLoader, Mesh, PerspectiveCamera, Scene, Texture, TextureLoader, Vector3 } from 'three';
+import { BoxGeometry, ImageBitmapLoader, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene, Texture, TextureLoader, Vector3 } from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { facing, viewOf, withoutFetch, type From } from './view-3d.js';
+import { facing, under, viewOf, withOwn, withoutFetch, type From } from './view-3d.js';
 
 /** A .gltf of one triangle whose buffer is a data: URI, with `more` in its JSON */
 function gltf(more: object = {}): ArrayBuffer {
@@ -58,6 +58,39 @@ describe('the 3D view', () => {
     if (!('from' in v)) throw new Error('a camera');
     return v;
   };
+  it("draws by what a .blend's model says beyond glTF: an area light, a lamp's radius, the light under a surface", async () => {
+    const lights = [
+      { type: 'spot', intensity: 100, spot: { outerConeAngle: Math.PI / 2 }, extras: { area: { shape: 'RECTANGLE', size: 2, sizeY: 0.5, normalize: true } } },
+      { type: 'point', intensity: 10, extras: { radius: 0.2 } }
+    ];
+    const model = gltf({
+      extensionsUsed: ['KHR_lights_punctual'],
+      extensions: { KHR_lights_punctual: { lights } },
+      materials: [{ pbrMetallicRoughness: { baseColorFactor: [1, 0.5, 0.25, 1] }, extras: { subsurface: { weight: 0.8, radius: [0.1, 0.05, 0.025] } } }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
+      nodes: [{ name: 'tri', mesh: 0 }, { name: 'panel', extensions: { KHR_lights_punctual: { light: 0 } } }, { name: 'lamp', extensions: { KHR_lights_punctual: { light: 1 } } }],
+      scenes: [{ nodes: [0, 1, 2] }]
+    });
+    const { scene } = await withOwn(await new Promise<GLTF>((resolve, reject) => withoutFetch(new GLTFLoader()).parse(model, '/', resolve, reject)));
+    const found: Record<string, unknown>[] = [];
+    scene.traverse((x) => found.push(Object.fromEntries(Object.entries(x))));
+    // The spot is out, and under it a rectangle as large shines what it did straight ahead: 100 cd over 1 m²
+    const area = found.find((x) => x.isRectAreaLight);
+    expect([area?.width, area?.height, area?.intensity]).toEqual([2, 0.5, expect.closeTo(100)]);
+    expect(found.find((x) => x.isSpotLight)?.intensity).toBe(0);
+    expect(found.find((x) => x.isPointLight)?.radius).toBe(0.2);
+    // The light under the surface: none for three.js, for the path tracer a solid that takes red within 0.1 m and scatters to the surface's colour
+    const tri = scene.getObjectByName('tri');
+    const material = tri instanceof Mesh && tri.material instanceof MeshStandardMaterial ? tri.material : undefined;
+    const taken = (): unknown => material && Reflect.get(material, 'transmission');
+    expect(taken() ?? 0).toBe(0);
+    under(scene, true);
+    expect(taken()).toBe(0.8);
+    expect(material && [Reflect.get(material, 'attenuationDistance'), material.userData.scatterColor]).toEqual([0.1, [1, 0.5, 0.25]]);
+    under(scene, false);
+    expect(taken()).toBe(0);
+  });
+
   it('looks from degrees as from the side they name, and through a camera by its name in the file', () => {
     for (const [side, degrees] of [['front', '0,0'], ['right', '90,0'], ['back', '180,0'], ['left', '-90, 0'], ['top', '0,90'], ['bottom', '0,-90']] as const)
       for (const k of ['from', 'up'] as const) from(degrees)[k].forEach((x, i) => expect(x).toBeCloseTo(from(side)[k][i] ?? NaN));

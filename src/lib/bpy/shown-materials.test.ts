@@ -7,6 +7,7 @@ import { atMost, pixelsOf } from './image-file';
 import { MeshData } from './mesh';
 import { UvLayer } from './columns';
 import { Image, Material, Mesh, Obj, ShaderNode, type NodeLink } from './scene';
+import { materialJson } from './gltf-material';
 import { ShownMaterials } from './shown-materials';
 
 beforeAll(async () => givenParts(await loadParts(), { deflate, inflate, crc32, pack: (b) => b, unpack: () => 'none' }));
@@ -134,4 +135,18 @@ describe('a material that a glTF cannot hold', () => {
 test('a large image is made smaller by the means of its pixels', () => {
   const small = atMost(picture(8, 4, (x, y) => [x % 2 ? 100 : 0, y * 10, 7, 255]), 4);
   expect([small.width, small.height, Array.from(pixelsOf(small).subarray(0, 4)), Array.from(pixelsOf(small).subarray(16, 20))]).toEqual([4, 2, [50, 5, 7, 255], [50, 25, 7, 255]]);
+});
+
+test("the light under a surface is told to the app's own views only: how much goes in and how far each colour gets", () => {
+  const m = material('Wax', []);
+  const surface = m.surfaceBsdf();
+  surface?.inputs.set('Subsurface Weight', 0.5);
+  surface?.inputs.set('Subsurface Scale', 0.1);
+  surface?.inputs.set('Subsurface Radius', [1, 0.5, 0.25]);
+  const json = (own: boolean) => materialJson(m, new Set(), { add: () => 0 }, { names: [], shown: 0 }, own);
+  expect(json(true).extras).toEqual({ subsurface: { weight: 0.5, radius: [expect.closeTo(0.1), expect.closeTo(0.05), expect.closeTo(0.025)] } });
+  expect(json(false).extras).toBeUndefined();
+  // Glass has none: what goes in goes through
+  surface?.inputs.set('Transmission Weight', 1);
+  expect(json(true).extras).toBeUndefined();
 });

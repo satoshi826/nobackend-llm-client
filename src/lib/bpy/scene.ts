@@ -1174,6 +1174,9 @@ export class Scene extends Movable {
   fps = 24;
   fpsBase = 1;
   engine = 'BLENDER_EEVEE';
+  /** How its picture is finished: the view its colours are shown through, and its exposure in stops */
+  viewTransform = 'AgX';
+  viewExposure = 0;
   /** What transforms turn about in Blender's window; without one it is always the middle of the box around what moves */
   pivotPoint = 'MEDIAN_POINT';
   /** What a vertex weighs in a group it is put in by the operator for it */

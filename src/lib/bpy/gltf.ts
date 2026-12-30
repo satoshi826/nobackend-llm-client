@@ -17,6 +17,7 @@ import { arr, numOr, obj, type Json } from './gltfread';
 import { at, decompose, det3, f32, identity, invert, mul, mulQuat, normalize, normalizeQuat, normalMatrix, quatToMat, scale, sub, transformDir, translation, type Mat4, type Quat, type Vec3 } from './math';
 import { spots, spotted } from './instances';
 import type { MeshData } from './mesh';
+import type { OwnLight } from './own';
 import { metaMesh } from './metaball';
 import { instancedBeside, type Instanced } from './mod-nodes';
 import { evaluatedSurface, materialSlots } from './modifiers';
@@ -123,7 +124,7 @@ export const COPY = 'bpy_instance';
 /** An ID's custom properties as extras: not Blender's own, nor values that are not JSON */
 function addExtras(json: Json, { props }: ID, opt: ExportOptions): void {
   const own = [...props].filter(([k]) => !k.startsWith('_') && k !== 'cycles');
-  if (opt.extras && own.length) json.extras = Object.fromEntries(own.map(([k, v]) => [k, plain(v)]));
+  if (opt.extras && own.length) json.extras = { ...obj(json.extras), ...Object.fromEntries(own.map(([k, v]) => [k, plain(v)])) };
 }
 
 const swizzle = (v: Vec3, yUp: boolean): Vec3 => (yUp ? [v[0], v[2], -v[1]] : v);
@@ -226,7 +227,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     if (have !== undefined) return have;
     const plain = opt.images.format === 'NONE';
     const seen = flat(m);
-    const json = materialJson(plain ? withoutImages(seen) : seen, used, textures, uvs);
+    const json = materialJson(plain ? withoutImages(seen) : seen, used, textures, uvs, opt.own);
     if (plain && seen.links.some((l) => l.from.idname === 'ShaderNodeTexImage' && l.toSocket === 'Alpha' && l.to === seen.surfaceBsdf())) json.alphaMode ??= 'BLEND';
     addExtras(json, m, opt);
     materials.push(json);
@@ -724,18 +725,20 @@ function sensorOf(c: Camera, width: number, height: number): { sensor: number; a
 
 /**
  * glTF has no area lights, and Blender's exporter leaves them out: in the app's own files one is a spot as wide, which
- * lights what is not near it the same, with what it is in its extras
+ * lights what is not near it the same, with what it is in its extras (own.ts OwnLight)
  */
 function lightJson(l: Light, { lighting: mode, own }: ExportOptions): Json | undefined {
   if (l.type === 'AREA') {
     if (!own) return undefined;
     const { shape, size, sizeY, normalize } = l;
     const spot = { innerConeAngle: 0, outerConeAngle: Math.max(l.spread / 2, 0.01) };
-    return { color: [...l.color], intensity: l.energy * lightUnit(l.type, mode) * areaGain(l) * 2 ** l.exposure, spot, type: 'spot', ...(l.useCustomDistance && { range: l.cutoffDistance }), name: l.name, extras: { area: { shape, size, sizeY, normalize } } };
+    return { color: [...l.color], intensity: l.energy * lightUnit(l.type, mode) * areaGain(l) * 2 ** l.exposure, spot, type: 'spot', ...(l.useCustomDistance && { range: l.cutoffDistance }), name: l.name, extras: { area: { shape, size, sizeY, normalize } } satisfies OwnLight };
   }
   const type = l.type === 'SUN' ? 'directional' : l.type === 'SPOT' ? 'spot' : 'point';
   const intensity = l.energy * lightUnit(l.type, mode) * 2 ** l.exposure;
   const json: Json = { color: [...l.color], intensity };
+  // How wide a lamp is, which softens its shadows
+  if (own && l.type !== 'SUN' && l.shadowSoftSize > 0) json.extras = { radius: l.shadowSoftSize } satisfies OwnLight;
   if (l.type === 'SPOT') {
     const outer = l.spotSize / 2;
     json.spot = { innerConeAngle: outer - outer * l.spotBlend, outerConeAngle: outer };

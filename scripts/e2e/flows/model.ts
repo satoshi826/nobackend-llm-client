@@ -1488,6 +1488,8 @@ const downloaded = async (page: Page, press: () => Promise<void>) => {
 
 /** A cube with rounded edges, whose wood is painted by a Wave Texture, which a glTF cannot hold, under a sky, which it cannot hold either; saved by the app's own bpy */
 const BLOCK = readFileSync(new URL('../block.blend', import.meta.url));
+/** The same with its modifier of a type that is not worked out here: the view shows the block without it, and says so */
+const UNWORKED = readFileSync(new URL('../block-unworked.blend', import.meta.url));
 
 export const sceneBlend: Flow = {
   name: 'scene-blend',
@@ -1572,7 +1574,7 @@ export const blendViewer: Flow = {
   name: 'blend-viewer',
   draws3d: true,
   label:
-    "a .blend in the Files tab opens in the 3D view as a .glb does, no Python installed and what reads it fetched only then; its wood is there as a picture, one line says what the view cannot show and opens to the list; its card gets the picture, and its menu saves it as a .glb; one of an older Blender and a broken one say so; attached to a message, preview_3d and render take it",
+    "a .blend in the Files tab opens in the 3D view as a .glb does, no Python installed and what reads it fetched only then; its wood is there as a picture, one line says what the view cannot show and opens to the list; its card gets the picture, and its menu saves it as a .glb for another program, without what only the app reads of a model; one of an older Blender and a broken one say so; attached to a message, preview_3d and render take it",
   async run({ page, url, a11y, focus, shot }) {
     const fetched: string[] = [];
     page.on('request', (r) => fetched.push(new URL(r.url()).pathname));
@@ -1592,7 +1594,7 @@ export const blendViewer: Flow = {
     await openFilesTab(page);
     const main = page.getByRole('main');
     await main.locator('input[type="file"]').setInputFiles([
-      { name: 'block.blend', mimeType: '', buffer: BLOCK },
+      { name: 'block.blend', mimeType: '', buffer: UNWORKED },
       { name: 'old.blend', mimeType: '', buffer: gzipSync(Buffer.from(`BLENDER-v293${'\0'.repeat(64)}`)) },
       { name: 'broken.blend', mimeType: '', buffer: Buffer.concat([BLOCK.subarray(0, 4000), Buffer.from('not the rest')]) }
     ]);
@@ -1610,7 +1612,7 @@ export const blendViewer: Flow = {
     if (fetched.some((path) => path.includes('pyodide'))) throw new Error('Python was fetched to show a .blend');
     const line = layer.getByRole('button', { name: 'Not shown here: 1' });
     await line.click();
-    await layer.getByText('Morning').waitFor();
+    await layer.getByText('Block (Round)').waitFor();
     await a11y('a .blend, what is not shown');
     await focus('a .blend, what is not shown');
     await shot('blend view');
@@ -1619,7 +1621,6 @@ export const blendViewer: Flow = {
     await until('the card to get a picture of the view', async () => (await card.locator('img').count()) > 0);
     await close();
 
-    const before = reader().length;
     await card.click({ button: 'right' });
     const download = page.waitForEvent('download');
     await page.getByRole('menuitem', { name: 'Export as GLB' }).click();
@@ -1627,7 +1628,9 @@ export const blendViewer: Flow = {
     const glb = readFileSync(await saved.path());
     if (saved.suggestedFilename() !== 'block.glb' || glb.toString('latin1', 0, 4) !== 'glTF') throw new Error(`The export is ${saved.suggestedFilename()}, ${glb.length} bytes`);
     if (!glb.includes('"Wood color"')) throw new Error('The export has no picture of the wood');
-    if (reader().length !== before) throw new Error('What reads a .blend was fetched again');
+    // Made anew for another program: nothing of what only this app's views read of a model
+    const told = glb.subarray(20, 20 + glb.readUInt32LE(12)).toString('utf8');
+    if (/"(environment|render|radius|area|subsurface)"/.test(told)) throw new Error(`The export tells what only this app reads: ${told.slice(0, 600)}`);
 
     for (const [name, said] of [
       ['old.blend', "Files saved by Blender 2.93 can't be shown. Open it in Blender 5 and save it again."],
@@ -1641,7 +1644,7 @@ export const blendViewer: Flow = {
     // A model that sees images gets the views, and is told what they are without
     await page.getByRole('tab', { name: 'Chats' }).click();
     await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
-    await page.locator('input[type="file"]').first().setInputFiles({ name: 'part.blend', mimeType: '', buffer: BLOCK });
+    await page.locator('input[type="file"]').first().setInputFiles({ name: 'part.blend', mimeType: '', buffer: UNWORKED });
     await pickModel(page, 'Mock Anonymized Frontier');
     await send(page, 'A part');
     await settled(page);
@@ -1650,7 +1653,7 @@ export const blendViewer: Flow = {
     const sent = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Not shown of the .blend'));
     await send(page, `#call preview_3d ${JSON.stringify({ path: 'part.blend' })}`);
     const report = String(sentMessages(await sent).filter((m) => m.role === 'tool').at(-1)?.content ?? '');
-    if (!report.includes("Not shown of the .blend, which Blender shows: the world's sky: Morning.")) throw new Error(`preview_3d did not say what is not shown: ${report.slice(0, 600)}`);
+    if (!report.includes('Not shown of the .blend, which Blender shows: modifiers: Block (Round).')) throw new Error(`preview_3d did not say what is not shown: ${report.slice(0, 600)}`);
     await settled(page);
     await send(page, bash('render part.blend --size 320x240'));
     await latest(page).getByText(/wrote \S*part\.png \(320×240 px/).first().waitFor({ timeout: 60_000 });

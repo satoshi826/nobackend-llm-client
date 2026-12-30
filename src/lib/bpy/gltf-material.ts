@@ -1,6 +1,7 @@
 // A material as Blender's glTF exporter writes it: the Principled BSDF's values and the images its links lead to, in
 // glTF's PBR and its extensions; and which color attribute shows on the mesh
-import type { Json } from './gltfread';
+import { obj, type Json } from './gltfread';
+import type { OwnMaterial } from './own';
 import { asType } from './flat';
 import { evalNotes } from './eval-notes';
 import { channelsOf, encodePicture, pixelsOf, pngOfFile } from './image-file';
@@ -346,7 +347,8 @@ function emission(json: Json, ext: Json, color: number[], strength: number): voi
 }
 
 /** A material as the exporter turns the shader that makes its surface into glTF's PBR and its extensions; uvs: its mesh's UV maps */
-export function materialJson(m: Material, used: Set<string>, textures: Pick<Textures, 'add'>, uvs: UvMaps): Json {
+/** own: for the app's own views, with what glTF has no word for in its extras (own.ts OwnMaterial) */
+export function materialJson(m: Material, used: Set<string>, textures: Pick<Textures, 'add'>, uvs: UvMaps, own = false): Json {
   const json: Json = {};
   const ext: Json = {};
   const texture = (found: Found, sources: Source[]): Json => {
@@ -452,6 +454,15 @@ export function materialJson(m: Material, used: Set<string>, textures: Pick<Text
   const trans = weight('Transmission Weight');
   if (trans) ext.KHR_materials_transmission = { transmissionFactor: trans.factor, ...(trans.image && { transmissionTexture: channel(trans.image, 0) }) };
   if (trans && thickness) ext.KHR_materials_volume = { ...(thickness.image ? { thicknessFactor: factor(m, thickness.group, thickness.id)?.[0] ?? 1, thicknessTexture: channel(thickness.image, 1) } : !thickness.linked && { thicknessFactor: thickness.value }), ...absorption(m) };
+  // Light under the surface: how much of what meets it goes in, and how far red, green and blue get there, in metres
+  const under = own && !trans ? weight('Subsurface Weight') : undefined;
+  if (under) {
+    const scale = number('Subsurface Scale', 0.05);
+    const [r = 1, g = 0.2, b = 0.1] = constant(m, bsdf, 'Subsurface Radius') ?? [];
+    const radius: NonNullable<OwnMaterial['subsurface']>['radius'] = [r * scale, g * scale, b * scale];
+    const turn = number('Subsurface Anisotropy', 0);
+    json.extras = { ...obj(json.extras), ...({ subsurface: { weight: under.factor, radius, ...(turn !== 0 && { anisotropy: turn }) } } satisfies OwnMaterial) };
+  }
   const dispersion = fromGroup(m, 'Dispersion');
   if (ext.KHR_materials_volume && typeof dispersion?.value === 'number' && !dispersion.linked) ext.KHR_materials_dispersion = { dispersion: dispersion.value };
   const film = fromGroup(m, 'Iridescence Factor');

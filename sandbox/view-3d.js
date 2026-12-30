@@ -126,7 +126,13 @@ export async function withOwn(gltf) {
       const far = Math.max(...reach);
       m.thickness = m.attenuationDistance = far;
       m.attenuationColor = new THREE.Color().setRGB(...reach.map((r) => Math.exp(-far / r)), THREE.LinearSRGBColorSpace);
-      Object.assign(m.userData, { under: weight, scatterColor: m.color.toArray(), scatterStrength: 1, scatterAnisotropy: anisotropy, ...(m.map ? { scatterColorMap: m.map } : {}) });
+      // The colour is what comes out. Of the light on its way out the surface sends the share `back` in again, where
+      // more of it is taken: the inside scatters to a lighter colour, so that what leaves after all is this one (a
+      // picture's colours are left as they are)
+      const n = m.ior ?? 1.5;
+      const back = Math.min(0.99, Math.max(0, -1.44 / (n * n) + 0.71 / n + 0.668 + 0.0636 * n));
+      const scatterColor = m.color.toArray().map((c) => (m.map ? c : c / (1 - back + back * c)));
+      Object.assign(m.userData, { under: weight, scatterColor, scatterStrength: 1, scatterAnisotropy: anisotropy, ...(m.map ? { scatterColorMap: m.map } : {}) });
     }
   });
   if (areas.length) (await import('three/addons/lights/RectAreaLightUniformsLib.js')).RectAreaLightUniformsLib.init();

@@ -86,7 +86,8 @@ describe('the 3D view', () => {
     expect(taken() ?? 0).toBe(0);
     under(scene, true);
     expect(taken()).toBe(0.8);
-    expect(material && [Reflect.get(material, 'attenuationDistance'), material.userData.scatterColor]).toEqual([0.1, [1, 0.5, 0.25]]);
+    // (lighter inside than the surface's 1, 0.5, 0.25: the surface sends light back in)
+    expect(material && [Reflect.get(material, 'attenuationDistance'), material.userData.scatterColor]).toEqual([0.1, [1, expect.closeTo(0.713, 2), expect.closeTo(0.453, 2)]]);
     under(scene, false);
     expect(taken()).toBe(0);
   });

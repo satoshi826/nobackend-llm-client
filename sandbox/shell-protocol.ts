@@ -134,12 +134,16 @@ export interface ReadRequest {
 /** App → worker: the content, or why there is none (an Errno: ENOENT, E2BIG …, with the words for one coreutils has none for) */
 export type ReadAnswer = { n: number; data: Uint8Array } | { n: number; code: Errno; message?: string };
 
-/** Worker → app over the job's port, when python3 first runs in a 'run' job: Pyodide's files */
+/** Worker → app over the job's port, when python3 first runs in a 'run' job: Pyodide's files; bpy: for blender */
 export interface PyodideRequest {
   n: number;
   pyodide: true;
+  bpy?: true;
 }
-/** App → worker: the Python worker's script, Pyodide's own files, and its lock file's text; or why there are none */
+/**
+ * App → worker: the Python worker's script, Pyodide's own files, and its lock file's text; or why there are none.
+ * memory: that of a Python started ahead with bpy in it (scripts/python-ahead.ts), gzipped, to begin from
+ */
 export type PyodideAnswer = { n: number; pyodide: PyodideFiles } | { n: number; error: string };
 export interface PyodideFiles {
   worker: string;
@@ -148,6 +152,7 @@ export interface PyodideFiles {
   wasm: Blob;
   stdlib: Blob;
   lock: string;
+  memory?: Blob;
 }
 
 /** Worker → app over the job's port, when sqlite3 first opens a database: SQLite's files */
@@ -287,7 +292,7 @@ export function parseFromWorker(v: unknown): ReadRequest | PyodideRequest | Sqli
   if (typeof v.printed === 'string') return { printed: v.printed.slice(-PRINTED_MAX) };
   if (typeof v.n !== 'number') return undefined;
   const { n, id, pyodide, sqlite, gltf, render, blend } = v;
-  if (pyodide === true) return { n, pyodide };
+  if (pyodide === true) return { n, pyodide, ...(v.bpy === true ? { bpy: true } : {}) };
   if (sqlite === true) return { n, sqlite };
   if (gltf === true) return { n, gltf };
   if (isRecord(render)) {
@@ -312,8 +317,8 @@ function parseShots(v: Record<string, unknown>): Shots | undefined {
 /** Pyodide's own files, as a Python worker is given them */
 export function parsePyodideFiles(v: unknown): Omit<PyodideFiles, 'worker'> | undefined {
   if (!isRecord(v)) return undefined;
-  const { mjs, asm, wasm, stdlib, lock } = v;
-  return mjs instanceof Blob && asm instanceof Blob && wasm instanceof Blob && stdlib instanceof Blob && typeof lock === 'string' ? { mjs, asm, wasm, stdlib, lock } : undefined;
+  const { mjs, asm, wasm, stdlib, lock, memory } = v;
+  return mjs instanceof Blob && asm instanceof Blob && wasm instanceof Blob && stdlib instanceof Blob && typeof lock === 'string' ? { mjs, asm, wasm, stdlib, lock, ...(memory instanceof Blob ? { memory } : {}) } : undefined;
 }
 
 /** The app's answer to what the worker asked, as the worker takes it: undefined when it is not one */

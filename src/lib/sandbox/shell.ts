@@ -140,7 +140,7 @@ export function serveReads(
     const n = d.n;
     const failed = (err: unknown) => ({ n, error: messageOf(err) });
     if ('pyodide' in d) {
-      const a: PyodideAnswer = files.pyodide ? await files.pyodide().then((p) => ({ n, pyodide: p }), failed) : { n, error: 'Python does not run in this line' };
+      const a: PyodideAnswer = files.pyodide ? await files.pyodide(d.bpy).then((p) => ({ n, pyodide: p }), failed) : { n, error: 'Python does not run in this line' };
       port.postMessage(a);
       return;
     }

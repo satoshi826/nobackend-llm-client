@@ -6,6 +6,7 @@ import { relative, resolve, sep } from 'node:path';
 import { readdirSync, readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { appHeadersFile, appPagePolicies, cspMetaTag, SANDBOX_NETWORKS, sandboxPage, sandboxPageCsp, separateOrigins, type SandboxNetwork } from './csp.config';
+import { madeOf, pythonAhead } from './scripts/python-ahead';
 import { PYTHON_PACKAGES_DIR, pythonLicenses, pythonWheels } from './scripts/python-packages';
 import { carriedLicenses, carriedParts, carriedPath, LIBRARIES, libraryFile, libraryFiles, ownFiles, sandboxLibraries, type OwnFiles } from './scripts/carried';
 import { BPY_CORE } from './sandbox/shell-protocol';
@@ -190,6 +191,23 @@ function pythonPackagesPlugin(): Plugin {
     },
     async generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'licenses-python-packages.txt', source: pythonLicenses(await (wheels ??= pythonWheels())) });
+    }
+  };
+}
+
+/**
+ * The memory of a Python started ahead with bpy in it (scripts/python-ahead.ts), as `virtual:python-memory`: its
+ * address. The app fetches it only when blender runs
+ */
+function pythonMemoryPlugin(): Plugin {
+  const ID = 'virtual:python-memory';
+  return {
+    name: 'python-memory',
+    resolveId: (id) => (id === ID ? `\0${ID}` : undefined),
+    async load(id) {
+      if (id !== `\0${ID}`) return;
+      for (const f of madeOf()) this.addWatchFile(resolve(__dirname, f));
+      return `export { default } from ${JSON.stringify(`/${await pythonAhead()}?url`)};`;
     }
   };
 }
@@ -420,7 +438,7 @@ export default defineConfig(({ mode, command }) => {
     // The denoiser's library is first imported when a picture is first denoised (the scene editor's dev page): were
     // it found only then, the dev server would load the page again for it, and the scene in it would be gone
     optimizeDeps: { include: ['oidn-webgpu'] },
-    plugins: [languageChunksPlugin(), preact(), tailwindcss(), headersPlugin(env, base), cspMetaPlugin(appPagePolicies(env)), sandboxPagePlugin(base), sandboxWorkerPlugin(command === 'build'), pdfCmapsPlugin(base), sandboxModulesRawPlugin(), pythonPackagesPlugin(), carriedPlugin(base, command === 'build'), serviceWorkerPlugin(base), versionFilePlugin(info), fontLicensePlugin()],
+    plugins: [languageChunksPlugin(), preact(), tailwindcss(), headersPlugin(env, base), cspMetaPlugin(appPagePolicies(env)), sandboxPagePlugin(base), sandboxWorkerPlugin(command === 'build'), pdfCmapsPlugin(base), sandboxModulesRawPlugin(), pythonPackagesPlugin(), pythonMemoryPlugin(), carriedPlugin(base, command === 'build'), serviceWorkerPlugin(base), versionFilePlugin(info), fontLicensePlugin()],
     build: {
       target: 'es2022',
       emptyOutDir: true,

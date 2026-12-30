@@ -492,7 +492,8 @@ onmessage = async (e) => {
             const s = spare;
             clearTimeout(s.timer);
             spare = null;
-            return s;
+            // The next is started from the memory a blender line brought, whichever line takes this one
+            return { ...s, files: files.memory ? files : s.files };
           }
           dropSpare();
           return newPython(source, files);

@@ -25,6 +25,9 @@ export interface PyStrings {
 
 export const fsOf = (py: PyodideAPI): PyFs => py.FS;
 
+/** What is used of the module Pyodide is, to make its snapshot (scripts/python-ahead.ts) */
+export const internalsOf = (py: PyodideAPI): { _malloc(n: number): number; _free(p: number): void; HEAPU8: Uint8Array } => Reflect.get(py, '_module');
+
 /** A dict of these values in Python, for runPython's globals */
 export const toPyDict = (py: PyodideAPI, values: Record<string, unknown>): PyProxy => py.toPy(values);
 
@@ -42,6 +45,17 @@ export const globalFunction = (py: PyodideAPI, name: string): ((arg: string) => 
  * KeyboardInterrupt where the script is). Pyodide reads it from an array, meant to be shared with another thread
  */
 export const askForSignal = (py: PyodideAPI, signal: () => number): void => py.setInterruptBuffer(new Proxy(new Uint8Array(1), { get: (_, i) => (i === '0' ? signal() : undefined), set: () => true }));
+
+/**
+ * Whether Pyodide starts in this browser as in the Node its memory was taken in (scripts/python-ahead.ts): it lays its
+ * functions out otherwise where WebAssembly cannot tell a function's type (ref.test: this module is one)
+ */
+export const beginsFromMemory = (): boolean => WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 9, 2, 96, 0, 0, 96, 1, 112, 1, 127, 3, 2, 1, 1, 10, 9, 1, 7, 0, 32, 0, 251, 20, 0, 11]));
+
+/** In a Python begun from a memory: its random numbers would be those of every other */
+export const seedAnew = (py: PyodideAPI): void => {
+  py.runPython('import random\nrandom.seed()\ndel random');
+};
 
 /** Pyodide's loader and its WebAssembly module's factory, imported from their files' addresses */
 export async function importPyodide(mjs: string, asm: string): Promise<{ loadPyodide: typeof LoadPyodide; createPyodideModule: NonNullable<NonNullable<Parameters<typeof LoadPyodide>[0]>['createPyodideModule']> }> {

@@ -78,7 +78,7 @@ async function blender(ctx: CommandContext, host: PythonHost): Promise<number> {
   const given = await toRun(ctx, host, scripts.length ? scripts : [{ argv: ctx.argv, kind: 'code', text: '' }]);
   if (typeof given === 'number') return given;
   const valuesOf = (kind: Action['kind']) => actions.flatMap((a) => (a.kind === kind ? [a.value] : []));
-  return runInPython(ctx, host, {
+  return runInPython(ctx, { ...host, pyodide: () => host.pyodide(true) }, {
     main: { kind: 'code', code: driver(actions, exitCode, ['blender', ...ctx.argv.slice(1)]), filename: '<string>' },
     runs: { paths: valuesOf('file'), codes: valuesOf('expr') },
     argv: ['blender', ...rest],

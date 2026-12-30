@@ -23,8 +23,8 @@ export interface PythonWorker {
 }
 
 export interface PythonHost extends CodeHost {
-  /** Pyodide's files, from the app */
-  pyodide(): Promise<PyodideFiles>;
+  /** Pyodide's files, from the app; bpy: for a run that is sure to import it */
+  pyodide(bpy?: boolean): Promise<PyodideFiles>;
   /** Have the page start a Python worker with these files, talking over `port` */
   start(files: PyodideFiles, port: MessagePort): PythonWorker;
   /** Stop the line's time: how long until it is nearly up */

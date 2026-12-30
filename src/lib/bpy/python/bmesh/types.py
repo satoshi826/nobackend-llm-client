@@ -1,7 +1,7 @@
 """bmesh.types: the classes of BMesh data"""
 import _bpy_elements
-from _bpy_elements import _Element, _ints_of, _lay_floats, _new, _put_at, _quick, _Quick, _QuickMethod
-from _bpy_rt import TYPES, bpy_struct, call, unsupported
+from _bpy_elements import _Element, _ints_of, _lay_floats, _new, _put_at, _Quick, _QuickMethod
+from _bpy_rt import TYPES, bpy_struct, call, unsupported, with_core
 
 
 class BMesh(bpy_struct):
@@ -156,10 +156,14 @@ class BMLoop(_BMElem):
         return [cls._at_place(at) for at in zip(places[::2], places[1::2])]
 
 
-# Any of the core's answers: it has none for an element that was removed, or whose bmesh was freed
-_alive = _quick.getter("BMFace", "select")
-_corners = _quick.getter("BMFace", "verts")
-_other_vert = _quick.caller("BMEdge", "other_vert", "elem")
+@with_core
+def _begin(_):
+    global _alive, _corners, _other_vert
+    quick = _bpy_elements._quick
+    # Any of the core's answers: it has none for an element that was removed, or whose bmesh was freed
+    _alive = quick.getter("BMFace", "select")
+    _corners = quick.getter("BMFace", "verts")
+    _other_vert = quick.caller("BMEdge", "other_vert", "elem")
 
 
 def _layers(bm, seq):
@@ -190,7 +194,7 @@ class BMElemSeq:
     def _short(self, name, takes, n):
         """What a function of the sequence gives when it goes the short way: whole numbers"""
         known = (name, takes, self._seq)
-        run = _CALLERS.get(known) or _CALLERS.setdefault(known, _quick.caller("BMesh", name, takes, self._seq))
+        run = _CALLERS.get(known) or _CALLERS.setdefault(known, _bpy_elements._quick.caller("BMesh", name, takes, self._seq))
         return _ints_of(run, n, self._bm._r["h"])
 
     def _new(self, takes, n):

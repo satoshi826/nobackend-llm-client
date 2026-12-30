@@ -53,10 +53,19 @@ export async function bpyPartsFrom(file: (name: string) => Promise<Blob | undefi
   return { manifold: await loadManifold(mjs, wasm), font: await letters?.text(), jpeg: encodeJpeg, blend: await loadBlend(forBlend) };
 }
 
+/** Where bpy's modules are already in it, as one begun from a memory has them (scripts/python-ahead.ts), they are taken from there */
+const START = `import sys
+sys.path.insert(0, ${JSON.stringify(BPY_PATH)})
+_ahead = sys.modules.pop("_bpy_ahead", None)
+if _ahead:
+    sys.modules.update(_ahead.modules)
+    sys.modules["_bpy_rt"].begin()
+del _ahead
+`;
 /** Puts bpy, bmesh and mathutils in a Python: a fresh session, Blender's startup scene */
 export function startBpy(py: PyodideAPI, parts: BpyParts): void {
   installBpy(py, parts);
-  py.runPython(`import sys\nsys.path.insert(0, ${JSON.stringify(BPY_PATH)})`);
+  py.runPython(START);
 }
 
 /**

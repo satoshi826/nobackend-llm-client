@@ -90,6 +90,8 @@ bpy.ops.object.modifier_apply(modifier="B")
 bpy.ops.wm.save_as_mainfile(filepath="cut.blend")
 print("vertices", len(cube.data.vertices))
 EOF`;
+/** Whether this Python was begun from the memory of one started when the app was built (scripts/python-ahead.ts) */
+const AHEAD = `python3 -c 'import sys; print("ahead", "_bpy_ahead" in sys.modules)'`;
 const OPEN_BLEND = `blender -b cut.blend --python-expr 'import bpy; print("opened", len(bpy.data.objects["Cube"].data.vertices))'`;
 
 /** Python's synchronous request (pyodide.http.open_url; requests goes the same way), printing what it got or why not */
@@ -410,7 +412,7 @@ test('adds wrong', () => {
 
 export const bpyBoolean: Flow = {
   name: 'bpy',
-  label: "a python3 line importing bpy, once Python is installed, applies a Boolean modifier on the Manifold the app hands the Python worker: a cube with a corner cut out has 14 vertices, and still has them when blender -b opens the .blend file the line saved it to; bpy's scripts are kept only once such a line has run, and then a file that imports bpy runs offline",
+  label: "a python3 line importing bpy, once Python is installed, applies a Boolean modifier on the Manifold the app hands the Python worker: a cube with a corner cut out has 14 vertices, and still has them when blender -b opens the .blend file the line saved it to; the Python after that begins from the memory of one started when the app was built; bpy's files are kept only once such a line has run, and then a file that imports bpy runs offline",
   // What WebKit logs of a request made while offline
   expected: ['WebKit encountered an internal error'],
   async run({ page, url }) {
@@ -428,6 +430,10 @@ export const bpyBoolean: Flow = {
     await send(page, bash(OPEN_BLEND));
     await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Run', exact: true }).click();
     await latest(page).getByText(/opened 14/).first().waitFor({ timeout: 90_000 });
+    await settled(page);
+    await send(page, bash(AHEAD));
+    await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Run', exact: true }).click();
+    await latest(page).getByText(/^結果: ahead True\b/).waitFor({ timeout: 90_000 });
     await settled(page);
 
     // The Service Worker has kept what those loaded

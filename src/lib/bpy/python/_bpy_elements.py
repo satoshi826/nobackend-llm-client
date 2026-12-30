@@ -7,8 +7,7 @@ from array import array
 from functools import partial
 from operator import index
 
-from _bpy_core import lending, quick
-from _bpy_rt import COLLS, TYPES, bpy_prop_array, bpy_prop_collection, bpy_struct, call, edge_key
+from _bpy_rt import COLLS, TYPES, bpy_prop_array, bpy_prop_collection, bpy_struct, call, edge_key, with_core
 from mathutils import Vector, _held, _hold, _let_go
 
 # The columns of meshes the core has lent, as views by the mesh's handle, for a UV map with its number. The core takes one
@@ -20,11 +19,6 @@ _wrote = array("i", (0, 0))
 
 def _forget(name, h, layer=None):
     _rows[name].pop(h if layer is None else (h, layer), None)
-
-
-_loans = lending(_wrote, lambda code, n: array(code, bytes(n if code == "B" else 4 * n)), _forget)
-_lend = _loans.lend
-_give = _loans.give
 
 
 def _borrow(name, h, layer=None):
@@ -54,7 +48,14 @@ def _changed(_):
 # arguments and results, vectors and lists of elements lie in these two arrays
 _shared_floats = array("f", bytes(4 * 64))
 _shared_ints = array("i", bytes(4 * 1024))
-_quick = quick(_shared_floats, _shared_ints)
+
+
+@with_core
+def _begin(core):
+    global _lend, _give, _quick
+    loans = core.lending(_wrote, lambda code, n: array(code, bytes(n if code == "B" else 4 * n)), _forget)
+    _lend, _give = loans.lend, loans.give
+    _quick = core.quick(_shared_floats, _shared_ints)
 
 
 def _ints_of(get, *args):

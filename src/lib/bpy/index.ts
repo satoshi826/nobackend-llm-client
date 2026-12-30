@@ -10,6 +10,7 @@ import { setTell, setWhere } from './doing';
 import type { Forget } from './loans';
 import { noiseWays } from './mathutils-noise';
 import { isManifoldLib, setManifold, type ManifoldLib } from './mod-boolean';
+import { BPY_PATH } from './path';
 import { setPacking, type Packing } from './png';
 import { pythonPacking, type ZlibHost } from './python-packing';
 import { setFont } from './text';
@@ -43,7 +44,7 @@ import bmeshOps from './python/bmesh/ops.py?raw';
 import bmeshTypes from './python/bmesh/types.py?raw';
 import bmeshUtils from './python/bmesh/utils.py?raw';
 
-export { Session };
+export { BPY_PATH, Session };
 export { shown, type NotShown, type Shown } from './shown';
 
 /** What installBpy needs of a Pyodide */
@@ -51,9 +52,6 @@ export interface PyodideLike extends ZlibHost {
   registerJsModule(name: string, module: object): void;
   FS: { mkdirTree(path: string): void; writeFile(path: string, data: string): void };
 }
-
-/** Where the modules go: put on sys.path by the host */
-export const BPY_PATH = '/lib/bpy';
 
 const FILES: [string, string][] = [
   ['_bpy_rt.py', rt],

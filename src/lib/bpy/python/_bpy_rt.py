@@ -1,6 +1,7 @@
 """The runtime of bpy and bmesh: references to what lives in the JavaScript core, and the one call that crosses to it.
 
-Python only maps names and arguments here; the geometry and the data live in the core.
+Python only maps names and arguments here; the geometry and the data live in the core (_bpy_core). In a Python that was
+started ahead (scripts/python-ahead.ts) these modules are imported before the core is there: begin() then gives it to them.
 """
 import json
 import os
@@ -10,9 +11,9 @@ from array import array
 from base64 import b64decode, b64encode
 from errno import EISDIR
 from functools import partial
+from importlib.util import find_spec
 from itertools import chain
 
-import _bpy_core
 from mathutils import Color, Euler, Matrix, Quaternion, Vector, _held, _hold, _let_go, _Live
 
 COMPATIBLE = "Blender 5.3 compatible"
@@ -114,8 +115,29 @@ _READS = {"get", "node_type", "context", "coll_has", "take_messages", "bvh_new",
 _READS_OF = {"len", "all", "item", "get", "keys", "find", "contains", "active", "foreach_get"}
 
 
-# Taken once: finding it on the module costs as much as the call
-_core_call = _bpy_core.call
+_core = None
+_waiting = []
+
+
+def with_core(f):
+    """Calls f with the core, once it is there"""
+    if _core is None:
+        _waiting.append(f)
+    else:
+        f(_core)
+
+
+def begin():
+    """The core is there"""
+    global _core, _core_call
+    import _bpy_core
+    _core = _bpy_core
+    # Taken once: finding it on the module costs as much as the call
+    _core_call = _core.call
+    _core.where(_where)
+    for f in _waiting:
+        f(_core)
+    _waiting.clear()
 
 
 def call(name, *args):
@@ -135,9 +157,6 @@ def _where():
     while f and f.f_code.co_filename.startswith(_HERE):
         f = f.f_back
     return f', called at line {f.f_lineno} of {f.f_code.co_filename}' if f else ""
-
-
-_bpy_core.where(_where)
 
 
 def _put(files):
@@ -164,7 +183,7 @@ def _put(files):
 def flush():
     """Writes the files the last operator made (export, save) where it was asked to"""
     messages = call("take_messages")
-    files = _bpy_core.take_files()
+    files = _core.take_files()
     if len(files):
         # The end of the line's time interrupts a script anywhere: here it waits until the files are in their places
         late = []
@@ -174,7 +193,7 @@ def flush():
             _put(files)
             written = True
         finally:
-            _bpy_core.settle_files(written)
+            _core.settle_files(written)
             signal.signal(signal.SIGINT, was)
         if late:
             raise KeyboardInterrupt
@@ -1137,3 +1156,7 @@ KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "MetaBall": "
 def ensure_dir_of(path):
     d = os.path.dirname(path)
     return d == "" or os.path.isdir(d)
+
+
+if find_spec("_bpy_core"):
+    begin()

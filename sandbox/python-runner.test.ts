@@ -3,13 +3,15 @@
 // ships (their wheels from tmp/python-packages, taken from PyPI the first time): none of Pyodide's CDN is fetched
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { loadPyodide } from 'pyodide';
+import memoryUrl from 'virtual:python-memory';
 import { freshPython } from '../src/test-python';
 import { PYTHON_PACKAGES_DIR, pythonWheels } from '../scripts/python-packages';
 import { withPythonPackages } from '../src/lib/sandbox/python-packages';
 import { fieldsOf } from '../src/lib/parse';
-import { toPyDict } from './pyodide';
+import { beginsFromMemory, seedAnew, toPyDict } from './pyodide';
 import { importAhead, importedFromPackages, packagesFor, parseLock, runPython } from './python-runner';
 import { parsePyRun, type PyRun } from './python-run';
 import { PYODIDE_CDN, PYODIDE_VERSION, PYTHON_VERSION } from './shell-protocol';
@@ -34,10 +36,10 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
  * A run in /user/w with these files there, in a Pyodide started for it: with `shipped`, the Python packages the app
  * ships load (from their wheels on disk) and nothing else does
  */
-async function run(main: PyRun['main'], o: { files?: Record<string, string | Uint8Array>; argv?: string[]; stdin?: string; asked?: string[][]; shipped?: boolean; web?: boolean; bpy?: Parameters<typeof runPython>[6]; left?: { ms: number; loads(): boolean } } = {}) {
+async function run(main: PyRun['main'], o: { files?: Record<string, string | Uint8Array>; argv?: string[]; stdin?: string; asked?: string[][]; shipped?: boolean; py?: PyodideAPI; web?: boolean; bpy?: Parameters<typeof runPython>[6]; left?: { ms: number; loads(): boolean } } = {}) {
   const lockText = o.shipped ? (await pythonWheels(), withPythonPackages(LOCK_TEXT, `${resolve(PYTHON_PACKAGES_DIR)}/`)) : LOCK_TEXT;
   const lock = parseLock(lockText);
-  const py = await freshPython(o.shipped ? lockText : undefined);
+  const py = o.py ?? (await freshPython(o.shipped ? lockText : undefined));
   const files = Object.fromEntries(Object.entries(o.files ?? {}).map(([n, s]) => [`/user/w/${n}`, typeof s === 'string' ? enc(s) : s]));
   const r = await runPython(
     py,
@@ -280,6 +282,44 @@ describe('bpy in python3 and blender', () => {
     const hidden = await run(code('import bpy, os\nbpy.ops.wm.open_mainfile(filepath=os.listdir()[0])'), { bpy, files });
     expect(hidden.err).toMatch(/Write the file's name in the script/);
     expect(asked).toEqual([true, true, false]);
+  });
+
+  it('runs the same in a Python begun from the memory of one started ahead, which shows no bpy to a script without it', async () => {
+    expect(beginsFromMemory()).toBe(true);
+    const memory = new Uint8Array(gunzipSync(readFileSync(`.${memoryUrl}`)));
+    const settings = { env: { HOME: '/home/pyodide' }, _sysExecutable: '/home/pyodide/this.program' };
+    const begun = async () => {
+      const py = await loadPyodide({ ...settings, _loadSnapshot: memory });
+      seedAnew(py);
+      return py;
+    };
+    const script = `import bpy, bmesh, sys
+from mathutils import Vector, bvhtree, geometry, kdtree, noise
+me = bpy.data.objects["Cube"].data
+bm = bmesh.new()
+bm.from_mesh(me)
+bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=2)
+for v in bm.verts:
+    v.co += v.normal * noise.fractal(v.co, 1.0, 2.0, 3)
+tree, near = bvhtree.BVHTree.FromBMesh(bm), kdtree.KDTree(len(bm.verts))
+for v in bm.verts:
+    near.insert(v.co, v.index)
+near.balance()
+bm.to_mesh(me)
+print(tree.ray_cast(Vector((0, 0, 9)), Vector((0, 0, -1))), near.find((1, 2, 3)), noise.noise((0.3, 0.2, 0.1)), noise.random())
+print([round(x, 5) for v in me.vertices for x in v.co], sys.path[1:], sys.executable, sorted(n for n in sys.modules if "bpy" in n))
+bpy.ops.export_scene.gltf(filepath="/user/w/a.glb")
+raise ValueError("no")`;
+    const main = code(driver([{ kind: 'file', value: '/user/w/x.py' }], undefined, ['blender']));
+    const [one, other] = [await run(main, { files: { 'x.py': script }, py: await loadPyodide(settings) }), await run(main, { files: { 'x.py': script }, py: await begun() })];
+    expect(one.edits).toMatchObject([{ op: 'write', path: '/user/w/a.glb' }]);
+    const known = (r: typeof one) => ({ ...r, out: r.out.replace(/\['_bpy_core'.*/, ''), stdout: 0 });
+    expect(known(other)).toEqual(known(one));
+
+    const plain = 'import random, sys\nprint([n for n in sys.modules if n.startswith(("bpy", "bmesh", "mathutils"))], sys.path)\ntry:\n    __import__("bpy")\nexcept ImportError as e:\n    print(e)';
+    expect((await run(code(plain), { py: await begun() })).out).toBe((await run(code(plain), { py: await loadPyodide(settings) })).out);
+    const drawn = async () => (await run(code('import random\nprint(random.random())'), { py: await begun() })).out;
+    expect(await drawn()).not.toBe(await drawn());
   });
 
   it('blender loads the packages its scripts import, and those of the modules beside them', async () => {

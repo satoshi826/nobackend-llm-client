@@ -1,13 +1,18 @@
 """mathutils.bvhtree as Blender has it, over polygons. The trees are in the core"""
 import math
 
-from _bpy_elements import _quick, _shared_floats
-from _bpy_rt import call
+import _bpy_elements
+from _bpy_elements import _shared_floats
+from _bpy_rt import call, with_core
 
 from . import Vector, _unsupported
 
-_find_nearest = _quick.caller("BVHTree", "find_nearest", "floats")
-_ray_cast = _quick.caller("BVHTree", "ray_cast", "floats")
+
+@with_core
+def _begin(_):
+    global _find_nearest, _ray_cast
+    _find_nearest = _bpy_elements._quick.caller("BVHTree", "find_nearest", "floats")
+    _ray_cast = _bpy_elements._quick.caller("BVHTree", "ray_cast", "floats")
 
 
 def _answer(n):

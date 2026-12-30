@@ -116,11 +116,27 @@ export async function removePython(): Promise<void> {
   dropSpares();
 }
 
+/** How long the memory of a Python started ahead is waited for: one still on its way is not faster than starting Python */
+const MEMORY_MS = 1000;
+let memory: Promise<Blob | undefined> | undefined;
+/** That memory (scripts/python-ahead.ts), which the Service Worker keeps once it was fetched; none when it takes long: a run after this one has it */
+function pythonMemory(): Promise<Blob | undefined> {
+  memory ??= import('./python-memory.on-use')
+    .then(({ default: url }) => fetchBlob(url, 'application/gzip'))
+    .catch(() => undefined)
+    .finally(() => (memory = undefined));
+  return Promise.race([memory, new Promise<undefined>((resolve) => setTimeout(resolve, MEMORY_MS))]);
+}
+
 let worker: Promise<string> | undefined;
-/** Pyodide's files for a Python worker, from those installed, with its script; refused when Python is not installed */
-export async function pyodideFiles(): Promise<PyodideFiles> {
+/**
+ * Pyodide's files for a Python worker, from those installed, with its script; refused when Python is not installed.
+ * bpy: for blender, which takes less time to start with more
+ */
+export async function pyodideFiles(bpy = false): Promise<PyodideFiles> {
   const own = await core();
   if (!own) throw new Error(NOT_INSTALLED);
+  const ahead = bpy ? pythonMemory() : undefined;
   worker ??= import('../../../sandbox/python-worker.ts?sandbox-worker').then((m) => m.default);
   // A failed load is tried again next time
   worker.catch(() => (worker = undefined));
@@ -135,7 +151,8 @@ export async function pyodideFiles(): Promise<PyodideFiles> {
     asm: file('pyodide.asm.mjs'),
     wasm: file('pyodide.asm.wasm'),
     stdlib: file('python_stdlib.zip'),
-    lock: withPythonPackages(await file('pyodide-lock.json').text(), PYODIDE_FILES)
+    lock: withPythonPackages(await file('pyodide-lock.json').text(), PYODIDE_FILES),
+    memory: await ahead
   };
 }
 

@@ -13,7 +13,7 @@
 // modules the run imported from packages, for the Python after it. The page stops it afterwards.
 import type { PyodideAPI } from 'pyodide';
 import type * as BpyScript from './bpy';
-import { importPyodide } from './pyodide';
+import { beginsFromMemory, importPyodide, seedAnew } from './pyodide';
 import { parsePyRun, type PyResult } from './python-run';
 import { importBlob } from './import-blob';
 import { fromCdn, importAhead, importedFromPackages, parseLock, runPython } from './python-runner';
@@ -82,8 +82,10 @@ const askPage = (name: string) =>
   });
 const response = (name: string, blob: Blob) => new Response(blob, { headers: { 'content-type': name.endsWith('.wasm') ? 'application/wasm' : 'application/zip' } });
 
-/** bpy's script (bpy.ts), which a run that imports it needs: the rest never load it */
-async function loadBpy(): Promise<typeof BpyScript> {
+let bpy: Promise<typeof BpyScript> | undefined;
+/** bpy's script (bpy.ts), which a run that imports it needs: loaded with Python for blender, else by the import */
+const loadBpy = () => (bpy ??= bpyScript());
+async function bpyScript(): Promise<typeof BpyScript> {
   let why = 'it is not the script the app expects';
   try {
     const js = await askPage(BPY_FILES.bpy);
@@ -120,12 +122,26 @@ self.fetch = async (input, init) => {
 
 async function start(files: Start['files']): Promise<PyodideAPI> {
   given = files;
+  // The run that needs it says so when it does not load
+  if (files.memory) loadBpy().catch(() => {});
   // Modules from blob: URLs, imported by this classic worker (a module worker cannot start from blob: in a page with no origin)
   const mjs = URL.createObjectURL(files.mjs);
   const asm = URL.createObjectURL(files.asm);
   try {
+    const memory = files.memory && beginsFromMemory() ? new Response(files.memory.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer() : undefined;
+    memory?.catch(() => {});
     const { loadPyodide, createPyodideModule } = await importPyodide(mjs, asm);
-    return await loadPyodide({ indexURL: INDEX, stdLibURL: `${INDEX}python_stdlib.zip`, lockFileContents: files.lock, packageBaseUrl: PYODIDE_CDN, createPyodideModule, env: { HOME: '/home/pyodide' } });
+    const settings = { indexURL: INDEX, stdLibURL: `${INDEX}python_stdlib.zip`, lockFileContents: files.lock, packageBaseUrl: PYODIDE_CDN, createPyodideModule, env: { HOME: '/home/pyodide' } };
+    if (memory) {
+      try {
+        const py = await loadPyodide({ ...settings, _loadSnapshot: memory });
+        seedAnew(py);
+        return py;
+      } catch {
+        // Python starts without it
+      }
+    }
+    return await loadPyodide(settings);
   } finally {
     URL.revokeObjectURL(mjs);
     URL.revokeObjectURL(asm);

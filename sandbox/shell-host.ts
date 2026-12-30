@@ -34,6 +34,7 @@ import {
   type ParseScript,
   type Printed,
   type PyodideFiles,
+  type PyodideRequest,
   type ReadRequest,
   type RenderRequest,
   type Shots,
@@ -75,12 +76,12 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
     else if ('error' in d) w.reject(new Error(d.error));
     else w.reject(new FsError(d.code, d.message));
   };
-  const ask = (m: Omit<ReadRequest, 'n'> | { pyodide: true } | { sqlite: true } | { gltf: true } | Omit<RenderRequest, 'n'> | Omit<BlendRequest, 'n'>, w: Waiting) => {
+  const ask = (m: Omit<ReadRequest, 'n'> | Omit<PyodideRequest, 'n'> | { sqlite: true } | { gltf: true } | Omit<RenderRequest, 'n'> | Omit<BlendRequest, 'n'>, w: Waiting) => {
     waiting.set(++last, w);
     port.postMessage({ n: last, ...m });
   };
   const read = (id: string) => new Promise<Uint8Array>((data, reject) => ask({ id }, { data, reject }));
-  const pyodide = () => new Promise<PyodideFiles>((pyodide, reject) => ask({ pyodide: true }, { pyodide, reject }));
+  const pyodide = (bpy = false) => new Promise<PyodideFiles>((pyodide, reject) => ask({ pyodide: true, ...(bpy ? { bpy } : {}) }, { pyodide, reject }));
   const sqliteFiles = () => new Promise<SqliteFiles>((sqlite, reject) => ask({ sqlite: true }, { sqlite, reject }));
   const gltfFile = () => new Promise<Blob>((gltf, reject) => ask({ gltf: true }, { gltf, reject }));
   // The line's time stops while the app draws: a slow device takes longer for a picture than a line has
@@ -140,7 +141,7 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
  * they get first, the working folder (the tree's /user) and the folders that are memory for this line), with the
  * workers the page starts for them
  */
-function codeCommands(languages: CodeLanguage[], code: CodeHost, page: PageLink | undefined, pyodide: () => Promise<PyodideFiles>) {
+function codeCommands(languages: CodeLanguage[], code: CodeHost, page: PageLink | undefined, pyodide: PythonHost['pyodide']) {
   const pythonEnded = new Map<number, (why: string) => void>();
   const nodeEnded = new Map<number, (r: NodeResult) => void>();
   const nodeOut = new Map<number, (stream: 'stdout' | 'stderr', text: string) => void>();

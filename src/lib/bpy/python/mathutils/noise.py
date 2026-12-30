@@ -5,7 +5,7 @@ import math
 import random as _random
 from array import array
 
-from _bpy_core import mathutils_noise
+from _bpy_rt import with_core
 
 from . import Vector, _seq
 
@@ -29,7 +29,6 @@ def _tables():
 # the first, any other in the second with what else a noise takes after it
 _at = array("f", bytes(4 * 3))
 _given = array("d", bytes(8 * 8))
-_js = mathutils_noise(_tables(), _at, _given)
 _here = memoryview(_at)
 _place = memoryview(_given)[:3]
 _place_and_3 = memoryview(_given)[:6]
@@ -46,9 +45,16 @@ def _way(*what):
 
 
 # By the name of the basis: of a Vector's place, and of any other's
-_of_vectors = {name: _js.here(i) for name, i in _BASES.items()}
-_of_places = {name: _js.noise(i) for name, i in _BASES.items()}
+_of_vectors, _of_places = {}, {}
 _state = {"rng": _random.Random(0)}
+
+
+@with_core
+def _begin(core, tables=_tables()):
+    global _js
+    _js = core.mathutils_noise(tables, _at, _given)
+    for name, i in _BASES.items():
+        _of_vectors[name], _of_places[name] = _js.here(i), _js.noise(i)
 
 
 def _pos(v, what):

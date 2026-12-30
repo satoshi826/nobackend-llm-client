@@ -7,8 +7,11 @@ export interface Packing {
   deflate(bytes: Uint8Array): Uint8Array;
   inflate(bytes: Uint8Array): Uint8Array;
   crc32(bytes: Uint8Array): number;
-  /** A .blend file packed as Blender does, and unpacked: no more than so many bytes, or what is wrong with it */
-  pack(bytes: Uint8Array): Uint8Array;
+  /**
+   * A .blend file packed as Blender does, and unpacked: no more than so many bytes, or what is wrong with it. was: what
+   * it was packed to before it changed, for a host that takes over what of it is still so
+   */
+  pack(bytes: Uint8Array, was?: Uint8Array): Uint8Array;
   unpack(bytes: Uint8Array, most: number): Uint8Array | string;
 }
 
@@ -23,7 +26,7 @@ const given = (): Packing => {
 export const deflate = (bytes: Uint8Array): Uint8Array => given().deflate(bytes);
 export const inflate = (bytes: Uint8Array): Uint8Array => given().inflate(bytes);
 export const crc32 = (bytes: Uint8Array): number => given().crc32(bytes);
-export const pack = (bytes: Uint8Array): Uint8Array => given().pack(bytes);
+export const pack = (bytes: Uint8Array, was?: Uint8Array): Uint8Array => given().pack(bytes, was);
 export const unpack = (bytes: Uint8Array, most: number): Uint8Array | string => given().unpack(bytes, most);
 
 /** A PNG of rows top first, with 3 or 4 bytes a pixel */

@@ -1,5 +1,5 @@
 // What packZstd packs, unpacked by Node's own zstd and by ours
-import { unzstd } from './zstd';
+import { framesOf, unzstd } from './zstd';
 import { packZstd } from './zstd-pack';
 import { zstdCompressSync, zstdDecompressSync } from 'node:zlib';
 import { expect, test } from 'vitest';
@@ -70,11 +70,32 @@ test('small ones at random, of few and of many different bytes', () => {
 });
 
 test('it is packed, not only stored, and never grows by more than its heads', () => {
-  const most = { same: 0.001, text: 1.25, floats: 1.25, skewed: 1.25, bits: 1.25, far: 1.25 };
+  const most = { same: 0.001, text: 1.25, floats: 1.25, skewed: 1.25, bits: 1.25, far: 2 };
   for (const [name, times] of Object.entries(most)) {
     const src = samples[name] ?? new Uint8Array();
     const limit = name === 'same' ? src.length : zstdCompressSync(src).length;
     expect(packZstd(src).length, name).toBeLessThan(limit * times);
   }
-  expect(packZstd(noise).length).toBe(10 + noise.length + 3 * Math.ceil(noise.length / BLOCK));
+  expect(packZstd(noise).length).toBe(10 * Math.ceil(noise.length / 2 ** 21) + noise.length + 3 * Math.ceil(noise.length / BLOCK));
+});
+
+test('what changed since is packed, and the frames of the rest are kept, wherever it grew or shrank', () => {
+  const src = Buffer.concat(Array.from({ length: 40 }, (_, i) => Buffer.concat([text, noise.subarray(i * 1000, i * 1000 + 30_000)])));
+  const was = packZstd(src);
+  const kept = (now: Uint8Array, from = was): number => {
+    const packed = packZstd(now, from);
+    // By ours, as Node's ends early after some frames of others
+    expect(Buffer.compare(Buffer.from(unzstd(packed, 2 ** 24)), now)).toBe(0);
+    const old = new Set(framesOf(from).map((f) => Buffer.from(from.subarray(f.from, f.to)).toString('latin1')));
+    return framesOf(packed).filter((f) => old.has(Buffer.from(packed.subarray(f.from, f.to)).toString('latin1'))).length;
+  };
+  const all = framesOf(was).length;
+  const changed = Uint8Array.from(src);
+  changed[src.length >> 1] = (changed[src.length >> 1] ?? 0) ^ 1;
+  const middle = src.length >> 1;
+  expect(all).toBeGreaterThan(5);
+  expect([kept(src), kept(changed), kept(Buffer.concat([src.subarray(0, middle), noise.subarray(4_000_000, 4_000_999), src.subarray(middle)])), kept(Buffer.concat([src.subarray(0, middle), src.subarray(middle + 99)])), kept(noise)]).toEqual([all, all - 1, all - 1, all - 1, 0]);
+  // Frames of another packer, and what is none
+  expect(kept(changed, Buffer.concat([zstdCompressSync(src.subarray(0, 1_500_000)), zstdCompressSync(src.subarray(1_500_000))]))).toBe(1);
+  expect(kept(src, Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10))).toBe(0);
 });

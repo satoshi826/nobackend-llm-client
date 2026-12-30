@@ -1,6 +1,9 @@
 // Packs with zstd (RFC 8878), as Blender packs its own .blend files. Written after the RFC, for speed and little code
 // before the last percent of size: every block brings its own tables, and none takes up those of the one before
+import { framesOf, unzstd } from './zstd';
 
+/** How much goes into a frame: a small change later leaves the others as they are */
+const MAX_FRAME = 2 ** 21;
 const MAX_BLOCK = 128 * 1024;
 /** The bytes before the first block */
 const HEAD = 10;
@@ -15,8 +18,48 @@ type Recent = readonly [number, number, number];
 
 const log2 = (v: number): number => 31 - Math.clz32(v);
 
+/** After so many frames in a row that are found no more, the rest is taken for new */
+const MOST_LOST = 4;
+
+/**
+ * Bytes packed, in frames. was: what an earlier state of them was packed to, whose frames are kept where the same bytes
+ * still are: as far from the start as they were, or as far from the end
+ */
+export function packZstd(src: Uint8Array, was: Uint8Array = new Uint8Array()): Uint8Array {
+  const out: Uint8Array[] = [];
+  let done = 0;
+  const fresh = (to: number): void => {
+    while (done < to) out.push(frameOf(src.subarray(done, (done = Math.min(done + MAX_FRAME, to)))));
+  };
+  const frames = framesOf(was);
+  const longer = src.length - frames.reduce((n, f) => n + f.size, 0);
+  let at = 0;
+  let lost = 0;
+  for (const { from, to, size } of frames) {
+    const places = [at, at + longer].filter((p) => p >= done && p + size <= src.length);
+    at += size;
+    if (lost >= MOST_LOST || !size || size > 2 * MAX_FRAME || !places.length) continue;
+    const held = unzstd(was.subarray(from, to), size);
+    const place = typeof held === 'string' || held.length !== size ? undefined : places.find((p) => same(held, src, p));
+    lost = place === undefined ? lost + 1 : 0;
+    if (place === undefined) continue;
+    fresh(place);
+    out.push(was.subarray(from, to));
+    done += size;
+  }
+  fresh(src.length);
+  if (!out.length) out.push(frameOf(src));
+  const all = new Uint8Array(out.reduce((n, b) => n + b.length, 0));
+  out.reduce((n, b) => (all.set(b, n), n + b.length), 0);
+  return all;
+}
+function same(a: Uint8Array, b: Uint8Array, at: number): boolean {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[at + i]) return false;
+  return true;
+}
+
 /** One frame with src in it */
-export function packZstd(src: Uint8Array): Uint8Array {
+function frameOf(src: Uint8Array): Uint8Array {
   // Room for every block stored as it is, and the head of the literals in one that turns out no smaller
   const out = new Uint8Array(HEAD + src.length + 3 * Math.ceil(src.length / MAX_BLOCK) + 8);
   const head = new DataView(out.buffer);
@@ -34,7 +77,7 @@ export function packZstd(src: Uint8Array): Uint8Array {
     const block = src.subarray(start, end);
     let kind = 1;
     let size = 1;
-    if (block.length && block.every((b) => b === block[0])) out[at + 3] = block[0] ?? 0;
+    if (block.length && alike(block)) out[at + 3] = block[0] ?? 0;
     else {
       const found = parts(start, end, recent);
       const bits = new Bits(out, at + 3);
@@ -56,6 +99,11 @@ export function packZstd(src: Uint8Array): Uint8Array {
     start = end;
   } while (start < src.length);
   return out.slice(0, at);
+}
+
+function alike(block: Uint8Array): boolean {
+  for (let i = 1; i < block.length; i++) if (block[i] !== block[0]) return false;
+  return true;
 }
 
 /** Bits put one after another, from the lowest of the first byte on. Those past the end of `bytes` are dropped: only a

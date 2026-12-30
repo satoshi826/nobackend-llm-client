@@ -12,6 +12,8 @@ import type { Known } from './writer';
 /** The file a session was opened from or saved to last: what bpy has no place for is still in it */
 export interface Origin {
   bytes: Uint8Array;
+  /** The same as it lies in the file, where that is packed */
+  packed?: Uint8Array;
   known: Known;
   /** Where it is to be saved over once, and right away: what a save compares with. The bytes, its own, are then changed where they are */
   before?: Before;
@@ -45,7 +47,7 @@ export function openBlend(path: string, packed: Uint8Array, toSave = false): Ope
     const { blend, known, left, files } = readBlendFile(bytes);
     const beside = new Map<ID, ImageFile | Uint8Array>();
     return {
-      blend, left, origin: { bytes, known: { ...known, beside }, ...(toSave && { before: writtenAsRead(blend, known) }) }, beside: [...new Set(files.map((i) => i.path).filter(Boolean))],
+      blend, left, origin: { bytes, ...(!isRaw(packed) && { packed }), known: { ...known, beside }, ...(toSave && { before: writtenAsRead(blend, known) }) }, beside: [...new Set(files.map((i) => i.path).filter(Boolean))],
       give: (found) => files.flatMap((i) => {
         if (i instanceof VectorFont) {
           if (!setFace(i, found.get(i.path), false) || !i.bytes) return [`the font ${i.name} (${i.path}), whose texts are drawn in the built-in one`];
@@ -67,7 +69,8 @@ export function saveBlend(blend: Blend, { compress, origin, moved }: { compress:
   // Made anew it has nothing that bpy does not, and the next time it is made anew again
   const { file, known, left } = origin ? over(origin, blend, moved) : writeBlendFile(blend);
   const bytes = writeBlend(file);
-  return { bytes: compress ? pack(bytes) : bytes, ...(origin && { origin: { bytes, known } }), left };
+  const packed = compress ? pack(bytes, origin?.packed) : undefined;
+  return { bytes: packed ?? bytes, ...(origin && { origin: { bytes, ...(packed && { packed }), known } }), left };
 }
 function over({ bytes, known, before }: Origin, blend: Blend, moved: boolean): Written {
   try {

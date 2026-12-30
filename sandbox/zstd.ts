@@ -20,6 +20,11 @@ const MAGIC = 0xfd2fb528;
 /** Frames that hold something else begin with any of the 16 numbers from this one on */
 const SKIPPED = 0x184d2a50;
 const MAX_BLOCK = 128 * 1024;
+/** Up to so many bytes are faster copied one by one than by a call */
+const FEW = 24;
+/** Bytes of 0 before a stream that is read from its end, which may be read past its start: no sequence takes more bits */
+const BEFORE = 16;
+const START = BEFORE * 8;
 
 /** A state machine's table: for each state its symbol, the bits to read for the next one and what they are added to */
 interface Fse {
@@ -28,11 +33,10 @@ interface Fse {
   bits: Uint8Array;
   base: Uint16Array;
 }
-/** The symbol and the length of the code that any `log` bits begin with */
+/** For what any `log` bits begin with: the symbol, and above it (from bit 8 on) the length of its code */
 interface Huffman {
   log: number;
-  symbol: Uint8Array;
-  bits: Uint8Array;
+  codes: Uint16Array;
 }
 
 const log2 = (v: number): number => 31 - Math.clz32(v);
@@ -72,9 +76,9 @@ function fseOf(counts: readonly number[], log: number): Fse {
 const only = (s: number): Fse => ({ log: 0, symbol: Uint8Array.of(s), bits: new Uint8Array(1), base: new Uint16Array(1) });
 
 /** What a code of a length or a distance stands for: a number, and how many bits to add to it */
-const grown = (from: number, extra: readonly number[]): { base: number[]; extra: readonly number[] } => {
+const grown = (from: number, extra: readonly number[]): { base: Uint32Array; extra: Uint8Array } => {
   let v = from;
-  return { base: extra.map((b) => (v += 1 << b) - (1 << b)), extra };
+  return { base: Uint32Array.from(extra, (b) => (v += 1 << b) - (1 << b)), extra: Uint8Array.from(extra) };
 };
 const LITERALS = grown(0, [...Array<number>(16).fill(0), 1, 1, 1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
 const MATCHES = grown(3, [...Array<number>(32).fill(0), 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
@@ -117,16 +121,20 @@ class Unpacker {
   private readonly src: Uint8Array;
   private readonly most: number;
   private at = 0;
-  private out = new Uint8Array(1 << 16);
+  private out: Uint8Array;
   private size = 0;
   private huffman: Huffman | undefined;
   private tables: Partial<Record<Kind, Fse>> = {};
   private recent = [1, 4, 8];
   private readonly literals = new Uint8Array(MAX_BLOCK);
+  /** The stream at hand, between bytes of 0 */
+  private readonly stream = new Uint8Array(BEFORE + MAX_BLOCK + 8);
+  private readonly view = new DataView(this.stream.buffer);
 
   constructor(src: Uint8Array, most: number) {
     this.src = src;
     this.most = most;
+    this.out = new Uint8Array(Math.min(most, framesOf(src).reduce((n, f) => n + f.size, 0)));
   }
 
   run(): Uint8Array {
@@ -195,6 +203,7 @@ class Unpacker {
 
   /** start: where the frame's bytes begin, before which none are taken again */
   private packed(block: Uint8Array, start: number): void {
+    if (block.length > MAX_BLOCK) wrong();
     const literals = this.literalsOf(block);
     this.sequences(block.subarray(literals.end), literals.bytes, start);
   }
@@ -224,7 +233,7 @@ class Unpacker {
     }
     const code = this.huffman ?? wrong();
     const out = this.literals.subarray(0, size);
-    if (form === 0) decode(code, b.subarray(from, end), out);
+    if (form === 0) this.decode(code, b, from, end, out, 0, size);
     else {
       // Four streams, the lengths of the first three before them, each a quarter of the bytes
       const each = (size + 3) >> 2;
@@ -232,7 +241,7 @@ class Unpacker {
       for (let i = 0; i < 4; i++) {
         const stop = i < 3 ? next + (at(from + i * 2) | (at(from + i * 2 + 1) << 8)) : end;
         if (stop > end || each * 3 > size) wrong();
-        decode(code, b.subarray(next, stop), out.subarray(each * i, i < 3 ? each * (i + 1) : size));
+        this.decode(code, b, next, stop, out, each * i, i < 3 ? each * (i + 1) : size);
         next = stop;
       }
     }
@@ -263,56 +272,106 @@ class Unpacker {
       return (this.tables[kind] = made ?? wrong());
     };
     const [ll, of, ml] = [table('literals', modes >> 6), table('offsets', (modes >> 4) & 3), table('matches', (modes >> 2) & 3)];
-    const bits = new Backward(b.subarray(from));
-    let [l, o, m] = [bits.read(ll.log), bits.read(of.log), bits.read(ml.log)];
+    // From here on all in locals: this loop is most of the work
+    let left = this.streamOf(b, from);
+    const { view } = this;
+    const { log: ll0, symbol: lSymbol, bits: lBits, base: lBase } = ll;
+    const { log: of0, symbol: oSymbol, bits: oBits, base: oBase } = of;
+    const { log: ml0, symbol: mSymbol, bits: mBits, base: mBase } = ml;
+    const { base: plainBase, extra: plainExtra } = LITERALS;
+    const { base: matchBase, extra: matchExtra } = MATCHES;
+    /** Up to 25 bits */
+    const read = (n: number): number => {
+      left -= n;
+      return (view.getInt32(left >> 3, true) >>> (left & 7)) & ((1 << n) - 1);
+    };
+    let l = read(ll0);
+    let o = read(of0);
+    let m = read(ml0);
+    let [r1 = 1, r2 = 4, r3 = 8] = this.recent;
+    let { out, size } = this;
     let used = 0;
+    const end = literals.length;
     for (let i = 0; i < count; i++) {
-      const far = of.symbol[o] ?? 0;
-      const distance = 2 ** far + bits.read(far);
-      const mc = ml.symbol[m] ?? 0;
-      const length = (MATCHES.base[mc] ?? 0) + bits.read(MATCHES.extra[mc] ?? 0);
-      const lc = ll.symbol[l] ?? 0;
-      const plain = (LITERALS.base[lc] ?? 0) + bits.read(LITERALS.extra[lc] ?? 0);
+      const far = oSymbol[o] ?? 0;
+      const v = far > 24 ? 2 ** far + read(far - 16) * 65536 + read(16) : (1 << far) + read(far);
+      const mc = mSymbol[m] ?? 0;
+      const length = (matchBase[mc] ?? 0) + read(matchExtra[mc] ?? 0);
+      const lc = lSymbol[l] ?? 0;
+      const plain = (plainBase[lc] ?? 0) + read(plainExtra[lc] ?? 0);
       if (i + 1 < count) {
-        l = (ll.base[l] ?? 0) + bits.read(ll.bits[l] ?? 0);
-        m = (ml.base[m] ?? 0) + bits.read(ml.bits[m] ?? 0);
-        o = (of.base[o] ?? 0) + bits.read(of.bits[o] ?? 0);
+        l = (lBase[l] ?? 0) + read(lBits[l] ?? 0);
+        m = (mBase[m] ?? 0) + read(mBits[m] ?? 0);
+        o = (oBase[o] ?? 0) + read(oBits[o] ?? 0);
       }
-      if (used + plain > literals.length) wrong();
-      this.add(literals.subarray(used, used + plain));
-      used += plain;
-      this.again(this.distance(distance, plain === 0), length, start);
+      // How far back the match lies: 1 to 3 name one of the three latest, moved by one where no literals came before
+      let distance = r1;
+      const which = v > 3 ? 3 : v - (plain ? 1 : 0);
+      if (which) {
+        distance = v > 3 ? v - 3 : which === 1 ? r2 : which === 2 ? r3 : r1 - 1;
+        if (which > 1) r3 = r2;
+        r2 = r1;
+        r1 = distance;
+      }
+      if (left < START || used + plain > end || distance < 1 || size + plain - distance < start) wrong();
+      if (size + plain + length > out.length) {
+        this.size = size;
+        this.room(plain + length);
+        out = this.out;
+      }
+      if (plain > FEW) {
+        out.set(literals.subarray(used, used + plain), size);
+        size += plain;
+        used += plain;
+      } else for (let k = 0; k < plain; k++) out[size++] = literals[used++] ?? 0;
+      let back = size - distance;
+      if (length > FEW && distance >= length) {
+        out.copyWithin(size, back, back + length);
+        size += length;
+      } else for (const stop = size + length; size < stop; ) out[size++] = out[back++] ?? 0;
     }
-    if (bits.left !== 0) wrong();
+    if (left !== START) wrong();
+    this.size = size;
+    this.recent = [r1, r2, r3];
     this.add(literals.subarray(used));
+  }
+
+  /** Puts a stream that is read from its end into `stream`: gives the bit it is read from, down to START */
+  private streamOf(b: Uint8Array, from: number, to = b.length): number {
+    const last = b[to - 1];
+    if (from >= to || !last) return wrong();
+    this.stream.set(b.subarray(from, to), BEFORE);
+    this.stream.fill(0, BEFORE + to - from, BEFORE + to - from + 4);
+    return START + (to - from - 1) * 8 + log2(last);
+  }
+
+  private decode({ log, codes }: Huffman, b: Uint8Array, from: number, to: number, out: Uint8Array, at: number, end: number): void {
+    let left = this.streamOf(b, from, to) - log;
+    const { view } = this;
+    const mask = (1 << log) - 1;
+    let i = at;
+    // Two codes of up to 11 bits are in any 25
+    for (; i + 1 < end && left >= START + log; i += 2) {
+      const bits = view.getInt32((left - log) >> 3, true) >>> ((left - log) & 7);
+      const one = codes[(bits >>> log) & mask] ?? 0;
+      const two = codes[(bits >>> (log - (one >> 8))) & mask] ?? 0;
+      out[i] = one;
+      out[i + 1] = two;
+      left -= (one >> 8) + (two >> 8);
+    }
+    for (; i < end; i++) {
+      if (left < START - log) wrong();
+      const one = codes[(view.getInt32(left >> 3, true) >>> (left & 7)) & mask] ?? 0;
+      out[i] = one;
+      left -= one >> 8;
+    }
+    if (left + log !== START) wrong();
   }
 
   private add(bytes: Uint8Array): void {
     this.room(bytes.length);
     this.out.set(bytes, this.size);
     this.size += bytes.length;
-  }
-  /** How far back a match lies: 1 to 3 name one of the three latest, moved by one where no literals came before */
-  private distance(v: number, moved: boolean): number {
-    const [a = 1, b = 1, c = 1] = this.recent;
-    if (v > 3) {
-      this.recent = [v - 3, a, b];
-      return v - 3;
-    }
-    const which = v - 1 + (moved ? 1 : 0);
-    if (which === 0) return a;
-    const d = which === 1 ? b : which === 2 ? c : a - 1;
-    this.recent = which === 1 ? [b, a, c] : [d, a, b];
-    return d;
-  }
-  private again(distance: number, length: number, start: number): void {
-    const from = this.size - distance;
-    if (distance < 1 || from < start) wrong();
-    this.room(length);
-    const { out, size } = this;
-    if (distance >= length) out.copyWithin(size, from, from + length);
-    else for (let i = 0; i < length; i++) out[size + i] = out[from + i] ?? 0;
-    this.size += length;
   }
 }
 
@@ -387,26 +446,49 @@ function huffmanOf(b: Uint8Array): { huffman: Huffman; length: number } {
   const left = (1 << log) - sum;
   if (log > 11 || (left & (left - 1)) !== 0) wrong();
   weights.push(log2(left) + 1);
-  const symbol = new Uint8Array(1 << log);
-  const bits = new Uint8Array(1 << log);
+  const codes = new Uint16Array(1 << log);
   let at = 0;
   for (let w = 1; w <= log; w++)
     weights.forEach((x, s) => {
       if (x !== w) return;
       const end = at + (1 << (w - 1));
-      symbol.fill(s, at, end);
-      bits.fill(log + 1 - w, at, end);
+      codes.fill(s | ((log + 1 - w) << 8), at, end);
       at = end;
     });
-  return { huffman: { log, symbol, bits }, length };
+  return { huffman: { log, codes }, length };
 }
 
-function decode({ log, symbol, bits }: Huffman, stream: Uint8Array, out: Uint8Array): void {
-  const from = new Backward(stream);
-  for (let i = 0; i < out.length; i++) {
-    const code = from.peek(log);
-    out[i] = symbol[code] ?? 0;
-    from.left -= bits[code] ?? 0;
+/** A frame in packed bytes: where it lies, and how many it says it holds, no more than its blocks can. What is not so, reading it finds */
+export interface Frame {
+  from: number;
+  to: number;
+  size: number;
+}
+export function framesOf(src: Uint8Array): Frame[] {
+  const number = (at: number, bytes: number): number => src.subarray(at, at + bytes).reduceRight((v, b) => v * 256 + b, 0);
+  const all: Frame[] = [];
+  for (let at = 0; at + 8 < src.length; ) {
+    const from = at;
+    if (number(at, 4) !== MAGIC) {
+      at += 8 + number(at + 4, 4);
+      continue;
+    }
+    const head = src[at + 4] ?? 0;
+    const single = (head >> 5) & 1;
+    at += 6 - single + ([0, 1, 2, 4][head & 3] ?? 0);
+    const wide = [single, 2, 4, 8][head >> 6] ?? 0;
+    const said = wide ? number(at, wide) + (wide === 2 ? 256 : 0) : Infinity;
+    at += wide;
+    let most = 0;
+    for (let last = false; !last && at < src.length; ) {
+      const block = number(at, 3);
+      const kind = (block >> 1) & 3;
+      last = (block & 1) === 1;
+      most += kind === 2 ? MAX_BLOCK : block >> 3;
+      at += 3 + (kind === 1 ? 1 : block >> 3);
+    }
+    if ((head >> 2) & 1) at += 4;
+    all.push({ from, to: at, size: Math.min(said, most) });
   }
-  if (from.left !== 0) wrong();
+  return all;
 }

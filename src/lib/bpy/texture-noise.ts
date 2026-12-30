@@ -41,10 +41,13 @@ export function nearest(p: Vec3, far: Distance = length): { far: number; color: 
     const [i, j, k] = [cell[0] + (c % 3) - 1, cell[1] + (Math.floor(c / 3) % 3) - 1, cell[2] + Math.floor(c / 9) - 1];
     const h = hash(i, j, k);
     const [x, y, z] = parts(h);
-    near.push({ far: far(sub(p, [i + x, j + y, k + z])), h });
+    const d = far(sub(p, [i + x, j + y, k + z]));
+    let at = near.length;
+    while (at && d < (near[at - 1]?.far ?? 0)) at--;
+    if (at < 4) near.splice(at, 0, { far: d, h });
+    if (near.length > 4) near.pop();
   }
-  near.sort((a, b) => a.far - b.far);
-  return near.slice(0, 4).map((n) => ({ far: n.far, color: parts(mixed(n.h)) }));
+  return near.map((n) => ({ far: n.far, color: parts(mixed(n.h)) }));
 }
 /** Three numbers from 0 to 1 of a hash: ten bits for each */
 const parts = (h: number): Vec3 => [(h & 1023) / 1024, ((h >>> 10) & 1023) / 1024, ((h >>> 20) & 1023) / 1024];
@@ -53,19 +56,23 @@ const parts = (h: number): Vec3 => [(h & 1023) / 1024, ((h >>> 10) & 1023) / 102
 function slopes(gain: number): Noise {
   return (p) => {
     const [x, y, z] = [Math.floor(p[0]), Math.floor(p[1]), Math.floor(p[2])];
-    const f: Vec3 = [p[0] - x, p[1] - y, p[2] - z];
-    const [u = 0, v = 0, w = 0] = f.map((t) => t * t * t * (t * (t * 6 - 15) + 10));
+    const [fx, fy, fz] = [p[0] - x, p[1] - y, p[2] - z];
+    const [u, v, w] = [eased(fx), eased(fy), eased(fz)];
     let sum = 0;
     for (let c = 0; c < 8; c++) {
       const [i, j, k] = [c & 1, (c >> 1) & 1, c >> 2];
       const share = (i ? u : 1 - u) * (j ? v : 1 - v) * (k ? w : 1 - w);
-      sum += share * dot(slope(x + i, y + j, z + k), [f[0] - i, f[1] - j, f[2] - k]);
+      sum += share * along(hash(x + i, y + j, z + k), fx - i, fy - j, fz - k);
     }
     return (Math.max(-1, Math.min(1, sum * gain)) + 1) / 2;
   };
 }
+const eased = (t: number): number => t * t * t * (t * (t * 6 - 15) + 10);
 const ranked = (n: number): Noise => (p) => nearest(p)[n]?.far ?? 0;
-const between: Noise = (p) => ranked(1)(p) - ranked(0)(p);
+const between: Noise = (p) => {
+  const [first, second] = nearest(p);
+  return (second?.far ?? 0) - (first?.far ?? 0);
+};
 /** Any number for each cell of the grid */
 export const cells: Noise = (p) => (hash(Math.floor(p[0]), Math.floor(p[1]), Math.floor(p[2])) >>> 0) / 2 ** 32;
 /** How fast crackle rises to 1 from the border between two cells */
@@ -90,10 +97,22 @@ function mixed(from: number): number {
   return h ^ (h >>> 15);
 }
 
-/** A direction for a corner of the grid */
-function slope(i: number, j: number, k: number): Vec3 {
-  const h = hash(i, j, k);
-  const z = (h & 0xffff) / 0x8000 - 1;
-  const [a, r] = [((h >>> 16) / 0x8000) * Math.PI, Math.sqrt(Math.max(0, 1 - z * z))];
-  return [r * Math.cos(a), r * Math.sin(a), z];
+/** How far a way goes along the direction of a corner of the grid, by its hash: half its bits turn it, half raise it */
+function along(h: number, x: number, y: number, z: number): number {
+  const { cos, sin, out } = (directions ??= workedOut());
+  const [turn, up] = [h >>> 16, h & 0xffff];
+  const r = out[up] ?? 0;
+  return r * (cos[turn] ?? 0) * x + r * (sin[turn] ?? 0) * y + (up / 0x8000 - 1) * z;
+}
+/** Each direction's parts, worked out once: a noise takes eight, and their sines would be most of its time */
+let directions: ReturnType<typeof workedOut> | undefined;
+function workedOut() {
+  const [cos, sin, out] = [new Float64Array(0x10000), new Float64Array(0x10000), new Float64Array(0x10000)];
+  for (let n = 0; n < 0x10000; n++) {
+    const [a, z] = [(n / 0x8000) * Math.PI, n / 0x8000 - 1];
+    cos[n] = Math.cos(a);
+    sin[n] = Math.sin(a);
+    out[n] = Math.sqrt(Math.max(0, 1 - z * z));
+  }
+  return { cos, sin, out };
 }

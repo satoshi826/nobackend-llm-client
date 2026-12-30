@@ -11,12 +11,12 @@ import { givePictures, isBlend, openBlendFile, picturesBeside, saveBlendFile } f
 import { fingerprints, takeChanges, type Untaken } from './outside';
 import type { MeshData } from './mesh';
 import { AS_IT_STANDS } from './roundtrip';
-import { BpyError, type Blend, Light, Mesh, type Obj } from './scene';
+import { BpyError, type Blend, Mesh, type Obj } from './scene';
 import { ShownMaterials } from './shown-materials';
 import { isRecord } from './values';
 
 /** What a model of a file can be without */
-export const LOST = ['modifier', 'nodes', 'material', 'object', 'light', 'motion', 'constraint', 'physics', 'picture', 'font', 'world'] as const;
+export const LOST = ['modifier', 'nodes', 'material', 'object', 'motion', 'constraint', 'physics', 'picture', 'font', 'world'] as const;
 export type Lost = { kind: (typeof LOST)[number]; name: string };
 export interface Shown {
   glb: Uint8Array;
@@ -112,7 +112,6 @@ export async function shown(part: BlendPart, file: Uint8Array, beside: (names: s
     ...(s.openBlend?.left ?? []).flatMap(toldOf),
     ...[...evalNotes].flatMap(unworked),
     ...[...materials.lost].map(([name, what]): Lost => ({ kind: 'material', name: what.size ? `${name} (${[...what].join(', ')})` : name })),
-    ...blend.visibleObjects().flatMap((o): Lost[] => (o.data instanceof Light && o.data.type === 'AREA' ? [{ kind: 'light', name: o.name }] : [])),
     ...(world && world.nodes.some((n) => SKIES.has(n.idname)) ? [{ kind: 'world', name: world.name } as const] : [])
   ];
   evalNotes.clear();

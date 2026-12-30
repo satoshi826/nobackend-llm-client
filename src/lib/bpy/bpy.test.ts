@@ -3101,7 +3101,7 @@ g = json.load(open("/tmp/changed.gltf"))
 named = lambda kind, name: next(x for x in g[kind] if x["name"] == name)
 named("cameras", "Camera")["perspective"]["yfov"] = 1
 named("cameras", "Camera")["extras"] = {"fStop": 2, "focusDistance": 4}
-light = g["extensions"]["KHR_lights_punctual"]["lights"][0]
+light = next(x for x in g["extensions"]["KHR_lights_punctual"]["lights"] if x["name"] == "Light")
 light["intensity"] *= 2
 named("nodes", "Cylinder").setdefault("extensions", {})["KHR_node_visibility"] = {"visible": False}
 named("materials", "Material")["pbrMetallicRoughness"].update(baseColorFactor=[1, 0, 0, 1])

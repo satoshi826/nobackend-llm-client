@@ -513,7 +513,7 @@ rna = {
     "Instancer": mapped("Instancer", instancer, ["instance_type", "instance_collection"], Memory(instancer.as_pointer(), "Object")),
     "MeshChild": mapped("MeshChild", mesh_child, ["parent_type"], Memory(mesh_child.as_pointer(), "Object")),
     "Camera": mapped("Camera", camera, "type lens sensor_width sensor_height sensor_fit clip_start clip_end ortho_scale shift_x shift_y lens_unit".split(), Memory(camera.as_pointer(), "Camera")),
-    "Light": mapped("Light", light, "type energy shape size size_y use_custom_distance cutoff_distance exposure normalize".split(), Memory(light.as_pointer(), "Lamp")),
+    "Light": mapped("Light", light, "type energy shape size size_y use_custom_distance cutoff_distance exposure normalize spread".split(), Memory(light.as_pointer(), "Lamp")),
     "PointLight": mapped("PointLight", D.lights.new("P", "POINT"), ["shadow_soft_size"], Memory(D.lights["P"].as_pointer(), "Lamp")),
     "SpotLight": mapped("SpotLight", D.lights.new("S", "SPOT"), "spot_size spot_blend".split(), Memory(D.lights["S"].as_pointer(), "Lamp")),
     "SunLight": mapped("SunLight", D.lights.new("U", "SUN"), ["angle"], Memory(D.lights["U"].as_pointer(), "Lamp")),

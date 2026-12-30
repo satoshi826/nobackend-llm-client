@@ -10,7 +10,7 @@ import { inspectPage } from './inspect';
 import { pythonFile } from './python';
 
 /** What a model can be without (src/lib/bpy/shown.ts) */
-const LOST = ['modifier', 'nodes', 'material', 'object', 'light', 'motion', 'constraint', 'physics', 'picture', 'font', 'world'] as const;
+const LOST = ['modifier', 'nodes', 'material', 'object', 'motion', 'constraint', 'physics', 'picture', 'font', 'world'] as const;
 export type Lost = { kind: (typeof LOST)[number]; name: string };
 /** Why there is none: a Blender too old saved the file, it is broken (how, in English), or it took too long or too much */
 export type NoModel = { why: 'old'; version: string } | { why: 'broken'; detail: string } | { why: 'heavy' };
@@ -104,7 +104,6 @@ const SAID: Record<Lost['kind'], string> = {
   nodes: 'geometry nodes',
   material: "materials' nodes",
   object: 'objects',
-  light: 'area lights',
   motion: 'movement',
   constraint: 'constraints',
   physics: 'physics',

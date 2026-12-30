@@ -73,6 +73,15 @@ export const LIGHTING_MODES: LightingMode[] = ['SPEC', 'COMPAT', 'RAW'];
 export function lightUnit(type: Light['type'], mode: LightingMode): number {
   return (mode === 'SPEC' ? 683 : 1) / (mode === 'RAW' || type === 'SUN' ? 1 : 4 * Math.PI);
 }
+/**
+ * How much brighter an area light is straight ahead than a point light of its power. Its light goes one way only, less
+ * of it the further to the side; within `spread` all of it is
+ */
+export function areaGain({ shape, size, sizeY, spread, normalize }: Light): number {
+  const half = Math.min(spread, Math.PI) / 2;
+  const surface = (shape === 'DISK' || shape === 'ELLIPSE' ? Math.PI / 4 : 1) * size * (shape === 'SQUARE' || shape === 'DISK' ? size : sizeY);
+  return (4 / (1 - half / Math.tan(Math.max(half, 0.01)))) * (normalize ? 1 : surface);
+}
 
 export const DEFAULT_EXPORT: ExportOptions = {
   format: 'GLB',
@@ -416,7 +425,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
       node.camera = once(o, () => cameras.push(cameraJson(data, blend, opt)) - 1);
     }
     if (o.data instanceof Light && opt.lights) {
-      const l = lightJson(o.data, opt.lighting);
+      const l = lightJson(o.data, opt);
       if (l) {
         if (opt.own && o.data.type === 'SUN') l.extras = { angularDiameter: (o.data.angle * 180) / Math.PI };
         node.extensions = { KHR_lights_punctual: { light: once(o, () => lights.push(l) - 1) } };
@@ -713,8 +722,17 @@ function sensorOf(c: Camera, width: number, height: number): { sensor: number; a
   return { sensor: c.sensorFit === 'VERTICAL' ? c.sensorHeight : c.sensorWidth, across };
 }
 
-function lightJson(l: Light, mode: LightingMode): Json | undefined {
-  if (l.type === 'AREA') return undefined;
+/**
+ * glTF has no area lights, and Blender's exporter leaves them out: in the app's own files one is a spot as wide, which
+ * lights what is not near it the same, with what it is in its extras
+ */
+function lightJson(l: Light, { lighting: mode, own }: ExportOptions): Json | undefined {
+  if (l.type === 'AREA') {
+    if (!own) return undefined;
+    const { shape, size, sizeY, normalize } = l;
+    const spot = { innerConeAngle: 0, outerConeAngle: Math.max(l.spread / 2, 0.01) };
+    return { color: [...l.color], intensity: l.energy * lightUnit(l.type, mode) * areaGain(l) * 2 ** l.exposure, spot, type: 'spot', ...(l.useCustomDistance && { range: l.cutoffDistance }), name: l.name, extras: { area: { shape, size, sizeY, normalize } } };
+  }
   const type = l.type === 'SUN' ? 'directional' : l.type === 'SPOT' ? 'spot' : 'point';
   const intensity = l.energy * lightUnit(l.type, mode) * 2 ** l.exposure;
   const json: Json = { color: [...l.color], intensity };

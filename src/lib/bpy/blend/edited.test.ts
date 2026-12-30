@@ -118,9 +118,28 @@ test('the model tells what the editor asks for: the size of the picture, what is
   expect(obj(obj(arr(json.scenes)[0]).extras)).toMatchObject({ mood: 'calm', render: { width: 800, height: 400 } });
   const camera = obj(arr(json.cameras)[0]);
   expect(camera.extras).toMatchObject({ fStop: 4, focusDistance: 10, focusOn: arr(json.nodes).findIndex((n) => obj(n).name === 'Cube') });
-  expect(arr(obj(obj(json.extensions).KHR_lights_punctual).lights).map((l) => obj(obj(l).extras).angularDiameter)).toEqual([undefined, expect.closeTo(2)]);
+  expect(arr(obj(obj(json.extensions).KHR_lights_punctual).lights).map((l) => obj(obj(l).extras).angularDiameter)).toEqual([undefined, undefined, expect.closeTo(2)]);
   expect(arr(json.nodes).map(obj).filter((n) => JSON.stringify(n).includes('"visible":false')).map((n) => n.name)).toEqual(['Hidden']);
-  expect(model.lost).toContainEqual({ kind: 'light', name: 'Panel' });
+});
+
+test('an area light shows as a spot as wide and as bright straight ahead, and stays an area light', async () => {
+  const near = (x: number): unknown => expect.closeTo(x, 4);
+  const panel = (bytes: Uint8Array, name = 'Panel') => part.openBlend('/a.blend', bytes).blend.lights.find((l) => l.name === name);
+  const { json } = split(model.glb);
+  const lights = arr(obj(obj(json.extensions).KHR_lights_punctual).lights).map(obj);
+  // 10 W over half a sphere, by the cosine: 10 / pi straight ahead
+  expect(lights.find((l) => l.name === 'Panel')).toMatchObject({ type: 'spot', intensity: near(10 / Math.PI), spot: { innerConeAngle: 0, outerConeAngle: near(Math.PI / 2) } });
+  const r = await after((all, named) => {
+    const light = named('lights', 'Panel');
+    arr(all.nodes).push({ name: 'Second', extensions: { KHR_lights_punctual: { light: lights.length } } });
+    arr(obj(arr(all.scenes)[0]).nodes).push(arr(all.nodes).length - 1);
+    arr(obj(obj(all.extensions).KHR_lights_punctual).lights).push({ ...light, name: 'Second' });
+    light.intensity = Number(light.intensity) * 2;
+  });
+  expect(panel(r.bytes)).toMatchObject({ type: 'AREA', shape: 'SQUARE', size: 0.25, energy: near(20), spread: near(Math.PI) });
+  expect(panel(r.bytes, 'Second')).toMatchObject({ type: 'AREA', shape: 'SQUARE', size: 0.25, energy: near(10) });
+  const narrow = await after((_, named) => void Object.assign(obj(named('lights', 'Panel').spot), { outerConeAngle: Math.PI / 4 }));
+  expect(panel(narrow.bytes)).toMatchObject({ type: 'AREA', spread: near(Math.PI / 2), energy: near(10 * (1 - Math.PI / 4)) });
 });
 
 test('a file with nothing changed is what it was', async () => {

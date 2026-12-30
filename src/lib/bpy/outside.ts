@@ -294,7 +294,7 @@ function changeLight(scratch: Blend, l: Light, was: Json, now: Json): void {
   // How bright it is has two parts: the exposure stays
   if (a.energy !== b.energy) l.energy = f32(b.energy / 2 ** l.exposure);
   if (!same(a.color, b.color)) l.color = b.color;
-  for (const k of ['spotSize', 'spotBlend', 'angle', 'cutoffDistance'] as const) if (a[k] !== b[k]) l[k] = b[k];
+  for (const k of ['spotSize', 'spotBlend', 'spread', 'angle', 'cutoffDistance'] as const) if (a[k] !== b[k]) l[k] = b[k];
   if (a.useCustomDistance !== b.useCustomDistance) l.useCustomDistance = b.useCustomDistance;
 }
 

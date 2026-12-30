@@ -7,7 +7,7 @@ import { f32 } from '../math';
 import { RENDER_RNA } from '../render-settings';
 import { retype, textureType } from '../texture';
 import { titled } from '../rna';
-import { Blend, BpyError, Camera, Collection, ID, ID_TYPES, isIdKind, isObjectData, Obj, unsupported, World, type IdKind, type Light, type LightType, type Scene, type VectorFont, type ViewLayer } from '../scene';
+import { Blend, BpyError, Camera, Collection, ID, ID_TYPES, isIdKind, isObjectData, LIGHT_SHAPES, Obj, unsupported, World, type IdKind, type Light, type LightType, type Scene, type VectorFont, type ViewLayer } from '../scene';
 import { changeMode } from '../select';
 import { argument, ASSIGN, bool, enumOf, fromBase64, int, num, pointer, pyType, refOf, sequence, str, vec3 } from '../values';
 import { animated } from './animation';
@@ -184,9 +184,10 @@ export const sceneStructs = {
       spot_size: ofLight(float('spotSize', Math.PI / 180, Math.PI)),
       spot_blend: ofLight(float('spotBlend', 0, 1)),
       angle: ofLight(float('angle', 0, Math.PI)),
-      shape: ofLight(choice('shape', ['SQUARE', 'RECTANGLE', 'DISK', 'ELLIPSE'])),
+      shape: ofLight(choice('shape', LIGHT_SHAPES)),
       size: ofLight(float('size', 0)),
       size_y: ofLight(float('sizeY', 0)),
+      spread: ofLight(float('spread', 0, Math.PI)),
       use_custom_distance: flag('useCustomDistance'),
       cutoff_distance: float('cutoffDistance', 0),
       exposure: float('exposure'),

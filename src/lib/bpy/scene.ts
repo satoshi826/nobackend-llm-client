@@ -737,6 +737,7 @@ export class Camera extends Movable {
   }
 }
 
+export const LIGHT_SHAPES = ['SQUARE', 'RECTANGLE', 'DISK', 'ELLIPSE'] as const;
 export type LightType = 'POINT' | 'SUN' | 'SPOT' | 'AREA';
 export class Light extends Movable {
   readonly kind = 'lights';
@@ -747,9 +748,10 @@ export class Light extends Movable {
   spotBlend = f32(0.15);
   angle = f32((0.526 * Math.PI) / 180);
   /** Area lights */
-  shape: 'SQUARE' | 'RECTANGLE' | 'DISK' | 'ELLIPSE' = 'SQUARE';
+  shape: (typeof LIGHT_SHAPES)[number] = 'SQUARE';
   size = f32(0.25);
   sizeY = f32(0.25);
+  spread = f32(Math.PI);
   useCustomDistance = false;
   cutoffDistance = 40;
   exposure = 0;

@@ -2,7 +2,7 @@
 // (its rotations as quaternions)
 import { boneLength, type Bone } from './bones';
 import { arr, isJson, numOr, obj, type GltfFile, type Json } from './gltfread';
-import { DEFAULT_EXPORT, lightUnit, type LightingMode } from './gltf';
+import { areaGain, DEFAULT_EXPORT, lightUnit, type LightingMode } from './gltf';
 import { nodeMatrix } from './gltf-node';
 import { TO_BLENDER, TO_GLTF } from './gltf-skin';
 import { Materials } from './import-material';
@@ -11,7 +11,7 @@ import { importAnimations, type Placing } from './import-animation';
 import { Skeletons, type Rig } from './import-skin';
 import { f32, f32v, mul, quatToMat, translation, type Mat4 } from './math';
 import { newModifier } from './modifiers';
-import { BpyError, Camera, Light, type Blend, type Collection, type Mesh, type Obj, type ObjectData } from './scene';
+import { BpyError, Camera, Light, LIGHT_SHAPES, type Blend, type Collection, type Mesh, type Obj, type ObjectData } from './scene';
 
 const SQ = Math.SQRT1_2;
 /** The exporter's camera and light correction, undone */
@@ -211,12 +211,17 @@ export function takeFocus(cam: Camera, { fStop, focusDistance }: Json): void {
 }
 
 export function importLight(blend: Blend, l: Json, lighting: LightingMode): Light {
-  const type = l.type === 'directional' ? 'SUN' : l.type === 'spot' ? 'SPOT' : 'POINT';
+  const { angularDiameter, area } = obj(l.extras);
+  const type = l.type === 'directional' ? 'SUN' : l.type === 'spot' ? (isJson(area) ? 'AREA' : 'SPOT') : 'POINT';
   const light = blend.newLight(typeof l.name === 'string' ? l.name : type === 'SUN' ? 'Sun' : type === 'SPOT' ? 'Spot' : 'Point', type);
   const c = arr(l.color).map((x) => numOr(x, 1));
   if (c.length === 3) light.color = f32v([c[0] ?? 1, c[1] ?? 1, c[2] ?? 1]);
-  light.energy = f32(numOr(l.intensity, 1) / lightUnit(type, lighting));
-  const { angularDiameter } = obj(l.extras);
+  if (type === 'AREA') {
+    const { shape, size, sizeY, normalize } = obj(area);
+    const spread = f32(2 * numOr(obj(l.spot).outerConeAngle, Math.PI / 2));
+    Object.assign(light, { shape: LIGHT_SHAPES.find((x) => x === shape) ?? light.shape, size: f32(numOr(size, light.size)), sizeY: f32(numOr(sizeY, light.sizeY)), normalize: normalize !== false, spread });
+  }
+  light.energy = f32(numOr(l.intensity, 1) / lightUnit(type, lighting) / ((type === 'AREA' && areaGain(light)) || 1));
   if (type === 'SUN' && typeof angularDiameter === 'number') light.angle = f32((angularDiameter * Math.PI) / 180);
   if (type === 'SPOT') {
     const s = obj(l.spot);

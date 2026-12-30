@@ -10,7 +10,6 @@ const LABELS: Record<Lost['kind'], () => string> = {
   nodes: () => t('lost.nodes'),
   material: () => t('lost.material'),
   object: () => t('lost.object'),
-  light: () => t('lost.light'),
   motion: () => t('lost.motion'),
   constraint: () => t('lost.constraint'),
   physics: () => t('lost.physics'),

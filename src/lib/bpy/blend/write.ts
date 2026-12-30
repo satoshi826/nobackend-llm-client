@@ -30,7 +30,7 @@ export const BASE = { selected: 1, shown: 214, hidden: 448 };
 export const CAMERA: [keyof Camera, string][] = [
   ['type', 'type'], ['lens', 'lens'], ['sensorWidth', 'sensor_width'], ['sensorHeight', 'sensor_height'], ['sensorFit', 'sensor_fit'], ['clipStart', 'clip_start'], ['clipEnd', 'clip_end'], ['orthoScale', 'ortho_scale'], ['shiftX', 'shift_x'], ['shiftY', 'shift_y'], ['lensUnit', 'lens_unit']
 ];
-export const LIGHT: [keyof Light, string][] = [['type', 'type'], ['energy', 'energy'], ['shape', 'shape'], ['size', 'size'], ['sizeY', 'size_y'], ['useCustomDistance', 'use_custom_distance'], ['cutoffDistance', 'cutoff_distance'], ['exposure', 'exposure'], ['normalize', 'normalize']];
+export const LIGHT: [keyof Light, string][] = [['type', 'type'], ['energy', 'energy'], ['shape', 'shape'], ['size', 'size'], ['sizeY', 'size_y'], ['useCustomDistance', 'use_custom_distance'], ['cutoffDistance', 'cutoff_distance'], ['exposure', 'exposure'], ['normalize', 'normalize'], ['spread', 'spread']];
 export const LIGHT_PARTS = [['PointLight', [['shadowSoftSize', 'shadow_soft_size']]], ['SpotLight', [['spotSize', 'spot_size'], ['spotBlend', 'spot_blend']]], ['SunLight', [['angle', 'angle']]]] as const;
 export const MATERIAL: [keyof Material, string][] = [['metallic', 'metallic'], ['roughness', 'roughness'], ['useBackfaceCulling', 'use_backface_culling'], ['surfaceRenderMethod', 'surface_render_method']];
 export const SCENE: ['Scene' | 'RenderSettings' | 'UnitSettings', [keyof Scene, string][]][] = [

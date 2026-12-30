@@ -11,12 +11,15 @@ type Vec3 = [number, number, number];
 
 /** Of the scene. Lengths in metres, angles in degrees, light linear */
 export interface OwnScene {
-  /** What lights it from all around: the app's sky, or its grey room (studio) at intensity times the room's own light */
-  environment?: { type: 'sky' | 'studio'; intensity: number; rotation: number };
+  /** What lights it from all around: the app's sky at intensity times its own light, or one colour (its light, times intensity) */
+  environment?: { type: 'sky'; intensity: number; rotation: number } | { type: 'color'; color: Vec3; intensity: number; rotation: number };
   /** What is seen behind it, where that is one colour */
   background?: { type: 'color'; color: Vec3 };
-  /** That no lamp of the scene is its sun, and where a sky's sun is, out of sight (azimuth from +Z towards +X, with +Y up) */
-  sun?: { azimuth?: number; elevation?: number };
+  /**
+   * That no lamp of the scene is its sun; and under a sky the sun that is out of sight, whose sky it is: where it stands
+   * (azimuth from +Z towards +X, with +Y up), what would arrive from it on a surface facing it, and how wide it looks
+   */
+  sun?: { azimuth?: number; elevation?: number; intensity?: number; color?: Vec3; angularDiameter?: number };
   /** Its picture: its size in pixels, the samples of each pixel, the most bounces of a path, the exposure in stops and the tone mapping */
   render?: { width: number; height: number; samples?: number; bounces?: number; exposure?: number; toneMapping?: 'neutral' | 'agx' | 'aces' };
   animation?: { fps: number };

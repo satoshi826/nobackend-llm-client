@@ -31,7 +31,8 @@
 // hold its values, and no light is read as the sun.
 //
 // The scene's extras:
-//   environment: { type: 'sky' | 'studio' | 'image', intensity, rotation (degrees), image (file name, for 'image') }
+//   environment: { type: 'sky' | 'studio' | 'image' | 'color', intensity, rotation (degrees), image (file name, for
+//                'image'), color ([r, g, b], the light from every direction, for 'color') }
 //   background:  { type: 'environment' } | { type: 'color', color: [r, g, b] }
 //   render:      { width, height, samples, bounces, exposure, toneMapping: 'neutral' | 'agx' | 'aces' }
 //   sun:         { azimuth, elevation, angularDiameter, intensity, color } (a sun that is off)
@@ -262,9 +263,11 @@ const vec3Of = (v: unknown): Vec3 | undefined => {
 function readEnvironment(v: unknown): EnvironmentState | undefined {
   if (!isRecord(v)) return undefined;
   const image = stringOf(v.image);
+  const color = vec3Of(v.color);
   return {
-    type: isOneOf(ENVIRONMENTS, v.type) ? v.type : DEFAULT_ENVIRONMENT.type,
+    type: isOneOf([...ENVIRONMENTS, 'color'] as const, v.type) ? v.type : DEFAULT_ENVIRONMENT.type,
     ...(image === undefined ? {} : { image }),
+    ...(color ? { color } : {}),
     intensity: finiteOf(v.intensity) ?? DEFAULT_ENVIRONMENT.intensity,
     rotation: finiteOf(v.rotation) ?? DEFAULT_ENVIRONMENT.rotation
   };

@@ -101,7 +101,7 @@ export function teller(own: LightSettings): (viewing: Viewing, draft?: boolean) 
     const ofFile = (viewing.light ?? firstLight(own)) === 'own';
     const day = underSky(viewing, own) ? daylight(lit.sun) : null;
     // The picture is large: sent again only when it is another
-    if (sky !== (sky = JSON.stringify(day ? [lit.sun, draft] : [ofFile, type, intensity, type === 'sky' ? lit.sun : null]))) {
+    if (sky !== (sky = JSON.stringify(day ? [lit.sun, draft] : [ofFile, type, intensity, lit.environment.color, type === 'sky' ? lit.sun : null]))) {
       // The viewer's own studio is reflected with its lamps, and seen behind the model without them
       const lamps = !ofFile && type === 'studio';
       const width = draft ? DRAFT_WIDTH : DAY_WIDTH;

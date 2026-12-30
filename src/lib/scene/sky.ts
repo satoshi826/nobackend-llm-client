@@ -72,10 +72,16 @@ export const FINAL_SKY_WIDTH = 1024;
  * The procedural environment `width` texels wide, times its intensity. 'sky': the clear day's sky that goes with the
  * scene's sun (atmosphere.ts: the sky under which that sun's light is what arrives), as its place and its light say
  * whether it is on or off: one that is off is behind a cloud, and its sky still lights the scene. 'studio': the grey
- * room, whatever the sun
+ * room, whatever the sun. 'color': its colour all over
  */
-export function skyPicture(environment: Pick<EnvironmentState, 'type' | 'intensity'>, sun: Sun, width: number): SkyPicture {
+export function skyPicture(environment: Pick<EnvironmentState, 'type' | 'intensity' | 'color'>, sun: Sun, width: number): SkyPicture {
   const height = width / 2;
+  if (environment.type === 'color') {
+    const data = new Float32Array(width * height * 4).fill(1);
+    const [r, g, b] = (environment.color ?? [1, 1, 1]).map((v) => v * environment.intensity);
+    for (let i = 0; i < data.length; i += 4) data.set([r ?? 0, g ?? 0, b ?? 0], i);
+    return { width, height, data };
+  }
   if (environment.type !== 'studio') {
     const data = daylightArriving(sun).picture(width, 'down');
     if (environment.intensity !== 1) for (let i = 0; i < data.length; i += 4) for (let c = 0; c < 3; c++) data[i + c] = (data[i + c] ?? 0) * environment.intensity;

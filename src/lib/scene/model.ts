@@ -230,14 +230,17 @@ export interface SunState {
   color: Vec3;
 }
 
+/** Those the editor offers. sky: a clear day's sky; studio: an even grey room, lighter above; image: an HDR picture of the surroundings */
 export const ENVIRONMENTS = ['sky', 'studio', 'image'] as const;
-/** sky: a clear day's sky; studio: an even grey room, lighter above; image: an HDR picture of the surroundings */
-export type EnvironmentType = (typeof ENVIRONMENTS)[number];
+/** color: one colour all around, which a file may say (a .blend's world of one colour is this) */
+export type EnvironmentType = (typeof ENVIRONMENTS)[number] | 'color';
 
 export interface EnvironmentState {
   type: EnvironmentType;
   /** The picture's file name, for type 'image' */
   image?: string;
+  /** The light from every direction (linear), for type 'color'; white without it */
+  color?: Vec3;
   /** What the environment's light is multiplied by */
   intensity: number;
   /** Degrees around +Y */

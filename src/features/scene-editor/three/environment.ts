@@ -62,10 +62,10 @@ export class PreviewEnvironment {
   private made: Look | null = null;
 
   get(state: SceneState, image: EnvironmentImage | null): Look | null {
-    const { type, intensity, rotation, image: name } = state.environment;
+    const { type, intensity, rotation, image: name, color: all } = state.environment;
     const { azimuth, elevation, intensity: light, color } = state.sun;
     // (the sky is its sun's: another for another sun, on or off)
-    const key = JSON.stringify([type, type === 'image' ? [rotation, intensity, name, image?.name] : type === 'sky' ? [intensity, azimuth, elevation, light, color] : intensity]);
+    const key = JSON.stringify([type, type === 'image' ? [rotation, intensity, name, image?.name] : type === 'sky' ? [intensity, azimuth, elevation, light, color] : [intensity, all]]);
     if (key === this.key) return this.made;
     this.dispose(image);
     this.key = key;

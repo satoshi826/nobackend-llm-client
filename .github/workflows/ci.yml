@@ -1,8 +1,8 @@
 # Checks every push and pull request the way a deploy does (npm run build: types, lint, layers, tests, the app),
 # builds the separately deployed key vault and fetch page and the CLI's pages, compares the shell with bash and GNU
-# coreutils in the container they are fixed in (npm run shell-diff), runs the CLI whole (npm run e2e:cli), and runs every
-# end-to-end flow on a production build, in Chromium and in WebKit (Safari's engine), each shared over machines by how
-# long the flows take
+# coreutils in the container they are fixed in (npm run shell-diff), runs the CLI whole (npm run e2e:cli), and runs the
+# end-to-end flows on a production build, in Chromium and in WebKit (Safari's engine), each shared over machines by how
+# long the flows take: every one but those about the path tracer, for which these machines have no GPU
 name: CI
 on:
   push:

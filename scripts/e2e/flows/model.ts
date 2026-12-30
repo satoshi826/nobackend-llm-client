@@ -435,6 +435,7 @@ function losingGpu() {
 export const gpuLost: Flow = {
   name: 'gpu-lost',
   draws3d: true,
+  pathTracer: true,
   label:
     "the GPU is lost while the path tracer draws, the WebGL context with it: render's picture is drawn by three.js in another, not blank, and the line says why → the next picture is not path traced, and says why → after a reload, lost partway through a video: the video is made by three.js",
   async run({ newContext, url }) {
@@ -479,6 +480,7 @@ export const gpuLost: Flow = {
 export const renderWebgl2: Flow = {
   name: 'render-webgl2',
   draws3d: true,
+  pathTracer: true,
   label: "in a browser without WebGPU, render's picture is path traced by WebGL2, or by three.js at once where the browser draws without a GPU, and is painted as the wall is",
   async run({ page, url }) {
     // (in every frame: the sandbox's page draws)
@@ -1739,6 +1741,7 @@ export const modelViewerChat: Flow = {
 export const modelRealistic: Flow = {
   name: 'model-realistic',
   draws3d: true,
+  pathTracer: true,
   label:
     "a model seen in the style Realistic: at rest the path tracer's picture is over the view → turned, it goes at once and three.js draws → at rest it comes back, of the other side → another style ends it; a .blend whose pictures come while the path tracer shows it plain is drawn with them, and plain no more; in a browser without WebGPU the style is not offered",
   async run({ newContext, url }) {
@@ -1807,7 +1810,9 @@ export const modelRealistic: Flow = {
     await layer.getByRole('button', { name: 'Light', exact: true }).click();
     await layer.getByRole('tab', { name: 'Style', exact: true }).click();
     await realistic.click();
-    await until("the path tracer's picture of the .blend", async () => (await traced.count()) > 0 && (await over()), 60_000);
+    // (its first samples are grainy, which counts as edges: a slow machine takes seconds over them)
+    const clean = async () => (await over()) && Number(await traced.getAttribute('data-samples')) >= 16;
+    await until("the path tracer's picture of the .blend", async () => (await traced.count()) > 0 && (await clean()), 60_000);
     await page.waitForTimeout(300);
     /**
      * The most edges a line across the view meets on the screen: the box alone has its own few. Wherever it stands: with
@@ -1825,7 +1830,8 @@ export const modelRealistic: Flow = {
     if (plain < 1 || plain > 6) throw new Error(`The .blend is not shown plain first: ${plain} edges`);
     await watched();
     await page.evaluate(() => void dispatchEvent(new Event('let-go')));
-    await until("the plain picture to go, and the path tracer's of the wood to come", async () => (await traced.getAttribute('data-seen')) === '0 1' && (await over()), 60_000);
+    // (drawn anew as each of its pictures comes: the last drawing counts)
+    await until("the plain picture to go, and the path tracer's of the wood to come", async () => (await traced.getAttribute('data-seen'))?.endsWith('0 1') && (await clean()), 60_000);
     await page.waitForTimeout(300);
     const striped = await edges();
     if (striped < plain + 6) throw new Error(`The path tracer does not show the pictures of the .blend: ${striped} edges, ${plain} before`);

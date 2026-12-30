@@ -40,7 +40,7 @@ A run fails on:
 - a new serious accessibility problem (WCAG 2.1 AA, checked in Chromium only)
 - a build whose sizes differ from `scripts/sizes.json`
 
-A new flow, or one that loads other code, is recorded in `scripts/e2e/flows.json` with `npm run e2e -- --record --flows <name>`. CI runs every flow in both browsers.
+A new flow, or one that loads other code, is recorded in `scripts/e2e/flows.json` with `npm run e2e -- --record --flows <name>`. CI runs every flow in both browsers, but those about the path tracer (`pathTracer` in the flow): run them here after changing it.
 
 `npm run e2e:cli` tests the terminal command `nbl` as a whole against the mock. It uses Playwright's Chromium too.
 

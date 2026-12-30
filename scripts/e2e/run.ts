@@ -83,6 +83,9 @@ function args() {
 
 const o = args();
 
+/** What a run without --flows takes: in CI, not those about the path tracer */
+const ALL = process.env.CI ? FLOWS.filter((f) => !f.pathTracer) : FLOWS;
+
 /** Screenshots being taken of a page, and when the last one ended (markScreenshots) */
 const shooting = new WeakMap<Page, { taking: number; ended: number }>();
 /**
@@ -305,7 +308,7 @@ function reportParts(folder: string) {
     .filter((f) => basename(f) === 'a11y-report.json')
     .map((f) => parseReport(JSON.parse(readFileSync(join(folder, f), 'utf8'))));
   const ran = new Set(parts.flatMap((p) => p.flows));
-  const missing = FLOWS.filter((f) => !ran.has(f.name)).map((f) => f.name);
+  const missing = ALL.filter((f) => !ran.has(f.name)).map((f) => f.name);
   for (const line of report(parts.flatMap((p) => p.findings), join(folder, 'a11y-report-all.json'), [...ran], !missing.length)) console.error(line);
   console.error(missing.length ? `No part ran ${missing.join(', ')}.` : `Every flow ran: ${ran.size} in ${parts.length} parts.`);
   if (missing.length) process.exitCode = 1;
@@ -352,11 +355,11 @@ async function main() {
     const shared = await serve(app, children);
     const visit = await everyVisit(shared);
     const covers = parseCovers(JSON.parse(readFileSync(join(ROOT, COVERS), 'utf8')));
-    let chosen: Flow[] = FLOWS.filter((f) => !o.names || o.names.includes(f.name));
+    let chosen: Flow[] = o.names ? FLOWS.filter((f) => o.names?.includes(f.name)) : ALL;
     if (o.changed !== undefined) {
       const changed = changedSince(o.changed, ROOT);
       const { names, why } = flowsFor(changed, { flows: chosen.map((f) => f.name), covers, madeOf, everyVisit: visit, modules: readFlows(ROOT) });
-      const left = chosen.filter((f) => !names.has(f.name)).map((f) => f.name);
+      const left = chosen.filter((f) => !names.has(f.name)).map((f) => (f.pathTracer ? `${f.name} (not in CI)` : f.name));
       chosen = chosen.filter((f) => names.has(f.name));
       console.error([`Changed since ${o.changed}: ${changed.length} files`, ...why, `Running ${chosen.length} flows${chosen.length ? `: ${chosen.map((f) => f.name).join(', ')}` : ''}`, left.length ? `Left out ${left.length}, which CI runs: ${left.join(', ')}` : 'Left out none'].join('\n'));
     }

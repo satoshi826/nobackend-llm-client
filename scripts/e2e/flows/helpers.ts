@@ -41,6 +41,8 @@ export interface Flow {
   alone?: boolean;
   /** Every flow that draws in 3D most of its time has this: without a GPU (CI) one takes most of the machine, so no two of them run side by side */
   draws3d?: boolean;
+  /** Every flow that is about the path tracer has this: CI leaves it out, as its machines have no GPU and draw a few grainy samples in the time */
+  pathTracer?: boolean;
   /** Calls deploy(): runs on a server and a copy of the build of its own, which no other flow loads */
   deploys?: boolean;
   /** Build values on top of the mock providers' (a relay, say): runs on a build made with them, shared by the flows that ask for the same */

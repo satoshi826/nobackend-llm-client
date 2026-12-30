@@ -828,17 +828,24 @@ function oneBuffer(doc: Document): Document {
  * was read (its first asset is the file), of which what the state did not change is written as the file had it;
  * EMPTY_SCENE for a scene that comes from no file
  */
-export async function writeScene(state: SceneState, assets: ReadonlyMap<string, Uint8Array>, read: SceneState): Promise<Uint8Array> {
+export async function writeScene(state: SceneState, assets: ReadonlyMap<string, Uint8Array>, read: SceneState): Promise<Uint8Array<ArrayBuffer>> {
   return io.writeBinary(await sceneDocument(state, assets, read));
 }
 
 /**
  * What was changed in a scene since its file was read, for what puts it into a file this app does not write itself: the
- * scene as it was read and as it is, both as writeScene gives them
+ * scene as it was read and as it is, both as writeScene gives them, but the first without its geometry and pictures,
+ * which are most of its bytes: neither is changed in one that was read
  */
-export async function writeChanges(state: SceneState, assets: ReadonlyMap<string, Uint8Array>, read: SceneState): Promise<{ was: Uint8Array; now: Uint8Array }> {
-  return { was: await writeScene(read, assets, read), now: await writeScene(state, assets, read) };
+export async function writeChanges(state: SceneState, assets: ReadonlyMap<string, Uint8Array>, read: SceneState): Promise<{ was: Uint8Array<ArrayBuffer>; now: Uint8Array<ArrayBuffer> }> {
+  const before = await sceneDocument(read, assets, read);
+  const root = before.getRoot();
+  const moves = new Set(root.listAnimations().flatMap((a) => a.listSamplers()).flatMap((s) => [s.getInput(), s.getOutput()]));
+  for (const a of root.listAccessors()) if (!moves.has(a)) a.dispose();
+  for (const t of root.listTextures()) t.setImage(NO_PICTURE);
+  return { was: await io.writeBinary(before), now: await writeScene(state, assets, read) };
 }
+const NO_PICTURE = new Uint8Array(1);
 
 /**
  * The scene as a .gltf named `name` ('scene.gltf'): its JSON, laid out to read and edit as text, and the files it

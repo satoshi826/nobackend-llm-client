@@ -81,7 +81,9 @@ export class Models {
 
   /** Parses an asset's GLB and adds its objects (hidden until a sync says they are in the scene). fixed: the ids of its camera's and its sun's nodes */
   async add(asset: string, bytes: Uint8Array, fixed: { camera?: string; sun?: string } = {}): Promise<void> {
-    const gltf = await gltfLoader().parseAsync(bytes.slice().buffer, '');
+    // The loader changes none of what it is given: no copy where the bytes are all of their buffer
+    const { buffer } = bytes;
+    const gltf = await gltfLoader().parseAsync(buffer instanceof ArrayBuffer && buffer.byteLength === bytes.byteLength ? buffer : bytes.slice().buffer, '');
     const { associations } = gltf.parser;
     const json: unknown = gltf.parser.json;
     const { meshes } = fieldsOf(json);

@@ -43,7 +43,7 @@ function sameView(a: CameraState, b: CameraState): boolean {
   return way(a).every((x, i) => Math.abs(x - (of[i] ?? 0)) < 1e-4);
 }
 
-const glbOf = (bytes: Uint8Array): Blob => new Blob([bytes.slice().buffer], { type: 'model/gltf-binary' });
+const glbOf = (bytes: Uint8Array<ArrayBuffer>): Blob => new Blob([bytes], { type: 'model/gltf-binary' });
 
 /** What a step of undo holds */
 interface Present {
@@ -523,7 +523,7 @@ export class EditorStore {
   async save(): Promise<Blob | undefined> {
     return this.loading(async () => {
       const bytes = await writeScene(this.base.value, this.assets, this.read);
-      return new Blob([bytes.slice().buffer], { type: 'model/gltf-binary' });
+      return glbOf(bytes);
     }, 'save');
   }
 
@@ -549,7 +549,7 @@ export class EditorStore {
     const { animation } = scene;
     return this.loading(async () => {
       const bytes = await writeScene({ ...scene, animation: { ...animation, clips: animation.active === 'all' ? animation.clips : animation.clips.slice(animation.active, animation.active + 1) } }, this.assets, { ...this.read, camera: { ...this.read.camera, fovY: 0 } });
-      return new Blob([bytes.slice().buffer], { type: 'model/gltf-binary' });
+      return glbOf(bytes);
     }, 'save');
   }
 

@@ -5,10 +5,10 @@
 // distance from the edge to the strip's border on each face (offset_type OFFSET). The shape, normals and UVs are Blender's
 // for faces with up-to-date normals, but for the UVs of a corner or an end whose faces lie apart in the UV map in part, and
 // of an odd corner's inner points where several of its faces lie in one plane, which are a little off
-import { boxLike, legAt, placeOf, profileLine, roundCorner, turn, type CornerShape, type RoundCorner } from './bevel-corner';
+import { boxLike, endCorner, legAt, placeOf, profileLine, roundCorner, turn, type CornerShape, type RoundCorner } from './bevel-corner';
 import { hardenNormals } from './bevel-harden';
-import { bevelUvs, facesInOrder, mapJoined, type UvSource } from './bevel-uv';
-import { bevelVertices, ringOf } from './bevel-vertex';
+import { areaOn, bevelUvs, facesInOrder, mapJoined, type UvSource } from './bevel-uv';
+import { bevelVertices, facesInTurn, ringOf } from './bevel-vertex';
 import { influence } from './influence';
 import { add, angle, at, cross, dot, f32, f32v, length, normalize, scale, sub, UP, type Vec3 } from './math';
 import { MeshData, UNMARKED, type EdgeMark } from './mesh';
@@ -75,8 +75,8 @@ interface BevelOptions {
   editing?: boolean;
 }
 /**
- * Bevels the edges. The profile is 0.5 (a quarter circle) or 0 (straight in to the corner's center, with 2 segments
- * at most): there the three strips of a corner like a box's meet at one point and the corner needs no patch. slide: where an edge
+ * Bevels the edges. The profile is 0.5 (a quarter circle) or 0 (straight in to the corner's center): there the three
+ * strips of a corner like a box's meet at one point and the corner needs no patch. slide: where an edge
  * that is not beveled lies between two that are, the strips' borders meet on it, and their widths give way for that.
  * clamp: a width that does not fit is taken down to the widest that does
  * material: the slot of the new faces; -1 gives each that of a face beside it
@@ -124,54 +124,71 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
     return f === undefined || g === undefined ? 0 : share(f, g);
   }));
   const widthOn = (f: number, g: number): number => asked * share(f, g);
-  // Around each vertex of a beveled edge: its edges in the mesh's order, and its faces
+  // Around each vertex of a beveled edge: its edges in the mesh's order, and its faces. An edge without faces takes no
+  // part in the bevel; it only gets a new end
   const nearOf = new Map<number, number[]>();
+  const wiresOf = new Map<number, number[]>();
   const facesOf = new Map<number, number[]>();
   for (let i = 0; i < me.edges.length; i++) {
-    const v = at(me.edges, i);
-    if (isNode[v]) nearOf.set(v, [...(nearOf.get(v) ?? []), at(me.edges, i ^ 1)]);
+    const [v, w] = [at(me.edges, i), at(me.edges, i ^ 1)];
+    if (!isNode[v]) continue;
+    const list = sides.edges.has(v, w) ? nearOf : wiresOf;
+    addIn(list, v, w);
   }
-  for (let f = 0; f < me.faceCount; f++) for (const v of me.faceVerts(f)) if (isNode[v]) facesOf.set(v, [...(facesOf.get(v) ?? []), f]);
+  for (let f = 0; f < me.faceCount; f++) for (const v of me.faceVerts(f)) if (isNode[v]) addIn(facesOf, v, f);
   const nodes = new Map<number, Node>();
+  const part = kind === 'PERCENT' ? asked / 100 : undefined;
   for (let v = 0; v < me.vertCount; v++) {
     if (!isNode[v]) continue;
     const { ring, faces } = ringOf(me, v, facesOf.get(v) ?? [], nearOf.get(v) ?? []);
-    const dirs = ring.map((w) => normalize(sub(P(w), P(v))));
+    const ends = ring.map((w) => sub(P(w), P(v)));
     const near = nearOf.get(v) ?? [];
     const inRing = ring.flatMap((w, i) => (chosen.has(v, w) ? [i] : []));
-    // The first rim point lies after the first beveled edge in the mesh's edge order; before it, where the edge
-    // before it is beveled too and comes later in that order than the edge after it. On a border the fan of faces
-    // has a start of its own: after the first beveled edge from there
-    const lead = ring.indexOf(near.find((w) => chosen.has(v, w)) ?? -1);
-    const k = inRing.indexOf(lead);
-    const [back, next] = [turn(ring, lead + ring.length - 1), turn(ring, lead + 1)];
-    const first = faces.includes(-1) ? 1 : chosen.has(v, back) && near.indexOf(next) < near.indexOf(back) ? k : k + 1;
+    // The way round starts at the first beveled edge in the mesh's edge order, or at the edge before it where that
+    // comes later in that order than the edge after it; on a border at the start of the fan of faces. The first rim
+    // point lies after the first beveled edge from there on
+    const e0 = ring.indexOf(near.find((w) => chosen.has(v, w)) ?? -1);
+    const [back, next] = [turn(ring, e0 + ring.length - 1), turn(ring, e0 + 1)];
+    const origin = faces.includes(-1) ? 0 : near.indexOf(next) < near.indexOf(back) ? (e0 + ring.length - 1) % ring.length : e0;
+    const first = Math.max(0, inRing.findIndex((i) => i >= origin)) + 1;
     const bev = inRing.map((_, i) => turn(inRing, first + i));
+    // The beveled edge after the start leads: its faces are what a patch here looks as where it covers too little of any
+    const lead = faces.includes(-1) ? inRing.length - 1 : bev.indexOf(inRing.find((i) => i > origin) ?? at(inRing, 0));
+    const parts = inRing.includes(origin) && !inRing.includes((origin + 1) % ring.length);
     const width = bev.map((b) => widthOn(turn(faces, b + ring.length - 1), turn(faces, b)));
-    const node: Node = { v, at: P(v), ring, faces, dirs, bev, width, before: [...width], after: [...width], slides: [], rim: [], rimAt: [], lines: [], on: [] };
+    const node: Node = { v, at: P(v), ring, faces, normals: faces.map((f) => (f < 0 ? undefined : me.faceNormal(f))), ends, dirs: ends.map(normalize), bev, lead, parts, width, before: [...width], after: [...width], held: [], rim: [], rimAt: [], lines: [], on: [] };
     nodes.set(v, node);
-    if (kind !== 'PERCENT') continue;
-    // In percent a strip's border starts that far along the edge beside it, at each end and on each side by itself.
-    // A single edge that stays between two beveled ones has the point both borders start at. Where the faces beside
-    // the two beveled edges, on the side of the edges that stay, stand at a right angle or less, Blender leaves
-    // the point at the vertex; not one that may slide
+    if (part === undefined) continue;
+    // In percent a strip's border starts that far along the edge beside it, at each end and on each side by itself
     const count = ring.length;
-    const along = (i: number) => (asked / 100) * length(sub(P(turn(ring, i)), P(v)));
-    node.before = bev.map((b) => along(b + count - 1) * sinOf(turn(dirs, b), turn(dirs, b + count - 1)));
-    node.after = bev.map((b) => along(b + 1) * sinOf(turn(dirs, b), turn(dirs, b + 1)));
+    const { dirs } = node;
+    const start = (i: number) => part * length(turn(ends, i));
+    node.before = bev.map((b) => start(b + count - 1) * sinOf(turn(dirs, b), turn(dirs, b + count - 1)));
+    node.after = bev.map((b) => start(b + 1) * sinOf(turn(dirs, b), turn(dirs, b + 1)));
     if (bev.length > 1) bev.forEach((b, k) => {
-      const gap = gapOf(node, k);
-      if (!gap.length) return;
-      const a = turn(bev, k + bev.length - 1);
-      const single = gap.length === 1;
-      if ((single && slide) || dot(faceNormal(node, a), faceNormal(node, b + count - 1)) > SQUARE) {
-        if (single) node.slides[k] = along(at(gap, 0));
+      const last = (k + bev.length - 1) % bev.length;
+      const a = at(bev, last);
+      if (nearlyStraight(turn(dirs, a), turn(dirs, b), ROOM)) {
+        node.after[last] = start(a + 1);
+        node.before[k] = start(b + count - 1);
         return;
       }
-      node.slides[k] = node.before[k] = node.after[(k + bev.length - 1) % bev.length] = 0;
+      const rail = slide ? railOf(node, k) : undefined;
+      if (rail !== undefined) {
+        node.held[k] = scale(turn(ends, rail), part);
+        return;
+      }
+      // Blender leaves the point at the vertex where the first or the last face between the two edges turns inwards at it,
+      // as the first face is seen (at a right angle to that the last one counts so too), or at the edge's other end
+      const [from, to] = [turn(faces, a), turn(faces, b + count - 1)];
+      const seen = me.faceNormal(from);
+      const stays = dot(cornerNormal(node, a), seen) < 0 || dot(cornerNormal(node, b + count - 1), seen) <= SQUARE || cornerInwards(me, from, turn(ring, a)) || cornerInwards(me, to, turn(ring, b));
+      if (!stays) return;
+      node.held[k] = [0, 0, 0];
+      node.before[k] = node.after[last] = 0;
     });
   }
-  if (slide && kind !== 'PERCENT') settle(nodes);
+  if (slide && part === undefined) settle(nodes);
 
   const out = new MeshData();
   const kept: number[] = [];
@@ -179,22 +196,26 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
     kept[v] = out.vertCount;
     out.keepVert(me, v);
   }
-  // Each new vertex belongs to the beveled vertex it is made at
+  // Each new vertex belongs to the beveled vertex it is made at: kept for the maps, as what the corners read is
+  const mapped = me.uvLayers.length > 0;
   const madeAt = new Map<number, Node>();
   let making: Node | undefined;
+  // Counted here, as asking the mesh after each one added takes longer than adding it
+  let vertCount = out.vertCount;
   const add = (p: Vec3): number => {
     out.addVert(...f32v<Vec3>([...p]));
-    if (making) madeAt.set(out.vertCount - 1, making);
-    return out.vertCount - 1;
+    if (making && mapped) madeAt.set(vertCount, making);
+    return vertCount++;
   };
   const newFaces: number[] = [];
   const strips: number[] = [];
-  // What each corner of each new face reads its UVs from, and the face a new face looks as
+  // What each corner of each new face reads its UVs from, nothing without a map, and the face a new face looks as
   const sources: UvSource[][] = [];
-  const face = (vs: number[], like: number, from?: UvSource[]): number => {
-    out.addFace(vs, me.sharpFace[like], !from || material < 0 ? me.materialIndex[like] : material);
-    sources.push(from ?? vs.map((): UvSource => ({ face: like })));
-    return out.faceCount - 1;
+  const reading = <T>(corners: T[], source: (corner: T) => UvSource): UvSource[] => (mapped ? corners.map(source) : []);
+  const face = (vs: number[], like: number, from?: UvSource[], old = !from): number => {
+    out.addFace(vs, me.sharpFace[like], old || material < 0 ? me.materialIndex[like] : material);
+    sources.push(from ?? reading(vs, () => ({ face: like })));
+    return sources.length - 1;
   };
   // Where the UV map runs on from one face to another, a corner beyond the face that is read reads the face it lies in
   const runsOn = (f: number, g: number, vs: number[]): boolean => f !== g && mapJoined(me, f, g, vs);
@@ -215,12 +236,12 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
   // A face of a patch, without the corners that fell together; nothing where fewer than three are left
   const patch = (vs: number[], like: number, from: UvSource[]): void => {
     const keep = vs.flatMap((v, i) => (v === turn(vs, i + vs.length - 1) ? [] : [i]));
-    if (keep.length >= 3) patches.push({ vs: keep.map((i) => at(vs, i)), like, from: keep.map((i) => from[i] ?? { face: like }) });
+    if (keep.length >= 3) patches.push({ vs: keep.map((i) => at(vs, i)), like, from: reading(keep, (i) => from[i] ?? { face: like }) });
   };
   for (const node of nodes.values()) {
     making = node;
     const m = node.bev.length;
-    node.rimAt = rimPoints(me, node, kind === 'PERCENT' ? asked / 100 : undefined);
+    node.rimAt = rimPoints(me, node, part);
     node.rim = node.rimAt.map(add);
     if (m === 1) {
       // An end: with more than three edges every other edge has a point
@@ -228,16 +249,22 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
       const count = node.ring.length;
       node.on[(b + count - 1) % count] = at(node.rim, 0);
       node.on[(b + 1) % count] = at(node.rim, 1);
-      // The other edges: as wide as the bevel; in percent as far as the point on the edge before
-      const far = kind === 'PERCENT' ? at(node.before, 0) / sinOf(turn(node.dirs, b), turn(node.dirs, b + count - 1)) : at(node.width, 0);
-      for (let i = 2; i < count - 1; i++) node.on[(b + i) % count] = add(addTo(node.at, turn(node.dirs, b + i), far));
-      const line = [at(node.rim, 0), ...profileLine(at3(node.rimAt, 0), node.at, at3(node.rimAt, 1), n, profile).slice(1, -1).map(add), at(node.rim, 1)];
+      // The other edges: as wide as the bevel, or the diagonal of that with a profile that goes inwards (under 0.25:
+      // measured, whatever the angles there); in percent as far as the point on the edge before
+      const far = part !== undefined ? part * length(turn(node.ends, b + count - 1)) : at(node.width, 0) * (profile < 0.25 ? Math.SQRT2 : 1);
+      for (let i = 2; i < count - 1; i++) node.on[(b + i) % count] = add(addTo(node.at, alongEdge(node, b + i, far), 1));
+      const [first, last] = [at3(node.rimAt, 0), at3(node.rimAt, 1)];
+      const line = [at(node.rim, 0), ...profileLine(first, endCorner(node.at, turn(node.dirs, b), first, last), last, n, profile).slice(1, -1).map(add), at(node.rim, 1)];
       node.lines = [line];
       // The face at the end: with one more point a fan of triangles from it, with more a single face
       const others = Array.from({ length: count - 3 }, (_, i) => at(node.on, (b + 2 + i) % count));
-      // Where the map does not run on across the edge, the end looks as the first of all the faces at the vertex
-      const like = runsOn(...besideOf(node, 0), edgeOf(node, 0)) ? middleOf(node, 0) : firstOf(node.faces.filter((f) => f >= 0));
-      const end = (vs: number[]) => patches.push({ vs, like, from: vs.map(() => ({ face: like })) });
+      // Where the map does not run on across the edge, the end looks as the first of all the faces at the vertex;
+      // where it does, the points on the other edges read a face of their own. With more than one step the corners on
+      // the profile stay as they are read, not evened with the faces around
+      const whole = runsOn(...besideOf(node, 0), edgeOf(node, 0));
+      const like = whole ? middleOf(node, 0) : firstOf(node.faces.filter((f) => f >= 0));
+      const source = (v: number): UvSource => (others.includes(v) ? { face: whole ? turn(node.faces, b + 1 + others.indexOf(v)) : like } : { face: like, alone: n > 1 });
+      const end = (vs: number[]) => patches.push({ vs, like, from: vs.map(source) });
       if (count === 4) for (let i = 0; i < n; i++) end([at(line, i), at(line, i + 1), at(others, 0)]);
       else if (count > 4) end([...line, ...others]);
       continue;
@@ -254,30 +281,41 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
     // first sector's face
     const joined = node.bev.map((_, k) => runsOn(...besideOf(node, k), edgeOf(node, k)));
     const around = joined.every(Boolean);
-    // A small triangle at a corner of three edges does not look as its third sector's face: measured in Blender on
-    // box corners, whose triangle's sides are then under 0.02 whatever the box's size
-    const small = n === 1 && m === 3 && Math.min(...node.rimAt.map((p, k) => Math.hypot(...sub(p, turn(node.rimAt, k + 1))))) < SMALL_CORNER;
-    const best = around ? at(sectorFace, 0) : firstOf(small ? sectorFace.slice(0, 2) : sectorFace);
-    // A corner beyond the face that is read reads its own face instead, where the map runs on between the two
-    const reaches = (read: number, own: number): boolean => read !== own && joined.some((is, e) => is && besideOf(node, e).includes(read) && besideOf(node, e).includes(own));
+    // Whether one of the two sectors that meet at a beveled edge reads the face. Where an edge stays beside a sector, that
+    // face need not be one of the edge's own two
+    const meets = (e: number, f: number): boolean => at(sectorFace, e) === f || turn(sectorFace, e + 1) === f;
+    // With an odd count an edge's middle step goes on into the patch, and looks there as one of these two sectors' faces
+    const midway = node.bev.map((_, e) => (joined[e] ? at(sectorFace, e) : firstOf([at(sectorFace, e), turn(sectorFace, e + 1)])));
+    // Each beveled edge looks as the first of the two faces beside it. The patch looks as the first of these faces
+    // that it covers enough of, seen square to the face; where it covers none of them, as the leading edge's
+    const fromEdges = (): number => {
+      const edgeFace = node.bev.map((_, k) => firstOf(besideOf(node, k).filter((f) => f >= 0)));
+      const covered = edgeFace.filter((f) => areaOn(me, f, node.rimAt) >= COVERED);
+      return covered.length ? firstOf(covered) : at(edgeFace, node.lead);
+    };
+    const best = around ? at(sectorFace, 0) : fromEdges();
+    // A corner beyond the face that is read reads its own face instead, where the map runs on between the two: across
+    // the edge between them, or all around the vertex
+    const reaches = (read: number, own: number): boolean => read !== own && (around || joined.some((is, e) => is && meets(e, read) && meets(e, own)));
     if (n === 1) {
       // One face for the corner: it reads the face it looks as, or each rim point its own face where the map runs on all around
       node.lines = node.rim.map((r, k) => [r, turn(node.rim, k + 1)]);
       patches.push({ vs: node.rim, like: best, from: sectorFace.map((own) => ({ face: around ? own : best })) });
       continue;
     }
-    const shape = shapeOf(node, me);
-    const notch = profile === 0 && boxLike(shape);
+    const shape = shapeOf(node);
+    // An edge that stays keeps the strips from meeting at one point, even flat in its face: such a corner has a patch as any other
+    const notch = profile === 0 && shape.box && node.ring.length === m;
     const round = notch ? notched(shape, n) : roundCorner(shape, n, profile);
     const borders = node.rim.map((_, k) => round.border(k));
     const made = new Map<number, number>();
     // Straight in, the borders run along the same lines to the corner's inner point: points at one place are one vertex
     const placed: [Vec3, number][] = [];
     const addOnce = (at: Vec3): number => {
-      const have = notch ? placed.find(([q]) => length(sub(q, at)) < SAME) : undefined;
-      if (have) return have[1];
-      placed.push([at, add(at)]);
-      return out.vertCount - 1;
+      if (!notch) return add(at);
+      let have = placed.find(([q]) => length(sub(q, at)) < SAME);
+      if (!have) placed.push((have = [at, add(at)]));
+      return have[1];
     };
     const point = (k: number, p: number, q: number): number => {
       const [s, i, j] = placeOf(m, n, k, p, q);
@@ -296,7 +334,7 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
       if (owner === k) point(k, p, q);
     }
     node.lines = node.rim.map((_, k) => Array.from({ length: n + 1 }, (_, i) => point(k, i, 0)));
-    const splits = node.bev.map((_, k) => splitOf(node, k));
+    const splits = midway.map((f, k) => (n % 2 && f === at(sectorFace, k) ? half + 1 : half));
     // A point on the line where two faces' parts of the patch meet is read on the beveled edge between them: seen
     // from the rim point nearest to it, that is p steps towards the next one and q towards the one before
     const source = (reader: number, read: number, k: number, p: number, q: number, middle = false): UvSource => {
@@ -308,18 +346,19 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
       // A line divides two faces across a beveled edge, unless the map runs on there and the count is odd. The
       // corners of an odd patch's middle face know only the line towards the face it reads
       const corner = n % 2 === 1 && x === half && y === half;
-      const divides = (e: number) => (n % 2 === 0 || !joined[e]) && (!corner || besideOf(node, e).includes(best));
+      const divides = (e: number) => (n % 2 === 0 || !joined[e]) && (!corner || meets(e, best));
       const onNext = x === at(splits, sector) && divides(sector);
       const onBack = y > 0 && y === n - at(splits, back) && divides(back);
       const onto = onNext ? edgeOf(node, sector) : onBack ? edgeOf(node, back) : undefined;
-      if (!(2 * x === n || 2 * y === n) && reaches(read, own)) return { face: middle && !around ? read : own, onto: corner && !middle ? onto : undefined };
-      return { face: read, onto };
+      const reached = !(2 * x === n || 2 * y === n) && reaches(read, own);
+      if (reached && !(middle && !around)) return { face: own, onto: corner && !middle ? onto : undefined };
+      // Read where it lies, also past the read face's border: an edge that stays may run through the sector
+      return { face: read, onto: reached ? undefined : onto, beyond: true };
     };
     for (let k = 0; k < m; k++) for (let q = 0; q < half; q++) for (let p = 0; p < n - half; p++) {
       const corners: [number, number][] = [[p, q], [p + 1, q], [p + 1, q + 1], [p, q + 1]];
-      // With an odd count the steps in the middle of the edge's profile go on into the patch
-      const read = n % 2 && p === half ? middleOf(node, k) : at(sectorFace, k);
-      patch(corners.map(([x, y]) => point(k, x, y)), read, corners.map(([x, y]) => source(k, read, k, x, y)));
+      const read = n % 2 && p === half ? at(midway, k) : at(sectorFace, k);
+      patch(corners.map(([x, y]) => point(k, x, y)), read, reading(corners, ([x, y]) => source(k, read, k, x, y)));
     }
     if (n % 2) patch(node.rim.map((_, k) => point(k, half, half)), best, node.rim.map((_, k) => source(k, best, k, half, half, true)));
   }
@@ -343,32 +382,48 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
     const [before, after] = besideOf(node, k);
     const split = splitOf(node, k);
     const joined = runsOn(before, after, [a, b]);
-    const source = (i: number, read: number): UvSource => (joined && 2 * i !== n ? { face: 2 * i < n ? before : after } : { face: read, onto: i === split ? [a, b] : undefined });
+    const source = (i: number, read: number): UvSource => (joined && 2 * i !== n ? { face: 2 * i < n ? before : after, beyond: true } : { face: read, onto: i === split ? [a, b] : undefined, beyond: i !== split });
     for (let j = 0; j < n; j++) {
       const read = j < split ? before : after;
-      const f = face([at(A, j), at(B, j), at(B, j + 1), at(A, j + 1)], read, [source(j, read), source(j, read), source(j + 1, read), source(j + 1, read)]);
+      const f = face([at(A, j), at(B, j), at(B, j + 1), at(A, j + 1)], read, reading([j, j, j + 1, j + 1], (i) => source(i, read)));
       newFaces.push(f);
       strips.push(f);
     }
   }
   const anew = (f: number) => {
-    if (f < 0 || !touched[f]) return;
+    if (!touched[f]) return;
     touched[f] = 0;
-    face(me.faceVerts(f).flatMap((v) => {
+    const vs = me.faceVerts(f).flatMap((v) => {
       const node = nodes.get(v);
       return node ? cornerOf(node, f) : [at(kept, v)];
-    }), f);
+    });
+    // An old face's corner may lie outside it, where the rim point of a flat gap falls into another face of the gap:
+    // it has the UVs of the face's map carried on, as the strips' corners have; a patch's corner stays on the border
+    face(vs, f, reading(vs, () => ({ face: f, beyond: true })), true);
   };
-  // Around a vertex Blender goes by the edge each face leaves it along, in the mesh's edge order, from the edge that
-  // the last face on the vertex's first edge leaves along
-  for (const node of nodes.values()) {
-    const near = nearOf.get(node.v) ?? [];
-    const leaving = new Map(node.faces.flatMap((f, i) => (f < 0 ? [] : [[turn(node.ring, i), f] as const])));
-    const first = Math.max(...node.faces.filter((f, i) => f >= 0 && [turn(node.ring, i), turn(node.ring, i + 1)].includes(at(near, 0))));
-    const from = near.indexOf(turn(node.ring, node.faces.indexOf(first)));
-    for (let i = 0; i < near.length; i++) anew(leaving.get(at(near, (from + i) % near.length)) ?? -1);
+  for (const node of nodes.values()) facesInTurn(node, nearOf.get(node.v) ?? []).forEach(anew);
+  // The edges: those no beveled vertex touches, those of the new faces, then the ones without faces that got a new end
+  for (let i = 0; i < me.edges.length; i += 2) {
+    const [a, b] = [at(me.edges, i), at(me.edges, i + 1)];
+    if (!isNode[a] && !isNode[b]) out.addEdge(at(kept, a), at(kept, b));
   }
   out.calcEdges();
+  // Such an edge ends at the rim point nearest to its other end; between two beveled vertices at the two nearest each other
+  const wires = new EdgeMap<[number, number]>();
+  const pointsAt = (v: number): number[] => {
+    const node = nodes.get(v);
+    return node ? (node.bev.length === 1 ? node.on.filter((p) => p >= 0).toSorted((a, b) => a - b) : node.rim) : [at(kept, v)];
+  };
+  for (const [v, ends] of [...wiresOf].sort(([a], [b]) => a - b)) for (const w of ends) {
+    if (wires.get(v, w)) continue;
+    let [from, to, near] = [-1, -1, Infinity];
+    for (const p of pointsAt(v)) for (const q of pointsAt(w)) {
+      const far = length(sub(out.vert(p), out.vert(q)));
+      if (far < near) [from, to, near] = [p, q, far];
+    }
+    out.addEdge(from, to);
+    wires.set(v, w, [from, to]);
+  }
   if (me.marked) {
     const before = me.edgeMarks();
     const marks = new EdgeMap<EdgeMark>();
@@ -380,6 +435,8 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
     };
     before.edges.ends.forEach(([a, b], e) => {
       const mark = before.values[e] ?? UNMARKED;
+      const wire = wires.get(a, b);
+      if (wire) return void marks.set(...wire, mark);
       if (!chosen.has(a, b)) return void marks.set(endOf(a, b), endOf(b, a), mark);
       const [A, B] = [lineOf(nodes, a, b), lineOf(nodes, b, a)];
       marks.set(at(A, 0), at(B, n), mark).set(at(A, n), at(B, 0), mark);
@@ -387,14 +444,17 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
     for (const node of nodes.values()) {
       const count = node.ring.length;
       const markOf = (i: number) => before.get(node.v, turn(node.ring, i));
-      // The end of a single strip: what replaces a face's corner between two edges is sharp or a seam as both are,
-      // and has the crease and the attributes of the first
-      if (node.bev.length === 1) for (let i = 0; i < count; i++) {
-        const [a, b] = [markOf(i), markOf(i + 1)];
+      // What joins two edges of the ring is sharp or a seam as both are, and has the crease and the attributes of the first
+      const joins = (vs: number[], i: number, j: number) => {
+        const [a, b] = [markOf(i), markOf(j)];
         const mark = { sharp: Math.min(a?.sharp ?? 0, b?.sharp ?? 0), seam: Math.min(a?.seam ?? 0, b?.seam ?? 0), crease: a?.crease ?? 0, like: a?.like };
-        if ((mark.sharp || mark.seam || mark.crease || mark.like) && at(node.faces, i) >= 0) line(cornerOf(node, at(node.faces, i)), mark);
-      }
-      else for (const kind of across) for (const k of joined(node, (i) => Boolean(markOf(i)?.[kind]), node.ring.indexOf(at(nearOf.get(node.v) ?? [], 0)))) {
+        if (mark.sharp || mark.seam || mark.crease || mark.like) line(vs, mark);
+      };
+      // So does what replaces a face's corner at the end of a single strip, and the profile a line of edges that stay
+      // crosses two strips on
+      if (node.bev.length === 1) node.faces.forEach((f, i) => f >= 0 && joins(cornerOf(node, f), i, i + 1));
+      if (node.bev.length === 2 && count === 4 && gapOf(node, 0).length === 1) joins(at2(node.lines, 0), at(gapOf(node, 0), 0), at(gapOf(node, 1), 0));
+      if (node.bev.length > 1) for (const kind of across) for (const k of joined(node, (i) => Boolean(markOf(i)?.[kind]), node.ring.indexOf(at(nearOf.get(node.v) ?? [], 0)))) {
         const vs = at2(node.lines, k);
         vs.slice(1).forEach((v, i) => marks.set(at(vs, i), v, { ...(marks.get(at(vs, i), v) ?? UNMARKED), [kind]: 1 }));
       }
@@ -412,17 +472,24 @@ interface Node {
   /** The other ends of its edges, counter-clockwise seen from outside, and the face after each (-1: none) */
   ring: number[];
   faces: number[];
-  /** Where each edge goes, as a unit vector */
+  /** The normal of each of these faces; of the whole face, as its corner here may lean another way */
+  normals: (Vec3 | undefined)[];
+  /** Where each edge ends, seen from the vertex, and where it goes, as a unit vector */
+  ends: Vec3[];
   dirs: Vec3[];
   /** Which edges of the ring are beveled */
   bev: number[];
+  /** Which of the beveled edges leads: the one whose faces decide what a patch here looks as */
+  lead: number;
+  /** Whether the way round it starts at a beveled edge with one that stays right after it */
+  parts: boolean;
   /** How wide each beveled edge is asked to be, measured on its faces */
   width: number[];
   /** How far from each beveled edge its strip's border is here: on the side of the rim point before it, and after it */
   before: number[];
   after: number[];
-  /** How far along the first edge that stays before each beveled edge the rim point there lies; none where it is not on that edge */
-  slides: (number | undefined)[];
+  /** Where the rim point before each beveled edge is held on an edge that stays, seen from the vertex; none where it is not */
+  held: (Vec3 | undefined)[];
   /** The rim points: rim[k] lies before beveled edge k */
   rimAt: Vec3[];
   rim: number[];
@@ -441,6 +508,13 @@ const the = <T>(list: T[], i: number): T => {
 };
 const addTo = (p: Vec3, d: Vec3, t: number): Vec3 => add(p, scale(d, t));
 const sinOf = (a: Vec3, b: Vec3): number => length(cross(a, b));
+
+/** Adds to the list under a key */
+function addIn(lists: Map<number, number[]>, key: number, x: number): void {
+  const list = lists.get(key);
+  if (list) list.push(x);
+  else lists.set(key, [x]);
+}
 
 /** The new vertices across the edge from v to w, as v has them */
 function lineOf(nodes: Map<number, Node>, v: number, w: number): number[] {
@@ -464,136 +538,200 @@ function gapOf({ bev, ring }: Node, k: number): number[] {
 
 /** Where the rim points of a vertex are */
 function rimPoints(me: MeshData, node: Node, part?: number): Vec3[] {
-  const { at: v, dirs, bev } = node;
+  const { at: v, ends, dirs, bev } = node;
   const count = dirs.length;
   if (bev.length === 1) {
-    // An end: on the edges beside the beveled one. An edge that runs straight on, though, has no such point: there
-    // the end lies in the face, where the lines beside both edges meet
+    // An end: on the edges beside the beveled one, in percent that part of the way along them
     const [b = 0] = bev;
+    if (part !== undefined) return [b + count - 1, b + 1].map((i) => addTo(v, turn(ends, i), part));
+    // By width no farther than those edges reach. One that runs straight on, though, has no such point: there the end
+    // lies in the face, beside both edges. Where it all but does, the point lies where that edge and the line beside the
+    // beveled one come nearest, on the one that comes first around the vertex
     const d = turn(dirs, b);
-    const end = (i: number, f: number, w: number, side: number): Vec3 => {
+    const end = (i: number, n: Vec3 | undefined, w: number, side: number): Vec3 => {
       const e = turn(dirs, i);
-      if (f < 0 || dot(d, e) > -Math.cos(ROOM)) return addTo(v, e, w / sinOf(d, e));
-      return side > 0 ? inFace(v, d, e, w, w, me.faceNormal(f)) : inFace(v, e, d, w, w, me.faceNormal(f));
+      const reach = length(turn(ends, i));
+      if (dot(d, e) > Math.cos(ROOM)) return alongEdge(node, side > 0 ? i : b, w);
+      if (n && nearlyStraight(d, e, ROOM)) return besideLine(turn(ends, side > 0 ? b : i), turn(ends, side > 0 ? i : b), w, n);
+      // A face that turns inwards here has no such point on its edge, and the vertex stays
+      const inwards = n && side * dot(cross(d, e), n) < 0;
+      if (!n || !nearlyStraight(d, e, SLIGHT)) return scale(e, inwards ? 0 : Math.min(w / sinOf(d, e), reach));
+      const [p, q] = nearest(scale(normalize(cross(n, d)), side * w), d, [0, 0, 0], e);
+      const far = dot(q, e);
+      return far > 0 && far < reach ? (side > 0 ? p : q) : scale(e, far > 0 ? reach : 0);
     };
-    return [end(b + count - 1, turn(node.faces, b + count - 1), at(node.before, 0), -1), end(b + 1, turn(node.faces, b), at(node.after, 0), 1)];
+    return [end(b + count - 1, normalAfter(node, b + count - 1), at(node.before, 0), -1), end(b + 1, normalAfter(node, b), at(node.after, 0), 1)].map((p) => add(v, p));
   }
   return bev.map((b, k) => {
     const a = turn(bev, k + bev.length - 1);
-    const [wa, wb] = [turn(node.after, k + bev.length - 1), at(node.before, k)];
-    const gap = gapOf(node, k);
-    if (!gap.length) {
-      if (part !== undefined) return crossing(me, turn(node.faces, a), node.v, part);
-      const [d, e, f] = [turn(dirs, a), turn(dirs, b), turn(node.faces, a)];
-      // Two edges that run straight on span no plane: the face's own normal says where its inside is
-      if (f >= 0 && dot(d, e) < -Math.cos(ROOM)) return inFace(v, d, e, wa, wb, me.faceNormal(f));
-      // At a corner that turns inwards the face lies outside the angle between its two edges
-      const inwards = f >= 0 && dot(cross(d, e), me.faceNormal(f)) < 0;
-      return meet(v, d, e, wa, wb, scale(faceNormal(node, a), inwards ? -1 : 1));
-    }
-    const t = node.slides[k];
-    if (t !== undefined) return addTo(v, turn(dirs, at(gap, 0)), t);
-    // Edges that stay within one plane, each with the faces beside it, are as good as not there
-    const [da, db] = [turn(dirs, a), turn(dirs, b)];
-    const across = cross(da, db);
-    if (gap.every((i) => level(node, i)) && length(across) > 1e-6) return meet(v, da, db, wa, wb, scale(normalize(across), Math.sign(dot(across, faceNormal(node, a))) || 1));
-    return midway(me, node, a, b, wa, wb);
+    const slants = part === undefined ? undefined : [slantOf(me, node, a, a, part), slantOf(me, node, b, b + count - 1, part)] as const;
+    return add(v, node.held[k] ?? between(node, a, b, turn(node.after, k + bev.length - 1), at(node.before, k), slants));
   });
 }
 
-/** The normal of the face after edge i of the ring, by its two edges */
-function faceNormal({ dirs }: Node, i: number): Vec3 {
+/** The normal of the face after edge i of the ring; none on the open side of a border */
+const normalAfter = ({ normals }: Node, i: number): Vec3 | undefined => normals[i % normals.length];
+
+/** The normal of the corner between edge i of the ring and the next, seen from inside the angle between the two */
+function cornerNormal({ dirs }: Node, i: number): Vec3 {
   return normalize(cross(turn(dirs, i), turn(dirs, i + 1)));
 }
 
-/** Where the lines offset by wa from the edge along a and by wb from the one along b meet, in the face from a round to b */
-function meet(v: Vec3, a: Vec3, b: Vec3, wa: number, wb: number, normal: Vec3): Vec3 {
-  const s = dot(cross(a, b), normal);
-  return add(v, scale(add(scale(b, wa), scale(a, wb)), 1 / s));
+/** Whether the face after edge i of the ring turns inwards at the vertex */
+function turnsInwards(node: Node, i: number): boolean {
+  const n = normalAfter(node, i);
+  return n !== undefined && dot(cornerNormal(node, i), n) < 0;
 }
 
-/** The same in a face with normal n whose edges along d and then e run (nearly) straight on */
-function inFace(v: Vec3, d: Vec3, e: Vec3, wd: number, we: number, n: Vec3): Vec3 {
-  const [pd, pe] = [normalize(cross(n, d)), normalize(cross(e, n))];
-  const c = dot(pd, pe);
-  // Wholly straight on, one line beside both: at the mean of the two widths
-  if (1 - c * c < 1e-12) return addTo(v, pd, (wd + we) / 2);
-  return add(addTo(v, pd, (wd - c * we) / (1 - c * c)), scale(pe, (we - c * wd) / (1 - c * c)));
-}
+/** Whether two edges at a vertex run on from each other, but for a turn of up to `room` radians */
+const nearlyStraight = (d: Vec3, e: Vec3, room: number): boolean => dot(d, e) < -Math.cos(room);
 
 /**
- * Where the borders of the two strips along the edges of face f at its vertex v cross, for a bevel in percent: each
- * border is the straight line between the points that part of the way along the face's edges before and after its edge
+ * The point beside a line that bends by next to nothing at the vertex, from the end of the edge d to that of e: square to
+ * the straight line between the two ends, in the plane with normal n, and w from both edges where the bend lies in it
  */
-function crossing(me: MeshData, f: number, v: number, part: number): Vec3 {
-  const vs = me.faceVerts(f);
-  const i = vs.indexOf(v);
-  const [far, back, here, next, on] = [-2, -1, 0, 1, 2].map((step) => me.vert(turn(vs, i + step + vs.length)));
-  const along = (from: Vec3 = [0, 0, 0], to: Vec3 = [0, 0, 0]): Vec3 => addTo(from, sub(to, from), part);
-  const [p, q] = [along(here, back), along(here, next)];
-  const [d, e] = [sub(along(next, on), p), sub(along(back, far), q)];
-  // Where the two lines come nearest, halfway between them: the face need not be flat
-  const r = sub(p, q);
-  const [dd, de, ee] = [dot(d, d), dot(d, e), dot(e, e)];
-  const den = dd * ee - de * de;
-  const [s, t] = [(de * dot(e, r) - ee * dot(d, r)) / den, (dd * dot(e, r) - de * dot(d, r)) / den];
-  return scale(add(addTo(p, d, s), addTo(q, e, t)), 0.5);
+function besideLine(d: Vec3, e: Vec3, w: number, n: Vec3): Vec3 {
+  return scale(normalize(cross(n, sub(d, e))), w / Math.cos((Math.PI - angle(d, e)) / 2));
 }
 
-/** The unit vector square to a, in the plane of a and b, on b's side */
-const squareTo = (a: Vec3, b: Vec3): Vec3 => normalize(sub(b, scale(a, dot(a, b))));
+/** Where the line through p along d and the one through q along e come nearest: the point of each; of parallel ones p and q */
+function nearest(p: Vec3, d: Vec3, q: Vec3, e: Vec3): [Vec3, Vec3] {
+  const r = sub(p, q);
+  const [B, D, E] = [dot(d, e), dot(d, r), dot(e, r)];
+  const den = 1 - B * B;
+  return den < 1e-12 ? [p, q] : [addTo(p, d, (B * E - D) / den), addTo(q, e, (E - B * D) / den)];
+}
+
+/** Whether the corner of face f at its vertex v turns inwards */
+function cornerInwards(me: MeshData, f: number, v: number): boolean {
+  const vs = me.faceVerts(f);
+  const i = vs.indexOf(v);
+  const [back, here, next] = [me.vert(turn(vs, i + vs.length - 1)), me.vert(v), me.vert(turn(vs, i + 1))];
+  return dot(cross(sub(next, here), sub(back, here)), me.faceNormal(f)) < 0;
+}
+
+/** A line, seen from the vertex: a point on it and its direction */
+type Line = [Vec3, Vec3];
+
+/**
+ * In percent, the border of the strip along beveled edge b of the ring in the face after edge f, b itself or the one before:
+ * from the point that part of the way along the face's other edge here to the one as far along its edge at b's other end
+ */
+function slantOf(me: MeshData, { v, at: here, ring, faces, ends }: Node, b: number, f: number, part: number): Line {
+  const vs = me.faceVerts(turn(faces, f));
+  const far = turn(ring, b);
+  const j = vs.indexOf(far);
+  const next = turn(vs, j + 1) === v ? turn(vs, j + vs.length - 1) : turn(vs, j + 1);
+  const start = scale(turn(ends, f === b ? f + 1 : f), part);
+  const stop = addTo(sub(me.vert(far), here), sub(me.vert(next), me.vert(far)), part);
+  return [start, normalize(sub(stop, start))];
+}
+
+/** The point w along edge i of the ring, seen from the vertex, or just before the edge's end where it is shorter */
+function alongEdge({ ends, dirs }: Node, i: number, w: number): Vec3 {
+  const reach = length(turn(ends, i));
+  return scale(turn(dirs, i), w > reach ? reach - SHORT : w);
+}
 
 /**
  * How far past a face's second edge a point may fall and still count as in it, in radians: Blender takes 1.98 degrees,
  * not 2.03. An edge runs straight on from another up to the same angle: 1.99 degrees, not 2
  */
 const ROOM = Math.PI / 90;
-/** From which cosine between their normals on two faces count as one plane: Blender's answer changes between 0.80 and 0.83 degrees */
+/**
+ * Within what of straight on, in radians, a line that bends has no plane of its own beside a face it lies on, and up to
+ * which bend a face counts as going on with a flat one near it: Blender changes at 10 degrees, between 9.99 and 10.03
+ */
+const SLIGHT = Math.PI / 18;
+/** Two lines meet where the box spanned by their edges and the way from one to the other holds no more than this: measured */
+const MEETING = 1e-6;
+/** Within how many radians of straight on from a beveled edge no point slides along an edge that stays: measured, between 174.268 and 174.272 degrees */
+const OFF_STRAIGHT = 0.1;
+/** How far before the end of an edge a point stops that lies as far along it as the bevel is wide: measured, whatever the edge's length */
+const SHORT = 5e-5;
+/** From which cosine between their normals on two faces count as one plane: Blender's answer changes at 0.8102 degrees */
 const LEVEL = 0.9999;
 /**
  * What a clamped bevel leaves of an edge it would use up, as a part of the width: a few steps of the 32-bit numbers the
  * points are kept in, so that the face left between two strips keeps a direction for smooth normals (Blender's keeps one step)
  */
 const SLIVER = 2 ** -22;
-// Under this side a corner's triangle counts as small: measured, box corners change at 0.02
-const SMALL_CORNER = 0.02;
+/** The area of a face that a patch has to cover, seen square to it, to look as that face: measured, whatever the mesh's size */
+const COVERED = 1e-4;
+/** Up to which difference the widths at a corner are even: measured, with widths of 0.05 to 0.4 alike */
+const ALIKE = 1e-6;
 /** How near two points of a corner are one: our own choice, far under any width that shows */
 const SAME = 1e-7;
 /** The sine of half the angle between two faces below which they are one plane for a bevel measured by its depth: our own choice */
 const FLAT = 1e-6;
 /** The cosine between the normals of two faces above which they stand wider than a right angle: room for rounding, our own */
 const SQUARE = 1e-6;
-/** Whether the faces before and after edge i of the ring are one plane */
-const level = (node: Node, i: number): boolean => dot(faceNormal(node, i + node.dirs.length - 1), faceNormal(node, i)) > LEVEL;
+
+/** Whether edge i of the ring has a face on both sides and the two are one plane */
+function level(node: Node, i: number): boolean {
+  const [n, m] = [normalAfter(node, i + node.normals.length - 1), normalAfter(node, i)];
+  return n !== undefined && m !== undefined && dot(n, m) > LEVEL;
+}
 
 /**
- * Where two beveled edges meet across edges that stay, when the point does not slide: halfway between their offset
- * lines where these come nearest, moved square onto the first face between them that it falls into. A face beside
- * an edge that stays in one plane with the face on its other side takes no point, and neither does a gap between faces
+ * The edge before beveled edge k that the rim point slides on: the only one that stays there, or the only one whose two
+ * faces are not one plane. Seen along the vertex's normal, it has to lie less than half a turn after the beveled edge
+ * before it and before the one after it, and in space not nearly straight on from either
  */
-function midway(me: MeshData, node: Node, a: number, b: number, wa: number, wb: number): Vec3 {
-  const { at: v, dirs } = node;
+function railOf(node: Node, k: number): number | undefined {
+  const { bev, dirs, normals } = node;
+  const gap = gapOf(node, k);
+  const [i, another] = gap.length > 1 ? gap.filter((e) => !level(node, e)) : gap;
+  if (i === undefined || another !== undefined) return undefined;
+  // Which way the surface faces at the vertex: its faces' normals by their angles there
+  const up = normals.reduce<Vec3>((sum, n, j) => (n ? add(sum, scale(n, angle(turn(dirs, j), turn(dirs, j + 1)))) : sum), [0, 0, 0]);
+  const [before, rail, after] = [turn(dirs, turn(bev, k + bev.length - 1)), turn(dirs, i), turn(dirs, at(bev, k))];
+  const fits = (d: Vec3, e: Vec3) => !nearlyStraight(d, e, OFF_STRAIGHT) && dot(cross(d, e), up) > 0;
+  return fits(before, rail) && fits(rail, after) ? i : undefined;
+}
+
+/**
+ * Where the strips of two beveled edges, a and b of the ring, meet on the faces between them, seen from the vertex; wa and wb
+ * are the widths there. Three things decide: whether the two edges run on from each other, whether the faces are one plane,
+ * and, where they are not, which face the point falls into. slants: the two borders where they do not run beside the edges
+ */
+function between(node: Node, a: number, b: number, wa: number, wb: number, slants?: readonly [Line, Line]): Vec3 {
+  const { ends, dirs } = node;
   const count = dirs.length;
   const [da, db] = [turn(dirs, a), turn(dirs, b)];
-  const [pa, pb] = [scale(squareTo(da, turn(dirs, a + 1)), wa), scale(squareTo(db, turn(dirs, b + count - 1)), wb)];
-  const r = sub(pa, pb);
-  const [B, D, E] = [dot(da, db), dot(da, r), dot(db, r)];
-  const den = 1 - B * B;
-  const [s, t] = den < 1e-12 ? [0, 0] : [(B * E - D) / den, (E - B * D) / den];
-  const m = scale(add(addTo(pa, da, s), addTo(pb, db, t)), 0.5);
-  for (let i = a; i % count !== b; i++) {
-    if ((i !== a && level(node, i)) || ((i + 1) % count !== b && level(node, i + 1))) continue;
-    const [d, e] = [turn(dirs, i), turn(dirs, i + 1)];
-    const f = turn(node.faces, i);
-    if (f < 0) continue;
-    // A face that is not flat takes the point in the plane of its own normal, not of its corner here
-    const normal = me.faceNormal(f);
-    const flat = sub(m, scale(normal, dot(m, normal)));
-    const turnOf = (to: Vec3) => Math.atan2(dot(cross(d, to), normal), dot(d, to));
-    const at = turnOf(flat);
-    if (at >= 0 && at <= turnOf(e) + ROOM) return add(v, flat);
+  if (dot(da, db) > Math.cos(ROOM)) return alongEdge(node, b, wb);
+  // The faces from a round to b
+  const across = Array.from({ length: (b - a + count) % count }, (_, i) => a + i);
+  const normals = across.map((i) => normalAfter(node, i));
+  const first = normals[0] ?? UP;
+  const goesOn = across.map((i) => i !== a && level(node, i));
+  const flat = goesOn.every((is, i) => is || i === 0);
+  if (nearlyStraight(da, db, ROOM)) return besideLine(turn(ends, a), turn(ends, b), Math.max(wa, wb), flat ? first : normals.reduce<Vec3>((sum, n) => add(sum, n ?? [0, 0, 0]), [0, 0, 0]));
+  // The two borders, each beside its edge in a plane with this normal
+  const borders = (na: Vec3, nb: Vec3) => slants ? nearest(...slants[0], ...slants[1]) : nearest(scale(normalize(cross(na, da)), wa), da, scale(normalize(cross(db, nb)), wb), db);
+  if (flat) {
+    // One plane: the first face's where the edges bend but slightly, else their own, seen from the side the face is seen from
+    const own = cross(da, db);
+    const plane = nearlyStraight(da, db, SLIGHT) ? first : normalize(scale(own, dot(own, first) < 0 ? -1 : 1));
+    return borders(plane, plane)[0];
   }
-  return add(v, m);
+  // Else each border lies in the plane of its two edges, on the face's side, and the point is halfway between them unless they meet
+  const seen = (i: number) => scale(cornerNormal(node, i), turnsInwards(node, i) ? -1 : 1);
+  const [p, q] = borders(seen(a), seen(b + count - 1));
+  const meet = Math.abs(dot(sub(p, q), cross(turn(ends, a), turn(ends, b)))) < MEETING;
+  const m = meet ? p : scale(add(p, q), 0.5);
+  // It moves square onto the first face it falls into. Where some of the faces are one plane, though, only a face
+  // that stands off from the last of those takes it
+  const plane = normals[goesOn.lastIndexOf(true)];
+  for (const [i, n] of normals.entries()) {
+    if (!n || (plane && dot(n, plane) > Math.cos(SLIGHT))) continue;
+    const [d, e] = [turn(dirs, a + i), turn(dirs, a + i + 1)];
+    const on = sub(m, scale(n, dot(m, n)));
+    // Angles in space, not in the face's plane: where the face is bent, its edges here stand off that
+    const turnTo = (to: Vec3) => (dot(cross(d, to), n) < 0 ? 2 * Math.PI - angle(d, to) : angle(d, to));
+    if (turnTo(on) <= turnTo(e) + ROOM) return on;
+  }
+  return m;
 }
 
 /** What the new face in place of an old face's corner at a beveled vertex runs through, in the face's direction */
@@ -680,8 +818,9 @@ function joined(node: Node, marked: (i: number) => boolean, firstEdge: number): 
 }
 
 /**
- * A corner like a box's whose profiles go straight in: all runs along the three lines from the rim points to the
- * point they meet at, so a point inside lies on its rim point's line, as far along as the farther of its two steps
+ * A corner like a box's, without edges that stay, whose profiles go straight in: all runs along the three lines from
+ * the rim points to the point they meet at, so a point inside lies on its rim point's line, as far along as the
+ * farther of its two steps
  */
 function notched({ v, rim }: CornerShape, n: number): RoundCorner {
   const center = scale(sub(rim.reduce((a, b) => add(a, b)), v), 0.5);
@@ -692,39 +831,51 @@ function notched({ v, rim }: CornerShape, n: number): RoundCorner {
   };
 }
 
-/** The shape of the corner at a vertex of three or more beveled edges */
-function shapeOf(node: Node, me: MeshData): CornerShape {
-  const { bev, dirs, faces } = node;
-  const m = bev.length;
-  const normals = faces.map((f) => me.faceNormal(f));
-  const angles = bev.map((b) => 180 - (angle(turn(normals, b + dirs.length - 1), turn(normals, b)) * 180) / Math.PI);
-  const widths = [...node.before, ...node.after];
-  const even = widths.every((w) => Math.abs(w - at(widths, 0)) < 1e-6 * Math.abs(at(widths, 0)));
-  return { v: node.at, edges: bev.map((b) => turn(dirs, b)), angles, rim: node.rimAt, even, across: bev.map((_, k) => gapOf(node, k).length > 0).slice(0, m) };
+/**
+ * The shape of the corner at a vertex of three or more beveled edges. For a box's, the widths on the side of the rim point before
+ * each edge have to be even; those on the other side do not count. Blender does not give it on a border, nor where `parts` holds
+ */
+function shapeOf(node: Node): CornerShape {
+  const { bev, dirs } = node;
+  // How far the faces turn at each edge of the ring, by the way they turn; none on a border
+  const turns = dirs.map((d, i) => {
+    const [n, m] = [normalAfter(node, i + dirs.length - 1), normalAfter(node, i)];
+    return n && m ? (Math.sign(dot(cross(n, m), d)) * angle(n, m) * 180) / Math.PI : undefined;
+  });
+  const even = node.before.every((w) => Math.abs(w - at(node.before, 0)) < ALIKE);
+  return {
+    v: node.at,
+    edges: bev.map((b) => turn(dirs, b)),
+    normals: node.normals.filter((n) => n !== undefined),
+    rim: node.rimAt,
+    box: bev.length === 3 && even && !node.parts && turns.every((a) => a !== undefined) && boxLike(turns),
+    across: bev.map((_, k) => gapOf(node, k).length > 0)
+  };
 }
 
 /** How much more a width is held to the width of the same side at the edge's other end than to the width asked */
 const EVEN = 25;
 
 /**
- * Where a rim point slides along the one edge that stays between two beveled ones, its place gives both widths
+ * Where a rim point slides along an edge that stays between two beveled ones, its place gives both widths
  * there, and the widths of a mesh are the least squares answer: each as asked, and EVEN times as much the same as
  * on the same side at the edge's other end. A width that no sliding point holds gives way by itself.
  * The sliding points hang together by twos at most, so each chain or ring of them is solved in one pass.
  */
 function settle(nodes: Map<number, Node>): void {
   // A sliding point: the widths it gives are its distance along the edge times the sine to each beveled edge
-  interface Slider { node: Node; k: number; sines: [number, number]; asked: [number, number]; to: [number, number]; other: [number, number] }
+  interface Slider { node: Node; k: number; along: Vec3; sines: [number, number]; asked: [number, number]; to: [number, number]; other: [number, number] }
   const sliders: Slider[] = [];
   const idOf = new Map<Node, number[]>();
   for (const node of nodes.values()) {
     if (node.bev.length < 2) continue;
     const ids = node.bev.map((b, k) => {
-      const gap = gapOf(node, k);
-      if (gap.length !== 1) return -1;
-      const [a, c] = [turn(node.bev, k + node.bev.length - 1), at(gap, 0)];
+      const rail = railOf(node, k);
+      if (rail === undefined) return -1;
+      const along = turn(node.dirs, rail);
+      const a = turn(node.bev, k + node.bev.length - 1);
       const asked: [number, number] = [turn(node.width, k + node.bev.length - 1), at(node.width, k)];
-      sliders.push({ node, k, sines: [sinOf(turn(node.dirs, a), turn(node.dirs, c)), sinOf(turn(node.dirs, c), turn(node.dirs, b))], asked, to: [-1, -1], other: [0, 0] });
+      sliders.push({ node, k, along, sines: [sinOf(turn(node.dirs, a), along), sinOf(along, turn(node.dirs, b))], asked, to: [-1, -1], other: [0, 0] });
       return sliders.length - 1;
     });
     idOf.set(node, ids);
@@ -772,7 +923,7 @@ function settle(nodes: Map<number, Node>): void {
   }
   sliders.forEach((x, id) => {
     const m = x.node.bev.length;
-    x.node.slides[x.k] = at(t, id);
+    x.node.held[x.k] = scale(x.along, at(t, id));
     x.node.after[(x.k + m - 1) % m] = at(x.sines, 0) * at(t, id);
     x.node.before[x.k] = at(x.sines, 1) * at(t, id);
   });

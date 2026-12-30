@@ -17,6 +17,8 @@ export interface UvSource {
   alone?: boolean;
   /** A place outside the face goes to its border, where what is read is no UV map */
   within?: boolean;
+  /** A place outside the face is read as the face's map goes on there */
+  beyond?: boolean;
 }
 
 /**
@@ -143,8 +145,8 @@ export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rin
   out.renderUv = Math.max(0, me.renderUv);
   const planes = new Map<number, Plane>();
   const plane = (f: number): Plane => {
-    const have = planes.get(f) ?? planeOf(me, f);
-    planes.set(f, have);
+    let have = planes.get(f);
+    if (!have) planes.set(f, (have = planeOf(me, f)));
     return have;
   };
   const ofVertices = (from: UvLayer): UvLayer => {
@@ -174,36 +176,56 @@ export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rin
   };
   out.uvLayers = me.uvLayers.map((from, layer) => {
     if (isOfVertices(from.name)) return ofVertices(from);
-    const uv: number[] = [];
+    // In 32 bits, as they are read and evened out
+    const uv = new Float32Array(out.loopCount * 2);
     const joins = !isCarried(from.name);
-    const corners = new Map<number, { face: number; loop: number }[]>();
-    // The faces around a vertex in groups that have it at one place of the UV map
-    const groups = new Map<number, number[]>();
-    const groupsOf = ({ v, faces }: { v: number; faces: number[] }): number[] => {
-      const have = groups.get(v) ?? faces.map((f) => faces.findIndex((g) => uvApart(me, layer, f, g, v).every((d) => d < UV_SAME)));
-      groups.set(v, have);
+    // The corners to even out, by their vertex, and the face each reads
+    const corners = new Map<number, number[]>();
+    const reader = new Int32Array(out.loopCount);
+    // The faces around a vertex in groups that have it at one place of the UV map, and whether all are one group
+    const groups = new Map<number, { of: number[]; one: boolean }>();
+    const groupsOf = ({ v, faces }: { v: number; faces: number[] }): { of: number[]; one: boolean } => {
+      let have = groups.get(v);
+      if (!have) {
+        const of = faces.map((f) => faces.findIndex((g) => uvApart(me, layer, f, g, v).every((d) => d < UV_SAME)));
+        groups.set(v, (have = { of, one: of.every((g) => g === 0) }));
+      }
       return have;
     };
     for (let f = 0; f < out.faceCount; f++) {
+      const start = at(out.loopStart, f);
       out.faceVerts(f).forEach((v, i) => {
         const source = sources[f]?.[i];
         if (!source) return;
+        const loop = start + i;
         const ring = rings.get(v);
-        if (joins && ring && !source.alone) corners.set(v, [...(corners.get(v) ?? []), { face: source.face, loop: uv.length / 2 }]);
-        uv.push(...interpolateUv(me, plane(source.face), from.uv, out.vert(v), source.onto, joins ? past && ring && groupsOf(ring).every((g) => g === 0) : !source.within));
+        if (joins && ring && !source.alone) {
+          const list = corners.get(v);
+          if (list) list.push(loop);
+          else corners.set(v, [loop]);
+          reader[loop] = source.face;
+        }
+        const read = interpolateUv(me, plane(source.face), from.uv, out.vert(v), source.onto, joins ? source.beyond || (past && ring && groupsOf(ring).one) : !source.within);
+        uv[loop * 2] = read[0];
+        uv[loop * 2 + 1] = read[1];
       });
     }
-    for (const [vertex, list] of corners) {
-      const ring = rings.get(vertex) ?? { v: 0, faces: [] };
-      const group = groupsOf(ring);
-      const setOf = (face: number) => at(group, ring.faces.indexOf(face));
-      for (const g of new Set(list.map((x) => setOf(x.face)))) {
-        const same = list.filter((x) => setOf(x.face) === g);
-        for (const axis of [0, 1]) {
-          const mean = f32(same.reduce((sum, x) => sum + at(uv, x.loop * 2 + axis), 0) / same.length);
-          for (const x of same) uv[x.loop * 2 + axis] = mean;
-        }
+    const even = (loops: number[]) => {
+      for (const axis of [0, 1]) {
+        let sum = 0;
+        for (const l of loops) sum += at(uv, l * 2 + axis);
+        for (const l of loops) uv[l * 2 + axis] = sum / loops.length;
       }
+    };
+    for (const [vertex, loops] of corners) {
+      const ring = rings.get(vertex) ?? { v: 0, faces: [] };
+      const { of, one } = groupsOf(ring);
+      if (one) {
+        even(loops);
+        continue;
+      }
+      const setOf = (l: number) => at(of, ring.faces.indexOf(at(reader, l)));
+      for (const g of new Set(loops.map(setOf))) even(loops.filter((l) => setOf(l) === g));
     }
     return new UvLayer(from.name, uv);
   });
@@ -213,7 +235,10 @@ export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rin
 export function areaOn(me: MeshData, f: number, points: Vec3[]): number {
   const { places, normal: n } = planeOf(me, f);
   const from: Vec3 = [val(places, 0), val(places, 1), val(places, 2)];
-  const on = points.map((p) => inFace(places, n, sub(p, scale(n, dot(sub(p, from), n)))));
+  const on = points.map((p) => {
+    const q = sub(p, scale(n, dot(sub(p, from), n)));
+    return isInside(places, n, q) ? q : onBorder(places, q);
+  });
   let sum = 0;
   on.forEach((p, i) => (sum += dot(cross(sub(p, from), sub(on[(i + 1) % on.length] ?? p, from)), n)));
   return Math.abs(sum) / 2;
@@ -231,6 +256,8 @@ const val = (a: Float64Array, i: number): number => a[i] ?? 0;
 /** A face to read UVs from: its corners' places in its plane one after the other, as a face with holes cut in it has thousands of them */
 interface Plane {
   places: Float64Array;
+  /** The same where they are, as the face need not be flat */
+  corners: Float64Array;
   normal: Vec3;
   /** Its first corner in the mesh */
   first: number;
@@ -239,23 +266,25 @@ const planeOf = (me: MeshData, f: number): Plane => {
   const co = me.facePoints(f);
   const normal = me.faceNormal(f);
   const onPlane = (p: Vec3) => sub(p, scale(normal, dot(sub(p, co[0] ?? p), normal)));
-  return { places: Float64Array.from(co.map(onPlane).flat()), normal, first: at(me.loopStart, f) };
+  return { places: Float64Array.from(co.map(onPlane).flat()), corners: Float64Array.from(co.flat()), normal, first: at(me.loopStart, f) };
 };
 
 /**
  * A point's UV in a face of the original mesh, by mean value coordinates in the face's plane. The point is first moved
- * onto the edge given, whose line may leave the face; without one, a point outside the face goes to its border, unless it is free
+ * onto the edge given, no farther than its ends; without one, a point outside the face goes to its border, unless it is free
  */
-function interpolateUv(me: MeshData, { places, normal: n, first }: Plane, uv: ArrayLike<number>, point: Vec3, onto: [number, number] | undefined, free = false): [number, number] {
+function interpolateUv(me: MeshData, { places, corners, normal: n, first }: Plane, uv: ArrayLike<number>, point: Vec3, onto: [number, number] | undefined, free = false): [number, number] {
   if (!uv.length) return [0, 0];
   let p = point;
   if (onto) {
     const from = me.vert(onto[0]);
     const along = sub(me.vert(onto[1]), from);
-    p = add(from, scale(along, dot(sub(point, from), along) / dot(along, along)));
+    p = add(from, scale(along, Math.min(1, Math.max(0, dot(sub(point, from), along) / dot(along, along)))));
   }
-  let q = sub(p, scale(n, dot(sub(p, [at(places, 0), at(places, 1), at(places, 2)]), n)));
-  if (!onto && !free) q = inFace(places, n, q);
+  const square = (a: Vec3): Vec3 => sub(a, scale(n, dot(sub(a, [at(places, 0), at(places, 1), at(places, 2)]), n)));
+  let q = square(p);
+  // The nearest point of the border itself, which need not lie in the plane
+  if (!onto && !free && !isInside(places, n, q)) q = square(onBorder(corners, p));
   const ws = meanValue(places, q, n);
   let u = 0, v = 0;
   for (let i = 0; i < ws.length; i++) {
@@ -265,41 +294,51 @@ function interpolateUv(me: MeshData, { places, normal: n, first }: Plane, uv: Ar
   return [f32(u), f32(v)];
 }
 
-/** The point, or the nearest one of the border when it is on the outer side of any edge's line */
-function inFace(places: Float64Array, n: Vec3, q: Vec3): Vec3 {
-  const [x, y, z] = q;
-  let inside = true;
-  let best = q;
-  let bestD = Infinity;
+/** Whether a point of the face's plane is on the outer side of no edge's line */
+function isInside(places: Float64Array, n: Vec3, [x, y, z]: Vec3): boolean {
   for (let i = 0; i < places.length; i += 3) {
     const j = i + 3 === places.length ? 0 : i + 3;
     const ax = val(places, i), ay = val(places, i + 1), az = val(places, i + 2);
     const bx = val(places, j) - ax, by = val(places, j + 1) - ay, bz = val(places, j + 2) - az;
     const px = x - ax, py = y - ay, pz = z - az;
-    inside &&= (by * pz - bz * py) * n[0] + (bz * px - bx * pz) * n[1] + (bx * py - by * px) * n[2] >= -1e-9;
-    const t = Math.max(0, Math.min(1, (px * bx + py * by + pz * bz) / Math.max(1e-30, bx * bx + by * by + bz * bz)));
+    if ((by * pz - bz * py) * n[0] + (bz * px - bx * pz) * n[1] + (bx * py - by * px) * n[2] < -1e-9) return false;
+  }
+  return true;
+}
+
+/** The point of a face's border that is nearest to a point */
+function onBorder(corners: Float64Array, [x, y, z]: Vec3): Vec3 {
+  let best: Vec3 = [x, y, z];
+  let bestD = Infinity;
+  for (let i = 0; i < corners.length; i += 3) {
+    const j = i + 3 === corners.length ? 0 : i + 3;
+    const ax = val(corners, i), ay = val(corners, i + 1), az = val(corners, i + 2);
+    const bx = val(corners, j) - ax, by = val(corners, j + 1) - ay, bz = val(corners, j + 2) - az;
+    const t = Math.max(0, Math.min(1, ((x - ax) * bx + (y - ay) * by + (z - az) * bz) / Math.max(1e-30, bx * bx + by * by + bz * bz)));
     const cx = ax + bx * t, cy = ay + by * t, cz = az + bz * t;
-    const d = Math.sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy) + (z - cz) * (z - cz));
+    const d = (x - cx) * (x - cx) + (y - cy) * (y - cy) + (z - cz) * (z - cz);
     if (d < bestD) {
       bestD = d;
       best = [cx, cy, cz];
     }
   }
-  return inside ? q : best;
+  return best;
 }
 
+/** For meanValue: how far each corner is, and the tangent of half the angle to the next. Made once, as making them for each point takes longer than the sums */
+let [far, tanHalf] = [new Float64Array(16), new Float64Array(16)];
 /** How much of each corner is in a point of the face's plane: written out, as a large face is gone round once for each of its corners */
 export function meanValue(places: Float64Array, [px, py, pz]: Vec3, [nx, ny, nz]: Vec3): Float64Array {
   const k = places.length / 3;
   const out = new Float64Array(k);
-  const r = new Float64Array(k);
+  if (far.length < k) [far, tanHalf] = [new Float64Array(k * 2), new Float64Array(k * 2)];
+  const r = far;
   for (let i = 0; i < k; i++) {
     const x = val(places, i * 3) - px, y = val(places, i * 3 + 1) - py, z = val(places, i * 3 + 2) - pz;
     r[i] = Math.sqrt(x * x + y * y + z * z);
     // At a corner, as near as 32 bits have it, the point is that corner's alone
     if (val(r, i) < 1e-6) return out.fill(0).fill(1, i, i + 1);
   }
-  const tanHalf = new Float64Array(k);
   for (let i = 0; i < k; i++) {
     const j = ((i + 1) % k) * 3;
     const ax = val(places, i * 3) - px, ay = val(places, i * 3 + 1) - py, az = val(places, i * 3 + 2) - pz;
@@ -313,5 +352,6 @@ export function meanValue(places: Float64Array, [px, py, pz]: Vec3, [nx, ny, nz]
     sum += val(out, i);
   }
   if (!Number.isFinite(sum) || Math.abs(sum) < 1e-12) return out.fill(0).fill(1, 0, 1);
-  return out.map((x) => x / sum);
+  for (let i = 0; i < k; i++) out[i] = val(out, i) / sum;
+  return out;
 }

@@ -2,7 +2,7 @@
 // box's, stretched to fit, and for all others a surface subdivided from the corner's borders (Catmull-Clark, corrected at
 // the borders). The numbers of both are read from Blender (scripts/bpy-diff/bevel-corners.py says what they are)
 import corners from './bevel-corners.json';
-import { add, angle, at, dot, length, normalize, scale, sub, type Vec3 } from './math';
+import { add, angle, at, dot, length, scale, sub, type Vec3 } from './math';
 import { unsupported } from './scene';
 
 const { box, middle, round, square }: { box: Partial<Record<string, number[]>>; middle: number[]; round: Partial<Record<string, number>>; square: Partial<Record<string, number>> } = corners;
@@ -16,36 +16,38 @@ export interface RoundCorner {
 
 /**
  * A corner of three or more beveled edges at v: edges[k] is the direction of the edge between rim points k and k + 1,
- * and angles holds the angles between the faces at the edges, in degrees; even: the rim points are as far from every edge
+ * and normals holds those of all faces there; box: it has the shape of a box's corner, stretched to its rim points
  */
 export interface CornerShape {
   v: Vec3;
   edges: Vec3[];
-  angles: number[];
+  normals: Vec3[];
   rim: Vec3[];
-  even: boolean;
+  box: boolean;
   /** Whether there are edges that stay between the two at each rim point */
   across?: boolean[];
   /** The corners the borders are round in, where these are not on the edges: a bevel of the vertex itself has them at v */
   middles?: Vec3[];
 }
 
-/** The turn, in radians, up to which two edges run on straight: Blender changes at 2e-4 where they meet in the middle */
-const STRAIGHT_ON = 2e-4;
+/** The sine up to which an edge runs along a face at its vertex: measured, whatever the lengths and the width */
+const ALONG = 1e-4;
 /**
- * Between what the angles of the faces at the edges, in degrees, have to be at a corner like a box's: each of them, and
- * their sum. Blender's shape changes at an eighth of a turn from the box's 90 and 270 degrees; a corner on the upper
+ * Between what the turns of the faces at the edges, in degrees, have to be at a corner like a box's: at each of three edges,
+ * and their sum. Blender's shape changes at an eighth of a turn from the box's 90 and 270 degrees; a corner on the lower
  * limits themselves, as an eight-sided prism's, mostly has the other shape, so these are a hair inside
  */
-const EACH = [45, 135 - 1e-3] as const;
-const SUM = [225, 315 - 1e-3] as const;
-/** Whether a corner has the one shape of a box's corners, stretched to fit */
-export function boxLike({ v, edges, angles, rim, even }: CornerShape): boolean {
-  if (edges.length !== 3) return false;
-  const sum = angles.reduce((a, b) => a + b, 0);
-  // Where edges in and edges out meet, one face turns by more than a half around v
-  const reflex = rim.some((b, k) => dot(sub(b, v), add(turn(edges, k), turn(edges, k + 2))) < 0);
-  return even && !reflex && sum > SUM[0] && sum < SUM[1] && angles.every((a) => a > EACH[0] && a < EACH[1]);
+const EACH = [45 + 1e-3, 135] as const;
+const SUM = [225 + 1e-3, 315] as const;
+/**
+ * Whether a vertex is like a box's corner by how far its faces turn at each of its edges, in degrees, ridges and valleys with
+ * opposite signs: at three edges by about as much as there, at all others, which stay or not, by less. Turns to both
+ * sides take from each other in the sum
+ */
+export function boxLike(turns: number[]): boolean {
+  const sharp = turns.map(Math.abs).filter((a) => a > EACH[0]);
+  const sum = Math.abs(turns.reduce((a, b) => a + b, 0));
+  return sharp.length === 3 && sharp.every((a) => a < EACH[1]) && sum > SUM[0] && sum < SUM[1];
 }
 
 /**
@@ -97,12 +99,12 @@ export function profileLine(s: Vec3, m: Vec3, e: Vec3, n: number, profile: numbe
 
 /** The points of a corner with n segments; straightIn: its borders run straight in to a corner, at one unlike a box's */
 export function roundCorner(shape: CornerShape, n: number, profile: number): RoundCorner {
-  const { v, edges, angles, rim, middles, across } = shape;
+  const { v, edges, normals, rim, middles, across } = shape;
   const half = Math.floor(n / 2);
   const straightIn = profile === 0;
   if (!straightIn && profile !== 0.5) {
     // Of the other profiles only the middle point of a box's corner is known: it lies on their superellipsoid
-    if (n !== 2 || !boxLike(shape)) throw unsupported(`Bevel with profile ${profile} where three or more beveled edges meet`, 'Use at most 2 segments on corners like a box\'s, 1 elsewhere, or profile 0.5.');
+    if (n !== 2 || !shape.box) throw unsupported(`Bevel with profile ${profile} where three or more beveled edges meet`, 'Use at most 2 segments on corners like a box\'s, 1 elsewhere, or profile 0.5.');
     const center = scale(sub(rim.reduce((a, b) => add(a, b)), v), 0.5);
     const out = 3 ** (-1 / exponent(profile));
     return {
@@ -110,7 +112,7 @@ export function roundCorner(shape: CornerShape, n: number, profile: number): Rou
       inside: () => rim.reduce((sum, b) => add(sum, scale(sub(b, center), out)), center)
     };
   }
-  if (!straightIn && boxLike(shape)) {
+  if (!straightIn && shape.box) {
     const table = box[n];
     if (!table) throw unsupported('Bevel with that many segments at a corner where three beveled edges meet', `Use at most ${Object.keys(box).at(-1)} segments.`);
     const center = scale(sub(rim.reduce((a, b) => add(a, b)), v), 0.5);
@@ -125,30 +127,29 @@ export function roundCorner(shape: CornerShape, n: number, profile: number): Rou
   const borders = rim.map((s, k): Border => {
     const e = turn(rim, k + 1);
     const m = middles ? turn(middles, k) : cornerOf(v, s, e, turn(edges, k), across && (turn(across, k) || turn(across, k + 1)) ? undefined : [turn(edges, k + edges.length - 1), turn(edges, k + 1)]);
-    return { points: (count) => (straightIn ? legs : arc)(s, m, e, count), center: straightIn || isFlat(s, m, e) ? undefined : sub(add(s, e), m) };
+    // Asked for the same few counts again and again
+    const made: Vec3[][] = [];
+    return { points: (count) => (made[count] ??= (straightIn ? legs : arc)(s, m, e, count)), center: straightIn || isFlat(s, m, e) ? undefined : sub(add(s, e), m) };
   });
   // The surface has a power of two segments, at least four; the points of other numbers are read off the next of those
   const fine = Math.max(4, 2 ** Math.ceil(Math.log2(n)));
   const surface = subdivided(borders, add(scale(v, 1 - full), scale(rim.reduce((a, b) => add(a, b)), full / rim.length)), fine);
-  // Two edges that run on straight, neither between faces in one plane, are one edge: the points inside lie on it, and of a
-  // round border those of its last half. Any others end at it, one or one on each side
+  // Of three or four edges, the first two in one line, with another between them, are one edge where the faces at the
+  // vertex all run along the first. The points inside lie on it then, and of each border those of its last half
   const count = edges.length;
-  const ahead = count === 3 ? 1 : 2;
-  const bent = (k: number) => turn(angles, k) < 179;
-  const straight = count < 5 ? edges.findIndex((d, k) => dot(d, turn(edges, k + ahead)) < -Math.cos(STRAIGHT_ON) && bent(k) && bent(k + ahead)) : -1;
-  const onto = straight < 0 ? undefined : (straightIn ? notch : roundEdge)(v, turn(edges, straight), turn(rim, straight), turn(rim, straight + 1));
-  const along = (k: number) => [straight, (straight + ahead) % count].includes(k % count);
+  const straight = count < 5 ? edges.findIndex((d, k) => angle(d, turn(edges, k + 2)) > Math.PI - IN_LINE) : -1;
+  const line = edges[straight];
+  const onto = line && normals.every((n) => Math.abs(dot(n, line)) < ALONG) ? edgeThrough(v, line, turn(rim, straight), turn(rim, straight + 1), straightIn) : undefined;
+  const along = (k: number) => [straight, (straight + 2) % count].includes(k % count);
   // With an even count, the points on the line that runs along such an edge halfway across it
   const midway = (k: number, p: number, q: number) => 2 * half === n && ((p === half && along(k)) || (q === half && along(k + count - 1)));
-  if (n === fine) return { border: (k) => turn(borders, k).points(n), inside: (k, p, q) => (onto ? onto(surface(k, p, q), midway(k, p, q)) : surface(k, p, q)) };
+  const settled = (points: Vec3[]) => (onto ? points.map((p, j) => (2 * j > n && j < n ? onto(p, false) : p)) : points);
+  if (n === fine) return { border: (k) => settled(turn(borders, k).points(n)), inside: (k, p, q) => (onto ? onto(surface(k, p, q), midway(k, p, q)) : surface(k, p, q)) };
   const places = borders.map((b) => placesOn(b.points(n), b.points(fine)));
   return {
     border: (k) => {
       const points = turn(borders, k).points(fine);
-      return turn(places, k).map((x, j) => {
-        const p = add(scale(turn(points, Math.floor(x)), 1 - (x % 1)), scale(turn(points, Math.ceil(x)), x % 1));
-        return onto && !straightIn && j >= n - half && j < n ? onto(p) : p;
-      });
+      return settled(turn(places, k).map((x) => add(scale(turn(points, Math.floor(x)), 1 - (x % 1)), scale(turn(points, Math.ceil(x)), x % 1))));
     },
     inside(k, p, q) {
       // A point on the line between two sectors is taken in the one it leaves along its own border
@@ -169,16 +170,25 @@ export function roundCorner(shape: CornerShape, n: number, profile: number): Rou
 }
 
 /**
- * The corner of the parallelogram the border over an edge at v is round in: on the edge, or where that lies between two
- * faces in one plane, where the lines through its ends along the edges before and after meet, if they do
+ * The corner of the parallelogram the border over an edge at v is round in: on the edge, or where that is in a line with
+ * the border's ends, between them or outside, where the lines through these along the edges before and after meet
  */
 function cornerOf(v: Vec3, s: Vec3, e: Vec3, along: Vec3, beside: [Vec3, Vec3] | undefined): Vec3 {
   const m = closestOnLine(v, along, s, e);
-  if (!isFlat(s, m, e)) return m;
+  if (endsAt(m, s, e) || !inLine(sub(s, m), sub(e, m))) return m;
   if (!beside) return v;
   const [before, after] = beside;
-  if (Math.abs(dot(normalize(before), normalize(after))) > 1 - 1e-6) return m;
-  return closestOnLine(s, before, e, add(e, after));
+  // Lines along each other do not meet: the border is straight then
+  return inLine(before, after) ? scale(add(s, e), 0.5) : closestOnLine(s, before, e, add(e, after));
+}
+
+/**
+ * The corner the profile at the end of a single beveled edge is round in: the vertex, unless the two faces lie on each
+ * other there and the profile is straight
+ */
+export function endCorner(v: Vec3, along: Vec3, s: Vec3, e: Vec3): Vec3 {
+  const m = closestOnLine(v, along, s, e);
+  return !endsAt(m, s, e) && angle(sub(s, m), sub(e, m)) < IN_LINE ? scale(add(s, e), 0.5) : v;
 }
 
 interface Border {
@@ -287,39 +297,35 @@ export const turn = <T>(list: T[], k: number): T => {
   return x;
 };
 
-/** Moves a point onto the beveled edge that runs along a line through v, from its border at s to that at e */
-type Onto = (v: Vec3, along: Vec3, s: Vec3, e: Vec3) => (p: Vec3, midway?: boolean) => Vec3;
-
-/** A round one: a quarter circle whose center is across the parallelogram from v, and whose radii are s and e from v */
-const roundEdge: Onto = (v, along, s, e) => {
-  const across = acrossEdge(v, along, s, e);
-  return (p) => {
-    const { r, x, y } = across(p);
-    return add(p, scale(r, 1 / Math.hypot(length(x) / length(across.a), length(y) / length(across.b)) - 1));
-  };
-};
-
-/** One straight in, onto the nearer of its two sides; midway: into the line where they meet */
-const notch: Onto = (v, along, s, e) => {
-  const across = acrossEdge(v, along, s, e);
-  return (p, midway) => {
-    const { r, x, y } = across(p);
-    return sub(p, midway ? r : length(x) < length(y) ? x : y);
-  };
-};
-
-/** How far a point is across the edge, from the point across the parallelogram from v: r, and its parts x along a and y along b */
-function acrossEdge(v: Vec3, along: Vec3, s: Vec3, e: Vec3) {
-  const flat = (p: Vec3): Vec3 => sub(sub(p, v), scale(along, dot(sub(p, v), along)));
-  const [a, b] = [flat(s), flat(e)];
+/**
+ * Moves a point onto the beveled edge that runs along a line through v, from its border at s to that at e: across the
+ * edge a quarter circle in the parallelogram with corner v, or straight in to its corner across from v. midway: into the line
+ * where the two sides of that meet
+ */
+function edgeThrough(v: Vec3, along: Vec3, s: Vec3, e: Vec3, straightIn: boolean): (p: Vec3, midway: boolean) => Vec3 {
+  const across = (p: Vec3): Vec3 => sub(sub(p, v), scale(along, dot(sub(p, v), along)));
+  const [a, b] = [across(s), across(e)];
+  const within = (part: number) => Math.max(0, Math.min(1, part));
+  if (isFlat(a, [0, 0, 0], b)) {
+    // Between two faces in one plane it is flat
+    const line = sub(b, a);
+    return (p) => {
+      const from = across(p);
+      return add(p, sub(add(a, scale(line, within(dot(sub(from, a), line) / dot(line, line)))), from));
+    };
+  }
   const [aa, ab, bb] = [dot(a, a), dot(a, b), dot(b, b)];
   const det = aa * bb - ab * ab;
-  const of = (p: Vec3) => {
-    const r = sub(flat(p), add(a, b));
+  const corner = add(a, b);
+  return (p, midway) => {
+    // The way from the corner across from v to the point, and how much of a and of b is in it
+    const r = sub(across(p), corner);
     const [ra, rb] = [dot(r, a), dot(r, b)];
-    return { r, x: scale(a, (ra * bb - rb * ab) / det), y: scale(b, (rb * aa - ra * ab) / det) };
+    const [x, y] = [(ra * bb - rb * ab) / det, (rb * aa - ra * ab) / det];
+    if (!straightIn) return add(p, scale(r, 1 / Math.hypot(x, y) - 1));
+    if (midway) return sub(p, r);
+    return sub(sub(p, r), Math.abs(x) * length(a) < Math.abs(y) * length(b) ? scale(b, within(-y)) : scale(a, within(-x)));
   };
-  return Object.assign(of, { a, b });
 }
 
 /**
@@ -335,8 +341,13 @@ export function arc(s: Vec3, m: Vec3, e: Vec3, n: number, angleAt = (j: number, 
   });
 }
 
-// A border with an end on its own corner is straight too
-const isFlat = (s: Vec3, m: Vec3, e: Vec3) => angle(sub(s, m), sub(e, m)) > Math.PI - Math.PI / 90 + 1e-6 || Math.min(length(sub(s, m)), length(sub(e, m))) < 1e-6;
+/** Within how many radians two directions, or three points, are in a line: measured, 2 degrees */
+const IN_LINE = Math.PI / 90;
+/** Whether two directions run along each other, the same way or opposite ones */
+const inLine = (d: Vec3, e: Vec3) => Math.abs(angle(d, e) - Math.PI / 2) > Math.PI / 2 - IN_LINE;
+/** Whether a border with ends s and e has an end on its own corner m, and so is straight */
+const endsAt = (m: Vec3, s: Vec3, e: Vec3) => Math.min(length(sub(s, m)), length(sub(e, m))) < 1e-6;
+const isFlat = (s: Vec3, m: Vec3, e: Vec3) => angle(sub(s, m), sub(e, m)) > Math.PI - IN_LINE + 1e-6 || endsAt(m, s, e);
 
 /** The n + 1 points of the border straight in from s to the corner across from m, and out to e */
 function legs(s: Vec3, m: Vec3, e: Vec3, n: number): Vec3[] {
@@ -359,7 +370,7 @@ function chordAngle(j: number, n: number): number {
 }
 
 /** The point of the line through p along d nearest the line through a and b */
-export function closestOnLine(p: Vec3, d: Vec3, a: Vec3, b: Vec3): Vec3 {
+function closestOnLine(p: Vec3, d: Vec3, a: Vec3, b: Vec3): Vec3 {
   const u = sub(b, a);
   const w0 = sub(p, a);
   const A = dot(d, d), B = dot(d, u), C = dot(u, u), D = dot(d, w0), E = dot(u, w0);

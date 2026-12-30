@@ -28,8 +28,8 @@
 //     disc spans, in radians; samples and bounces: the scene's render settings; lost: why it is not tried again, once
 //     the GPU was lost while it drew; slow: why the WebGL2 one is not tried) in the time the app says is left, in ms,
 //     by nbl.files.read('left') (the clock is sandbox/clock.js, the site's clock.js), else by three.js.
-//     window.view3dResult resolves to JSON: { shots: [{ image (a data: URL), past?, and samples and of (those each
-//     pixel got from the path tracer, of those asked; webgl2: what of the scene the WebGL2 one left out) or rasterized
+//     window.view3dResult resolves to JSON: { shots: [{ image (a data: URL), past?, burnt ('out' or 'black': nearly
+//     all of it is) with the stops of exposure that would suit, and samples and of (those each pixel got from the path tracer, of those asked; webgl2: what of the scene the WebGL2 one left out) or rasterized
 //     (why three.js drew it) }] }, or { error }; with lost where the GPU was lost, and slow where the WebGL2 one gave
 //     up as too slow for the time ('always': for any).
 //   - 'video' (the shell's render --frames): the scene's animation (clip: the clip played, else all) through one camera
@@ -1730,16 +1730,54 @@ async function shot(o) {
   const shots = [];
   for (const [i, camera] of cameras.entries()) {
     const traced = await trace(t, camera, o, width, height, { clock, until, shots: cameras.length - i });
-    const image = canvas.of(
+    const { image, burnt } = canvas.of(
       (renderer) => (traced.pixels ? show(renderer, traced.pixels, width, height) : renderer.render(scene, camera)),
-      (element) => element.toDataURL('image/png')
+      (element) => ({ image: element.toDataURL('image/png'), burnt: burntOf(element) })
     );
     const past = framing(gltf.scene, camera);
-    shots.push({ image, ...(past ? { past } : {}), ...(traced.pixels ? { samples: traced.samples, of: traced.of, ...(traced.leftOut ? { webgl2: traced.leftOut } : {}) } : { rasterized: traced.why }) });
+    const stops = burnt && traced.pixels ? stopsFor(traced.pixels, o.look?.exposure ?? 1) : null;
+    // (a white scene well exposed is nearly all white too: where the light is known, it says which it is)
+    const missed = burnt && (stops === null || (burnt === 'out' ? stops <= -2 : stops >= 2));
+    shots.push({ image, ...(past ? { past } : {}), ...(missed ? { burnt, ...(stops ? { stops } : {}) } : {}), ...(traced.pixels ? { samples: traced.samples, of: traced.of, ...(traced.leftOut ? { webgl2: traced.leftOut } : {}) } : { rasterized: traced.why }) });
   }
   clock.stop();
   s.close();
   return { shots, lost, ...(slow ? { slow } : {}) };
+}
+
+/** 'out' where nearly the whole of a picture drawn is white or next to it, 'black' where nearly all of it is black, else null */
+function burntOf(element) {
+  const small = Object.assign(document.createElement('canvas'), { width: 64, height: 64 });
+  const c = small.getContext('2d', { willReadFrequently: true });
+  c.drawImage(element, 0, 0, 64, 64);
+  const { data } = c.getImageData(0, 0, 64, 64);
+  let out = 0;
+  let black = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (Math.min(data[i], data[i + 1], data[i + 2]) >= 235) out++;
+    else if (Math.max(data[i], data[i + 1], data[i + 2]) <= 5) black++;
+  }
+  const nearlyAll = 0.9 * 64 * 64;
+  return out >= nearlyAll ? 'out' : black >= nearlyAll ? 'black' : null;
+}
+
+/**
+ * The stops of exposure, to a half, that would bring the middle of a traced picture's light (linear r, g, b, a for
+ * each pixel, shown times `exposure`) to a picture's middle: below 0 for less light. null where it holds no light
+ */
+function stopsFor(pixels, exposure) {
+  let sum = 0;
+  let n = 0;
+  const step = 4 * Math.max(1, Math.floor(pixels.length / 4 / 4096));
+  for (let i = 0; i < pixels.length; i += step) {
+    const light = 0.2126 * pixels[i] + 0.7152 * pixels[i + 1] + 0.0722 * pixels[i + 2];
+    if (light > 0) {
+      sum += Math.log2(light);
+      n++;
+    }
+  }
+  const stops = n ? Math.round(2 * (Math.log2(0.16 / exposure) - sum / n)) / 2 : NaN;
+  return Number.isFinite(stops) ? stops : null;
 }
 
 const base64 = (bytes) => btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(''));

@@ -262,6 +262,11 @@ export interface RenderSettings {
   bounces: number;
   /** Exposure in stops: light is multiplied by 2^exposure before tone mapping. null: what the scene's light asks for (exposureOf) */
   exposure: number | null;
+  /**
+   * Said by a file whose light is not this app's (a .blend) and that sets no exposure: the stops that suit its light. A
+   * view takes them (exposureOf); a picture made of the file keeps the file's own exposure, 0 (madeExposureOf)
+   */
+  suited?: number;
   toneMapping: ToneMapping;
 }
 
@@ -407,8 +412,10 @@ function lightExposure({ environment, sun }: Pick<SceneState, 'environment' | 's
   return DAY_EXPOSURE + (EVENING_EXPOSURE - DAY_EXPOSURE) * low * low * (3 - 2 * low);
 }
 
-/** The exposure a scene's pictures have, in stops: the one it sets, or its light's */
-export const exposureOf = (state: Pick<SceneState, 'render' | 'environment' | 'sun'>): number => state.render.exposure ?? lightExposure(state);
+/** The exposure a scene is seen with, in stops: the one it sets, or its light's */
+export const exposureOf = (state: Pick<SceneState, 'render' | 'environment' | 'sun'>): number => state.render.exposure ?? state.render.suited ?? lightExposure(state);
+/** The exposure of a picture made of a scene, in stops: as it is seen, but a file that only says what would suit its light keeps its own, 0 */
+export const madeExposureOf = (state: Pick<SceneState, 'render' | 'environment' | 'sun'>): number => (state.render.exposure === null && state.render.suited !== undefined ? 0 : exposureOf(state));
 
 export const EMPTY_SCENE: SceneState = {
   assets: [],

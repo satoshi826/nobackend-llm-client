@@ -6,7 +6,7 @@ import { mp4Of, type EncodedVideo } from '../mp4';
 import { isOneOf, isRecord, listOf } from '../parse';
 import type { LightSettings, ReadModel } from '../scene/gltf';
 import { daylight } from '../scene/atmosphere';
-import { EMPTY_SCENE, NODE_PATHS, type Vec3 } from '../scene/model';
+import { EMPTY_SCENE, madeExposureOf, NODE_PATHS, type Vec3 } from '../scene/model';
 import type { ModelPart } from '../scene/named-parts';
 import type { Played } from '../scene/play';
 import { previewLook } from '../scene/preview-look';
@@ -467,7 +467,8 @@ export async function sceneLight(shot: Pick<VideoScene, 'path' | 'files' | 'envi
   const played = !!read && (plays || state.camera.fStop > 0);
   return {
     options: {
-      look: { ...look, sun: settings.sun ? null : look.sun },
+      // (a picture made of a file has the file's exposure, whatever a view would take to see it)
+      look: { ...look, exposure: 2 ** madeExposureOf(state), sun: settings.sun ? null : look.sun },
       ...(sky ? { sky: { file: SKY_FILE, width: sky.width, height: sky.height, half: !!picture } } : {}),
       sunAngle: (state.sun.angularDiameter * Math.PI) / 180,
       samples: state.render.samples,

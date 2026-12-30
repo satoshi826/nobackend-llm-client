@@ -70,7 +70,7 @@ export function renderCommand(app: RenderApp, sees: boolean, start?: (video: Vid
         const picture = drawn[i];
         if (!picture) return fail(`${shot ?? a.scene}: no picture came back`);
         const out = resolvePath(ctx.cwd, a.out ?? `${a.scene.replace(/\.(gltf|glb|blend)$/i, '')}${shot ? `-${shot}` : ''}.png`);
-        const said = `wrote ${out} (${width}×${height} px, ${howOf(picture)})${pastOf(picture.past)}${sees ? ': read_file shows it to you' : ''}`;
+        const said = `wrote ${out} (${width}×${height} px, ${howOf(picture)})${pastOf(picture.past)}${burntOf(picture)}${sees ? ': read_file shows it to you' : ''}`;
         const code = await write(ctx, out, new Uint8Array(await picture.png.arrayBuffer()), said);
         if (code) return code;
       }
@@ -173,6 +173,13 @@ function howOf(drawn: DrawnBy): string {
   const { samples, of, webgl2 } = drawn;
   const how = samples < of ? `path traced with ${samples} of its ${of} samples: the line's timeout allowed no more` : `path traced with ${samples} sample${samples === 1 ? '' : 's'}`;
   return webgl2?.length ? `${how}, the scene's ${webgl2.join(' and ')} left out` : how;
+}
+
+/** That nearly all of the picture is burnt out or black, as a clause, with the exposure that would suit its light; nothing otherwise */
+function burntOf({ burnt, stops }: Drawn): string {
+  if (!burnt) return '';
+  const suits = stops === undefined ? '' : `: an exposure ${Math.abs(stops)} stop${Math.abs(stops) === 1 ? '' : 's'} ${stops < 0 ? 'lower' : 'higher'} would suit its light`;
+  return `, nearly all of it ${burnt === 'out' ? 'burnt out' : 'black'}${suits}`;
 }
 
 /** Where the scene's objects fall outside the picture, as a clause after its size; nothing when all are in it */

@@ -20,8 +20,12 @@ export interface OwnScene {
    * (azimuth from +Z towards +X, with +Y up), what would arrive from it on a surface facing it, and how wide it looks
    */
   sun?: { azimuth?: number; elevation?: number; intensity?: number; color?: Vec3; angularDiameter?: number };
-  /** Its picture: its size in pixels, the samples of each pixel, the most bounces of a path, the exposure in stops and the tone mapping */
-  render?: { width: number; height: number; samples?: number; bounces?: number; exposure?: number; toneMapping?: 'neutral' | 'agx' | 'aces' };
+  /**
+   * Its picture: its size in pixels, the samples of each pixel, the most bounces of a path, the tone mapping, and the
+   * exposure in stops where the file sets one. Where it leaves it as a new file has it, `suited` is what its light
+   * asks for instead (0 where that suits): a view takes it, a picture made of the file keeps the file's own
+   */
+  render?: { width: number; height: number; samples?: number; bounces?: number; exposure?: number; suited?: number; toneMapping?: 'neutral' | 'agx' | 'aces' };
   animation?: { fps: number };
 }
 

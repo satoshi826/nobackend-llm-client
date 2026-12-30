@@ -38,7 +38,7 @@ describe('a .blend as a model', () => {
     expect(lostOf(r)).toEqual([]);
     const { scenes } = jsonOf(r);
     const scene: unknown = Array.isArray(scenes) ? scenes[0] : undefined;
-    expect(isRecord(scene) && scene.extras).toMatchObject({ environment: { type: 'sky' }, render: { exposure: 0, toneMapping: 'agx', width: 1920, height: 1080 } });
+    expect(isRecord(scene) && scene.extras).toMatchObject({ environment: { type: 'sky' }, render: { suited: -5, toneMapping: 'agx', width: 1920, height: 1080 } });
     // The sky's sun is a lamp of the model
     expect(JSON.stringify(jsonOf(r).extensions)).toContain('"type":"directional"');
     // Its lamp is as wide as the file says, which softens its shadow

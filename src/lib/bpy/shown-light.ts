@@ -77,7 +77,7 @@ export function tellLight(blend: Blend): { worldLost: boolean } {
   const given = <K extends keyof OwnScene>(name: K, value: () => NonNullable<OwnScene[K]>): void => {
     if (!isRecord(scene.props.get(name))) scene.props.set(name, value());
   };
-  const finished = finish(scene, lit);
+  const finished = finish(scene, lit ? suitedBy(world, lights) : undefined);
   // Blender's sky is so bright that a file is exposed for it by more stops than the app's scenes take: what is over is
   // taken from the sky's light (not from the file's lamps, which few scenes have beside a sky)
   const over = world.kind === 'sky' && finished.exposure !== undefined ? finished.exposure - Math.min(MOST_STOPS, Math.max(-MOST_STOPS, finished.exposure)) : 0;
@@ -119,10 +119,33 @@ const size = (scene: Scene): { width: number; height: number } => {
   return { width, height };
 };
 
-/** How its picture is finished: the samples and bounces Cycles is set to, and, where its own light is seen as the file has it (own), its exposure */
-function finish(scene: Scene, own: boolean): Omit<NonNullable<OwnScene['render']>, 'width' | 'height'> {
+/** The brightness a picture's middle has, and the stops by which a scene's light may miss it before a view exposes it by itself */
+const MIDDLE = 0.16;
+const MISSED = 2;
+/**
+ * The exposure that suits the light of a world and the sun lamps, in stops: 0 where the file's own (0) shows it
+ * neither burnt out nor black. From what a matte gray ground under them gives back; other lamps are not weighed, whose
+ * light depends on where they stand
+ */
+function suitedBy(world: WorldLight, lights: Light[]): number {
+  const suns = lights.reduce((sum, l) => sum + (l.type === 'SUN' ? l.energy * 2 ** l.exposure * luminance([l.color[0] ?? 0, l.color[1] ?? 0, l.color[2] ?? 0]) * 0.7 : 0), 0);
+  // (Blender's sky: its sun by its height, and about an eightieth of it from the sky all around)
+  const sun = world.kind === 'sky' ? luminance(sunAt(world.elevation * DEG)) * world.strength : 0;
+  const around = world.kind === 'sky' ? sun * ((world.disc ? world.intensity * Math.sin(world.elevation) : 0) + 0.075) : world.kind === 'color' ? luminance(world.radiance) * Math.PI : 0;
+  const ground = (around + suns) / (2 * Math.PI);
+  // (with other lamps the world alone does not say that the picture is black)
+  if (!(ground > 0) || (ground < MIDDLE && lights.some((l) => l.type !== 'SUN'))) return 0;
+  const stops = Math.log2(MIDDLE / ground);
+  return Math.abs(stops) < MISSED ? 0 : Math.round(stops * 10) / 10;
+}
+
+/**
+ * How its picture is finished: the samples and bounces Cycles is set to, and, where its own light is seen as the
+ * file has it, its exposure: the file's where it sets one, else what suits its light (suited)
+ */
+function finish(scene: Scene, suited: number | undefined): Omit<NonNullable<OwnScene['render']>, 'width' | 'height'> {
   const [samples, bounces, film] = ['samples', 'max_bounces', 'film_exposure'].map((name) => scene.cycles.get(name));
   const exposure = scene.viewExposure + (typeof film === 'number' && film > 0 ? Math.log2(film) : 0);
   const toneMapping = TONE[scene.viewTransform];
-  return { ...(typeof samples === 'number' && { samples }), ...(typeof bounces === 'number' && { bounces }), ...(own && { exposure }), ...(toneMapping && { toneMapping }) };
+  return { ...(typeof samples === 'number' && { samples }), ...(typeof bounces === 'number' && { bounces }), ...(suited !== undefined && (exposure === 0 ? { suited } : { exposure })), ...(toneMapping && { toneMapping }) };
 }

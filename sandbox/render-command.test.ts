@@ -8,11 +8,11 @@ const GLTF = JSON.stringify({ asset: { version: '2.0' }, scene: 0, scenes: [{ ex
 const TRACED = { samples: 256, of: 256 };
 
 /** Runs `line` on `files`; every shot comes back drawn as o.by says (all its samples by the path tracer without it) */
-async function render(line: string, files: Record<string, string>, o: { past?: Drawn['past']; sees?: boolean; by?: DrawnBy; noTasks?: true; blend?: RenderApp['blend'] } = {}) {
+async function render(line: string, files: Record<string, string>, o: { past?: Drawn['past']; burnt?: Pick<Drawn, 'burnt' | 'stops'>; sees?: boolean; by?: DrawnBy; noTasks?: true; blend?: RenderApp['blend'] } = {}) {
   const started: VideoJob[] = [];
   const asked: Shots[] = [];
   const png = new Blob(['PNG'], { type: 'image/png' });
-  const one: Drawn = { png, ...(o.by ?? TRACED), ...(o.past ? { past: o.past } : {}) };
+  const one: Drawn = { png, ...(o.by ?? TRACED), ...(o.past ? { past: o.past } : {}), ...o.burnt };
   const draw = (s: Shots) => (asked.push(s), Promise.resolve((s.shots ?? ['']).map(() => one)));
   const shell = makeShell({ commands: [...COMMANDS, renderCommand({ draw, blend: o.blend ?? (() => Promise.reject(new Error('none'))) }, o.sees ?? false, o.noTasks ? undefined : (v) => started.push(v))], missing: () => undefined, limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 } });
   const fs = new MemoryFs(Object.fromEntries(Object.entries(files).map(([k, v]) => [`/w/${k}`, v])));
@@ -38,6 +38,13 @@ describe('render', () => {
     );
     expect((await render('render scene.glb --size 64x48', files, { past: 'all' })).out).toBe('wrote /w/scene.png (64×48 px, path traced with 256 samples), with none of the scene in the picture\n');
     expect((await render('render scene.glb --size 64x48', files, { sees: true })).out).toBe('wrote /w/scene.png (64×48 px, path traced with 256 samples): read_file shows it to you\n');
+  });
+
+  it('says that nearly all of the picture is burnt out or black, and the exposure that would suit its light', async () => {
+    const files = { 'scene.glb': 'glTF' };
+    expect((await render('render scene.glb --size 64x48', files, { burnt: { burnt: 'out', stops: -6.5 } })).out).toBe('wrote /w/scene.png (64×48 px, path traced with 256 samples), nearly all of it burnt out: an exposure 6.5 stops lower would suit its light\n');
+    expect((await render('render scene.glb --size 64x48', files, { burnt: { burnt: 'black', stops: 1 } })).out).toBe('wrote /w/scene.png (64×48 px, path traced with 256 samples), nearly all of it black: an exposure 1 stop higher would suit its light\n');
+    expect((await render('render scene.glb --size 64x48', files, { burnt: { burnt: 'black' }, by: { rasterized: '' } })).out).toContain('), nearly all of it black\n');
   });
 
   it('says how each picture was drawn: the samples the path tracer gave it, what gives more where the time cut them short, or what the rasterized one lacks and why', async () => {

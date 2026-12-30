@@ -255,20 +255,22 @@ export const LEFT_OUT = ['caustics', 'dispersion'] as const;
 export type DrawnBy = { samples: number; of: number; webgl2?: (typeof LEFT_OUT)[number][] } | { rasterized: string };
 /**
  * A shot drawn: its picture, a PNG, how it was drawn, and where the scene's objects fall outside it: the edges they go
- * past, or 'all' when none of them is in the picture (none: all are in it)
+ * past, or 'all' when none of them is in the picture (none: all are in it); and where nearly all of it is burnt out or
+ * black, that, with the stops of exposure that would suit its light where the picture's light says them
  */
-export type Drawn = { png: Blob; past?: Side[] | 'all' } & DrawnBy;
+export type Drawn = { png: Blob; past?: Side[] | 'all'; burnt?: 'out' | 'black'; stops?: number } & DrawnBy;
 /** App → worker: the shots drawn, in the order asked; or why they were not */
 export type RenderAnswer = { n: number; drawn: Drawn[] } | { n: number; error: string };
 
-/** A shot drawn, as it arrives with its picture: a reason is kept to its first 200 characters */
+/** A shot drawn, as it arrives with its picture, from the view and again from the app: a reason is kept to its first 200 characters */
 export function parseDrawn(png: Blob, v: Record<string, unknown>): Drawn {
   const { samples, of, rasterized, webgl2 } = v;
   const count = (n: unknown) => (typeof n === 'number' && n >= 1 ? Math.floor(n) : undefined);
   const traced = count(samples);
   const by: DrawnBy = traced === undefined ? { rasterized: typeof rasterized === 'string' ? rasterized.slice(0, 200) : '' } : { samples: traced, of: Math.max(traced, count(of) ?? 0), ...(Array.isArray(webgl2) ? { webgl2: LEFT_OUT.filter((x) => webgl2.includes(x)) } : {}) };
   const past = parsePast(v.past);
-  return { png, ...by, ...(past ? { past } : {}) };
+  const burnt: Pick<Drawn, 'burnt' | 'stops'> | undefined = v.burnt === 'out' || v.burnt === 'black' ? { burnt: v.burnt, ...(typeof v.stops === 'number' && Number.isFinite(v.stops) && v.stops !== 0 && { stops: Math.max(-40, Math.min(40, v.stops)) }) } : undefined;
+  return { png, ...by, ...(past ? { past } : {}), ...burnt };
 }
 
 /** Where a drawn scene's objects fall outside its picture, as it arrives: undefined when it says nothing valid */

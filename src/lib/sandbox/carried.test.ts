@@ -39,9 +39,10 @@ describe('what the 3D view sends back', () => {
 
   it("takes a scene's shots as PNGs with how each was drawn, or the reason it gives for none", () => {
     const image = 'data:image/png;base64,AAAA';
-    const shots = parseShots(JSON.stringify({ shots: [{ image, samples: 48.5, of: 256, past: ['top', 'nowhere'] }, { image, rasterized: 'no WebGPU', samples: 0 }, { image, samples: 300, of: 'many' }] }));
-    expect(shots).toMatchObject([{ samples: 48, of: 256, past: ['top'] }, { rasterized: 'no WebGPU' }, { samples: 300, of: 300 }]);
-    expect(typeof shots === 'string' ? [] : shots.map((s) => s.png.type)).toEqual(['image/png', 'image/png', 'image/png']);
+    const shots = parseShots(JSON.stringify({ shots: [{ image, samples: 48.5, of: 256, past: ['top', 'nowhere'] }, { image, rasterized: 'no WebGPU', samples: 0 }, { image, samples: 300, of: 'many', burnt: 'out', stops: -6.5 }, { image, samples: 1, burnt: 'grey', stops: 2 }] }));
+    expect(shots).toMatchObject([{ samples: 48, of: 256, past: ['top'] }, { rasterized: 'no WebGPU' }, { samples: 300, of: 300, burnt: 'out', stops: -6.5 }, { samples: 1 }]);
+    expect(typeof shots === 'string' || shots[3]).not.toHaveProperty('burnt');
+    expect(typeof shots === 'string' ? [] : shots.map((s) => s.png.type)).toEqual(['image/png', 'image/png', 'image/png', 'image/png']);
     expect(parseShots(JSON.stringify({ shots: [{ image, rasterized: 'x'.repeat(500) }] }))).toMatchObject([{ rasterized: 'x'.repeat(200) }]);
     // What the WebGL2 path tracer left out: only what it can name
     expect(parseShots(JSON.stringify({ shots: [{ image, samples: 40, of: 64, webgl2: ['dispersion', 'shadows', 'caustics'] }, { image, samples: 64, of: 64, webgl2: [] }, { image, rasterized: 'slow', webgl2: [] }] }))).toEqual([

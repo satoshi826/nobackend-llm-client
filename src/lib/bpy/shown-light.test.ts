@@ -36,6 +36,7 @@ describe('the light of a shown .blend', () => {
     tellLight(blend);
     expect(['environment', 'background', 'sun'].map((name) => told(blend, name))).toEqual([undefined, undefined, undefined]);
     expect(told(blend, 'render')).not.toHaveProperty('exposure');
+    expect(told(blend, 'render')).not.toHaveProperty('suited');
   });
 
   test('a dark world with a lamp is the file\'s own light, and a sun lamp is its sun', () => {
@@ -46,7 +47,7 @@ describe('the light of a shown .blend', () => {
     expect(told(blend, 'sun')).toBeUndefined();
   });
 
-  test("a sky is the app's sky under the sun Blender's has at that height: a lamp of the scene where its disc shows, at the file's exposure", () => {
+  test("a sky is the app's sky under the sun Blender's has at that height: a lamp of the scene where its disc shows; left at no exposure it says what would suit", () => {
     const withSky = (disc: boolean) => {
       const blend = scene(2);
       const world = blend.scene.world;
@@ -61,7 +62,9 @@ describe('the light of a shown .blend', () => {
       expect(worldLight(world)).toMatchObject({ kind: 'sky' });
       expect(tellLight(blend)).toEqual({ worldLost: false });
       expect(told(blend, 'environment')).toMatchObject({ type: 'sky' });
-      expect(told(blend, 'render')).toMatchObject({ exposure: 0 });
+      // (a gray ground under it is 23 times a picture's middle: a view takes over 7 stops off, a picture made keeps the file's 0)
+      expect(told(blend, 'render')).toMatchObject({ suited: disc ? -7.2 : -4.2 });
+      expect(told(blend, 'render')).not.toHaveProperty('exposure');
       return blend;
     };
     // At 30 degrees 150, 123, 87 arrive at strength 1: twice that, from over +X
@@ -99,5 +102,20 @@ describe('the light of a shown .blend', () => {
     s.props.set('render', { samples: 32 });
     tellLight(blend);
     expect(told(blend, 'render')).toEqual({ samples: 32, bounces: 6, exposure: 1.5, toneMapping: 'aces', width: 400, height: 300 });
+  });
+
+  test('a file that sets no exposure says what suits its light: nothing to change where it is neither burnt out nor black', () => {
+    const suited = (strength: number, with_?: 'POINT' | 'SUN') => {
+      const blend = scene(strength);
+      if (with_) lamp(blend, with_);
+      tellLight(blend);
+      const render = told(blend, 'render');
+      return isRecord(render) ? render.suited : 'none';
+    };
+    // A white world of strength 1 gives a gray ground half of it: under two stops over a picture's middle
+    expect(suited(1)).toBe(0);
+    expect(suited(40)).toBe(-7);
+    // A dim world with a lamp: where the lamp stands is not weighed, and the picture not taken for black
+    expect(suited(0.001, 'POINT')).toBe(0);
   });
 });

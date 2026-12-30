@@ -34,11 +34,12 @@
 //   environment: { type: 'sky' | 'studio' | 'image' | 'color', intensity, rotation (degrees), image (file name, for
 //                'image'), color ([r, g, b], the light from every direction, for 'color') }
 //   background:  { type: 'environment' } | { type: 'color', color: [r, g, b] }
-//   render:      { width, height, samples, bounces, exposure, toneMapping: 'neutral' | 'agx' | 'aces' }
+//   render:      { width, height, samples, bounces, exposure, suited, toneMapping: 'neutral' | 'agx' | 'aces' }
 //   sun:         { azimuth, elevation, angularDiameter, intensity, color } (a sun that is off)
 // Each is read field by field: a missing or malformed field is as if the file did not say it, and a render setting
 // out of its range (RENDER_RANGES) is brought into it. An exposure the file does not say is the scene's light's
-// (exposureOf in model.ts), and is not written.
+// (exposureOf in model.ts), and is not written; `suited` is what a file with another light than this app's says
+// suits it, which a view takes and a picture made of the file does not.
 //
 // Materials: pbrMetallicRoughness and emissiveFactor, and KHR_materials_transmission, _ior, _volume (thickness,
 // attenuation; glTF's infinite distance is 0 here), _dispersion, _clearcoat, _sheen, _specular, _anisotropy,
@@ -286,6 +287,8 @@ const within = (v: unknown, [least, most]: readonly [number, number], missing: n
   return n === undefined ? missing : Math.min(most, Math.max(least, exact ? n : Math.round(n)));
 };
 
+/** The stops a file's light may ask for: Blender's sky asks for more than a scene's exposure takes */
+const SUITED = [-20, 20] as const;
 function readRender(v: unknown): RenderSettings | undefined {
   if (!isRecord(v)) return undefined;
   const d = DEFAULT_RENDER;
@@ -296,6 +299,7 @@ function readRender(v: unknown): RenderSettings | undefined {
     samples: within(v.samples, r.samples, d.samples),
     bounces: within(v.bounces, r.bounces, d.bounces),
     exposure: finiteOf(v.exposure) === undefined ? d.exposure : within(v.exposure, r.exposure, 0, true),
+    ...(finiteOf(v.suited) !== undefined && { suited: within(v.suited, SUITED, 0, true) }),
     toneMapping: isOneOf(TONE_MAPPINGS, v.toneMapping) ? v.toneMapping : d.toneMapping
   };
 }

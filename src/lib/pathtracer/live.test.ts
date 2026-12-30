@@ -10,7 +10,7 @@ const picture = { width: 1, height: 1, samples: 2, bounces: 4 };
 const look = { exposure: 1, neutral: true };
 
 /** What stands for a renderer, a history and a denoiser: buffers are their names, and what was asked is kept */
-function parts(small: 'none' | 'one' | 'two' | 'timed' = 'none', standing?: number) {
+function parts(small: 'none' | 'one' | 'two' | 'timed' = 'none', standing?: number, first?: number) {
   const samples: number[] = [];
   const joins: { samples: number; seen: string; most: number; share: number }[] = [];
   const asked: RenderOptions[] = [];
@@ -19,6 +19,8 @@ function parts(small: 'none' | 'one' | 'two' | 'timed' = 'none', standing?: numb
   const shown: string[] = [];
   const dropped: string[] = [];
   let guides = 0;
+  // (how wide the first surfaces were asked for)
+  const wide: number[] = [];
   const lifts: string[] = [];
   const clock = { now: 0 };
   let destroyed = false;
@@ -29,8 +31,9 @@ function parts(small: 'none' | 'one' | 'two' | 'timed' = 'none', standing?: numb
       asked.push(options);
       return Promise.resolve({ done: true, passes: 0, dispatches: 0, dropped: 0, cutoff: 0 });
     },
-    guidesOn(_scene: Scene, _camera: Camera, _options: RenderOptions, count?: number) {
+    guidesOn(_scene: Scene, _camera: Camera, options: RenderOptions, count?: number) {
       rays.push(count);
+      wide.push(options.width);
       return Promise.resolve({ albedo: `albedo ${++guides}`, normal: `normal ${guides}` });
     },
     guidesIn(_scene: Scene, _camera: Camera, _options: RenderOptions, count?: number) {
@@ -58,9 +61,12 @@ function parts(small: 'none' | 'one' | 'two' | 'timed' = 'none', standing?: numb
   const denoise = ({ light, albedo }: { light: string; albedo: string }) => Promise.resolve(`${light}, denoised with ${albedo}`);
   // The smaller pictures of the frames that move: their joins are told from the picture's by their name
   const sized = (width: number) => ({ width, height: 1, history: { ...history, join: (...given: Parameters<typeof history.join>) => `small ${history.join(...given)}` } });
-  const coarse = { sizes: small === 'timed' || small === 'two' ? [sized(4), sized(2)] : [sized(4)], ...(standing === undefined ? {} : { standing }), target: small === 'timed' ? 30 : undefined, now: () => clock.now };
+  const sizes = small === 'timed' || small === 'two' ? [sized(4), sized(2)] : [sized(4)];
+  // (what the frames that move are shown as, where those that stand are smaller than the picture: of their size)
+  const stands = sizes[standing ?? -1];
+  const coarse = { sizes, ...(standing === undefined ? {} : { standing }), ...(stands ? { shown: { width: stands.width, height: 1, history: { ...history, lift: (...given: Parameters<typeof history.lift>) => `shown small: ${history.lift(...given)}` } } } : {}), ...(first === undefined ? {} : { first }), target: small === 'timed' ? 30 : undefined, now: () => clock.now };
   const made = liveWith(renderer, { ...picture, width: small === 'none' ? 1 : 8, height: 1 }, denoise, look, history, (buffer) => void dropped.push(buffer), 'live', small === 'none' ? undefined : coarse);
-  return { made, samples, asked, drawn, rays, joins, shown, dropped, lifts, clock, destroyed: () => destroyed };
+  return { made, samples, asked, drawn, rays, wide, joins, shown, dropped, lifts, clock, destroyed: () => destroyed };
 }
 
 describe('a live picture', () => {
@@ -161,16 +167,22 @@ describe('a live picture', () => {
     expect(dropped).toEqual(['albedo 1', 'normal 1', 'albedo 2', 'normal 2']);
   });
 
-  it('draws the frames that stand as the smaller picture too where asked, each shown lifted by the picture\'s own first surfaces: the moving frame\'s, then the shot\'s', async () => {
-    const { made, asked, shown, joins, rays } = parts('one', 0);
+  it('draws the frames that stand as the smaller picture too where asked: the frame that moves shown at that size, those that stand lifted by the picture\'s own first surfaces, by one ray, then the shot\'s', async () => {
+    const { made, asked, shown, joins, rays, wide } = parts('one', 0);
     const had = [];
     for (let k = 0; k < 12; k++) had.push(await made.frame(scene, camera));
     expect(had).toEqual([0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10]);
     expect(asked.map(({ width, samples }) => [width, samples])).toEqual([[4, 2 * STARTING], [4, 2], [4, 4], [4, 6], [4, 8], [4, 10]]);
-    expect(shown).toEqual([...Array.from({ length: 5 }, () => 'small joined, denoised with small albedo 1, lifted with albedo 1'), 'small joined, denoised with small albedo 2, lifted with albedo 2']);
+    expect(shown).toEqual([
+      'shown small: small joined, denoised with small albedo 1, lifted with albedo 1',
+      ...Array.from({ length: 4 }, () => 'small joined, denoised with small albedo 2, lifted with albedo 2'),
+      'small joined, denoised with small albedo 3, lifted with albedo 3'
+    ]);
     expect(joins.map((join) => join.seen)).toEqual(['surfaces 1', 'again', 'still', 'still', 'still', 'still']);
-    // (the moving frame's first surfaces by one ray: the picture has more pixels than its light)
-    expect(rays).toEqual([1, undefined]);
+    // (the moving frame's first surfaces at the size it is shown as, then the picture's own: by one ray, the picture
+    // has more pixels than its light)
+    expect(rays).toEqual([1, 1, undefined]);
+    expect(wide).toEqual([4, 8]);
   });
 
   it('brings the last moving frame to the size the frames that stand are drawn at, where it moved at another, and moves at that other again', async () => {
@@ -188,6 +200,26 @@ describe('a live picture', () => {
     await made.frame(scene, camera);
     expect(asked.map(({ width }) => width)).toEqual([4, 4]);
     expect(lifts.filter((lift) => lift.includes('with'))).toEqual([]);
+  });
+
+  it('starts the frames that move at the size asked for, goes finer where that is in time, and does not take a pause for a slow frame', async () => {
+    const { made, asked, clock } = parts('timed', undefined, 1);
+    const views = Array.from({ length: 30 }, (_, k) => ({ ...camera, position: [0, 0, 9 + k] satisfies [number, number, number] }));
+    // Frames of 10 ms at the smaller size: the larger one, which would take 20, after a while
+    for (const view of views.slice(0, 12)) {
+      await made.frame(scene, view);
+      clock.now += 10;
+    }
+    expect(asked.map(({ width }) => width)).toEqual([...Array.from({ length: 8 }, () => 2), 4, 4, 4, 4]);
+    // It stands for ten seconds, then moves on at 20 ms a frame: the larger size stays
+    const stands = asked.length;
+    for (let k = 0; k < 3; k++) await made.frame(scene, views[11] ?? camera);
+    clock.now += 10_000;
+    for (const view of views.slice(12)) {
+      await made.frame(scene, view);
+      clock.now += 20;
+    }
+    expect(asked.slice(stands).filter(({ cache }) => cache === 'live').map(({ width }) => width)).toEqual(Array.from({ length: 18 }, () => 4));
   });
 
   it('goes on to a smaller picture where the frames that move take longer than they may, from the last frame brought to it, and back where the larger one would be in time', async () => {

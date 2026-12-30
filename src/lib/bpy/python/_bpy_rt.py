@@ -114,8 +114,12 @@ _READS = {"get", "node_type", "context", "coll_has", "take_messages", "bvh_new",
 _READS_OF = {"len", "all", "item", "get", "keys", "find", "contains", "active", "foreach_get"}
 
 
+# Taken once: finding it on the module costs as much as the call
+_core_call = _bpy_core.call
+
+
 def call(name, *args):
-    answer = _bpy_core.call(name, "".join(_encode(args, 0)))
+    answer = _core_call(name, "".join(_encode(args, 0)))
     if _held and name not in _READS and not (name == "coll" and args[2] in _READS_OF):
         _let_go()
     r, _ = _decode(answer, 0)

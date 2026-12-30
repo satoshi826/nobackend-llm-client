@@ -1,5 +1,6 @@
 // The noise of mathutils.noise (python/mathutils/noise.py), here for speed: a terrain's script asks for it a million
 // times. Smooth noise is Perlin's ("Improving Noise", 2002), on tables that are our own, so the values are not Blender's
+import type { Shared } from './columns';
 import { at, type Vec3 } from './math';
 
 /** Where the smooth noise of the corners of a cell slopes to: sixteen, in threes */
@@ -26,7 +27,7 @@ const ASIDE: Record<number, Vec3 | undefined> = [
 const STEEP = 10;
 
 /** tables: three, one after the other, each the numbers 0 to 255 shuffled and then again the same */
-export function noises(tables: Uint8Array) {
+function noises(tables: Uint8Array) {
   const [first, second, third] = [0, 512, 1024].map((i) => tables.slice(i, i + 512));
 
   const smooth = (p = new Uint8Array(512)): Noise => (x, y, z) => {
@@ -132,6 +133,41 @@ export function noises(tables: Uint8Array) {
       }
       return value;
     }
+  };
+}
+
+/**
+ * The noise as Python asks for it. Each number a call takes costs Python more than the noise itself, so it asks once for
+ * the way to a noise, a function that takes none, and lays the numbers in two arrays both sides hold: `place`, where a
+ * Vector's three go, and `given`, for any three with what else the noise takes after them
+ */
+export function noiseWays(tables: Uint8Array, place: Shared<Float32Array>, given: Shared<Float64Array>) {
+  const of = noises(tables);
+  type Way = () => number;
+  return {
+    here: (basis: number): Way => () => {
+      const p = place.data;
+      return of.noise(basis, at(p, 0), at(p, 1), at(p, 2));
+    },
+    noise: (basis: number, n?: number): Way => () => {
+      const g = given.data;
+      return of.noise(basis, at(g, 0), at(g, 1), at(g, 2), n);
+    },
+    cell: (n: number): Way => () => {
+      const g = given.data;
+      return of.cell(at(g, 0), at(g, 1), at(g, 2), n);
+    },
+    /** After the place: octaves, amplitude_scale and frequency_scale */
+    turbulence: (basis: number, n: number | undefined, hard: boolean): Way => () => {
+      const g = given.data;
+      return of.turbulence(basis, at(g, 0), at(g, 1), at(g, 2), n, at(g, 3), hard, at(g, 4), at(g, 5));
+    },
+    /** After the place: how strong an octave is beside the one before, lacunarity, octaves, offset and gain */
+    fractal: (kind: string, basis: number): Way => () => {
+      const g = given.data;
+      return of.fractal(kind, basis, at(g, 0), at(g, 1), at(g, 2), at(g, 3), at(g, 4), at(g, 5), at(g, 6), at(g, 7));
+    },
+    nearest: of.nearest
   };
 }
 

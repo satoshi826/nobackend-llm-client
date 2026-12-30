@@ -48,10 +48,16 @@ async function loadBlend(js: Blob | undefined): Promise<BlendPart | undefined> {
   }
 }
 
+type Shipped = (name: string) => Promise<Blob | undefined>;
+const manifoldFrom = async (file: Shipped) => loadManifold(...(await Promise.all([file(BPY_FILES.mjs), file(BPY_FILES.wasm)])));
+const otherParts = async (file: Shipped, blend: boolean) => {
+  const [letters, forBlend] = await Promise.all([file(BPY_FILES.letters), blend ? file(BPY_FILES.blend) : undefined]);
+  return { font: await letters?.text(), jpeg: encodeJpeg, blend: await loadBlend(forBlend) };
+};
 /** What bpy uses, from the files the app ships for it; blend: also what reads and writes .blend files */
-export async function bpyPartsFrom(file: (name: string) => Promise<Blob | undefined>, blend: boolean): Promise<BpyParts> {
-  const [mjs, wasm, letters, forBlend] = await Promise.all([file(BPY_FILES.mjs), file(BPY_FILES.wasm), file(BPY_FILES.letters), blend ? file(BPY_FILES.blend) : undefined]);
-  return { manifold: await loadManifold(mjs, wasm), font: await letters?.text(), jpeg: encodeJpeg, blend: await loadBlend(forBlend) };
+export async function bpyPartsFrom(file: Shipped, blend: boolean): Promise<BpyParts> {
+  const [manifold, others] = await Promise.all([manifoldFrom(file), otherParts(file, blend)]);
+  return { manifold, ...others };
 }
 
 /** Where bpy's modules are already in it, as one begun from a memory has them (scripts/python-ahead.ts), they are taken from there */
@@ -69,15 +75,15 @@ export function startBpy(py: PyodideAPI, parts: BpyParts): void {
   py.runPython(START);
 }
 
-type Shipped = (name: string) => Promise<Blob | undefined>;
 type Beside = (names: string[]) => Promise<Map<string, Uint8Array>>;
 
-/** What reads and writes .blend files, for a bpy without a Python */
-async function bareBlend(file: Shipped): Promise<BlendPart> {
-  const { blend, ...parts } = await bpyPartsFrom(file, true);
-  if (!blend) throw new Error('what reads .blend files did not load');
-  givenParts(parts, { deflate, inflate, crc32, pack: packZstd, unpack: unzstd });
-  return blend;
+const PACKING = { deflate, inflate, crc32, pack: packZstd, unpack: unzstd };
+/** What reads and writes .blend files, for a bpy without a Python, and what loads Manifold into it */
+async function bareBlend(file: Shipped): Promise<{ part: BlendPart; manifold: () => Promise<void> }> {
+  const { blend: part, ...others } = await otherParts(file, true);
+  if (!part) throw new Error('what reads .blend files did not load');
+  givenParts(others, PACKING);
+  return { part, manifold: async () => givenParts({ manifold: await manifoldFrom(file), ...others }, PACKING) };
 }
 
 /**
@@ -88,12 +94,14 @@ async function bareBlend(file: Shipped): Promise<BlendPart> {
 export async function showBlend(blend: Blob, file: Shipped, beside: Beside, first: (glb: Uint8Array) => void): Promise<Shown | NotShown> {
   const old = await gzipped(blend);
   if (old) return old;
-  return shown(await bareBlend(file), new Uint8Array(await blend.arrayBuffer()), beside, first);
+  const { part, manifold } = await bareBlend(file);
+  return shown(part, new Uint8Array(await blend.arrayBuffer()), beside, first, manifold);
 }
 
 /** A .blend file with what was changed in its model: that model's GLB before and after */
 export async function editBlend(blend: Blob, file: Shipped, beside: Beside, was: Blob, now: Blob): Promise<Edited> {
-  return edited(await bareBlend(file), new Uint8Array(await blend.arrayBuffer()), beside, new Uint8Array(await was.arrayBuffer()), new Uint8Array(await now.arrayBuffer()));
+  const { part } = await bareBlend(file);
+  return edited(part, new Uint8Array(await blend.arrayBuffer()), beside, new Uint8Array(await was.arrayBuffer()), new Uint8Array(await now.arrayBuffer()));
 }
 
 /** Blender before 3.0 packed its files with gzip: which one, where it says so */

@@ -8,7 +8,7 @@ import { newId } from '../../../lib/db/repo';
 import { baseName, folderOf, isInside } from '../../../lib/paths';
 import { isRecord } from '../../../lib/parse';
 import { settledIn } from '../../../lib/sandbox/client';
-import { canTrace, heardLost, lookAt, orbitPage, parseViewSaid, teller, tracerTold, viewModel, type ModelFiles, type ModelViews, type OrbitLook, type ViewSaid } from '../../../lib/sandbox/view-3d.on-use';
+import { canTrace, heardLost, lookAt, orbitPage, parseViewSaid, teller, tracerTold, viewModel, viewSoon, type ModelFiles, type ModelViews, type OrbitLook, type ViewSaid } from '../../../lib/sandbox/view-3d.on-use';
 import { firstOfBlend, shownBlend } from './blend.on-use';
 import type { Lost } from '../../../lib/sandbox/blend-view.on-use';
 import type { Viewing } from '../../../lib/scene/view-light';
@@ -23,6 +23,7 @@ const RESTS_MS = 150;
  * view is without, once it has them, and it says 'shown' again
  */
 export async function modelView(f: FileEntry, look: OrbitLook, viewing: ReadonlySignal<Viewing>, heard: (said: ViewSaid) => void) {
+  if (isBlend(f.path)) viewSoon();
   const { glb, lost = [], whole } = isBlend(f.path) ? await firstOfBlend(f) : {};
   const files: ModelFiles = glb ? blendFiles(glb) : await modelFilesOf(f);
   const seen = await lookAt(files);

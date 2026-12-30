@@ -72,9 +72,16 @@ const pageHtml = (o: Record<string, unknown>) =>
 /** A path the view's own files do not take */
 const siteFiles = (model: ModelFiles, own: Record<string, string>) => ({ ...model.files, ...own });
 
+const orbitParts = () => Promise.all([view3dSource(), import('../../../sandbox/joined.js?raw')]);
+const reader = () => import('../scene/gltf');
+/** Loads what orbitPage and lookAt take, while a model that is made first is still on its way */
+export function viewSoon(): void {
+  void Promise.all([orbitParts(), reader()]).catch(() => {});
+}
+
 /** The user's view of a model, to turn, which `tell` tells how to show it: the page and its files, for SandboxFrame */
 export async function orbitPage(model: ModelFiles, look: OrbitLook, sunInFile: boolean, on: Required<Pick<SandboxPage, 'tell' | 'hear'>>): Promise<{ html: string; page: SandboxPage }> {
-  const [view, { default: joined }] = await Promise.all([view3dSource(), import('../../../sandbox/joined.js?raw')]);
+  const [view, { default: joined }] = await orbitParts();
   return { html: pageHtml({ mode: 'orbit', model: model.path, ...look, sunInFile }), page: { path: 'index.html', files: siteFiles(model, { [VIEW_FILE]: view, [JOINED_FILE]: joined }), ...on } };
 }
 
@@ -143,7 +150,7 @@ const shadeOf = (sun: number, around: number) => 1 - (1 - shareOf(sun, around)) 
 
 /** A model's own light, its clips' names and whether they can play together, and its parts; nothing of a file that cannot be read (the view then says so) */
 export async function lookAt(model: ModelFiles): Promise<{ own: LightSettings; clips: string[]; together: boolean; parts: ModelPart[] }> {
-  const { readForLook } = await import('../scene/gltf');
+  const { readForLook } = await reader();
   const file = model.files[model.path];
   try {
     const { settings, ...rest } = await readForLook(typeof file === 'string' ? new TextEncoder().encode(file) : new Uint8Array((await file?.arrayBuffer()) ?? []));

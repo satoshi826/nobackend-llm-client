@@ -11,7 +11,7 @@ import { givePictures, isBlend, openBlendFile, picturesBeside, saveBlendFile } f
 import { fingerprints, takeChanges, type Untaken } from './outside';
 import type { MeshData } from './mesh';
 import { AS_IT_STANDS } from './roundtrip';
-import { BpyError, Light, Mesh, type Obj } from './scene';
+import { BpyError, type Blend, Light, Mesh, type Obj } from './scene';
 import { ShownMaterials } from './shown-materials';
 import { isRecord } from './values';
 
@@ -59,11 +59,15 @@ const PATH = '/file.blend';
 /** How long the pictures of materials may take, in ms */
 const DRAW_MS = 8000;
 
+/** Whether one mesh cuts another in it, which takes Manifold (mod-boolean.ts) */
+const cuts = (blend: Blend): boolean => blend.objects.some((o) => o.modifiers.some((m) => m.type === 'BOOLEAN')) || blend.node_groups.some((g) => g.nodes.some((n) => n.idname === 'GeometryNodeMeshBoolean'));
+
 /**
  * beside: gives those of the pictures and fonts that lie beside the file, by the names it has for them. first: is given
- * the model as it is before what its materials draw is worked out, which takes longer than all the rest, if there is any
+ * the model as it is before what its materials draw is worked out, which takes longer than all the rest, if there is any.
+ * manifold: loads it (givenParts), for a file that needs it
  */
-export async function shown(part: BlendPart, file: Uint8Array, beside: (names: string[]) => Promise<Map<string, Uint8Array>>, first?: (glb: Uint8Array) => void): Promise<Shown | NotShown> {
+export async function shown(part: BlendPart, file: Uint8Array, beside: (names: string[]) => Promise<Map<string, Uint8Array>>, first?: (glb: Uint8Array) => void, manifold?: () => Promise<void>): Promise<Shown | NotShown> {
   if (!isBlend(file)) return { why: 'broken', detail: 'it is no .blend file' };
   const s = new Session(Infinity, part);
   try {
@@ -77,6 +81,7 @@ export async function shown(part: BlendPart, file: Uint8Array, beside: (names: s
   const names = picturesBeside(s);
   givePictures(s, names.length ? await beside(names) : new Map<string, Uint8Array>());
   const { blend } = s;
+  if (manifold && cuts(blend)) await manifold();
   // What a render leaves out does not belong to what the file shows either
   for (const c of blend.collections) if (c.hideRender) c.hideViewport = true;
   for (const o of blend.objects) if (o.hideRender) o.hidden = true;

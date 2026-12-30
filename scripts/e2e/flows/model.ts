@@ -1975,7 +1975,7 @@ export const modelRealistic: Flow = {
   draws3d: true,
   pathTracer: true,
   label:
-    "a model seen in the style Realistic: at rest the path tracer's picture is over the view → turned, it goes at once and three.js draws → at rest it comes back, of the other side → another style ends it; a .blend whose pictures come while the path tracer shows it plain is drawn with them, and plain no more; in a browser without WebGPU the style is not offered",
+    "a model seen in the style Realistic: the path tracer's picture is over the view → turned, it stays, drawn anew as the view turns → at rest it has its samples again, of the other side → another style ends it; a .blend whose pictures come while the path tracer shows it plain is drawn with them, and plain no more; in a browser without WebGPU the style is not offered",
   async run({ newContext, url }) {
     // (a phone's browser, on a wide screen: in Chromium the one of the two that has WebGPU)
     const page = await (await newContext({ phone: true })).newPage();
@@ -2012,21 +2012,22 @@ export const modelRealistic: Flow = {
     await realistic.click();
     const over = () => traced.evaluate((c) => c.style.opacity === '1' && Number(c.dataset.samples) > 0);
     await until("the path tracer's picture to be over the view", async () => (await traced.count()) > 0 && (await over()), 60_000);
-    // Every time it is taken away and shown again is kept: a turn may be over before it is looked for
+    // From here on, whether it was ever taken away, and whether a frame of a view that moved was drawn (it has none of
+    // the samples of one that stands): a turn may be over before it is looked for
     const watched = () =>
       traced.evaluate((c) => {
-        const seen: string[] = [];
+        delete c.dataset.away;
+        delete c.dataset.anew;
         new MutationObserver(() => {
-          if (seen.at(-1) !== c.style.opacity) c.dataset.seen = (seen.push(c.style.opacity), seen.join(' '));
-        }).observe(c, { attributes: true, attributeFilter: ['style'] });
+          if (c.style.opacity !== '1') c.dataset.away = 'yes';
+          else if (c.dataset.samples === '0') c.dataset.anew = 'yes';
+        }).observe(c, { attributes: true, attributeFilter: ['style', 'data-samples'] });
       });
     await watched();
-    const picture = () => view.evaluate((c: HTMLCanvasElement) => c.toDataURL());
-    const front = await picture();
     await layer.getByRole('tab', { name: 'Views', exact: true }).click();
     await layer.getByRole('button', { name: 'Left', exact: true }).click();
-    await until("the turned view to be three.js's, then the path tracer's", async () => (await traced.getAttribute('data-seen')) === '0 1' && (await over()), 60_000);
-    if ((await picture()) === front) throw new Error('The view under the path tracer did not turn');
+    await until("the path tracer to draw the view as it turns, and the samples of the one that stands", async () => (await traced.getAttribute('data-anew')) === 'yes' && Number(await traced.getAttribute('data-samples')) >= 16, 60_000);
+    if ((await traced.getAttribute('data-away')) === 'yes') throw new Error("The path tracer's picture was taken away while the view turned");
     await layer.getByRole('tab', { name: 'Style', exact: true }).click();
     await styles.getByRole('button', { name: 'As it is', exact: true }).click();
     await until("the path tracer's picture to go", async () => !(await over()));
@@ -2062,8 +2063,10 @@ export const modelRealistic: Flow = {
     if (plain < 1 || plain > 6) throw new Error(`The .blend is not shown plain first: ${plain} edges`);
     await watched();
     await page.evaluate(() => void dispatchEvent(new Event('let-go')));
+    await until("the path tracer's picture of the wood", async () => (await traced.getAttribute('data-anew')) === 'yes' && (await clean()), 60_000);
     // (drawn anew as each of its pictures comes: the last drawing counts)
-    await until("the plain picture to go, and the path tracer's of the wood to come", async () => (await traced.getAttribute('data-seen'))?.endsWith('0 1') && (await clean()), 60_000);
+    await page.waitForTimeout(1000);
+    await until("the path tracer's picture of the wood to stand", clean, 60_000);
     await page.waitForTimeout(300);
     const striped = await edges();
     if (striped < plain + 6) throw new Error(`The path tracer does not show the pictures of the .blend: ${striped} edges, ${plain} before`);

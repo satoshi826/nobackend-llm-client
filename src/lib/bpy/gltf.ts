@@ -130,6 +130,17 @@ export interface Dresser {
   /** Whether each object that has a mesh with these materials looks its own way */
   apart(slots: (Material | null)[]): boolean;
   dress(o: Obj, me: MeshData, slots: (Material | null)[]): { me: MeshData; slots: (Material | null)[] };
+  /** The normals of a mesh's corners, worked out once: the meshes stay as they are while they are shown */
+  normals(me: MeshData): Vec3[];
+  /** The corners of a mesh by what they are of it, worked out once: the scene is exported again with other materials */
+  corners(me: MeshData, of: string, make: () => Corners): Corners;
+}
+/** What the vertices of a primitive have, and which three each triangle is of */
+export interface Corners {
+  attributes: { name: string; data: Float32Array | Uint16Array | Uint8Array; type: 'VEC2' | 'VEC3' | 'VEC4'; normalized?: boolean }[];
+  index: Uint16Array | Uint32Array;
+  /** With shape keys: the vertex of the mesh each is, and what each key adds to its normal */
+  moving: { vertices: number[]; turns: number[][] } | undefined;
 }
 
 /** Exports the scene; the main file's name is given for the separate buffer's URI, and what evaluates an object's modifiers */
@@ -242,7 +253,8 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     };
     const [first, ...others] = opt.morph.on ? data.shapes : [];
     const keys = others.filter((k) => !k.mute);
-    const prims = primitives(placed(first), slots, opt, w, material, rig && influences(data, rig, opt.skin.most), keys.map(placed));
+    const still = placed(first);
+    const prims = primitives(still, slots, opt, w, material, rig && influences(data, rig, opt.skin.most), keys.map(placed), still === data ? dresser : undefined);
     if (!prims.length) return undefined;
     const json: Json = { name: me.name, primitives: prims };
     addExtras(json, me, opt);
@@ -496,17 +508,18 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   if (meshes.length) gltf.meshes = meshes;
   if (skins.length) gltf.skins = skins;
   for (const k of ['textures', 'samplers', 'images'] as const) if (textures[k].length) gltf[k] = textures[k];
-  const bin = w.buffer();
+  // One file holds it all: the buffer is then put straight into that
+  const bin = opt.format === 'GLB' ? undefined : w.buffer();
   if (w.accessors.length) {
     gltf.accessors = w.accessors;
     gltf.bufferViews = w.bufferViews;
-    const uri = opt.format === 'GLTF_EMBEDDED' ? `data:application/octet-stream;base64,${toBase64(bin)}` : binName;
-    gltf.buffers = [opt.format === 'GLB' ? { byteLength: bin.byteLength } : { byteLength: bin.byteLength, uri }];
+    const uri = opt.format === 'GLTF_EMBEDDED' ? `data:application/octet-stream;base64,${bin ? toBase64(bin) : ''}` : binName;
+    gltf.buffers = [bin ? { byteLength: w.size, uri } : { byteLength: w.size }];
   }
   const json = new TextEncoder().encode(JSON.stringify(gltf));
   if (opt.format === 'GLTF_EMBEDDED') return [{ suffix: '', bytes: json }];
-  if (opt.format === 'GLTF_SEPARATE') return w.accessors.length ? [{ suffix: '', bytes: json }, { suffix: '.bin', bytes: bin }] : [{ suffix: '', bytes: json }];
-  return [{ suffix: '', bytes: glb(json, w.accessors.length ? bin : undefined) }];
+  if (opt.format === 'GLTF_SEPARATE') return w.accessors.length && bin ? [{ suffix: '', bytes: json }, { suffix: '.bin', bytes: bin }] : [{ suffix: '', bytes: json }];
+  return [{ suffix: '', bytes: glb(json, w.accessors.length ? w : undefined) }];
 }
 
 /** Objects that no view and no render shows, for themselves and not as tools of others: those with something to show, and what is hidden above them */
@@ -526,14 +539,16 @@ const MOST_NODES = 300_000;
 
 const byName = (a: Obj, b: Obj) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
+const NONE: Vec3 = [0, 0, 0];
 /** The mesh's primitives, one per material slot used, its corners shared where position, normal and UVs agree. Targets: the same mesh with its vertices where its shape keys have them */
-function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions, w: Writer, material: (m: Material, uvs: UvMaps) => number, skin: { joint: number; weight: number }[][] = [], targets: MeshData[] = []): Json[] {
+function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions, w: Writer, material: (m: Material, uvs: UvMaps) => number, skin: { joint: number; weight: number }[][] = [], targets: MeshData[] = [], dresser?: Dresser): Json[] {
   if (!me.faceCount) return [];
-  const normals = opt.normals ? me.cornerNormals() : [];
+  let shading: Vec3[] | undefined;
+  const normals = (): Vec3[] => (shading ??= opt.normals ? (dresser?.normals(me) ?? me.cornerNormals()) : []);
   const uvLayers = opt.texcoords ? me.uvLayers : [];
   // What each target adds to a vertex and to the normal of a corner
   const moves = targets.map(({ co }) => co.map((x, i) => x - at(me.co, i)));
-  const turns = opt.normals && opt.morph.normals ? targets.map((t) => t.cornerNormals().map((n, l): Vec3 => sub(n, normals[l] ?? n))) : [];
+  const turns = opt.normals && opt.morph.normals ? targets.map((t) => t.cornerNormals().map((n, l): Vec3 => sub(n, normals()[l] ?? n))) : [];
   const groups = new Map<number, number[]>();
   for (let f = 0; f < me.faceCount; f++) {
     // A face's material index past the last slot takes the last one, as Blender draws it
@@ -551,55 +566,76 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
     // What a corner has, each different one once: its place, and with targets its vertex, as those of one place may part; its normal, UVs and colors, joints and how much each moves it, and the targets' turns
     const sizes = [3, targets.length ? 1 : 0, opt.normals ? 3 : 0, uvLayers.length * 2, shown.list.length * 4, width * 2, turns.length * 3];
     const [, , normalAt = 0, uvAt = 0, colorAt = 0, skinAt = 0, turnAt = 0, size = 0] = [0, ...sizes].map((_, i, all) => all.slice(0, i + 1).reduce((a, b) => a + b));
-    const rows = new Rows(size, faces.length);
-    const index: number[] = [];
-    for (const f of faces) for (const l of triangulate(me, f)) {
-      const v = at(me.loopVert, l);
-      const { floats, ints } = rows;
-      let i = rows.next;
-      const put = (p: Vec3): void => {
-        const [x, y, z] = swizzle(p, opt.yUp);
+    const make = (): Corners => {
+      const rows = new Rows(size, faces.length);
+      const all = normals();
+      const index = new Uint32Array(faces.reduce((n, f) => n + Math.max(0, at(me.loopTotal, f) - 2) * 3, 0));
+      let corner = 0;
+      const { co, loopVert } = me;
+      const { yUp } = opt;
+      let { floats } = rows;
+      let i = 0;
+      const put = (x: number, y: number, z: number): void => {
         floats[i++] = x;
-        floats[i++] = y;
-        floats[i++] = z;
+        floats[i++] = yUp ? z : y;
+        floats[i++] = yUp ? -y : z;
       };
-      put(me.vert(v));
-      if (targets.length) ints[i++] = v;
-      if (opt.normals) put(normals[l] ?? [0, 0, 0]);
-      for (const { uv } of uvLayers) {
-        floats[i++] = uv[l * 2] ?? 0;
-        floats[i++] = 1 - (uv[l * 2 + 1] ?? 0);
+      for (const f of faces) for (const l of triangulate(me, f)) {
+        const v = loopVert[l] ?? 0;
+        ({ floats } = rows);
+        i = rows.next;
+        put(co[v * 3] ?? 0, co[v * 3 + 1] ?? 0, co[v * 3 + 2] ?? 0);
+        if (targets.length) rows.ints[i++] = v;
+        if (opt.normals) {
+          const n = all[l] ?? NONE;
+          put(n[0], n[1], n[2]);
+        }
+        for (const { uv } of uvLayers) {
+          floats[i++] = uv[l * 2] ?? 0;
+          floats[i++] = 1 - (uv[l * 2 + 1] ?? 0);
+        }
+        for (const a of shown.list) for (let c = 0; c < 4; c++) floats[i++] = a.v[(a.domain === 'POINT' ? v : l) * 4 + c] ?? 0;
+        for (const x of skin[v] ?? []) {
+          floats[i++] = x.joint;
+          floats[i++] = x.weight;
+        }
+        for (const t of turns) put(...(t[l] ?? NONE));
+        index[corner++] = rows.keep();
       }
-      for (const a of shown.list) for (let c = 0; c < 4; c++) floats[i++] = a.v[(a.domain === 'POINT' ? v : l) * 4 + c] ?? 0;
-      for (const x of skin[v] ?? []) {
-        floats[i++] = x.joint;
-        floats[i++] = x.weight;
+      /** Some numbers of each row; adding 0 makes −0 the 0 it equals */
+      const part = (from: number, n: number): Float32Array => {
+        const all = rows.part(from, n);
+        for (let i = 0; i < all.length; i++) all[i] = (all[i] ?? 0) + 0;
+        return all;
+      };
+      const attributes: Corners['attributes'] = [{ name: 'POSITION', data: part(0, 3), type: 'VEC3' }];
+      if (opt.normals) attributes.push({ name: 'NORMAL', data: part(normalAt, 3), type: 'VEC3' });
+      uvLayers.forEach((_, i) => attributes.push({ name: `TEXCOORD_${i}`, data: part(uvAt + i * 2, 2), type: 'VEC2' }));
+      // The color the material uses goes first and in full, white when it uses none; the rest follow with 16 bits
+      if (shown.first === 'white') attributes.push({ name: 'COLOR_0', data: new Uint8Array(rows.count * 4).fill(255), type: 'VEC4', normalized: true });
+      shown.list.forEach((_, i) => {
+        const name = `COLOR_${i + (shown.first === 'white' || shown.first === 'missing' ? 1 : 0)}`;
+        attributes.push(shown.first === 'rgb' && i === 0 ? { name, data: part(colorAt, 3), type: 'VEC3' } : { name, data: Uint16Array.from(part(colorAt + i * 4, 4), (x) => Math.round(Math.min(1, Math.max(0, x)) * 65535)), type: 'VEC4', normalized: true });
+      });
+      for (let i = 0; i < width / 4; i++) {
+        const pairs = part(skinAt + i * 8, 8);
+        const joints = pairs.filter((_, k) => k % 2 === 0);
+        attributes.push({ name: `JOINTS_${i}`, data: joints.some((k) => k > 255) ? Uint16Array.from(joints) : Uint8Array.from(joints), type: 'VEC4' }, { name: `WEIGHTS_${i}`, data: pairs.filter((_, k) => k % 2), type: 'VEC4' });
       }
-      for (const t of turns) put(t[l] ?? [0, 0, 0]);
-      index.push(rows.keep());
-    }
-    /** Some numbers of each row; adding 0 makes −0 the 0 it equals */
-    const part = (from: number, n: number): Float32Array => rows.part(from, n).map((x) => x + 0);
-    const pos = part(0, 3);
-    const attributes: Json = { POSITION: w.vertices(pos, 'VEC3', range(pos, 3)) };
-    if (opt.normals) attributes.NORMAL = w.vertices(part(normalAt, 3), 'VEC3');
-    uvLayers.forEach((_, i) => (attributes[`TEXCOORD_${i}`] = w.vertices(part(uvAt + i * 2, 2), 'VEC2')));
-    // The color the material uses goes first and in full, white when it uses none; the rest follow with 16 bits
-    if (shown.first === 'white') attributes.COLOR_0 = w.vertices(new Uint8Array(rows.count * 4).fill(255), 'VEC4', { normalized: true });
-    shown.list.forEach((_, i) => {
-      const name = `COLOR_${i + (shown.first === 'white' || shown.first === 'missing' ? 1 : 0)}`;
-      attributes[name] = shown.first === 'rgb' && i === 0 ? w.vertices(part(colorAt, 3), 'VEC3') : w.vertices(Uint16Array.from(part(colorAt + i * 4, 4), (x) => Math.round(Math.min(1, Math.max(0, x)) * 65535)), 'VEC4', { normalized: true });
-    });
-    for (let i = 0; i < width / 4; i++) {
-      const pairs = part(skinAt + i * 8, 8);
-      const joints = pairs.filter((_, k) => k % 2 === 0);
-      attributes[`JOINTS_${i}`] = w.vertices(joints.some((k) => k > 255) ? Uint16Array.from(joints) : Uint8Array.from(joints), 'VEC4');
-      attributes[`WEIGHTS_${i}`] = w.vertices(pairs.filter((_, k) => k % 2), 'VEC4');
-    }
-    const prim: Json = { attributes, indices: w.indices(rows.count < 65536 ? new Uint16Array(index) : new Uint32Array(index)) };
-    if (targets.length) prim.targets = moves.map((move, t) => {
-      const moved = Array.from({ length: rows.count }, (_, row) => rows.ints[row * size + 3] ?? 0).flatMap((v) => swizzle([at(move, v * 3), at(move, v * 3 + 1), at(move, v * 3 + 2)], opt.yUp).map((x) => f32(x) + 0));
-      const turn = turns.length ? Array.from(part(turnAt + t * 3, 3)) : undefined;
+      const three = index.subarray(0, corner);
+      return {
+        attributes, index: rows.count < 65536 ? new Uint16Array(three) : three,
+        moving: targets.length ? { vertices: Array.from({ length: rows.count }, (_, row) => rows.ints[row * size + 3] ?? 0), turns: turns.map((_, t) => Array.from(part(turnAt + t * 3, 3))) } : undefined
+      };
+    };
+    const { attributes, index, moving } = dresser?.corners(me, `${mi} ${shown.first} ${shown.list.map((a) => a.name).join('\0')}`, make) ?? make();
+    const prim: Json = {
+      attributes: Object.fromEntries(attributes.map(({ name, data, type, normalized }) => [name, w.vertices(data, type, name === 'POSITION' ? range(data, 3) : normalized ? { normalized } : undefined)])),
+      indices: w.indices(index)
+    };
+    if (moving) prim.targets = moves.map((move, t) => {
+      const moved = moving.vertices.flatMap((v) => swizzle([at(move, v * 3), at(move, v * 3 + 1), at(move, v * 3 + 2)], opt.yUp).map((x) => f32(x) + 0));
+      const turn = moving.turns[t];
       return { POSITION: w.changes(moved, opt.morph.sparse, range(moved, 3)), ...(turn && { NORMAL: w.changes(turn, opt.morph.sparse) }) };
     });
     if (m) prim.material = material(m, { names: me.uvLayers.map((l) => l.name), shown: Math.max(0, me.renderUv) });

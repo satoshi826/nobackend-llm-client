@@ -73,21 +73,28 @@ export class Writer {
     return this.accessor(data, 'SCALAR', 34963);
   }
 
-  buffer(): Uint8Array {
-    const out = new Uint8Array(this.length + (-this.length & 3));
-    let o = 0;
+  get size(): number {
+    return this.length + (-this.length & 3);
+  }
+  /** Puts all of it into bytes that have room for it, from there on */
+  into(out: Uint8Array, from: number): void {
+    let o = from;
     for (const c of this.chunks) {
       out.set(c, o);
       o += c.byteLength;
     }
+  }
+  buffer(): Uint8Array {
+    const out = new Uint8Array(this.size);
+    this.into(out, 0);
     return out;
   }
 }
 
-export function glb(json: Uint8Array, bin?: Uint8Array): Uint8Array {
+export function glb(json: Uint8Array, bin?: Uint8Array | Writer): Uint8Array {
   const jpad = (4 - (json.byteLength % 4)) % 4;
   const jl = json.byteLength + jpad;
-  const bl = bin ? bin.byteLength : 0;
+  const bl = bin instanceof Writer ? bin.size : (bin?.byteLength ?? 0);
   const total = 12 + 8 + jl + (bin ? 8 + bl : 0);
   const out = new Uint8Array(total);
   const dv = new DataView(out.buffer);
@@ -101,7 +108,8 @@ export function glb(json: Uint8Array, bin?: Uint8Array): Uint8Array {
   if (bin) {
     dv.setUint32(20 + jl, bl, true);
     dv.setUint32(24 + jl, 0x004e4942, true);
-    out.set(bin, 28 + jl);
+    if (bin instanceof Writer) bin.into(out, 28 + jl);
+    else out.set(bin, 28 + jl);
   }
   return out;
 }

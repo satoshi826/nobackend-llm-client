@@ -6,7 +6,7 @@ import { cover, spread } from './bake';
 import { toSrgb } from './colors';
 import { UvLayer } from './columns';
 import { flat } from './flat';
-import type { Dresser } from './gltf';
+import type { Corners, Dresser } from './gltf';
 import { lost, materialJson, multiplied, type Textures } from './gltf-material';
 import { atMost, channelsOf, encodePicture } from './image-file';
 import { at, cross, length, normalize, sub, transformPoint, type Vec3 } from './math';
@@ -101,6 +101,10 @@ export class ShownMaterials implements Dresser {
   private readonly trees = new Map<Material, { tree: Material; breaks: boolean } | undefined>();
   private readonly tiles = new Map<Material, Tile | undefined>();
   private readonly small = new Map<Image, Image>();
+  private readonly shading = new Map<MeshData, Vec3[]>();
+  private readonly made = new Map<MeshData, Map<string, Corners>>();
+  /** The meshes that those drawn on were copied from */
+  private readonly origins = new Map<MeshData, MeshData>();
   /** How long looking at the materials took so far */
   private looked = 0;
   private readonly now: () => number;
@@ -130,10 +134,25 @@ export class ShownMaterials implements Dresser {
     return job.shown;
   }
 
+  normals(me: MeshData): Vec3[] {
+    const origin = this.origins.get(me) ?? me;
+    const all = this.shading.get(origin) ?? origin.cornerNormals();
+    this.shading.set(origin, all);
+    return all;
+  }
+  corners(me: MeshData, of: string, make: () => Corners): Corners {
+    const all = this.made.get(me) ?? new Map<string, Corners>();
+    this.made.set(me, all);
+    const have = all.get(of) ?? make();
+    all.set(of, have);
+    return have;
+  }
+
   /** What the materials of a mesh are all over it */
   private look(object: Obj, me: MeshData, slots: (Material | null)[]): Job {
     const own = me.copy();
-    const surface = new Surface(object, own);
+    this.origins.set(own, me);
+    const surface = new Surface(object, own, () => this.normals(me));
     const faces = facesBySlot(surface, slots.length);
     let area = 0;
     const needed = slots.map((m, i): Needed | undefined => {

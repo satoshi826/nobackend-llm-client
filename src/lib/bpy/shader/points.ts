@@ -31,8 +31,11 @@ export class Surface {
   readonly corners: Int32Array;
   readonly faceOf: Int32Array;
   private readonly kept = new Map<string, Float32Array>();
+  private readonly shading: () => Vec3[];
 
-  constructor(object: Obj, me: MeshData) {
+  /** shading: gives the normals of its corners, where these are known already */
+  constructor(object: Obj, me: MeshData, shading = (): Vec3[] => me.cornerNormals()) {
+    this.shading = shading;
     this.object = object;
     this.me = me;
     this.world = object.matrixWorld;
@@ -78,13 +81,13 @@ export class Surface {
   /** The shading's normals, in the object's space and in the world's */
   localNormals(): Float32Array {
     return this.each('own normal', () => {
-      const all = this.me.cornerNormals();
+      const all = this.shading();
       return (l) => all[l] ?? [0, 0, 1];
     });
   }
   normals(): Float32Array {
     return this.each('normal', () => {
-      const all = this.me.cornerNormals();
+      const all = this.shading();
       const turn = normalMatrix(this.world);
       return (l) => normalize(transformDir(turn, all[l] ?? [0, 0, 1]));
     });

@@ -437,7 +437,11 @@ onmessage = async (e) => {
         // unused, it is stopped after SPARE_MS
         const SPARE_MS = 5 * 60 * 1000;
         let spare = null;
+        // Pyodide's WebAssembly, compiled here too: V8 gives a worker the machine code it made better while others ran
+        // the same bytes, as long as a module of them is alive, and scripts then run up to a fifth faster from the start
+        let compiled = null;
         function newPython(source, files, ahead = []) {
+          compiled ??= files.wasm.arrayBuffer().then((bytes) => WebAssembly.compile(bytes)).catch(() => {});
           // Its requests fail saying why (sandbox/net.js): fetch (pyfetch, and requests where JSPI runs it) and the
           // synchronous XMLHttpRequest (requests, urllib and open_url otherwise); a site refused is told at once, ahead
           // of its result (the CSP's report may come after it). Python fetches nothing again through the app: in a
@@ -477,6 +481,7 @@ onmessage = async (e) => {
           clearTimeout(spare.timer);
           endPython(spare);
           spare = null;
+          compiled = null;
         }
         function startSpare(source, files, ahead) {
           if (spare) return;

@@ -8,8 +8,9 @@ import { newId } from '../../../lib/db/repo';
 import { baseName, folderOf, isInside } from '../../../lib/paths';
 import { isRecord } from '../../../lib/parse';
 import { settledIn } from '../../../lib/sandbox/client';
-import { canTrace, heardLost, lookAt, orbitPage, parseViewSaid, teller, tracerTold, viewModel, viewSoon, type ModelFiles, type ModelViews, type OrbitLook, type ViewSaid } from '../../../lib/sandbox/view-3d.on-use';
+import { canTrace, heardLost, lookAt, orbitPage, parseViewSaid, teller, tracerTold, viewModel, readerSoon, type ModelFiles, type ModelViews, type OrbitLook, type ViewSaid } from '../../../lib/sandbox/view-3d.on-use';
 import { firstOfBlend, shownBlend } from './blend.on-use';
+import type { SandboxPage } from '../../../lib/sandbox/client';
 import type { Lost } from '../../../lib/sandbox/blend-view.on-use';
 import type { Viewing } from '../../../lib/scene/view-light';
 import { isBlend, isModel, type Over, type ViewsAsked } from '../../../lib/sandbox/view-3d-options';
@@ -17,45 +18,59 @@ import { isBlend, isModel, type Over, type ViewsAsked } from '../../../lib/sandb
 /** How long the light stays where it is before it is taken to rest, in ms */
 const RESTS_MS = 150;
 
+/** A model with what lookAt reads of its file */
+async function opened(f: FileEntry) {
+  const { glb, lost = [], whole } = isBlend(f.path) ? await firstOfBlend(f) : {};
+  const files: ModelFiles = glb ? blendFiles(glb) : await modelFilesOf(f);
+  return { glb, files, lost, whole, seen: await lookAt(files) };
+}
+
 /**
  * A model's 3D view in the preview, which shows it as `viewing` says and tells `heard` what it says; with what lookAt
  * reads of its file. A .blend is shown before the pictures of its materials are drawn: whole then resolves to what that
- * view is without, once it has them, and it says 'shown' again
+ * view is without, once it has them, and it says 'shown' again. begin: is given the view of a .blend at once, to get
+ * ready in the page while the model is made
  */
-export async function modelView(f: FileEntry, look: OrbitLook, viewing: ReadonlySignal<Viewing>, heard: (said: ViewSaid) => void) {
-  if (isBlend(f.path)) viewSoon();
-  const { glb, lost = [], whole } = isBlend(f.path) ? await firstOfBlend(f) : {};
-  const files: ModelFiles = glb ? blendFiles(glb) : await modelFilesOf(f);
-  const seen = await lookAt(files);
-  const { own } = seen;
-  const shown = await orbitPage(files, look, !!own.sun?.on, {
+export async function modelView(f: FileEntry, look: OrbitLook, viewing: ReadonlySignal<Viewing>, heard: (said: ViewSaid) => void, begin?: (view: { html: string; page: SandboxPage }) => void) {
+  if (isBlend(f.path)) readerSoon();
+  const model = Promise.all([opened(f), canTrace()]);
+  // One that fails is told of below, also where the page alone is waited for first
+  model.catch(() => {});
+  const early = isBlend(f.path) && !!begin;
+  const now = early ? undefined : (await model)[0];
+  const shown = await orbitPage(now?.files, look, !!now?.seen.own.sun?.on, {
     tell: (send) => {
-      const told = teller(own);
       let shown: Viewing['direction'];
       let resting: ReturnType<typeof setTimeout> | undefined;
       // The path tracer's modules, fetched and told once the user chooses its style
       let tracer = false;
       let ended = false;
-      const end = effect(() => {
-        const now = viewing.value;
-        if (now.style === 'traced' && !tracer) {
-          tracer = true;
-          void tracerTold().then(
-            (files) => files && !ended && send({ tracer: files }),
-            () => (tracer = false)
-          );
-        }
-        clearTimeout(resting);
-        // While the light is turned its sky is a small one, and the whole one follows once it rests
-        const turning = now.direction !== shown && now.direction !== undefined;
-        shown = now.direction;
-        send(told(now, turning));
-        if (turning) resting = setTimeout(() => send(told(now)), RESTS_MS);
-      });
-      void whole?.then(async (x) => {
-        const model = await x.glb.arrayBuffer();
-        if (!ended) send({ model });
-      }, () => {});
+      let end = () => {};
+      const start = ({ glb, whole, seen: { own } }: Awaited<ReturnType<typeof opened>>) => {
+        if (ended) return;
+        const told = teller(own);
+        if (early) send({ model: glb, sunInFile: !!own.sun?.on });
+        end = effect(() => {
+          const now = viewing.value;
+          if (now.style === 'traced' && !tracer) {
+            tracer = true;
+            void tracerTold().then(
+              (files) => files && !ended && send({ tracer: files }),
+              () => (tracer = false)
+            );
+          }
+          clearTimeout(resting);
+          // While the light is turned its sky is a small one, and the whole one follows once it rests
+          const turning = now.direction !== shown && now.direction !== undefined;
+          shown = now.direction;
+          send(told(now, turning));
+          if (turning) resting = setTimeout(() => send(told(now)), RESTS_MS);
+        });
+        void whole?.then((x) => !ended && send({ model: x.glb, better: true }), () => {});
+      };
+      if (now) start(now);
+      // Who asked for the view has what is returned below before the page can say anything of the model
+      else void model.then(([x]) => start(x), () => {});
       return () => {
         ended = true;
         clearTimeout(resting);
@@ -70,7 +85,9 @@ export async function modelView(f: FileEntry, look: OrbitLook, viewing: Readonly
       if (said) heard(said);
     }
   });
-  return { ...shown, ...seen, lost, whole: whole?.then((x) => x.lost), traces: await canTrace() };
+  if (early) begin(shown);
+  const [{ seen, lost, whole }, traces] = await model;
+  return { ...shown, ...seen, lost, whole: whole?.then((x) => x.lost), traces };
 }
 
 /** A picture the user made of a model's view, saved beside it under its name */

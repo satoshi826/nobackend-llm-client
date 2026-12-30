@@ -31,7 +31,8 @@ const loadCode = async () => {
   return { modelView, pictureShown, ModelControls, pressed, choseLight, sceneLit };
 };
 type Code = Awaited<ReturnType<typeof loadCode>>;
-type Loaded = { html: string; page: SandboxPage; own: LightSettings; clips: string[]; together: boolean; parts: ModelPart[]; traces: boolean; lost: Lost[]; whole?: Promise<Lost[]>; code: Code };
+type View = { html: string; page: SandboxPage };
+type Loaded = View & { own: LightSettings; clips: string[]; together: boolean; parts: ModelPart[]; traces: boolean; lost: Lost[]; whole?: Promise<Lost[]>; code: Code };
 
 /** The colours of the plain ground, as the view-ground class paints it */
 const groundColors = () => {
@@ -48,6 +49,8 @@ export function ModelFile({ f }: { f: FileEntry }) {
   const inPane = useContext(InPane);
   const viewing = useSignal<Viewing>({ play: still(0) });
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  // The page of the view: before there is a model for it, where it can get ready meanwhile
+  const [view, setView] = useState<View | null>(null);
   // What the view says once its first frame is drawn, or that it cannot show the model
   const [facts, setFacts] = useState<ModelFacts | { failed: () => string } | null>(null);
   const change = (next: Partial<Viewing>) => (viewing.value = { ...viewing.peek(), ...next });
@@ -83,7 +86,7 @@ export function ModelFile({ f }: { f: FileEntry }) {
       else change({ side: undefined });
     };
     void loadCode()
-      .then(async (code) => ({ ...(await code.modelView(f, { label: t('model.view'), ground: groundColors() }, viewing, heard(code))), code }))
+      .then(async (code) => ({ ...(await code.modelView(f, { label: t('model.view'), ground: groundColors() }, viewing, heard(code), view ? undefined : (early) => !gone.signal.aborted && setView(early))), code }))
       .then(
         (x) => {
           if (gone.signal.aborted) return;
@@ -92,6 +95,7 @@ export function ModelFile({ f }: { f: FileEntry }) {
           void x.whole?.then((lost) => !gone.signal.aborted && setLoaded({ ...x, lost }), () => {});
           change({ play: still(x.together ? 'all' : 0), side: undefined, picture: undefined });
           setFacts(null);
+          setView(x);
           setLoaded(x);
         },
         (e: unknown) => !gone.signal.aborted && setFacts(e instanceof TranslatedError ? { failed: () => e.message } : CANNOT)
@@ -158,7 +162,7 @@ export function ModelFile({ f }: { f: FileEntry }) {
               </Later>
             )}
             {/* The frame's own ground is clear only in the scheme its page has */}
-            {loaded && <SandboxFrame html={loaded.html} page={loaded.page} reach="none" title={t('model.view')} class="absolute! inset-0 rounded-none! border-0! bg-transparent! [&_iframe]:[color-scheme:light]" />}
+            {view && <SandboxFrame html={view.html} page={view.page} reach="none" title={t('model.view')} class="absolute! inset-0 rounded-none! border-0! bg-transparent! [&_iframe]:[color-scheme:light]" />}
             {loaded && Controls && <Controls f={f} viewing={viewing.value} onChange={change} own={loaded.own} traces={loaded.traces} clips={loaded.clips} together={loaded.together} facts={shownFacts} picture={picture} working={working} parts={loaded.parts} lost={loaded.lost} />}
           </>
         )}

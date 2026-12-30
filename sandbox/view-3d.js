@@ -682,6 +682,9 @@ function thinShadow() {
   return material;
 }
 
+/** The path of a model that is told: it is whole, and names no file beside it */
+const GIVEN = 'model.glb';
+
 /** Where the user's view looks from at first: the front, a little from the right and above */
 const HOME = [1, 0.45, 1.6];
 
@@ -718,7 +721,9 @@ function withoutGpu(renderer) {
  *   covered: { top, right, bottom, left } what lies over the view's edges, in CSS pixels: the model is framed in the rest
  *   picture: { width, height }: a picture of it that large, made once
  *   style: how it is drawn ('shaded', unless told; 'wireframe', 'through': see drawing())
- *   model: the bytes of the same model with better shapes and materials, which it wears from then on
+ *   model: a Blob, the same model with better shapes and materials, which it wears from then on; of a page begun without
+ *     a model (o.model) the first is the model it waits for, told with sunInFile, all else it needs being ready by then
+ *   better: that model is the one with the better shapes and materials, also where it is the first the page finds
  *   point: { nodes, picks } the parts with a line around them, and whether a press of the model tells which part is there
  * It draws only when something changes, and tells the app (window.tellApp) { type }:
  *   'shown': its first frame is drawn, and again the first in what it was told later (better); size (m), triangles,
@@ -730,16 +735,27 @@ function withoutGpu(renderer) {
  */
 async function orbit(o) {
   const say = (said) => window.tellApp?.(said);
+  const modelTold = () => new Promise((resolve) => {
+    const look = () => {
+      if (!window.appTold?.model) return;
+      removeEventListener('app-told', look);
+      resolve(window.appTold);
+    };
+    addEventListener('app-told', look);
+    look();
+  });
   document.documentElement.style.cssText = 'height:100%;margin:0';
   document.body.style.cssText = 'height:100%;margin:0;overflow:hidden;font:13px system-ui,sans-serif';
   let renderer;
   let gltf;
+  let first = {};
   const { joinerOf, JOINED } = await import('./joined.js');
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     // The browser gives a page only so many contexts, a closed view's among them until it is collected
     addEventListener('pagehide', () => release(renderer));
-    gltf = await loadModel(o.model, []);
+    if (!o.model) first = await modelTold();
+    gltf = await loadModel(o.model ?? GIVEN, [], [], await first.model?.arrayBuffer());
   } catch (e) {
     console.error(message(e));
     return say({ type: 'failed' });
@@ -758,7 +774,7 @@ async function orbit(o) {
   let sun = null;
   const thin = thinShadow();
   model.traverse((x) => {
-    if (o.sunInFile && !sun && x.isDirectionalLight) sun = x;
+    if ((o.sunInFile || first.sunInFile) && !sun && x.isDirectionalLight) sun = x;
     if (x.isMesh) {
       x.castShadow = x.receiveShadow = true;
       if ([x.material].flat().every((m) => m.transmission > 0.5)) x.customDepthMaterial = thin;
@@ -797,7 +813,7 @@ async function orbit(o) {
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
   const mixer = clips.length ? new THREE.AnimationMixer(model) : null;
-  let told = {};
+  let told = { model: first.model };
   let surface = surfaceOf(model);
   const drawn = drawing(model, joinerOf);
   scene.add(drawn.whole);
@@ -962,8 +978,8 @@ async function orbit(o) {
       });
   };
   let shown = false;
-  /** It wears what the app told later (model) */
-  let better = false;
+  /** It wears the better shapes and materials (model) */
+  let better = !!first.better;
   let news = false;
   const plain = plainGround(o.ground);
   /** The look's sun, with its shadow */
@@ -1107,7 +1123,7 @@ async function orbit(o) {
     }
     if (told.picture && told.picture !== was.picture) wanted = told.picture;
     if (told.model && told.model !== was.model)
-      void loadModel(o.model, [], [], told.model).then(({ scene: other }) => {
+      void told.model.arrayBuffer().then((data) => loadModel(o.model ?? GIVEN, [], [], data)).then(({ scene: other }) => {
         drawn.wear(other);
         surface = surfaceOf(model);
         drawn.as(told.style);

@@ -1577,6 +1577,16 @@ export const blendViewer: Flow = {
     const fetched: string[] = [];
     page.on('request', (r) => fetched.push(new URL(r.url()).pathname));
     const reader = () => fetched.filter((path) => /bpy|manifold|blend-view/.test(path));
+    // As a page slow to load finds it: the plain model and the one with its pictures told by then, as one
+    await page.addInitScript(() => {
+      type Told = { told?: { model?: unknown; better?: unknown } };
+      const own = MessagePort.prototype.postMessage;
+      let plain: Told['told'];
+      MessagePort.prototype.postMessage = function (this: MessagePort, message: Told, more?: Transferable[] | StructuredSerializeOptions) {
+        if (message?.told?.model && !message.told.better) plain = message.told;
+        else Reflect.apply(own, this, [message?.told?.better ? { ...message, told: { ...plain, ...message.told } } : message, more]);
+      };
+    });
     await page.goto(url);
     await addVenice(page);
     await openFilesTab(page);
@@ -1970,9 +1980,9 @@ export const modelRealistic: Flow = {
     // The pictures of a .blend are held back until the event 'let-go': else they may come before the path tracer draws
     await page.addInitScript(() => {
       const own = MessagePort.prototype.postMessage;
-      MessagePort.prototype.postMessage = function (this: MessagePort, message: { told?: { model?: unknown } }, more?: Transferable[] | StructuredSerializeOptions) {
+      MessagePort.prototype.postMessage = function (this: MessagePort, message: { told?: { better?: unknown } }, more?: Transferable[] | StructuredSerializeOptions) {
         const send = () => void Reflect.apply(own, this, [message, more]);
-        if (message?.told?.model) addEventListener('let-go', send, { once: true });
+        if (message?.told?.better) addEventListener('let-go', send, { once: true });
         else send();
       };
     });

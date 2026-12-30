@@ -1,6 +1,6 @@
 // A mesh as a .blend file has it: attributes by name, with the weights and the Skin modifier's radii beside them, and
 // its shape keys as an ID of their own
-import { at, fromShares, isDomain, isOwn, isType, keptColor, MeshData, SIZES, toShares, toSrgb, UvLayer, type Domain, type Mesh, type VertexGroup } from './core';
+import { at, fromShares, isDomain, isOwn, isType, keptColor, MeshData, SIZES, toShares, toSrgb, UvLayer, type Domain, type Flags, type Mesh, type VertexGroup } from './core';
 import { BrokenFile } from './bytes';
 import type { Fields, Rec } from './rec';
 import { getProps, rnaPlaces, setProps } from './tables';
@@ -31,7 +31,7 @@ export function writeMesh(w: BlendWriter, m: Mesh, id: Fields): Rec {
     named.add(name);
     all.push({ name: w.raw(name), data_type: TYPES[type], domain: DOMAIN_NUMBERS[domain], storage_type: 0, data: w.data('AttributeArray', { data: w.raw(rowOf(type, v)), size: v.length / WIDTH[type] }) });
   };
-  const marked = (name: string, v: ArrayLike<number>) => Array.prototype.some.call(v, Boolean) || me.attributes.some((a) => a.name === name);
+  const marked = (name: string, v: ArrayLike<number>) => anyOf(v) || me.attributes.some((a) => a.name === name);
   put('position', 'FLOAT_VECTOR', 'POINT', me.co);
   put('.edge_verts', 'INT32_2D', 'EDGE', me.edges);
   put('.corner_vert', 'INT', 'CORNER', me.loopVert);
@@ -43,7 +43,7 @@ export function writeMesh(w: BlendWriter, m: Mesh, id: Fields): Rec {
   if (marked('material_index', me.materialIndex)) put('material_index', 'INT', 'FACE', me.materialIndex);
   for (const [part, domain, n] of [['vert', 'POINT', me.vertCount], ['edge', 'EDGE', me.edges.length / 2], ['poly', 'FACE', me.faceCount]] as const) {
     const on = me.select?.[part === 'poly' ? 'face' : part];
-    if (!on || on.some(Boolean)) put(`.select_${part}`, 'BOOLEAN', domain, Array.from({ length: n }, (_, i) => Number(on?.[i] ?? !on)));
+    if (!on || on.some(Boolean)) put(`.select_${part}`, 'BOOLEAN', domain, on ? Array.from({ length: n }, (_, i) => Number(on[i] ?? false)) : new Uint8Array(n).fill(1));
     const hide = me.hide?.[part === 'poly' ? 'face' : part];
     if (hide?.includes(true)) put(`.hide_${part}`, 'BOOLEAN', domain, hide.map(Number));
   }
@@ -63,7 +63,7 @@ export function writeMesh(w: BlendWriter, m: Mesh, id: Fields): Rec {
     totedge: me.edges.length / 2,
     totpoly: me.faceCount,
     totloop: me.loopCount,
-    poly_offset_indices: me.faceCount ? w.raw(Int32Array.from([...me.loopStart, me.loopCount])) : 0n,
+    poly_offset_indices: me.faceCount ? w.raw(startsOf(me)) : 0n,
     attribute_storage: { dna_attributes: w.data('Attribute', all), dna_attributes_num: all.length },
     vdata: { layers: w.data('CustomDataLayer', layers), totlayer: layers.length, maxlayer: layers.length },
     ...groupsOf(w, me),
@@ -75,6 +75,17 @@ export function writeMesh(w: BlendWriter, m: Mesh, id: Fields): Rec {
   });
   setProps([rec], rnaPlaces('Mesh'), [['remesh_voxel_size', m.remesh.size], ['use_remesh_preserve_volume', m.remesh.volume], ['use_remesh_preserve_attributes', m.remesh.attributes]]);
   return rec;
+}
+function anyOf(v: ArrayLike<number>): boolean {
+  for (let i = 0; i < v.length; i++) if (v[i]) return true;
+  return false;
+}
+/** Where each face's corners begin, and where the last one's end */
+function startsOf({ loopStart, loopCount, faceCount }: MeshData): Int32Array {
+  const out = new Int32Array(faceCount + 1);
+  out.set(loopStart);
+  out[faceCount] = loopCount;
+  return out;
 }
 /** The names of the vertex groups and the active one */
 export function groupsOf(w: BlendWriter, me: MeshData): Fields {
@@ -108,18 +119,17 @@ export function writeKeys(w: BlendWriter, m: Mesh, id: Fields, adt: bigint): Rec
 /** How many numbers that a file only counts, or has once for all, weigh as much as reading a struct (Records.spend) */
 const NUMBERS_A_READ = 16;
 
+/** To be read or copied, not kept: they may lie in the file's own bytes */
 const numbers = (bytes: Uint8Array, type: FileType): ArrayLike<number> => {
   if (type === 'BOOLEAN' || type === 'BYTE_COLOR') return bytes;
   // A block may start anywhere in the file: numbers of more bytes need one that starts evenly
-  const own = bytes.slice().buffer;
-  if (type === 'INT8') return new Int8Array(own);
-  if (type === 'INT16_2D') return new Int16Array(own);
-  return type.startsWith('INT') ? new Int32Array(own) : new Float32Array(own);
+  const { buffer, byteOffset, byteLength } = bytes.byteOffset % 4 ? bytes.slice() : bytes;
+  if (type === 'INT8') return new Int8Array(buffer, byteOffset, byteLength);
+  if (type === 'INT16_2D') return new Int16Array(buffer, byteOffset, byteLength / 2);
+  return type.startsWith('INT') ? new Int32Array(buffer, byteOffset, byteLength / 4) : new Float32Array(buffer, byteOffset, byteLength / 4);
 };
-const typeOf = (n: number): FileType | undefined => {
-  for (const [name, x] of Object.entries(TYPES)) if (x === n && name in TYPES) return Object.keys(TYPES).find((t): t is FileType => t === name);
-  return undefined;
-};
+const isFileType = (name: string): name is FileType => name in TYPES;
+const typeOf = (n: number): FileType | undefined => Object.keys(TYPES).filter(isFileType).find((name) => TYPES[name] === n);
 
 /** Fills a mesh from its record; gives what is left out */
 export function readMesh(r: Rec, m: Mesh): string[] {
@@ -128,8 +138,9 @@ export function readMesh(r: Rec, m: Mesh): string[] {
   const count: Record<Domain, number> = { POINT: r.num('totvert'), EDGE: r.num('totedge'), FACE: r.num('totpoly'), CORNER: r.num('totloop') };
   const storage = r.inner('attribute_storage');
   for (const n of Object.values(count)) r.spend(n / NUMBERS_A_READ);
-  const select = { vert: allOf(count.POINT, false), edge: allOf(count.EDGE, false), face: allOf(count.FACE, false) };
-  const hide = { vert: allOf(count.POINT, false), edge: allOf(count.EDGE, false), face: allOf(count.FACE, false) };
+  // What the file does not say is not so of any
+  const none = (): { [part in keyof Flags]: ArrayLike<number> } => ({ vert: new Uint8Array(count.POINT), edge: new Uint8Array(count.EDGE), face: new Uint8Array(count.FACE) });
+  const [select, hide] = [none(), none()];
   let encoded: ArrayLike<number> | undefined;
   for (const a of storage.many('dna_attributes')) {
     const name = a.line('name');
@@ -154,12 +165,12 @@ export function readMesh(r: Rec, m: Mesh): string[] {
     else if (name === 'uv_seam' && type === 'BOOLEAN' && domain === 'EDGE') me.seam = v;
     else if (name === 'crease_edge' && type === 'FLOAT' && domain === 'EDGE') me.crease = v;
     else if (name === 'material_index') me.materialIndex = v;
-    else if (name === '.select_vert') select.vert = Array.from(v, Boolean);
-    else if (name === '.select_edge') select.edge = Array.from(v, Boolean);
-    else if (name === '.select_poly') select.face = Array.from(v, Boolean);
-    else if (name === '.hide_vert') hide.vert = Array.from(v, Boolean);
-    else if (name === '.hide_edge') hide.edge = Array.from(v, Boolean);
-    else if (name === '.hide_poly') hide.face = Array.from(v, Boolean);
+    else if (name === '.select_vert') select.vert = v;
+    else if (name === '.select_edge') select.edge = v;
+    else if (name === '.select_poly') select.face = v;
+    else if (name === '.hide_vert') hide.vert = v;
+    else if (name === '.hide_edge') hide.edge = v;
+    else if (name === '.hide_poly') hide.face = v;
     else if (name === 'custom_normal' && domain === 'CORNER') {
       if (type === 'FLOAT_VECTOR') me.customNormals = Array.from(v);
       else encoded = v;
@@ -172,16 +183,17 @@ export function readMesh(r: Rec, m: Mesh): string[] {
     else left.push(`the attribute ${name}`);
   }
   const starts = numbers(r.raw('poly_offset_indices'), 'INT');
-  me.loopStart = Array.from({ length: count.FACE }, (_, i) => at(starts, i));
-  me.loopTotal = Array.from({ length: count.FACE }, (_, i) => at(starts, i + 1) - at(starts, i));
+  me.loopStart = Int32Array.from({ length: count.FACE }, (_, i) => at(starts, i));
+  me.loopTotal = Int32Array.from({ length: count.FACE }, (_, i) => at(starts, i + 1) - at(starts, i));
   if (!sound(me, count)) throw new BrokenFile(`its mesh ${m.name} leads to points it does not have`);
   me.columns.sharpFace.fit(count.FACE);
   me.columns.materialIndex.fit(count.FACE);
   me.columns.sharpEdge.fit(count.EDGE);
   me.columns.seam.fit(count.EDGE);
   me.columns.crease.fit(count.EDGE);
-  if (![select.vert, select.edge, select.face].every((x) => x.every(Boolean))) me.select = select;
-  if ([hide.vert, hide.edge, hide.face].some((x) => x.includes(true))) me.hide = hide;
+  const flags = ({ vert, edge, face }: typeof select): Flags => ({ vert: Array.from(vert, Boolean), edge: Array.from(edge, Boolean), face: Array.from(face, Boolean) });
+  if (![select.vert, select.edge, select.face].every(allSet)) me.select = flags(select);
+  if ([hide.vert, hide.edge, hide.face].some(anyOf)) me.hide = flags(hide);
   if (encoded) me.customNormals = fromShares(me, encoded).flat();
   if (me.customNormals.length) me.customCo = [...me.co];
   const onePer = (all: Rec[]): Rec[] => {
@@ -216,6 +228,10 @@ function sound(me: MeshData, count: Record<Domain, number>): boolean {
   }
   const there = (v: number) => v >= 0 && v < count.POINT;
   return corner === count.CORNER && me.co.length === count.POINT * 3 && me.edges.length === count.EDGE * 2 && me.loopVert.length === count.CORNER && me.edges.every(there) && me.loopVert.every(there);
+}
+function allSet(v: ArrayLike<number>): boolean {
+  for (let i = 0; i < v.length; i++) if (!v[i]) return false;
+  return true;
 }
 const allOf = <T>(length: number, v: T): T[] => Array.from({ length }, () => v);
 const quads = (v: number[], f: (q: number[]) => number[]): number[] => Array.from({ length: v.length / 4 }, (_, i) => f(v.slice(i * 4, i * 4 + 4))).flat();

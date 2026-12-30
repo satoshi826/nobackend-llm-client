@@ -117,12 +117,15 @@ export class BlendWriter {
    * `{ $: 'text', of }`, or `{ $: '^' }` for the block this one hangs on. here: the address of the block being filled, holder: of that one
    */
   fill(rec: Rec, fields: Fields, here = 0n, holder = 0n): Rec {
-    for (const [name, v] of Object.entries(fields)) {
-      if (isFields(v) && Array.isArray(v.list)) rec.set({ [name]: this.listed(structOf(v), v.list.filter(isFields)) });
-      else if (hangs(v)) rec.set({ [name]: v.$ === '^' ? holder : typeof v.of === 'string' ? this.raw(v.of) : this.data(structOf(v), Array.isArray(v.of) ? v.of.filter(isFields) : [], this.address(), here) });
+    for (const name in fields) {
+      const v = fields[name];
+      if (v === undefined) continue;
+      if (typeof v !== 'object') rec.put(name, v);
+      else if (isFields(v) && Array.isArray(v.list)) rec.put(name, this.listed(structOf(v), v.list.filter(isFields)));
+      else if (hangs(v)) rec.put(name, v.$ === '^' ? holder : typeof v.of === 'string' ? this.raw(v.of) : this.data(structOf(v), Array.isArray(v.of) ? v.of.filter(isFields) : [], this.address(), here));
       else if (isFields(v)) this.fill(rec.inner(name), v, here, holder);
       else if (Array.isArray(v) && v.some(isFields)) v.forEach((x, i) => isFields(x) && this.fill(rec.inner(name, i), x, here, holder));
-      else rec.set({ [name]: v });
+      else rec.put(name, v);
     }
     return rec;
   }

@@ -13,7 +13,7 @@ export { FMODIFIER_RNA } from '../fmodifiers';
 export { readFont } from '../font';
 export { readImage } from '../image-file';
 export { at, f32v, invert, mul, transformPoint, type Mat4, type Vec3 } from '../math';
-export { MeshData, type VertexGroup } from '../mesh';
+export { MeshData, type Flags, type VertexGroup } from '../mesh';
 export { menuAt, menuOf, nameIn, onward } from '../menus';
 export { isSmoothByAngle, MODIFIER_RNA, NODES } from '../modifiers';
 export { isCageBind, isSurfaceBind, weightsIn, type CageBind, type SurfaceBind } from '../mod-bound';

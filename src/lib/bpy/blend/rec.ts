@@ -72,6 +72,8 @@ interface Near {
   own: Map<bigint, Block>;
 }
 
+const ENCODER = new TextEncoder();
+const DECODER = new TextDecoder();
 export class Rec {
   readonly struct: Struct;
   readonly data: Uint8Array;
@@ -154,7 +156,7 @@ export class Rec {
     if (!f) return this.fresh(name).text(name);
     const bytes = this.data.subarray(this.at + f.offset, this.at + f.offset + f.count);
     const end = bytes.indexOf(0);
-    return new TextDecoder().decode(end < 0 ? bytes : bytes.subarray(0, end));
+    return DECODER.decode(end < 0 ? bytes : bytes.subarray(0, end));
   }
   pointer(name: string, i = 0): bigint {
     if (!this.has(name)) return this.fresh(name).pointer(name, i);
@@ -209,7 +211,7 @@ export class Rec {
   line(name: string): string {
     const bytes = this.raw(name);
     const end = bytes.indexOf(0);
-    return new TextDecoder().decode(end < 0 ? bytes : bytes.subarray(0, end));
+    return DECODER.decode(end < 0 ? bytes : bytes.subarray(0, end));
   }
   /** The struct with what links a list: itself, or the one it begins with, as every modifier begins with a ModifierData */
   link(): Rec {
@@ -232,7 +234,10 @@ export class Rec {
   // Writing ------------------------------------------------------------------------------------------------------
   /** Fills fields; a name the struct lacks is a mistake */
   set(fields: Fields): this {
-    for (const [name, value] of Object.entries(fields)) if (value !== undefined) this.put(name, value);
+    for (const name in fields) {
+      const value = fields[name];
+      if (value !== undefined) this.put(name, value);
+    }
     return this;
   }
   setPointer(name: string, address: bigint): void {
@@ -251,12 +256,14 @@ export class Rec {
       else this.set({ [f.name]: f.type === 'char' && f.count > 1 ? from.text(f.name) : from.nums(f.name).slice(0, f.count) });
     }
   }
-  private put(name: string, value: Value): void {
+  /** Fills one field */
+  put(name: string, value: Value): void {
     const f = this.find(name);
-    if (typeof value === 'string') {
+    if (typeof value !== 'object' && typeof value !== 'string' && (f.pointer || !this.dna.byName.has(f.type))) this.setNumber(this.at + f.offset, f, value);
+    else if (typeof value === 'string') {
       const room = this.data.subarray(this.at + f.offset, this.at + f.offset + f.count);
       room.fill(0);
-      new TextEncoder().encodeInto(value, room.subarray(0, -1));
+      ENCODER.encodeInto(value, room.subarray(0, -1));
     } else if (!f.pointer && this.dna.byName.has(f.type)) {
       (Array.isArray(value) ? value : [value]).forEach((v: unknown, i) => {
         if (!isFields(v)) throw new Error(`${this.struct.name}.${name} is a ${f.type}`);

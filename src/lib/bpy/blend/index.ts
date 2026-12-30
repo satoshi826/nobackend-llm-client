@@ -4,7 +4,7 @@ import { BrokenFile } from './bytes';
 import { setFace } from './curve';
 import { writeBlend } from './file';
 import { setPicture } from './image';
-import { saveOver } from './keep';
+import { saveOver, writtenAsRead, type Before } from './keep';
 import { readBlendFile } from './read';
 import { writeBlendFile, type Written } from './write';
 import type { Known } from './writer';
@@ -13,6 +13,8 @@ import type { Known } from './writer';
 export interface Origin {
   bytes: Uint8Array;
   known: Known;
+  /** Where it is to be saved over once, and right away: what a save compares with. The bytes, its own, are then changed where they are */
+  before?: Before;
 }
 export interface Opened {
   blend: Blend;
@@ -36,13 +38,14 @@ function unpacked(bytes: Uint8Array): Uint8Array {
   return out;
 }
 
-export function openBlend(path: string, packed: Uint8Array): Opened {
+/** toSave: it is opened to be saved over once, with what is changed in it at once */
+export function openBlend(path: string, packed: Uint8Array, toSave = false): Opened {
   try {
-    const bytes = isRaw(packed) ? packed : unpacked(packed);
+    const bytes = isRaw(packed) ? (toSave ? packed.slice() : packed) : unpacked(packed);
     const { blend, known, left, files } = readBlendFile(bytes);
     const beside = new Map<ID, ImageFile | Uint8Array>();
     return {
-      blend, left, origin: { bytes, known: { ...known, beside } }, beside: [...new Set(files.map((i) => i.path).filter(Boolean))],
+      blend, left, origin: { bytes, known: { ...known, beside }, ...(toSave && { before: writtenAsRead(blend, known) }) }, beside: [...new Set(files.map((i) => i.path).filter(Boolean))],
       give: (found) => files.flatMap((i) => {
         if (i instanceof VectorFont) {
           if (!setFace(i, found.get(i.path), false) || !i.bytes) return [`the font ${i.name} (${i.path}), whose texts are drawn in the built-in one`];
@@ -66,9 +69,9 @@ export function saveBlend(blend: Blend, { compress, origin, moved }: { compress:
   const bytes = writeBlend(file);
   return { bytes: compress ? pack(bytes) : bytes, ...(origin && { origin: { bytes, known } }), left };
 }
-function over({ bytes, known }: Origin, blend: Blend, moved: boolean): Written {
+function over({ bytes, known, before }: Origin, blend: Blend, moved: boolean): Written {
   try {
-    return saveOver(bytes, blend, { ...known, ...(moved && { beside: new Map() }) });
+    return saveOver(bytes, blend, { ...known, ...(moved && { beside: new Map() }) }, before);
   } catch (e) {
     throw new BpyError('RuntimeError', `Error: Cannot save over the .blend file that was opened: ${wrong(e)}`);
   }

@@ -41,15 +41,24 @@ const NEW = fieldsOf(DNA.new);
 /** What a new one of a struct holds in Blender */
 export const newOne = (struct: string): Fields => fields(NEW[struct]);
 
-const ones = new Map<string, Rec>();
-/** The same as a struct, without what hangs on it */
-export function freshOne(name: string): Rec | undefined {
-  const struct = blenderDna().byName.get(name);
-  if (!struct) return undefined;
-  const made = ones.get(name) ?? new Rec(blenderDna(), struct, new Uint8Array(struct.size)).set(Object.fromEntries(Object.entries(newOne(name)).filter(([, v]) => !JSON.stringify(v).includes('"$"') && !(Array.isArray(v) && v.some(isFields)))));
+/** A new one of a struct: as bytes, and the fields that are not in these, as things hang on them */
+interface Fresh {
+  rec: Rec;
+  hung: [string, Value][];
+}
+const ones = new Map<string, Fresh>();
+export function newAs(name: string): Fresh | undefined {
+  const known = ones.get(name);
+  const struct = known ? undefined : blenderDna().byName.get(name);
+  if (!struct) return known;
+  const all = Object.entries(newOne(name)).flatMap(([k, v]): [string, Value][] => (v === undefined ? [] : [[k, v]]));
+  const hung = all.filter(([, v]) => JSON.stringify(v).includes('"$"') || (Array.isArray(v) && v.some(isFields)));
+  const made = { rec: new Rec(blenderDna(), struct, new Uint8Array(struct.size)).set(Object.fromEntries(all.filter((x) => !hung.includes(x)))), hung };
   ones.set(name, made);
   return made;
 }
+/** The same as a struct, without what hangs on it */
+export const freshOne = (name: string): Rec | undefined => newAs(name)?.rec;
 
 const cache = new Map<string, Places>();
 const once = (key: string, table: () => unknown): Places => {
@@ -75,10 +84,19 @@ export interface Kind {
   data: Fields;
   places: Places;
 }
-const kindsOf = (table: unknown, kind: (row: Record<string, unknown>) => Omit<Kind, 'places'>) => (type: string): Kind | undefined => {
+/** The same, worked out once for each text */
+const memo = <T>(of: (text: string) => T) => {
+  const kept = new Map<string, { made: T }>();
+  return (text: string): T => {
+    const known = kept.get(text) ?? { made: of(text) };
+    kept.set(text, known);
+    return known.made;
+  };
+};
+const kindsOf = (table: unknown, kind: (row: Record<string, unknown>) => Omit<Kind, 'places'>) => memo((type): Kind | undefined => {
   const row = fieldsOf(table)[type];
   return isRecord(row) ? { ...kind(row), places: places(row.props) } : undefined;
-};
+});
 export const nodeKind = kindsOf(DNA.nodes, ({ node, storage }) => ({ own: fields(node), struct: Array.isArray(storage) ? String(storage[0]) : '', data: fields(Array.isArray(storage) ? storage[1] : undefined) }));
 export const modifierKind = kindsOf(DNA.modifiers, (row) => ({ own: {}, struct: String(row.struct), data: fields(row.new) }));
 export const constraintKind = kindsOf(DNA.constraints, (row) => ({ own: fields(row.new), struct: String(row.struct), data: fields(row.data) }));
@@ -94,14 +112,15 @@ export const constraintType = typed(constraintKind, DNA.constraints, (k) => k.ow
 export const cyclesChoices = (setting: string): Record<string, unknown> => fieldsOf(fieldsOf(DNA.cycles)[setting]);
 
 /** The number and the struct of a socket's value, its type, and what more that struct holds, by the class of the socket */
-export const socketKind = (idname: string): { type: number; struct?: string; t: string; own: Fields } => {
+export const socketKind = memo((idname): { type: number; struct?: string; t: string; own: Fields } => {
   // One bpy does not know is taken for the plain one its name begins with
   const known = fieldsOf(DNA.sockets);
   const [type, struct, t, own] = rowOf(known[idname] ?? known[Object.keys(known).find((k) => idname.startsWith(k)) ?? '']);
   return { type: Number(type ?? 0), ...(typeof struct === 'string' && { struct }), t: typeof t === 'string' ? t : 'CUSTOM', own: fields(own) };
-};
+});
 /** The type of a socket by the number of it in a file */
-export const socketType = (type: number): string => Object.keys(DNA.sockets).map(socketKind).find((k) => k.type === type)?.t ?? 'CUSTOM';
+export const socketType = (type: number): string => (types ??= new Map(Object.keys(DNA.sockets).map(socketKind).reverse().map((k) => [k.type, k.t]))).get(type) ?? 'CUSTOM';
+let types: Map<number, string> | undefined;
 
 /** A block as another file had it: its struct and what each of these held, where `{ '@': n }` points at the n-th block; or a text; or pointers */
 export type Copied = [string, Fields[]] | [string] | [{ '@': number[] }];

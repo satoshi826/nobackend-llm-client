@@ -3,7 +3,7 @@ import { ID, type ImageFile } from './core';
 import type { Block, BlendFile } from './file';
 import { isFields, Rec, type Fields, type Value } from './rec';
 import type { Sdna } from './sdna';
-import { newOne, type Copied } from './tables';
+import { newAs, type Copied } from './tables';
 
 const structOf = ({ $ }: Fields): string => (typeof $ === 'string' ? $ : '');
 
@@ -26,7 +26,15 @@ export interface Known {
   unknown?: ReadonlySet<object>;
   /** The addresses of the IDs that stay in it whether bpy knows a user of theirs or not */
   staying?: ReadonlySet<bigint>;
+  /**
+   * Where the addresses of each ID's data begin, by the ID's own. Two writes that share them write an ID that is the
+   * same in both as the same bytes, whatever else is not
+   */
+  ranges?: Map<bigint, bigint>;
 }
+
+/** The addresses there are for the data of one ID, as a power of two */
+export const RANGE = 36n;
 
 /** The files that pictures and fonts were read from, which lie beside it: they stay there */
 export type Beside = ReadonlyMap<ID, ImageFile | Uint8Array>;
@@ -35,7 +43,10 @@ export class BlendWriter {
   private readonly blocks: Block[] = [];
   /** The data of the ID that is being made, which comes after it */
   private waiting: Block[] = [];
-  private last = 0x10000n;
+  /** The last address given to what is in no range, and to the data of the ID being made */
+  private readonly free = { last: 0x10000n };
+  private here = this.free;
+  private readonly ranges: Map<bigint, bigint> | undefined;
   private readonly dna: Sdna;
   private readonly number: Map<string, number>;
   private readonly known: Map<object, bigint>;
@@ -48,12 +59,13 @@ export class BlendWriter {
   /** What has a block of its own, among all that is pointed at */
   private readonly heads: Set<bigint>;
   /** used: the IDs that have a user in bpy */
-  constructor(dna: Sdna, used: ReadonlySet<ID>, { ids, keys, taken, beside, unknown, staying }: Known = { ids: new Map(), keys: new Map(), taken: new Set() }) {
+  constructor(dna: Sdna, used: ReadonlySet<ID>, { ids, keys, taken, beside, unknown, staying, ranges }: Known = { ids: new Map(), keys: new Map(), taken: new Set() }) {
     this.beside = beside ?? new Map();
     this.unknown = unknown ?? new Set();
     this.used = used;
     this.staying = staying ?? new Set();
     this.heads = new Set(ids.values());
+    this.ranges = ranges;
     this.dna = dna;
     this.known = new Map(ids);
     this.keys = new Map(keys);
@@ -61,10 +73,17 @@ export class BlendWriter {
     this.number = new Map(dna.structs.map((s, i) => [s.name, i]));
   }
   /** An address nothing else has */
-  address(): bigint {
-    do this.last += 16n;
-    while (this.taken.has(this.last));
-    return this.last;
+  address(from = this.here): bigint {
+    do from.last += 16n;
+    while (this.taken.has(from.last));
+    return from.last;
+  }
+  /** The data made next is that of the ID with this address */
+  begin(id: bigint): void {
+    if (!this.ranges) return;
+    const range = this.ranges.get(id) ?? BigInt(this.ranges.size + 1);
+    this.ranges.set(id, range);
+    this.here = { last: range << RANGE };
   }
   /** Whether an ID goes into the file: one without users does not, as in Blender */
   saves = (id: ID): boolean => this.used.has(id) || this.staying.has(this.known.get(id) ?? 0n);
@@ -74,7 +93,7 @@ export class BlendWriter {
   /** The address of the shape keys of a mesh */
   keysOf = (m: ID): bigint => this.addressOf(this.keys, m);
   private addressOf<K extends object>(all: Map<K, bigint>, o: K): bigint {
-    const at = all.get(o) ?? this.address();
+    const at = all.get(o) ?? this.address(this.free);
     all.set(o, at);
     return at;
   }
@@ -84,11 +103,13 @@ export class BlendWriter {
     const struct = this.dna.byName.get(name);
     if (!struct) throw new Error(`No struct ${name}`);
     const data = new Uint8Array(struct.size * all.length);
-    const start = Object.entries(newOne(name));
+    const fresh = newAs(name);
     return all.map((fields, i) => {
+      const rec = new Rec(this.dna, struct, data, i * struct.size);
+      if (fresh) data.set(fresh.rec.data, i * struct.size);
       // What is given in place of what hangs on a new one: that is not made
-      const kept = Object.fromEntries(start.filter(([k]) => !hangs(fields[k])));
-      return this.fill(this.fill(new Rec(this.dna, struct, data, i * struct.size), kept, here, holder), fields, here, holder);
+      if (fresh?.hung.length) this.fill(rec, Object.fromEntries(fresh.hung.filter(([k]) => !hangs(fields[k]))), here, holder);
+      return this.fill(rec, fields, here, holder);
     });
   }
   /**

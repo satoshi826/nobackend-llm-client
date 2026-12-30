@@ -32,8 +32,9 @@ const partOf = (s: Session, what: string): BlendPart => {
   return s.blendPart;
 };
 
-export function openBlendFile(s: Session, path: string, bytes: Uint8Array): void {
-  const opened = partOf(s, `Cannot read file "${path}"`).openBlend(path, bytes);
+/** toSave: see openBlend */
+export function openBlendFile(s: Session, path: string, bytes: Uint8Array, toSave = false): void {
+  const opened = partOf(s, `Cannot read file "${path}"`).openBlend(path, bytes, toSave);
   s.blend = opened.blend;
   s.openBlend = { path, origin: opened.origin, left: opened.left, opened };
 }

@@ -59,6 +59,7 @@ export function writeBlendFile(b: Blend, known?: Known): Written {
   const put = <T extends ID>(all: T[], make: (id: T, head: Fields) => Rec) => {
     for (const id of all.filter(w.saves)) {
       const code = CODES[id.kind];
+      w.begin(w.of(id));
       const rec = make(id, head(id, code));
       if (id instanceof Movable) rec.set({ adt: writeAnimation(w, id.animation, code) });
       w.id(code, rec, w.of(id));
@@ -68,7 +69,10 @@ export function writeBlendFile(b: Blend, known?: Known): Written {
   put(b.collections, (c, id) => writeCollection(w, c, { id }));
   put(b.objects, (o, id) => writeObject(w, o, id, left));
   put(b.meshes, (m, id) => writeMesh(w, m, id).set(slots(w, m)));
-  for (const m of b.meshes.filter((x) => x.data.shapes.length && w.saves(x))) w.id('KE', writeKeys(w, m, { name: `KE${m.keyName}` }, writeAnimation(w, m.animation, 'KE')), w.keysOf(m));
+  for (const m of b.meshes.filter((x) => x.data.shapes.length && w.saves(x))) {
+    w.begin(w.keysOf(m));
+    w.id('KE', writeKeys(w, m, { name: `KE${m.keyName}` }, writeAnimation(w, m.animation, 'KE')), w.keysOf(m));
+  }
   put(b.curves, (c, id) => writeCurve(w, c, id).set(slots(w, c)));
   put(b.fonts, (f, id) => writeFont(w, f, id));
   put(b.metaballs, (m, id) => writeMetaBall(w, m, id).set(slots(w, m)));
@@ -95,7 +99,10 @@ export function writeBlendFile(b: Blend, known?: Known): Written {
     return rec;
   });
   put(b.node_groups, (g, id) => writeGroup(w, g, id, left));
-  if (w.has(smooth) && !known?.ids.has(smooth)) w.id('NT', smoothGroup(w), w.of(smooth));
+  if (w.has(smooth) && !known?.ids.has(smooth)) {
+    w.begin(w.of(smooth));
+    w.id('NT', smoothGroup(w), w.of(smooth));
+  }
   put(b.actions, (a, id) => writeAction(w, a, id));
   const file = w.file(VERSION);
   return { file, known: { ...w.now(), taken: takenIn(file.blocks) }, left: [...left] };

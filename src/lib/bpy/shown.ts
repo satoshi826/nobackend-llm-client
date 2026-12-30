@@ -124,7 +124,7 @@ export interface Edited {
  */
 export async function edited(part: BlendPart, file: Uint8Array, beside: (names: string[]) => Promise<Map<string, Uint8Array>>, was: Uint8Array, now: Uint8Array): Promise<Edited> {
   const s = new Session(Infinity, part);
-  openBlendFile(s, PATH, file);
+  openBlendFile(s, PATH, file, true);
   const names = picturesBeside(s);
   givePictures(s, names.length ? await beside(names) : new Map<string, Uint8Array>());
   const [before, after] = [was, now].map((glb) => readGltf('/a.glb', new Map([['/a.glb', glb]])));
